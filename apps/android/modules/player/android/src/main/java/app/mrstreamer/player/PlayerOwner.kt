@@ -17,6 +17,13 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistParserFactory
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
+import androidx.media3.exoplayer.upstream.ParsingLoadable
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -51,7 +58,22 @@ data class Admission(
   val hold: HoldRef,
   val title: String = "",
   val preview: Boolean = false,
+  /** Trusted catch-up window end, measured from the provider recording start; never a playlist estimate. */
+  val archiveDurationMs: Long? = null,
 )
+
+/** Seals only archive snapshots that actually contain the provider-relative requested end. */
+@UnstableApi
+private class ArchivePlaylistParsers(private val durationMs: Long) : HlsPlaylistParserFactory {
+  private val delegate = DefaultHlsPlaylistParserFactory()
+  private fun bounded(parser: ParsingLoadable.Parser<HlsPlaylist>) = ParsingLoadable.Parser<HlsPlaylist> { uri, input ->
+    val playlist = parser.parse(uri, input)
+    if (playlist is HlsMediaPlaylist && playlist.durationUs / 1000 >= durationMs) playlist.copyWithEndTag() else playlist
+  }
+  override fun createPlaylistParser() = bounded(delegate.createPlaylistParser())
+  override fun createPlaylistParser(master: HlsMultivariantPlaylist, previous: HlsMediaPlaylist?) =
+    bounded(delegate.createPlaylistParser(master, previous))
+}
 
 enum class Phase { PREPARING, BUFFERING, PLAYING, PAUSED, ENDED, FAILED, STOPPED }
 
@@ -371,6 +393,9 @@ class PlayerOwner(
     admission.headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.let {
       http.setUserAgent(it.value)
     }
+    val archiveDuration = admission.archiveDurationMs?.takeIf {
+      admission.mode == "archive" && admission.format == "hls" && it > 0 && it <= 9_007_199_254_740_991L
+    }
     val item =
       MediaItem.Builder()
         .setUri(if (local != null) Uri.fromFile(File(local.path)) else Uri.parse(admission.url))
@@ -388,8 +413,17 @@ class PlayerOwner(
     val noRangeTs = if (local == null && admission.format != "hls" && admission.mode != "live") NoRangeTs(http, extractors) else null
     current?.noRangeTs = noRangeTs
     val upstream = if (local != null) FileDataSource.Factory() else noRangeTs?.readers ?: http
-    val source =
-      DefaultMediaSourceFactory(hold.factory(upstream) { allows(admission, it) }, noRangeTs?.factory ?: extractors).createMediaSource(item)
+    val readers = hold.factory(upstream) { allows(admission, it) }
+    val source = if (archiveDuration == null) {
+      DefaultMediaSourceFactory(readers, noRangeTs?.factory ?: extractors).createMediaSource(item)
+    } else {
+      // Only a trusted recording end can seal an unended snapshot. Short snapshots keep loading;
+      // neither a repeated snapshot nor a network failure establishes the missing media.
+      val hls = HlsMediaSource.Factory(readers)
+        .setPlaylistParserFactory(ArchivePlaylistParsers(archiveDuration)).createMediaSource(item)
+      androidx.media3.exoplayer.source.ClippingMediaSource.Builder(hls)
+        .setEndPositionUs(archiveDuration * 1000).setAllowDynamicClippingUpdates(true).build()
+    }
     val bytes = current?.sidecar
     val combined = if (bytes == null) source else {
       val configuration = MediaItem.SubtitleConfiguration.Builder(Uri.parse("memory:subtitle"))
@@ -650,12 +684,14 @@ class PlayerOwner(
     notifyChanged()
   }
 
-  private fun observationOf(admission: Admission, phase: Phase, failure: Failure?) =
-    Observation(
+  private fun observationOf(admission: Admission, phase: Phase, failure: Failure?): Observation {
+    val duration = player.duration.takeIf { it != C.TIME_UNSET && admission.mode != "live" && !player.isCurrentMediaItemDynamic }
+    val position = current?.takeIf { it.remote }?.remotePosition ?: player.currentPosition.coerceAtLeast(0)
+    return Observation(
       attempt = admission.attempt,
       phase = phase,
-      positionMs = current?.takeIf { it.remote }?.remotePosition ?: player.currentPosition.coerceAtLeast(0),
-      durationMs = player.duration.takeIf { it != C.TIME_UNSET && admission.mode != "live" },
+      positionMs = if (phase == Phase.ENDED && admission.mode == "archive" && duration != null) position.coerceAtMost(duration) else position,
+      durationMs = duration,
       bufferedMs = player.totalBufferedDuration,
       // A recording is never live, whatever its playlist says: Live and catch-up stay apart.
       live = admission.mode == "live",
@@ -663,6 +699,7 @@ class PlayerOwner(
       speed = player.playbackParameters.speed,
       failure = failure,
     )
+  }
 
   private fun reportTracks() {
     val now = current ?: return

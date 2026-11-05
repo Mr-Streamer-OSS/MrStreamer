@@ -136,7 +136,27 @@ describe("player addresses", () => {
       mode: "archive",
       // From the minute the panel starts on, 30 s before the window, to 10 min into it.
       startMs: 30_000 + 10 * 60_000,
+      archiveDurationMs: HOUR + 30_000,
     });
+  });
+
+  it("does not turn malformed recording bounds into a finite lifetime", async () => {
+    const resolve = resolveWith(xtream, async () => Response.json({ user_info: { auth: 1 } }));
+    const start = NOW - HOUR + 30_000;
+
+    const request = await resolve(
+      {
+        kind: "catch-up",
+        sourceId: "source",
+        channelId: "7",
+        title: "News",
+        window: { start, end: start - 1 },
+        days: 2,
+      },
+      signal,
+    );
+
+    expect(request).not.toHaveProperty("archiveDurationMs");
   });
 
   it("refuses a recording outside the days the channel keeps, and a source with no login", async () => {
@@ -224,6 +244,7 @@ describe("player addresses", () => {
       url: `http://cdn.example/archive.ts?utc=${start / 1000}&lutc=${NOW / 1000}`,
       mode: "archive",
       startMs: 0,
+      archiveDurationMs: HOUR,
     });
 
     await expect(

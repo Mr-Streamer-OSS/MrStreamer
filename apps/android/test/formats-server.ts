@@ -177,6 +177,83 @@ export async function startFormats(options: {
     "continuing.ts",
   );
 
+  // Split the same continuous silent encoder timeline, then publish more of it over time.
+  // This is a five-minute EVENT producer, not a loop of segments with reset timestamps.
+  const advancingDirectory = join(options.out, "advancing");
+  mkdirSync(advancingDirectory, { recursive: true });
+  const advancingIndex = join(advancingDirectory, "index.m3u8");
+  execFileSync("ffmpeg", [
+    "-y",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-i",
+    networkPath,
+    "-map",
+    "0",
+    "-c",
+    "copy",
+    "-f",
+    "hls",
+    "-hls_time",
+    "2",
+    "-hls_list_size",
+    "0",
+    "-hls_segment_filename",
+    join(advancingDirectory, "segment%d.ts"),
+    advancingIndex,
+  ]);
+
+  const advancingSegments = [
+    ...readFileSync(advancingIndex, "utf8").matchAll(/#EXTINF:[^\n]+\n([^\n]+)/g),
+  ];
+
+  const advancingBodies = new Map(
+    advancingSegments.map((segment) => {
+      const path = join(advancingDirectory, segment[1]!);
+      maker.served(`advancing-${segment[1]}`, path);
+
+      return [`/advancing/${segment[1]}`, readFileSync(path)];
+    }),
+  );
+
+  let advancingStart: number | null = null;
+  const snapshots = new Map<number, Buffer>();
+
+  function advancingPlaylist() {
+    advancingStart ??= performance.now();
+
+    const count = Math.min(
+      advancingSegments.length,
+      2 + Math.floor((performance.now() - advancingStart) / 2000),
+    );
+
+    const existing = snapshots.get(count);
+
+    if (existing) return existing;
+
+    const body = Buffer.from(
+      [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        "#EXT-X-TARGETDURATION:2",
+        "#EXT-X-MEDIA-SEQUENCE:0",
+        "#EXT-X-PLAYLIST-TYPE:EVENT",
+        ...advancingSegments
+          .slice(0, count)
+          .map((segment) => segment[0].replace(segment[1]!, `/advancing/${segment[1]}`)),
+        "",
+      ].join("\n"),
+    );
+
+    const path = join(advancingDirectory, `snapshot-${count}.m3u8`);
+    writeFileSync(path, body);
+    maker.served(`advancing-snapshot-${count}`, path);
+    snapshots.set(count, body);
+
+    return body;
+  }
+
   const networkBody = readFileSync(networkPath);
 
   const facts = JSON.parse(
@@ -431,7 +508,7 @@ export async function startFormats(options: {
   ) {
     const abort = new AbortController();
     res.on("close", () => abort.abort());
-    const media = /^\/(files|live|timeshift|native)\//.test(req.url ?? "");
+    const media = /^\/(files|live|timeshift|native|advancing)\//.test(req.url ?? "");
 
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
     const fileMatch = /^\/files\/\d+\/(movie|series)\/(\d+)/.exec(path);
@@ -452,9 +529,11 @@ export async function startFormats(options: {
           ? `episode/${fileMatch[2]}`
           : channelMatch
             ? `${channelMatch[1]}/${channel?.streamId === 7998 ? "network/continuing.ts" : (channel?.fixture ?? "unknown")}`
-            : nativeHls.includes(path.slice(8))
-              ? `native/${path.slice(8)}`
-              : "unknown"),
+            : path.startsWith("/advancing/")
+              ? "advancing/event"
+              : nativeHls.includes(path.slice(8))
+                ? `native/${path.slice(8)}`
+                : "unknown"),
       range: /^bytes=\d+-\d*$/.test(req.headers.range ?? "") ? req.headers.range! : null,
       status: 0,
       bytes: 0,
@@ -505,19 +584,30 @@ export async function startFormats(options: {
 
       const staticName = (req.url ?? "").replace(/^\/native\//, "");
 
-      let upstream = nativeHls.includes(staticName)
-        ? new Response(new Uint8Array(bytes(join(native, staticName))), {
+      const advancing =
+        path === "/advancing/index.m3u8" ? advancingPlaylist() : advancingBodies.get(path);
+
+      let upstream = advancing
+        ? new Response(new Uint8Array(advancing), {
             headers: {
-              "Content-Type": staticName.endsWith(".m3u8")
+              "Content-Type": path.endsWith(".m3u8")
                 ? "application/vnd.apple.mpegurl"
                 : "video/mp2t",
             },
           })
-        : await fetch(new URL(req.url ?? "/", panel.url), {
-            redirect: "manual",
-            signal: abort.signal,
-            headers: req.headers.range ? { Range: req.headers.range } : {},
-          });
+        : nativeHls.includes(staticName)
+          ? new Response(new Uint8Array(bytes(join(native, staticName))), {
+              headers: {
+                "Content-Type": staticName.endsWith(".m3u8")
+                  ? "application/vnd.apple.mpegurl"
+                  : "video/mp2t",
+              },
+            })
+          : await fetch(new URL(req.url ?? "/", panel.url), {
+              redirect: "manual",
+              signal: abort.signal,
+              headers: req.headers.range ? { Range: req.headers.range } : {},
+            });
 
       // The panel's archive handler reads original desktop clips directly. Keep its auth/status,
       // but replace a successful archive body with the same silent copy used by live playback.

@@ -29,6 +29,8 @@ export interface Admission {
   readonly mode: PlaybackMode;
   /** Where a title, recording or file starts, in ms. Live starts at its live edge. */
   readonly startMs: number;
+  /** Trusted catch-up end relative to the provider recording start, never inferred from HLS. */
+  readonly archiveDurationMs?: number;
   readonly title?: string;
   readonly sourceId?: string;
   readonly path?: string;

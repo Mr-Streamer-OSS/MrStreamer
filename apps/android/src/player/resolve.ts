@@ -247,6 +247,21 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
     const archiveStartMs = (start: number) =>
       intent.kind === "catch-up" ? Math.max(0, (intent.from ?? intent.window.start) - start) : 0;
 
+    const archiveBounds = (start: number) => {
+      if (
+        intent.kind !== "catch-up" ||
+        !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(intent.window.start) ||
+        !Number.isSafeInteger(intent.window.end) ||
+        start > intent.window.start ||
+        intent.window.end <= intent.window.start
+      )
+        return {};
+      const duration = intent.window.end - start;
+
+      return Number.isSafeInteger(duration) && duration > 0 ? { archiveDurationMs: duration } : {};
+    };
+
     if (authority.kind === "xtream") {
       const provider = xtreamProvider(authority, {
         userAgent: platform.userAgent,
@@ -263,7 +278,10 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
         case "catch-up": {
           const stream = await provider.archiveStream(intent.channelId, intent.window, signal);
 
-          return request(stream, stream.format, "archive", archiveStartMs(stream.start));
+          return {
+            ...request(stream, stream.format, "archive", archiveStartMs(stream.start)),
+            ...archiveBounds(stream.start),
+          };
         }
 
         case "title": {
@@ -287,12 +305,15 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
 
     if (!archive) throw new AppFailure({ kind: "catch-up", reason: "none" });
 
-    return request(
-      { url: archive.url, headers: stream.headers },
-      stream.format,
-      "archive",
-      archiveStartMs(archive.start),
-    );
+    return {
+      ...request(
+        { url: archive.url, headers: stream.headers },
+        stream.format,
+        "archive",
+        archiveStartMs(archive.start),
+      ),
+      ...archiveBounds(archive.start),
+    };
   };
 
   return Object.assign(resolve, {
