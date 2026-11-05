@@ -17,17 +17,18 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistParserFactory
-import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory
-import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
-import androidx.media3.exoplayer.upstream.ParsingLoadable
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory
+import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.SingleSampleMediaSource
+import androidx.media3.exoplayer.upstream.ParsingLoadable
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.PlayerView
@@ -421,7 +422,7 @@ class PlayerOwner(
       // neither a repeated snapshot nor a network failure establishes the missing media.
       val hls = HlsMediaSource.Factory(readers)
         .setPlaylistParserFactory(ArchivePlaylistParsers(archiveDuration)).createMediaSource(item)
-      androidx.media3.exoplayer.source.ClippingMediaSource.Builder(hls)
+      ClippingMediaSource.Builder(hls)
         .setEndPositionUs(archiveDuration * 1000).setAllowDynamicClippingUpdates(true).build()
     }
     val bytes = current?.sidecar

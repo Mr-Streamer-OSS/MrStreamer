@@ -3,6 +3,8 @@ package app.mrstreamer.player
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.test.utils.FakeClock
 import androidx.media3.test.utils.FakeRenderer
 import androidx.media3.test.utils.TestExoPlayerBuilder
 import androidx.media3.test.utils.robolectric.RobolectricUtil
@@ -22,10 +24,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ArchiveOwnerTest {
+  private val observations = mutableListOf<Observation>()
+  private val releases = mutableListOf<Release>()
+  private val events = object : PlayerEvents {
+    override fun observed(observation: Observation) { observations += observation }
+    override fun tracks(attempt: String, tracks: List<Track>) {}
+    override fun released(release: Release) { releases += release }
+  }
+  private lateinit var clock: FakeClock
+  private var wallNanos = 0L
+
+  /** A fresh player on a fresh manual clock, with the event lists cleared for it. */
+  private fun player(): ExoPlayer {
+    clock = FakeClock(false)
+    wallNanos = System.nanoTime()
+    observations.clear()
+    releases.clear()
+    return TestExoPlayerBuilder(RuntimeEnvironment.getApplication())
+      .setClock(clock)
+      .setRenderers(FakeRenderer(C.TRACK_TYPE_VIDEO), FakeRenderer(C.TRACK_TYPE_AUDIO)).build()
+  }
+
   // Keep Media3 and Android handler time together while the real HTTP workers run.
   // Auto-advancing either clock alone can skip straight to a retry/stuck deadline.
-  private var clock = androidx.media3.test.utils.FakeClock(false)
-  private var wallNanos = System.nanoTime()
   private fun until(condition: () -> Boolean) {
     val deadline = System.nanoTime() + RobolectricUtil.DEFAULT_TIMEOUT_MS * 1_000_000
     val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
@@ -39,102 +60,85 @@ class ArchiveOwnerTest {
       } else main.idle()
     }
   }
+
   private fun resource(name: String) = javaClass.classLoader!!.getResourceAsStream("media/hls/$name")!!.use { it.readBytes() }
-
-  @Test fun boundedUnendedArchiveEndsSeeksResumesAndReleases() = recording(false)
-  @Test fun failedArchiveRetriesUnpausedWithFiniteEnd() = recording(true)
-
-  private fun recording(retry: Boolean) {
-    val server = MockWebServer()
-    val refused = java.util.concurrent.atomic.AtomicBoolean(false)
-    server.dispatcher = object : Dispatcher() {
-      override fun dispatch(request: RecordedRequest): MockResponse {
-        if (refused.get()) return MockResponse().setResponseCode(403)
-        return MockResponse().setBody(Buffer().write(resource(request.path!!.substringAfterLast('/'))))
-      }
+  private fun segment(request: RecordedRequest) = MockResponse().setBody(Buffer().write(resource(request.path!!.substringAfterLast('/'))))
+  private fun server(respond: (RecordedRequest) -> MockResponse) = MockWebServer().apply {
+    dispatcher = object : Dispatcher() {
+      override fun dispatch(request: RecordedRequest) = respond(request)
     }
-    val player = TestExoPlayerBuilder(RuntimeEnvironment.getApplication())
-      .setClock(clock)
-      .setRenderers(FakeRenderer(C.TRACK_TYPE_VIDEO), FakeRenderer(C.TRACK_TYPE_AUDIO)).build()
-    val observations = mutableListOf<Observation>()
-    val releases = mutableListOf<Release>()
-    val owner = PlayerOwner(player, object : PlayerEvents {
-      override fun observed(observation: Observation) { observations += observation }
-      override fun tracks(attempt: String, tracks: List<Track>) {}
-      override fun released(release: Release) { releases += release }
-    })
-    val admission = Admission("archive", server.url("/event.m3u8").toString(), emptyMap(), "hls", "archive", 1000, HoldRef.Source("fixture"), archiveDurationMs = 3000)
+  }
+  private fun ended() = until { observations.last().phase == Phase.ENDED || observations.last().phase == Phase.FAILED }
+
+  /** The fixed event.m3u8 snapshot has no ENDLIST; only the trusted 3 s bound may end it. */
+  private fun archive(server: MockWebServer, attempt: String) =
+    Admission(attempt, server.url("/event.m3u8").toString(), emptyMap(), "hls", "archive", 1000, HoldRef.Source("fixture"), archiveDurationMs = 3000)
+
+  @Test fun boundedUnendedArchiveEndsSeeksResumesAndReleases() {
+    val server = server(::segment)
+    val player = player()
+    val owner = PlayerOwner(player, events)
     try {
-      if (!retry) {
-        owner.admit(admission)
-        owner.pause("archive")
-        until { player.playbackState == Player.STATE_READY }
-        assertEquals(1000L, player.currentPosition)
-        assertTrue(observations.last().seekable)
-        assertFalse(observations.last().live)
-        assertTrue(owner.seek("archive", 2000))
-        until { player.currentPosition == 2000L }
-        assertTrue(owner.resume("archive"))
-        until { observations.last().phase == Phase.ENDED || observations.last().phase == Phase.FAILED }
-        assertEquals(Phase.ENDED, observations.last().phase)
-        assertEquals(3000L, observations.last().durationMs)
-        assertEquals(3000L, observations.last().positionMs)
-        assertTrue(observations.none { it.failure != null })
-        assertTrue(owner.resume("archive"))
-        owner.pause("archive")
-        until { player.playbackState == Player.STATE_READY }
-        assertEquals(0L, player.currentPosition)
-        owner.stopAll()
-        until { releases.size == 1 }
-        assertEquals("connections-closed", releases.single().outcome)
-      } else {
-        refused.set(true)
-        owner.admit(admission.copy(attempt = "retry"))
-        until { observations.last().phase == Phase.FAILED }
-        assertEquals(403, observations.last().failure?.status)
-        refused.set(false)
-        owner.admit(admission.copy(attempt = "retried"))
-        until { observations.any { it.attempt == "retried" && it.phase == Phase.PLAYING } }
-        until { observations.last().phase == Phase.ENDED || observations.last().phase == Phase.FAILED }
-        assertEquals(Phase.ENDED, observations.last().phase)
-        assertEquals(3000L, observations.last().durationMs)
-        assertEquals(3000L, observations.last().positionMs)
-        owner.stopAll()
-        until { releases.size == 2 }
-        assertTrue(releases.all { it.outcome == "connections-closed" })
-      }
+      owner.admit(archive(server, "archive"))
+      owner.pause("archive")
+      until { player.playbackState == Player.STATE_READY }
+      assertEquals(1000L, player.currentPosition)
+      assertTrue(observations.last().seekable)
+      assertFalse(observations.last().live)
+      assertTrue(owner.seek("archive", 2000))
+      until { player.currentPosition == 2000L }
+      assertTrue(owner.resume("archive"))
+      ended()
+      assertEquals(Phase.ENDED, observations.last().phase)
+      assertEquals(3000L, observations.last().durationMs)
+      assertEquals(3000L, observations.last().positionMs)
+      assertTrue(observations.none { it.failure != null })
+      assertTrue(owner.resume("archive"))
+      owner.pause("archive")
+      until { player.playbackState == Player.STATE_READY }
+      assertEquals(0L, player.currentPosition)
+      owner.stopAll()
+      until { releases.size == 1 }
+      assertEquals("connections-closed", releases.single().outcome)
     } finally { owner.stopAll(); player.release(); server.shutdown() }
   }
+
+  @Test fun failedArchiveRetriesUnpausedWithFiniteEnd() {
+    val refused = java.util.concurrent.atomic.AtomicBoolean(true)
+    val server = server { if (refused.get()) MockResponse().setResponseCode(403) else segment(it) }
+    val player = player()
+    val owner = PlayerOwner(player, events)
+    try {
+      owner.admit(archive(server, "retry"))
+      until { observations.last().phase == Phase.FAILED }
+      assertEquals(403, observations.last().failure?.status)
+      refused.set(false)
+      owner.admit(archive(server, "retried"))
+      until { observations.any { it.attempt == "retried" && it.phase == Phase.PLAYING } }
+      ended()
+      assertEquals(Phase.ENDED, observations.last().phase)
+      assertEquals(3000L, observations.last().durationMs)
+      assertEquals(3000L, observations.last().positionMs)
+      owner.stopAll()
+      until { releases.size == 2 }
+      assertTrue(releases.all { it.outcome == "connections-closed" })
+    } finally { owner.stopAll(); player.release(); server.shutdown() }
+  }
+
   /** A real EVENT grows from one segment to two on the next HTTP refresh. No byte-loop fixture. */
   @Test fun advancingEventStaysLiveAndUnknownArchiveNeverInventsDuration() {
     for ((mode, duration) in listOf("live" to 1000L, "archive" to null, "archive" to 6000L, "archive" to 4000L)) {
-      val server = MockWebServer()
       var snapshots = 0
       val advance = java.util.concurrent.atomic.AtomicBoolean(false)
-      server.dispatcher = object : Dispatcher() {
-        override fun dispatch(request: RecordedRequest): MockResponse {
-          if (request.path!!.endsWith("m3u8")) {
-            snapshots++
-            val playlist = String(resource("event.m3u8"))
-              .replace("#EXT-X-VERSION:3", "#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:EVENT")
-            val body = if (!advance.get()) playlist.substringBefore("#EXTINF:2.000000,\nsegment1") else playlist
-            return MockResponse().setBody(body)
-          }
-          return MockResponse().setBody(Buffer().write(resource(request.path!!.substringAfterLast('/'))))
-        }
+      val server = server { request ->
+        if (!request.path!!.endsWith("m3u8")) return@server segment(request)
+        snapshots++
+        val playlist = String(resource("event.m3u8"))
+          .replace("#EXT-X-VERSION:3", "#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:EVENT")
+        MockResponse().setBody(if (!advance.get()) playlist.substringBefore("#EXTINF:2.000000,\nsegment1") else playlist)
       }
-      clock = androidx.media3.test.utils.FakeClock(false)
-      wallNanos = System.nanoTime()
-      val player = TestExoPlayerBuilder(RuntimeEnvironment.getApplication())
-        .setClock(clock)
-        .setRenderers(FakeRenderer(C.TRACK_TYPE_VIDEO), FakeRenderer(C.TRACK_TYPE_AUDIO)).build()
-      val observations = mutableListOf<Observation>()
-      val releases = mutableListOf<Release>()
-      val owner = PlayerOwner(player, object : PlayerEvents {
-        override fun observed(observation: Observation) { observations += observation }
-        override fun tracks(attempt: String, tracks: List<Track>) {}
-        override fun released(release: Release) { releases += release }
-      })
+      val player = player()
+      val owner = PlayerOwner(player, events)
       try {
         // Even a supplied bound cannot turn Live into a recording.
         owner.admit(Admission(mode, server.url("/event.m3u8").toString(), emptyMap(), "hls", mode, 0,
@@ -156,7 +160,7 @@ class ArchiveOwnerTest {
         until { player.playbackState == Player.STATE_READY }
         owner.resume(mode)
         if (duration == 4000L) {
-          until { observations.last().phase == Phase.ENDED || observations.last().phase == Phase.FAILED }
+          ended()
           assertEquals(Phase.ENDED, observations.last().phase)
           assertEquals(4000L, observations.last().positionMs)
         } else {

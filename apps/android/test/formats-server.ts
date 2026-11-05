@@ -584,30 +584,25 @@ export async function startFormats(options: {
 
       const staticName = (req.url ?? "").replace(/^\/native\//, "");
 
-      const advancing =
-        path === "/advancing/index.m3u8" ? advancingPlaylist() : advancingBodies.get(path);
+      const served =
+        path === "/advancing/index.m3u8"
+          ? advancingPlaylist()
+          : (advancingBodies.get(path) ??
+            (nativeHls.includes(staticName) ? bytes(join(native, staticName)) : undefined));
 
-      let upstream = advancing
-        ? new Response(new Uint8Array(advancing), {
+      let upstream = served
+        ? new Response(new Uint8Array(served), {
             headers: {
               "Content-Type": path.endsWith(".m3u8")
                 ? "application/vnd.apple.mpegurl"
                 : "video/mp2t",
             },
           })
-        : nativeHls.includes(staticName)
-          ? new Response(new Uint8Array(bytes(join(native, staticName))), {
-              headers: {
-                "Content-Type": staticName.endsWith(".m3u8")
-                  ? "application/vnd.apple.mpegurl"
-                  : "video/mp2t",
-              },
-            })
-          : await fetch(new URL(req.url ?? "/", panel.url), {
-              redirect: "manual",
-              signal: abort.signal,
-              headers: req.headers.range ? { Range: req.headers.range } : {},
-            });
+        : await fetch(new URL(req.url ?? "/", panel.url), {
+            redirect: "manual",
+            signal: abort.signal,
+            headers: req.headers.range ? { Range: req.headers.range } : {},
+          });
 
       // The panel's archive handler reads original desktop clips directly. Keep its auth/status,
       // but replace a successful archive body with the same silent copy used by live playback.

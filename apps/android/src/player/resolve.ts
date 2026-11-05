@@ -243,23 +243,29 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
       sourceId,
     });
 
-    /** A recording starting at `start` plays from the intent's `from`, else its window's start. */
-    const archiveStartMs = (start: number) =>
-      intent.kind === "catch-up" ? Math.max(0, (intent.from ?? intent.window.start) - start) : 0;
+    /**
+     * A recording starting at `start` plays from the intent's `from`, else its window's start.
+     * It ends with the window only when every bound is a safe integer and they are in order.
+     */
+    const recording = (
+      stream: Pick<LiveStream, "url" | "headers">,
+      format: StreamFormat,
+      start: number,
+    ): StreamRequest => {
+      if (intent.kind !== "catch-up") return request(stream, format, "archive");
 
-    const archiveBounds = (start: number) => {
-      if (
-        intent.kind !== "catch-up" ||
-        !Number.isSafeInteger(start) ||
-        !Number.isSafeInteger(intent.window.start) ||
-        !Number.isSafeInteger(intent.window.end) ||
-        start > intent.window.start ||
-        intent.window.end <= intent.window.start
-      )
-        return {};
-      const duration = intent.window.end - start;
+      const { window } = intent;
+      const archiveDurationMs = window.end - start;
 
-      return Number.isSafeInteger(duration) && duration > 0 ? { archiveDurationMs: duration } : {};
+      const trusted =
+        [start, window.start, window.end, archiveDurationMs].every(Number.isSafeInteger) &&
+        start <= window.start &&
+        window.start < window.end;
+
+      return {
+        ...request(stream, format, "archive", Math.max(0, (intent.from ?? window.start) - start)),
+        ...(trusted && { archiveDurationMs }),
+      };
     };
 
     if (authority.kind === "xtream") {
@@ -278,10 +284,7 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
         case "catch-up": {
           const stream = await provider.archiveStream(intent.channelId, intent.window, signal);
 
-          return {
-            ...request(stream, stream.format, "archive", archiveStartMs(stream.start)),
-            ...archiveBounds(stream.start),
-          };
+          return recording(stream, stream.format, stream.start);
         }
 
         case "title": {
@@ -305,15 +308,7 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
 
     if (!archive) throw new AppFailure({ kind: "catch-up", reason: "none" });
 
-    return {
-      ...request(
-        { url: archive.url, headers: stream.headers },
-        stream.format,
-        "archive",
-        archiveStartMs(archive.start),
-      ),
-      ...archiveBounds(archive.start),
-    };
+    return recording({ url: archive.url, headers: stream.headers }, stream.format, archive.start);
   };
 
   return Object.assign(resolve, {
