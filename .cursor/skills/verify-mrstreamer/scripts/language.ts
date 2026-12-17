@@ -427,6 +427,11 @@ async function liveTv(d: Driver, locale: Locale) {
   );
   await d.capture(`more-${locale}`);
   await d.key("Escape", 27);
+  await d.wait(() =>
+    d.evaluate(
+      `document.activeElement === ${moreButton} && !document.querySelector('[data-item]')`,
+    ),
+  );
   await d.key("Escape", 27);
   await d.wait(async () => !(await d.exists("document.querySelector('[data-view=watch]')")));
 
