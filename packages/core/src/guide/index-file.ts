@@ -468,7 +468,7 @@ function isHighSurrogate(code: number): boolean {
  * hands on, and a cut of it, may be part of a whole element's text, which it would keep too.
  */
 function copied(text: string): string {
-  return Buffer.from(text, "utf8").toString("utf8");
+  return Buffer.from(text, "utf16le").toString("utf16le");
 }
 
 function failure(failure: GuideFailure): AppFailure {
@@ -983,13 +983,11 @@ function matching(
 
   for (const [step, from] of edges.entries()) {
     const edgeTo = edges[step + 1] ?? Number.MAX_SAFE_INTEGER;
+    const to = Math.min(edgeTo, before());
 
-    if (from >= Math.min(edgeTo, before())) break;
+    if (from >= to) break;
 
     if (cachedPageJson !== null) {
-      const to = Math.min(edgeTo, before());
-
-      if (from >= to) break;
       const args = [cachedPageJson, from, to, at, ...(only === null ? [] : [only])];
 
       for (const row of rows.iterate(...args)) {

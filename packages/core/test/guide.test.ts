@@ -384,7 +384,7 @@ describe("indexing a guide", () => {
   });
 
   it("reads each time by its own offset, UTC without one, across midnight and a change of clocks", async () => {
-    // The same instant written four ways.
+    // The same instant written five ways.
     const equivalent = [
       ["offset.test", "20261002230000 +0200", "20261003000000 +0200"],
       ["colon.test", "20261002210000 +00:00", "20261002220000 +00:00"],
@@ -447,6 +447,38 @@ describe("indexing a guide", () => {
       ["First", NOON + HOUR, NOON + 2 * HOUR],
       ["Second", NOON + 2 * HOUR, NOON + 3 * HOUR],
       ["Third", NOON + 3 * HOUR, NOON + 4 * HOUR],
+    ]);
+
+    // An otherwise ordered, non-overlapping guide still drops programmes shorter than a minute
+    // and keeps repeated lone-surrogate titles and channel ids readable.
+    const { guide: ordered } = await index(
+      tv(
+        '<channel id="sur&#xD800;.test"><display-name>Named</display-name></channel>',
+        programme(
+          "sur&#xD800;.test",
+          stamp(NOON + HOUR),
+          stamp(NOON + HOUR + 30_000),
+          "Sub-minute",
+        ),
+        programme(
+          "sur&#xD800;.test",
+          stamp(NOON + 2 * HOUR),
+          stamp(NOON + 3 * HOUR),
+          "Repeat &#xD800;",
+        ),
+        programme(
+          "sur&#xD800;.test",
+          stamp(NOON + 3 * HOUR),
+          stamp(NOON + 4 * HOUR),
+          "Repeat &#xD800;",
+        ),
+      ),
+    );
+
+    expect(ordered.channels.get("sur\uFFFD.test")?.name).toBe("Named");
+    expect(of(ordered, "sur\uFFFD.test")).toEqual([
+      ["Repeat \uFFFD", NOON + 2 * HOUR, NOON + 3 * HOUR],
+      ["Repeat \uFFFD", NOON + 3 * HOUR, NOON + 4 * HOUR],
     ]);
   });
 
