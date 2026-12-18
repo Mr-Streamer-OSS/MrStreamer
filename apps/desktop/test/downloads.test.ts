@@ -3895,6 +3895,11 @@ it("explains malformed download_cleanup records in every interface language with
       checkAllLanguages: false,
     },
     {
+      path: "",
+      record: JSON.stringify({ path: "" }),
+      checkAllLanguages: false,
+    },
+    {
       path: "corrupt-probe",
       record: JSON.stringify({ path: "/Users/alice/other" }),
       checkAllLanguages: false,
@@ -3912,13 +3917,13 @@ it("explains malformed download_cleanup records in every interface language with
     }
   };
 
-  setCleanupRow(malformed[0].path, malformed[0].record);
-  setLanguage({ locale: "en-US", formats: "en-US" });
-  const broken = await app(dataDir);
+  // A startup failure stays latched until restart. Give each row its own startup read.
+  for (const probe of malformed) {
+    setCleanupRow(probe.path, probe.record);
+    setLanguage({ locale: "en-US", formats: "en-US" });
+    const broken = await app(dataDir);
 
-  try {
-    for (const probe of malformed) {
-      setCleanupRow(probe.path, probe.record);
+    try {
       const checks = probe.checkAllLanguages ? languages : [languages[0]];
 
       for (const [locale, expected] of checks) {
@@ -3955,23 +3960,23 @@ it("explains malformed download_cleanup records in every interface language with
       }
 
       expect(digest(await copyOf(dataDir, done.id))).toBe(digest(film.bytes));
-    }
 
-    // Repairing on disk without reopening still refuses startup-skipped inventory until restart.
-    setLanguage({ locale: "en-US", formats: "en-US" });
-    const repairDb = new DatabaseSync(dbPath);
+      // Repairing on disk without reopening still refuses startup-skipped inventory until restart.
+      setLanguage({ locale: "en-US", formats: "en-US" });
+      const repairDb = new DatabaseSync(dbPath);
 
-    try {
-      repairDb.exec("delete from download_cleanup");
+      try {
+        repairDb.exec("delete from download_cleanup");
+      } finally {
+        repairDb.close();
+      }
+
+      await expect(broken.downloads.list()).rejects.toMatchObject({
+        error: { kind: "unexpected", detail: "Downloads can't be opened." },
+      });
     } finally {
-      repairDb.close();
+      await broken.quit();
     }
-
-    await expect(broken.downloads.list()).rejects.toMatchObject({
-      error: { kind: "unexpected", detail: "Downloads can't be opened." },
-    });
-  } finally {
-    await broken.quit();
   }
 
   // Reopening after repair restores the complete copy intact.
