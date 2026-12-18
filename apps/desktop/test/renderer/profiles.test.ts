@@ -6,6 +6,7 @@ import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
 import { t } from "@mrstreamer/core/i18n";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { defined } from "@mrstreamer/core/defined";
 import type { ActiveProfile, LocalProfile } from "@mrstreamer/contracts/profiles";
 import type { InterfaceLanguage } from "@mrstreamer/contracts/language";
 import type { OutputStatus } from "@mrstreamer/contracts/output";
@@ -32,6 +33,7 @@ import {
 } from "../../src/renderer/src/app/language.ts";
 import {
   createProfile,
+  editProfile,
   removeProfile,
   profileListQuery,
   profileStatus,
@@ -252,9 +254,21 @@ it("keeps profile lifecycle mutations at the public owner-bearing contract", asy
   ipc.always("profiles.list", [{ ...A, name: "Default", deleting: false }]);
   expect(await client.fetchQuery(profileListQuery())).toHaveLength(1);
   ipc.always("profiles.create", { id: B.id, name: "B", deleting: false });
-  await createProfile(client, "B");
-  expect(ipc.argsOf("profiles.create")).toEqual([{ name: "B", current: A }]);
+  await createProfile(client, { name: "B" });
+  await createProfile(client, { name: "Mia", kids: true, picture: "owl", newPin: "2468" });
+  expect(ipc.argsOf("profiles.create")).toEqual([
+    { name: "B", current: A },
+    { name: "Mia", current: A, kids: true, picture: "owl", newPin: "2468" },
+  ]);
+  ipc.always("profiles.edit", { id: A.id, name: "Default", deleting: false, picture: "fox" });
+  await editProfile(client, { id: A.id, picture: "fox" });
+  await editProfile(client, { id: A.id, requirePin: false, newPin: null, pin: "1357" });
+  expect(ipc.argsOf("profiles.edit")).toEqual([
+    { id: A.id, current: A, picture: "fox" },
+    { id: A.id, current: A, requirePin: false, newPin: null, pin: "1357" },
+  ]);
   ipc.always("profiles.remove", null);
+
   await removeProfile(client, B.id);
   expect(ipc.argsOf("profiles.remove")).toEqual([{ id: B.id, current: A }]);
 });
@@ -362,36 +376,55 @@ afterEach(() => {
   unmount = () => {};
 });
 
-it.each(["Cancel", "Close", "Escape", "Save"] as const)(
-  "returns focus to the profile control after closing management with %s",
+/** Every password field in the open sheet or dialog, as a person sees them. */
+const passwords = () => [
+  ...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="password"]'),
+];
+
+const enterPins = (...pins: string[]) =>
+  act(async () => {
+    passwords().forEach((field, index) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        field,
+        pins[index] ?? pins[0],
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  });
+
+/** Mounts the switcher for `owner` with `rows`, once that viewer's profile has loaded. */
+async function switcherFor(owner: ActiveProfile, rows: LocalProfile[]) {
+  ipc.always("profiles.active", owner);
+  ipc.always("output.status", local(owner));
+  ipc.always("profiles.list", rows);
+  stop = syncProfiles(client);
+  await vi.waitFor(() =>
+    expect(profileStatus()).toMatchObject({ owner, pending: false, error: null }),
+  );
+  const view = queryView(client);
+  unmount = view.unmount;
+  await view.render(createElement(ProfileMenu));
+  const name = rows.find((row) => row.id === owner.id)!.name;
+  const trigger = t("Profile: {name}", { name });
+  await vi.waitFor(() => expect(menu().named(trigger)).toBeDefined());
+
+  return { trigger, button: menu().named(trigger) };
+}
+
+it.each(["Close", "Escape"] as const)(
+  "returns focus to the profile control after closing Manage profiles with %s",
   async (closing) => {
     ipc.always("profiles.list", [{ id: A.id, name: "Default", deleting: false }]);
     ipc.always("profiles.policy", { protected: false, profiles: [] });
-    ipc.always("profiles.setPolicy", { protected: true, profiles: [] });
     await openMenu();
     const ui = menu();
     const trigger = ui.named(t("Profile: {name}", { name: t("Default") }));
 
     expect(trigger).toBeDefined();
-    await ui.press(t("Manage profiles") + t("PIN"));
-    await vi.waitFor(() => expect(ui.named(t("Cancel"))).toBeDefined());
-
-    if (closing === "Save") {
-      await act(async () => {
-        for (const field of document.querySelectorAll<HTMLInputElement>(
-          '[role="dialog"] input[type="password"]',
-        )) {
-          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-            field,
-            "1234",
-          );
-          field.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-      });
-    }
-
-    await act(async () => ui.named(t("Cancel"))!.focus());
-    expect(document.activeElement).toBe(ui.named(t("Cancel")));
+    // Main's switcher manages; adding and deleting people are not in the switcher.
+    expect(ui.named(t("New profile"))).toBeUndefined();
+    await ui.press(t("Manage profiles"));
+    await vi.waitFor(() => expect(ui.named(t("Close"))).toBeDefined());
 
     if (closing === "Escape") {
       await act(async () => {
@@ -399,159 +432,399 @@ it.each(["Cancel", "Close", "Escape", "Save"] as const)(
           new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
         );
       });
-    } else await ui.press(t(closing));
+    } else await ui.press(t("Close"));
 
-    await vi.waitFor(() => expect(ui.named(t("Cancel"))).toBeUndefined());
-    await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
-    expect(ipc.argsOf("profiles.setPolicy")).toHaveLength(closing === "Save" ? 1 : 0);
-  },
-);
-
-it.each(["editable", "loading"] as const)(
-  "keeps a reopened %s manager open when a cancelled visit's Save succeeds",
-  async (reopened) => {
-    const policy = { protected: false, profiles: [] };
-    ipc.always("profiles.list", [{ id: A.id, name: "Default", deleting: false }]);
-    ipc.always("profiles.policy", policy);
-    ipc.always("profiles.setPolicy", { protected: true, profiles: [] });
-    await openMenu();
-    const ui = menu();
-    const triggerName = t("Profile: {name}", { name: t("Default") });
-    const trigger = ui.named(triggerName);
-
-    const passwords = () => [
-      ...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="password"]'),
-    ];
-
-    const enterPin = (pin: string) =>
-      act(async () => {
-        for (const field of passwords()) {
-          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-            field,
-            pin,
-          );
-          field.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-      });
-
-    await ui.press(t("Manage profiles") + t("PIN"));
-    await vi.waitFor(() => expect(passwords()).toHaveLength(2));
-    await enterPin("1234");
-    const earlierSave = ipc.hold("profiles.setPolicy");
-    await ui.press(t("Save"));
-    await vi.waitFor(() => expect(ui.named(t("Saving…"))?.getAttribute("aria-busy")).toBe("true"));
-    expect(ui.named(t("Cancel"))?.disabled).toBe(false);
-    await ui.press(t("Cancel"));
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
     await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
-
-    const read = reopened === "loading" ? ipc.hold("profiles.policy") : null;
-
-    try {
-      await ui.press(triggerName);
-      await ui.press(t("Manage profiles") + t("PIN"));
-
-      if (read) {
-        await vi.waitFor(() =>
-          expect(document.querySelector('[role="dialog"] [aria-busy]')?.textContent).toBe(
-            t("Loading…"),
-          ),
-        );
-      } else {
-        await vi.waitFor(() => expect(passwords()).toHaveLength(2));
-        await enterPin("5678");
-      }
-
-      const dialog = document.querySelector('[role="dialog"]');
-      expect(dialog).not.toBeNull();
-      await act(async () => {
-        earlierSave.resolve({ protected: true, profiles: [] });
-        // Wait for the original Save's completion, not just its bridge reply.
-        await vi.waitFor(() => expect(client.isMutating()).toBe(read ? 1 : 0));
-      });
-      expect(document.querySelector('[role="dialog"]')).toBe(dialog);
-      expect(document.activeElement).not.toBe(trigger);
-      expect(ipc.argsOf("profiles.setPolicy")).toEqual([
-        { current: A, newPin: "1234", profiles: [] },
-      ]);
-
-      if (read) {
-        expect(dialog?.querySelector("[aria-busy]")?.textContent).toBe(t("Loading…"));
-        await act(async () => read.resolve(policy));
-        await vi.waitFor(() => expect(passwords()).toHaveLength(2));
-        await enterPin("5678");
-      }
-
-      expect(passwords().map((field) => field.value)).toEqual(["5678", "5678"]);
-      await ui.press(t("Save"));
-      await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
-      await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
-      expect(ipc.argsOf("profiles.setPolicy")).toEqual([
-        { current: A, newPin: "1234", profiles: [] },
-        { current: A, newPin: "5678", profiles: [] },
-      ]);
-    } finally {
-      earlierSave.resolve({ protected: true, profiles: [] });
-      read?.resolve(policy);
-    }
   },
 );
 
-it("creates a profile and keeps a refused deletion listed with Retry until it succeeds", async () => {
+it.each(["Cancel", "Save"] as const)(
+  "edits an adult's own picture and PIN and returns focus after %s",
+  async (closing) => {
+    ipc.always("profiles.edit", { id: B.id, name: "Sam", deleting: false, picture: "fox" });
+
+    const { trigger, button } = await switcherFor(B, [
+      { id: A.id, name: "Default", deleting: false },
+      { id: B.id, name: "Sam", deleting: false },
+    ]);
+
+    const ui = menu();
+    await ui.press(trigger);
+    // Only Main manages people; everyone else edits themselves.
+    expect(ui.named(t("Manage profiles"))).toBeUndefined();
+    await ui.press(t("Edit your profile"));
+    await vi.waitFor(() => expect(ui.named(t("Fox"))).toBeDefined());
+
+    // The picture is a radio group: the arrow keys move and pick, the choice is ticked.
+    const initial = ui.named(t("Initial"))!;
+    expect(initial.getAttribute("aria-checked")).toBe("true");
+    await act(async () => {
+      initial.focus();
+      initial.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(ui.named(t("Fox"))?.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(ui.named(t("Fox")));
+
+    await ui.press(t("Set PIN"));
+    await enterPins("1357");
+    await act(async () => {
+      document.querySelector<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')!.click();
+    });
+
+    await ui.press(t(closing));
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(button));
+    expect(ipc.argsOf("profiles.edit")).toEqual(
+      closing === "Save"
+        ? [{ id: B.id, current: B, picture: "fox", requirePin: true, newPin: "1357" }]
+        : [],
+    );
+  },
+);
+
+it("asks for the current PIN before removing a personal PIN, and asks again when it is wrong", async () => {
+  const { trigger } = await switcherFor(B, [
+    { id: A.id, name: "Default", deleting: false },
+    { id: B.id, name: "Sam", deleting: false, pin: true, requirePin: true },
+  ]);
+
+  const ui = menu();
+  await ui.press(trigger);
+  await ui.press(t("Edit your profile"));
+  await vi.waitFor(() => expect(ui.named(t("Remove PIN"))).toBeDefined());
+  await ui.press(t("Remove PIN"));
+  await ui.press(t("Save"));
+  expect(ui.alert()).toBe(t("Enter your current PIN."));
+  expect(ipc.argsOf("profiles.edit")).toEqual([]);
+
+  ipc.refuse("profiles.edit", {
+    kind: "invalid-input",
+    detail: t("Profile PIN: enter the correct PIN."),
+  });
+  await enterPins("0000");
+  await ui.press(t("Save"));
+  await vi.waitFor(() => expect(ui.alert()).toBe(t("That isn't {name}'s PIN.", { name: "Sam" })));
+  expect(passwords().map((field) => field.value)).toEqual([""]);
+  expect(ipc.argsOf("profiles.edit")).toEqual([
+    { id: B.id, current: B, requirePin: false, newPin: null, pin: "0000" },
+  ]);
+});
+
+it("lets a kids viewer change only their picture", async () => {
+  const { trigger, button } = await switcherFor(B, [
+    { id: A.id, name: "Default", deleting: false },
+    { id: B.id, name: "Mia", deleting: false, kids: true },
+  ]);
+
+  const ui = menu();
+  // The chip says Kids as well as who.
+  expect(button?.textContent).toContain(t("Kids"));
+  await ui.press(trigger);
+  await ui.press(t("Edit your profile"));
+  await vi.waitFor(() => expect(ui.named(t("Owl"))).toBeDefined());
+  expect(ui.named(t("Set PIN"))).toBeUndefined();
+  expect(passwords()).toEqual([]);
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    t("What {name} can open", { name: "Mia" }),
+  );
+});
+
+it("asks a kids viewer once for the adult's own PIN, or the household PIN for an adult without one", async () => {
+  vi.spyOn(titlePlayer, "prepareProfileSwitch").mockResolvedValue(true);
+
+  const { trigger } = await switcherFor(B, [
+    { id: A.id, name: "Default", deleting: false },
+    { id: B.id, name: "Mia", deleting: false, kids: true },
+    { id: "noah", name: "Noah", deleting: false, kids: true },
+    { id: "sam", name: "Sam", deleting: false, pin: true },
+  ]);
+
+  const ui = menu();
+  await ui.press(trigger);
+  // Locked rows say so to a screen reader too; another kids profile opens without one.
+  await vi.waitFor(() => expect(ui.rows()).toHaveLength(4));
+  expect(ui.rows().map((row) => row.text)).toEqual([
+    "M" + "Mia" + t("Kids") + " · " + t("Watching now"),
+    "D" + "Default" + t("Main") + t("Needs a PIN"),
+    "N" + "Noah" + t("Kids"),
+    "S" + "Sam" + t("Needs a PIN"),
+  ]);
+
+  // Sam has a PIN: only Sam's own PIN, never the household PIN.
+  ipc.refuse("profiles.switch", {
+    kind: "invalid-input",
+    detail: t("Profile PIN: enter the correct PIN."),
+  });
+  await ui.press("SSam" + t("Needs a PIN"));
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain(
+    t("Enter {name}'s own PIN to leave Kids.", { name: "Sam" }),
+  );
+  expect(document.activeElement).toBe(passwords()[0]);
+  await enterPins("1111");
+  await ui.press(t("Switch"));
+  await vi.waitFor(() => expect(ui.alert()).toBe(t("That isn't {name}'s PIN.", { name: "Sam" })));
+  expect(passwords()[0]?.value).toBe("");
+
+  // Default has no PIN of its own: the household PIN, one prompt.
+  await ui.press("DDefault" + t("Main") + t("Needs a PIN"));
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain(
+    t("{name} has no PIN. Enter the household PIN to leave Kids.", { name: t("Default") }),
+  );
+  ipc.always("profiles.switch", AGAIN);
+  ipc.always("output.status", local(AGAIN));
+  await enterPins("2468");
+  await ui.press(t("Switch"));
+  await vi.waitFor(() =>
+    expect(profileStatus()).toMatchObject({ owner: AGAIN, pending: false, error: null }),
+  );
+  expect(ipc.argsOf("profiles.switch")).toEqual([
+    { id: "sam", current: B, pin: "1111" },
+    { id: A.id, current: B, pin: "2468" },
+  ]);
+});
+
+it("shows only the lock screen for a locked viewer, and opens them with their PIN", async () => {
+  useUi.setState(useUi.getInitialState(), true);
+  const LOCKED: ActiveProfile = { id: "sam", revision: 4 };
+  ipc.always("profiles.session", { owner: LOCKED, locked: true });
+  ipc.always("profiles.list", [
+    { id: A.id, name: "Default", deleting: false },
+    { id: "sam", name: "Sam", deleting: false, pin: true, requirePin: true, picture: "fox" },
+    { id: "mia", name: "Mia", deleting: false, kids: true },
+  ]);
+  ipc.always("subscription.list", [SAVED]);
+  const view = queryView(client);
+  unmount = view.unmount;
+  await view.render(createElement(TooltipProvider, null, createElement(App)));
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain(
+      t("{name} needs their PIN to open.", { name: "Sam" }),
+    ),
+  );
+
+  // Nothing personal is asked for while locked: no language, viewing or subscriptions.
+  for (const method of [
+    "language.get",
+    "viewing.get",
+    "subscription.list",
+    "preferences.get",
+  ] as const)
+    expect(ipc.argsOf(method)).toEqual([]);
+  expect(document.querySelector("header")?.textContent).toBe("mr. streamer");
+  const field = document.querySelector<HTMLInputElement>('main input[type="password"]')!;
+  await vi.waitFor(() => expect(document.activeElement).toBe(field));
+
+  ipc.refuse("profiles.switch", {
+    kind: "invalid-input",
+    detail: t("Profile PIN: enter the correct PIN."),
+  });
+
+  const type = (pin: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, pin);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+  await type("9999");
+  await menu().press(t("Open"));
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=alert]")?.textContent).toBe(
+      t("That isn't {name}'s PIN.", { name: "Sam" }),
+    ),
+  );
+  expect(ipc.argsOf("language.get")).toEqual([]);
+
+  ipc.always("profiles.switch", LOCKED);
+  ipc.always("output.status", local(LOCKED));
+  ipc.always("language.get", english);
+  await type("1357");
+  await menu().press(t("Open"));
+  await vi.waitFor(() =>
+    expect(profileStatus()).toMatchObject({
+      owner: LOCKED,
+      pending: false,
+      error: null,
+      locked: false,
+    }),
+  );
+  expect(ipc.argsOf("profiles.switch")).toEqual([
+    { id: "sam", current: LOCKED, pin: "9999" },
+    { id: "sam", current: LOCKED, pin: "1357" },
+  ]);
+  await vi.waitFor(() =>
+    expect(document.body.textContent).not.toContain(
+      t("{name} needs their PIN to open.", { name: "Sam" }),
+    ),
+  );
+});
+
+it("opens another unprotected profile from the lock screen without a PIN", async () => {
+  useUi.setState(useUi.getInitialState(), true);
+  const LOCKED: ActiveProfile = { id: "sam", revision: 4 };
+  const NEXT: ActiveProfile = { id: A.id, revision: 5 };
+  ipc.always("profiles.session", { owner: LOCKED, locked: true });
+  ipc.always("profiles.list", [
+    { id: A.id, name: "Default", deleting: false },
+    { id: "sam", name: "Sam", deleting: false, pin: true, requirePin: true },
+  ]);
+  ipc.always("subscription.list", [SAVED]);
+  const view = queryView(client);
+  unmount = view.unmount;
+  await view.render(createElement(TooltipProvider, null, createElement(App)));
+  await vi.waitFor(() => expect(menu().named("DDefault")).toBeDefined());
+  // Default asks for no PIN, so choosing it opens it.
+  ipc.always("profiles.switch", NEXT);
+  ipc.always("output.status", local(NEXT));
+  ipc.always("language.get", english);
+  await menu().press("DDefault");
+  await vi.waitFor(() => expect(profileStatus()).toMatchObject({ owner: NEXT, locked: false }));
+  expect(ipc.argsOf("profiles.switch")).toEqual([{ id: A.id, current: LOCKED }]);
+});
+
+it("keeps a reopened Manage profiles open when a closed visit's household PIN save succeeds", async () => {
+  ipc.always("profiles.list", [{ id: A.id, name: "Default", deleting: false }]);
+  ipc.always("profiles.policy", { protected: false, profiles: [] });
+  await openMenu();
+  const ui = menu();
+  const triggerName = t("Profile: {name}", { name: t("Default") });
+  const trigger = ui.named(triggerName);
+
+  await ui.press(t("Manage profiles"));
+  await vi.waitFor(() => expect(ui.named(t("Set"))).toBeDefined());
+  await ui.press(t("Set"));
+  await vi.waitFor(() => expect(passwords()).toHaveLength(2));
+  await enterPins("1234");
+  const earlierSave = ipc.hold("profiles.setPolicy");
+  await ui.press(t("Save"));
+  await vi.waitFor(() => expect(ui.named(t("Saving…"))?.getAttribute("aria-busy")).toBe("true"));
+  await ui.press(t("Close"));
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+
+  try {
+    await ui.press(triggerName);
+    await ui.press(t("Manage profiles"));
+    await vi.waitFor(() => expect(ui.named(t("Set"))).toBeDefined());
+    const dialog = document.querySelector('[role="dialog"]');
+    await act(async () => {
+      earlierSave.resolve({ protected: true, profiles: [] });
+      await vi.waitFor(() => expect(client.isMutating()).toBe(0));
+    });
+    expect(document.querySelector('[role="dialog"]')).toBe(dialog);
+    expect(document.activeElement).not.toBe(trigger);
+    expect(ipc.argsOf("profiles.setPolicy")).toEqual([
+      { current: A, newPin: "1234", profiles: [] },
+    ]);
+  } finally {
+    earlierSave.resolve({ protected: true, profiles: [] });
+  }
+});
+
+it("adds people in Manage profiles and keeps a refused deletion listed with Retry until it succeeds", async () => {
   let rows: LocalProfile[] = [
     { id: A.id, name: "Default", deleting: false },
     { id: "sam", name: "Sam", deleting: false },
   ];
 
   ipc.answer("profiles.list", () => rows);
+  ipc.always("profiles.policy", { protected: false, profiles: [] });
   await openMenu();
   const ui = menu();
-  // A row's text is its avatar's initial, then its name and state.
   await vi.waitFor(() =>
     expect(ui.rows()).toEqual([
-      { text: "D" + "Default", current: true },
+      { text: "D" + "Default" + t("Main") + " · " + t("Watching now"), current: true },
       { text: "S" + "Sam", current: false },
     ]),
   );
-  // Default and the active profile can't be deleted.
-  expect(ui.named("Delete Default")).toBeUndefined();
+  // Deleting is not part of switching.
+  expect(ui.named("Delete Sam")).toBeUndefined();
+  await ui.press(t("Manage profiles"));
+  await vi.waitFor(() => expect(ui.named(t("New profile"))).toBeDefined());
 
-  ipc.answer("profiles.create", ({ name }) => {
-    const made = { id: "mila", name, deleting: false };
+  ipc.answer("profiles.create", ({ name, picture }) => {
+    const made: LocalProfile = { id: "mila", name, deleting: false, ...defined({ picture }) };
+
     rows = [...rows, made];
 
     return made;
   });
-  await ui.press("New profile");
+  await ui.press(t("New profile"));
   await ui.type("  Mila ");
-  await ui.press("Add");
-  await vi.waitFor(() => expect(ui.rows().map((row) => row.text)).toContain("MMila"));
-  expect(ipc.argsOf("profiles.create")).toEqual([{ name: "Mila", current: A }]);
-  expect(document.querySelector("[role=dialog] input")).toBeNull();
+  await ui.press(t("Whale"));
+  await ui.press(t("Create {name}", { name: "Mila" }));
+  await vi.waitFor(() => expect(ui.named(t("Delete {name}…", { name: "Mila" }))).toBeDefined());
+  expect(ipc.argsOf("profiles.create")).toEqual([{ name: "Mila", current: A, picture: "whale" }]);
 
+  await ui.press("S" + "Sam" + t("Adult"));
   const held = ipc.hold("profiles.remove");
-  await ui.press("Delete Sam");
-  expect(ui.rows()[1]?.text).toContain("Recordings and downloads stay.");
-  expect(document.activeElement?.textContent).toBe("Cancel");
-  await ui.press("Delete");
-  await vi.waitFor(() => expect(ui.named("Deleting…")).toBeDefined());
+  await ui.press(t("Delete {name}…", { name: "Sam" }));
+  await vi.waitFor(() => expect(ui.named(t("Cancel"))).toBeDefined());
+  expect(document.body.textContent).toContain(
+    t("Downloads, recordings, subscriptions, guides and every other profile"),
+  );
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe(t("Cancel")));
+  await ui.press(t("Delete {name}", { name: "Sam" }));
+  await vi.waitFor(() => expect(ui.named(t("Deleting…"))).toBeDefined());
   // Main keeps the tombstone when it can't finish removing the profile's files.
   rows = rows.map((row) => (row.id === "sam" ? { ...row, deleting: true } : row));
   held.reject({ kind: "unexpected", detail: "Disk busy." });
-  await vi.waitFor(() => expect(ui.alert()).toContain("Disk busy."));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Disk busy."));
+  await ui.press(t("Cancel"));
   await vi.waitFor(() =>
-    expect(ui.rows()[1]?.text).toBe("S" + "Sam" + "Deleting didn't finish" + "Retry"),
+    expect(ui.named(t("Retry deleting {name}", { name: "Sam" }))).toBeDefined(),
   );
 
   ipc.always("profiles.remove", null);
   rows = rows.filter((row) => row.id !== "sam");
-  await ui.press("Retry deleting Sam");
-  await vi.waitFor(() => expect(ui.rows().map((row) => row.text)).toEqual(["DDefault", "MMila"]));
-  expect(ui.alert()).toBeNull();
+  await ui.press(t("Retry deleting {name}", { name: "Sam" }));
+  await vi.waitFor(() =>
+    expect(ui.named(t("Retry deleting {name}", { name: "Sam" }))).toBeUndefined(),
+  );
   expect(ipc.argsOf("profiles.remove")).toEqual([
     { id: "sam", current: A },
     { id: "sam", current: A },
   ]);
+});
+
+it("sets the first household PIN with a new kids profile, and leaves nothing behind when that fails", async () => {
+  let rows: LocalProfile[] = [{ id: A.id, name: "Default", deleting: false }];
+  ipc.answer("profiles.list", () => rows);
+  ipc.always("profiles.policy", { protected: false, profiles: [] });
+  await openMenu();
+  const ui = menu();
+  await ui.press(t("Manage profiles"));
+  await vi.waitFor(() => expect(ui.named(t("New profile"))).toBeDefined());
+  await ui.press(t("New profile"));
+  await ui.type("Ezra");
+  await ui.press(t("Kids"));
+  await vi.waitFor(() => expect(passwords()).toHaveLength(2));
+  await enterPins("2468");
+  const failed = ipc.hold("profiles.create");
+  await ui.press(t("Create {name}", { name: "Ezra" }));
+  failed.reject({ kind: "unexpected", detail: "Couldn't write." });
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain(
+      t("Nothing was saved, so there is no {name} profile without Kids limits.", { name: "Ezra" }),
+    ),
+  );
+  expect(document.body.textContent).toContain("Couldn't write.");
+
+  ipc.answer("profiles.create", ({ name }) => {
+    const made: LocalProfile = { id: "ezra", name, deleting: false, kids: true };
+    rows = [...rows, made];
+
+    return made;
+  });
+  await ui.press(t("Retry"));
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain(t("Kids · Nothing allowed yet")),
+  );
+  expect(ipc.argsOf("profiles.create")).toEqual([
+    { name: "Ezra", current: A, kids: true, newPin: "2468" },
+    { name: "Ezra", current: A, kids: true, newPin: "2468" },
+  ]);
+  expect(ipc.argsOf("profiles.setPolicy")).toEqual([]);
 });
 
 it("shows a refused switch in the viewer's language with Retry, which switches once main accepts", async () => {
@@ -564,9 +837,7 @@ it("shows a refused switch in the viewer's language with Retry, which switches o
   const ui = menu();
   expect(ui.named("Profiel: Standaard")).toBeDefined();
   await vi.waitFor(() =>
-    expect(document.querySelector("[role=dialog]")?.textContent).toContain(
-      "Lijsten, voortgang en favorieten blijven bij elk profiel.",
-    ),
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("Profielen beheren"),
   );
 
   const held = ipc.hold("profiles.switch");
@@ -718,7 +989,7 @@ it.each([
     await vi.waitFor(() =>
       expect(named()).toEqual([t("Profile: {name}", { name: "Sam" }), t("Retry")]),
     );
-    expect(bar?.textContent).toBe("mr. streamerS");
+    expect(bar?.textContent).toBe("mr. streamerSSam");
 
     ipc.always("language.get", english);
 
@@ -730,7 +1001,7 @@ it.each([
       ipc.always("profiles.active", AGAIN);
       ipc.always("output.status", local(AGAIN));
       await menu().press(t("Profile: {name}", { name: "Sam" }));
-      await menu().press("DDefault");
+      await menu().press("DDefault" + t("Main"));
       expect(ipc.argsOf("profiles.switch").at(-1)).toEqual({ id: A.id, current: B });
     }
 
@@ -838,7 +1109,7 @@ it("switches profiles from Connect and from standalone Downloads, and offers the
   ipc.always("profiles.active", AGAIN);
   ipc.always("output.status", local(AGAIN));
   await ui.press(t("Profile: {name}", { name: "Sam" }));
-  await ui.press("DDefault");
+  await ui.press("DDefault" + t("Main"));
   await vi.waitFor(() =>
     expect(profileStatus()).toMatchObject({ owner: AGAIN, pending: false, error: null }),
   );

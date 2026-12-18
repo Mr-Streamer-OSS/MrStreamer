@@ -15,6 +15,10 @@ export const de: Translation = {
   "Kids policy: enter the correct PIN.": "Kinderregeln: die richtige PIN eingeben.",
   "Kids policy: this content or action is not approved.":
     "Kinderregeln: Dieser Inhalt oder diese Aktion ist nicht freigegeben.",
+  "Profile PIN: enter the correct PIN.": "Profil-PIN: die richtige PIN eingeben.",
+  "Only the Main profile can do this.": "Nur das Hauptprofil kann das tun.",
+  "Only this profile can change its own settings.":
+    "Nur dieses Profil kann seine eigenen Einstellungen ändern.",
   "A channel can't be its own fallback.": "Ein Sender kann nicht sein eigener Ersatz sein.",
   "This channel can't keep more fallback channels, counting those you can't see now.":
     "Dieser Sender kann keine weiteren Ersatzsender behalten, auch die gerade nicht sichtbaren zählen mit.",
@@ -2101,4 +2105,109 @@ export const de: Translation = {
   "Mark new episodes of {name} seen": "Neue Folgen von {name} als gesehen markieren",
   "Stop following {name}": "{name} nicht mehr folgen",
   "{count} new episodes": { one: "{count} neue Folge", other: "{count} neue Folgen" },
+  // Profiles: pictures, personal PINs, Main and the lock screen.
+  Main: "Haupt",
+  Adult: "Erwachsen",
+  Fox: "Fuchs",
+  Owl: "Eule",
+  Whale: "Wal",
+  Frog: "Frosch",
+  Bear: "Bär",
+  Octopus: "Krake",
+  Robot: "Roboter",
+  Cactus: "Kaktus",
+  Initial: "Initiale",
+  "Your profile": "Dein Profil",
+  "Set a PIN first.": "Lege zuerst eine PIN fest.",
+  "Enter your current PIN.": "Gib deine aktuelle PIN ein.",
+  "That isn't {name}'s PIN.": "Das ist nicht die PIN von {name}.",
+  "That isn't the household PIN.": "Das ist nicht die Haushalts-PIN.",
+  "Your PIN": "Deine PIN",
+  "{name}'s PIN": "PIN von {name}",
+  "Removed when you save": "Wird beim Sichern entfernt",
+  Set: "Festgelegt",
+  "Not set": "Nicht festgelegt",
+  "Set PIN": "PIN festlegen",
+  "Remove PIN": "PIN entfernen",
+  "Keep PIN": "PIN behalten",
+  "Ask for {name}'s PIN when opening {name}":
+    "Beim Öffnen von {name} nach der PIN von {name} fragen",
+  "Current PIN to save this": "Aktuelle PIN zum Sichern",
+  "Current PIN": "Aktuelle PIN",
+  "Set by {name}": "Festgelegt von {name}",
+  "Default manages who is here and what Kids can open.":
+    "Standard verwaltet, wer hier ist und was Kinder öffnen dürfen.",
+  "{name} needs their PIN to open.": "{name} öffnet nur mit der eigenen PIN.",
+  "Opening…": "Wird geöffnet…",
+  "Other profiles": "Andere Profile",
+  "Household PIN · set": "Haushalts-PIN · festgelegt",
+  "No household PIN yet": "Noch keine Haushalts-PIN",
+  "Main profile": "Hauptprofil",
+  "Only Main adds and deletes profiles and sets Kids approvals. Default stays Main.":
+    "Nur das Hauptprofil fügt Profile hinzu, löscht sie und legt Freigaben für Kinder fest. Standard bleibt das Hauptprofil.",
+  "Unsaved changes": "Ungesicherte Änderungen",
+  "Set a household PIN before saving a kids profile.":
+    "Lege eine Haushalts-PIN fest, bevor du ein Kinderprofil sicherst.",
+  "Close without saving {count} changes?": {
+    one: "Schließen, ohne {count} Änderung zu sichern?",
+    other: "Schließen, ohne {count} Änderungen zu sichern?",
+  },
+  "{count} unsaved changes": {
+    one: "{count} ungesicherte Änderung",
+    other: "{count} ungesicherte Änderungen",
+  },
+  "Keep editing": "Weiter bearbeiten",
+  "Set household PIN": "Haushalts-PIN festlegen",
+  "Household PIN": "Haushalts-PIN",
+  "Main · You": "Haupt · Du",
+  "{count} allowed": { one: "{count} erlaubt", other: "{count} erlaubt" },
+  "Kids · Nothing allowed yet": "Kinder · Noch nichts erlaubt",
+  "Adult · own PIN": "Erwachsen · eigene PIN",
+  "Kids profile · opens only what you allow here":
+    "Kinderprofil · öffnet nur, was du hier erlaubst",
+  "Adult profile · opens everything": "Erwachsenenprofil · öffnet alles",
+  "Each approval is one source. Approving a channel's HD stream doesn't approve its SD stream, another provider or a downloaded copy.":
+    "Jede Freigabe gilt für eine Quelle. Den HD-Stream eines Senders freizugeben, gibt weder seinen SD-Stream noch einen anderen Anbieter oder eine heruntergeladene Kopie frei.",
+  "Make {name} an adult profile": "{name} zu einem Erwachsenenprofil machen",
+  "Make {name} a kids profile": "{name} zu einem Kinderprofil machen",
+  "Delete {name}…": "{name} löschen…",
+  "This profile": "Dieses Profil",
+  "Enter a name.": "Gib einen Namen ein.",
+  "New kids profile": "Neues Kinderprofil",
+  "{name} wasn't created": "{name} wurde nicht erstellt",
+  "Nothing was saved, so there is no {name} profile without Kids limits.":
+    "Nichts wurde gesichert, also gibt es kein Profil {name} ohne Kinderbeschränkungen.",
+  Profile: "Profil",
+  "Arrow keys move, Space picks. {name} can change it later.":
+    "Pfeiltasten bewegen, Leertaste wählt. {name} kann es später ändern.",
+  "Set a household PIN": "Haushalts-PIN festlegen",
+  "Needed to manage profiles, add or delete one, and leave Kids for an adult without their own PIN.":
+    "Nötig, um Profile zu verwalten, hinzuzufügen oder zu löschen und ein Kinderprofil für einen Erwachsenen ohne eigene PIN zu verlassen.",
+  "{name} starts with nothing allowed. Choose what {name} can open after creating.":
+    "{name} beginnt ohne Freigaben. Wähle nach dem Erstellen, was {name} öffnen darf.",
+  "{name} opens with one click until {name} sets a PIN.":
+    "{name} öffnet mit einem Klick, bis {name} eine PIN festlegt.",
+  "Create {name}": "{name} erstellen",
+  Create: "Erstellen",
+  "Change household PIN": "Haushalts-PIN ändern",
+  "This can't be undone.": "Das lässt sich nicht rückgängig machen.",
+  "Goes with {name}": "Geht mit {name}",
+  "Watchlist, favourites, recent channels, progress, watched marks and settings":
+    "Merkliste, Favoriten, letzte Sender, Fortschritt, Gesehen-Markierungen und Einstellungen",
+  Stays: "Bleibt",
+  "Downloads, recordings, subscriptions, guides and every other profile":
+    "Downloads, Aufnahmen, Abos, Programmführer und alle anderen Profile",
+  "{name} has no PIN. Enter the household PIN to leave Kids.":
+    "{name} hat keine PIN. Gib die Haushalts-PIN ein, um Kinder zu verlassen.",
+  "Enter {name}'s own PIN to leave Kids.":
+    "Gib die eigene PIN von {name} ein, um Kinder zu verlassen.",
+  "Watching now": "Schaut gerade",
+  "Needs a PIN": "Braucht eine PIN",
+  "Edit your profile": "Dein Profil bearbeiten",
+  "{count} people · Default is Main": {
+    one: "{count} Person · Standard ist das Hauptprofil",
+    other: "{count} Personen · Standard ist das Hauptprofil",
+  },
+  "You're {name} · Default is Main": "Du bist {name} · Standard ist das Hauptprofil",
+  "settings.search.profiles": "Personen Person Zuschauer Kinder PIN Bild Avatar Haupt Haushalt",
 };

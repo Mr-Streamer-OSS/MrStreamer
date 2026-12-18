@@ -179,6 +179,14 @@ const bridge = {
     if (method === "profiles.active")
       return Promise.resolve({ ok: true, value: { id: "default", revision: 1 } });
 
+    // An unlocked session of whichever viewer the test's `profiles.active` answers.
+    if (method === "profiles.session")
+      return bridge
+        .invoke("profiles.active")
+        .then((result) =>
+          result.ok ? { ok: true, value: { owner: result.value, locked: false } } : result,
+        );
+
     if (method === "language.get")
       return Promise.resolve({
         ok: true,

@@ -15,6 +15,10 @@ export const es: Translation = {
   "Kids policy: enter the correct PIN.": "Política infantil: introduce el PIN correcto.",
   "Kids policy: this content or action is not approved.":
     "Política infantil: este contenido o acción no está aprobado.",
+  "Profile PIN: enter the correct PIN.": "PIN del perfil: introduce el PIN correcto.",
+  "Only the Main profile can do this.": "Solo el perfil principal puede hacer esto.",
+  "Only this profile can change its own settings.":
+    "Solo este perfil puede cambiar sus propios ajustes.",
   "A channel can't be its own fallback.": "Un canal no puede ser su propio canal de respaldo.",
   "This channel can't keep more fallback channels, counting those you can't see now.":
     "Este canal no puede guardar más canales de respaldo, contando los que ahora no ves.",
@@ -2193,4 +2197,107 @@ export const es: Translation = {
     many: "{count} de episodios nuevos",
     other: "{count} episodios nuevos",
   },
+  // Profiles: pictures, personal PINs, Main and the lock screen.
+  Main: "Principal",
+  Adult: "Adulto",
+  Fox: "Zorro",
+  Owl: "Búho",
+  Whale: "Ballena",
+  Frog: "Rana",
+  Bear: "Oso",
+  Octopus: "Pulpo",
+  Robot: "Robot",
+  Cactus: "Cactus",
+  Initial: "Inicial",
+  "Your profile": "Tu perfil",
+  "Set a PIN first.": "Primero define un PIN.",
+  "Enter your current PIN.": "Introduce tu PIN actual.",
+  "That isn't {name}'s PIN.": "Ese no es el PIN de {name}.",
+  "That isn't the household PIN.": "Ese no es el PIN del hogar.",
+  "Your PIN": "Tu PIN",
+  "{name}'s PIN": "PIN de {name}",
+  "Removed when you save": "Se quita al guardar",
+  Set: "Definido",
+  "Not set": "Sin definir",
+  "Set PIN": "Definir PIN",
+  "Remove PIN": "Quitar PIN",
+  "Keep PIN": "Mantener PIN",
+  "Ask for {name}'s PIN when opening {name}": "Pedir el PIN de {name} al abrir {name}",
+  "Current PIN to save this": "PIN actual para guardar esto",
+  "Current PIN": "PIN actual",
+  "Set by {name}": "Lo define {name}",
+  "Default manages who is here and what Kids can open.":
+    "Predeterminado gestiona quién está aquí y qué pueden abrir los niños.",
+  "{name} needs their PIN to open.": "{name} se abre con su PIN.",
+  "Opening…": "Abriendo…",
+  "Other profiles": "Otros perfiles",
+  "Household PIN · set": "PIN del hogar · definido",
+  "No household PIN yet": "Aún no hay PIN del hogar",
+  "Main profile": "Perfil principal",
+  "Only Main adds and deletes profiles and sets Kids approvals. Default stays Main.":
+    "Solo el perfil principal añade y elimina perfiles y decide qué pueden ver los niños. Predeterminado sigue siendo el principal.",
+  "Unsaved changes": "Cambios sin guardar",
+  "Set a household PIN before saving a kids profile.":
+    "Define un PIN del hogar antes de guardar un perfil infantil.",
+  "Close without saving {count} changes?": {
+    one: "¿Cerrar sin guardar {count} cambio?",
+    other: "¿Cerrar sin guardar {count} cambios?",
+  },
+  "{count} unsaved changes": {
+    one: "{count} cambio sin guardar",
+    other: "{count} cambios sin guardar",
+  },
+  "Keep editing": "Seguir editando",
+  "Set household PIN": "Definir PIN del hogar",
+  "Household PIN": "PIN del hogar",
+  "Main · You": "Principal · Tú",
+  "{count} allowed": { one: "{count} permitido", other: "{count} permitidos" },
+  "Kids · Nothing allowed yet": "Niños · Nada permitido aún",
+  "Adult · own PIN": "Adulto · PIN propio",
+  "Kids profile · opens only what you allow here":
+    "Perfil infantil · solo abre lo que permitas aquí",
+  "Adult profile · opens everything": "Perfil adulto · abre todo",
+  "Each approval is one source. Approving a channel's HD stream doesn't approve its SD stream, another provider or a downloaded copy.":
+    "Cada permiso es una fuente. Permitir el stream HD de un canal no permite su stream SD, otro proveedor ni una copia descargada.",
+  "Make {name} an adult profile": "Convertir {name} en perfil adulto",
+  "Make {name} a kids profile": "Convertir {name} en perfil infantil",
+  "Delete {name}…": "Eliminar {name}…",
+  "This profile": "Este perfil",
+  "Enter a name.": "Introduce un nombre.",
+  "New kids profile": "Nuevo perfil infantil",
+  "{name} wasn't created": "{name} no se ha creado",
+  "Nothing was saved, so there is no {name} profile without Kids limits.":
+    "No se guardó nada, así que no hay un perfil {name} sin límites infantiles.",
+  Profile: "Perfil",
+  "Arrow keys move, Space picks. {name} can change it later.":
+    "Las flechas mueven, Espacio elige. {name} puede cambiarlo después.",
+  "Set a household PIN": "Define un PIN del hogar",
+  "Needed to manage profiles, add or delete one, and leave Kids for an adult without their own PIN.":
+    "Necesario para gestionar, añadir o eliminar perfiles y salir de un perfil infantil hacia un adulto sin PIN propio.",
+  "{name} starts with nothing allowed. Choose what {name} can open after creating.":
+    "{name} empieza sin nada permitido. Elige qué puede abrir {name} después de crearlo.",
+  "{name} opens with one click until {name} sets a PIN.":
+    "{name} se abre con un clic hasta que {name} defina un PIN.",
+  "Create {name}": "Crear {name}",
+  Create: "Crear",
+  "Change household PIN": "Cambiar PIN del hogar",
+  "This can't be undone.": "No se puede deshacer.",
+  "Goes with {name}": "Se va con {name}",
+  "Watchlist, favourites, recent channels, progress, watched marks and settings":
+    "Lista, favoritos, canales recientes, progreso, marcas de visto y ajustes",
+  Stays: "Se queda",
+  "Downloads, recordings, subscriptions, guides and every other profile":
+    "Descargas, grabaciones, suscripciones, guías y todos los demás perfiles",
+  "{name} has no PIN. Enter the household PIN to leave Kids.":
+    "{name} no tiene PIN. Introduce el PIN del hogar para salir de Niños.",
+  "Enter {name}'s own PIN to leave Kids.": "Introduce el PIN propio de {name} para salir de Niños.",
+  "Watching now": "Viendo ahora",
+  "Needs a PIN": "Necesita PIN",
+  "Edit your profile": "Editar tu perfil",
+  "{count} people · Default is Main": {
+    one: "{count} persona · Predeterminado es el principal",
+    other: "{count} personas · Predeterminado es el principal",
+  },
+  "You're {name} · Default is Main": "Eres {name} · Predeterminado es el principal",
+  "settings.search.profiles": "personas persona espectador niños pin imagen avatar principal hogar",
 };

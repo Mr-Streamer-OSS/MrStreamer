@@ -1,4 +1,5 @@
 import { syncProfiles, subscribeProfiles, profileStatus } from "../features/profiles/profiles.ts";
+import { ProfileGate } from "../features/profiles/ProfileGate.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { hasTitles, ownedKey } from "@mrstreamer/contracts/subscription";
@@ -46,7 +47,9 @@ export function App() {
 
   return (
     <>
-      {profile.pending ? null : profile.error !== null ? (
+      {profile.pending ? null : profile.locked && profile.owner ? (
+        <ProfileGate key={`${profile.owner.id}:${profile.owner.revision}`} owner={profile.owner} />
+      ) : profile.error !== null ? (
         <>
           <WindowBar recovery />
           <div className="flex items-center gap-4 p-10 text-sm" role="alert">

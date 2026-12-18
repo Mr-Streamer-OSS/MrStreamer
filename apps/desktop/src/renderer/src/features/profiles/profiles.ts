@@ -4,6 +4,8 @@ import {
   type ActiveProfile,
   type KidsPolicy,
   type KidsProfilePolicy,
+  type LocalProfile,
+  type ProfilePicture,
 } from "@mrstreamer/contracts/profiles";
 import { AppFailure } from "@mrstreamer/contracts/errors";
 import { defined } from "@mrstreamer/core/defined";
@@ -43,9 +45,14 @@ interface ProfileStatus {
   readonly owner: ActiveProfile | null;
   readonly pending: boolean;
   readonly error: unknown;
+  /**
+   * The active viewer asks for their PIN and this app run hasn't had it yet. Main answers nothing
+   * personal meanwhile, so the window shows only the lock screen.
+   */
+  readonly locked: boolean;
 }
 
-let status: ProfileStatus = { owner: null, pending: true, error: null };
+let status: ProfileStatus = { owner: null, pending: true, error: null, locked: false };
 const listeners = new Set<() => void>();
 export const profileStatus = () => status;
 
@@ -57,8 +64,8 @@ export function subscribeProfiles(listener: () => void): () => void {
   };
 }
 
-function publish(next: ProfileStatus): void {
-  status = next;
+function publish(next: Omit<ProfileStatus, "locked"> & { readonly locked?: boolean }): void {
+  status = { locked: false, ...next };
 
   for (const listener of listeners) listener();
 }
@@ -182,9 +189,12 @@ export function syncProfiles(client: QueryClient): () => void {
     apply(owner);
   });
 
-  void call("profiles.active")
-    .then(async (owner) => {
+  void call("profiles.session")
+    .then(async ({ owner, locked }) => {
       if (!alive || generation !== lifetime) return;
+
+      // Nothing personal is read for a locked viewer: no language, outputs or pages until the PIN.
+      if (locked) return publish({ owner, pending: false, error: null, locked: true });
 
       if (retry) {
         // Retry exactly the durable selection, without replaying an obsolete playback save.
@@ -211,6 +221,26 @@ export function syncProfiles(client: QueryClient): () => void {
 }
 
 let switching = false;
+
+/**
+ * Opens the lock screen's choice: the locked viewer with their PIN, or another profile with the PIN
+ * it needs, if any. Nothing played while locked, so there is nothing to save first.
+ */
+export async function unlockProfile(client: QueryClient, id: string, pin?: string): Promise<void> {
+  const locked = status.locked ? status.owner : null;
+
+  if (!locked || switching) throw profileChanged();
+  switching = true;
+
+  try {
+    const selected = await call("profiles.switch", { id, current: locked, ...defined({ pin }) });
+
+    // The switch's own activeChanged event may already be applying it; this joins that.
+    await acceptOwner(client, selected);
+  } finally {
+    switching = false;
+  }
+}
 
 /**
  * Saves the current viewer before selection. A refused save never asks main to switch. `pin` is
@@ -282,19 +312,75 @@ export const profileListQuery = () => ({
   queryFn: () => call("profiles.list"),
 });
 
-/** Once a PIN protects the installation, adding a profile needs it. */
+/**
+ * Main adds a person. Once a PIN protects the installation, adding needs it as `pin`. A kids
+ * profile is saved with its empty approvals at once, and with `newPin` as the first household PIN
+ * when none is set; a failure leaves no profile at all.
+ */
 export async function createProfile(
   client: QueryClient,
-  name: string,
-  pin?: string,
-): Promise<void> {
+  person: {
+    readonly name: string;
+    readonly kids?: boolean;
+    readonly picture?: ProfilePicture | null;
+    readonly pin?: string;
+    readonly newPin?: string;
+  },
+): Promise<LocalProfile> {
   const owner = profileOwner();
 
   if (!owner) throw profileChanged();
-  await callForProfile(owner, "profiles.create", { name, current: owner, ...defined({ pin }) });
+
+  const created = await callForProfile(owner, "profiles.create", {
+    name: person.name,
+    current: owner,
+    ...defined({
+      kids: person.kids || undefined,
+      picture: person.picture ?? undefined,
+      pin: person.pin,
+      newPin: person.newPin,
+    }),
+  });
 
   if (!currentProfile(owner)) throw profileChanged();
   await client.invalidateQueries({ queryKey: profileListQuery().queryKey });
+
+  return created;
+}
+
+/**
+ * One profile's picture and personal PIN settings, saved together. `pin` proves the current
+ * personal PIN, or the household PIN when Main changes a kids profile's PIN settings.
+ */
+export async function editProfile(
+  client: QueryClient,
+  change: {
+    readonly id: string;
+    readonly picture?: ProfilePicture | null;
+    readonly requirePin?: boolean;
+    readonly pin?: string;
+    readonly newPin?: string | null;
+  },
+): Promise<LocalProfile> {
+  const owner = profileOwner();
+
+  if (!owner) throw profileChanged();
+
+  const edited = await callForProfile(owner, "profiles.edit", {
+    id: change.id,
+    current: owner,
+    ...defined({
+      picture: change.picture,
+      requirePin: change.requirePin,
+      pin: change.pin,
+      newPin: change.newPin,
+    }),
+  });
+
+  if (!currentProfile(owner)) throw profileChanged();
+  await client.invalidateQueries({ queryKey: profileListQuery().queryKey });
+
+  return edited;
 }
 
 /** Once a PIN protects the installation, deleting a profile needs it. */
@@ -314,11 +400,13 @@ export async function removeProfile(client: QueryClient, id: string, pin?: strin
   if (!currentProfile(owner)) throw profileChanged();
 }
 
-/** Main's kids policy refusals, already whole sentences in the window's language. */
+/** Main's profile refusals, already whole sentences in the window's language. */
 const POLICY_REFUSALS = [
   "Kids policy could not be read or saved. Try again.",
   "Kids policy: enter the correct PIN.",
   "Kids policy: this content or action is not approved.",
+  "Profile PIN: enter the correct PIN.",
+  "Only the Main profile can do this.",
 ] as const;
 
 /** One sentence for a failed profile read or change, showing main's kids policy refusals as said. */
@@ -337,7 +425,8 @@ export function describeProfileError(cause: unknown): string {
 export const pinRefused = (cause: unknown) =>
   cause instanceof AppFailure &&
   cause.error.kind === "invalid-input" &&
-  cause.error.detail === t("Kids policy: enter the correct PIN.");
+  (cause.error.detail === t("Kids policy: enter the correct PIN.") ||
+    cause.error.detail === t("Profile PIN: enter the correct PIN."));
 
 /**
  * The kids policy as the current adult viewer manages it. Without `pin` it answers only while no
