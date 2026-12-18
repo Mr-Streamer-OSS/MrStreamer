@@ -188,3 +188,45 @@ it("waits for the poster grid width before restoring a deep offset", async () =>
   });
   expect(position).toBe(700);
 });
+
+it("defers scrollTop reads out of scroll events while preserving the latest offset on unmount", async () => {
+  const page = await list();
+  page.grow(1000);
+  await page.complete();
+  expect(page.position()).toBe(700);
+
+  let reads = 0;
+  let current = 700;
+  const scheduled: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    scheduled.push(callback);
+
+    return scheduled.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+
+  Object.defineProperty(HTMLElement.prototype, "scrollTop", {
+    configurable: true,
+    get: () => {
+      reads++;
+
+      return current;
+    },
+    set: (value: number) => {
+      current = value;
+    },
+  });
+
+  await act(async () => {
+    for (const next of [760, 820, 880, 940]) {
+      current = next;
+      page.element.dispatchEvent(new Event("scroll"));
+    }
+  });
+
+  expect(reads).toBe(0);
+  expect(scheduled).toHaveLength(1);
+
+  await page.leave();
+  expect(page.saved()).toBe(940);
+});

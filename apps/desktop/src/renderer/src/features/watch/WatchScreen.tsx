@@ -35,6 +35,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { SliderControl } from "../../components/ui/slider.tsx";
 import { Tooltip } from "../../components/ui/tooltip.tsx";
 import { WindowBar } from "../../components/WindowBar.tsx";
+import { usePresentationVisible } from "../../lib/presentation.ts";
 import { clockTime } from "../../lib/format.ts";
 import { useKeyboardMode } from "../../lib/input-mode.ts";
 import { useCategoryMap, useToggleFavourite } from "../../lib/queries.ts";
@@ -692,13 +693,22 @@ function RetainedTimeline({
   transport?: TransportSlots | undefined;
 }) {
   const paused = usePlayer((state) => state.paused);
+  const presentationVisible = usePresentationVisible();
+  const polling = (visible || paused) && presentationVisible;
+  const wasPolling = useRef(polling);
   const step = useSeekStep();
   const [dragging, setDragging] = useState<number | null>(null);
   useEffect(() => {
+    const resumed = polling && !wasPolling.current;
+    wasPolling.current = polling;
+
+    if (!polling) return;
+
+    if (resumed) void player.refreshTimeline().catch(() => {});
     const timer = setInterval(() => void player.refreshTimeline().catch(() => {}), TIMELINE_MS);
 
     return () => clearInterval(timer);
-  }, []);
+  }, [polling]);
 
   const { start, end } = timeline;
   const cursor = Math.min(end, Math.max(start, dragging ?? timeline.cursor));

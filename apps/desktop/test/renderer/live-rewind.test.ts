@@ -181,6 +181,62 @@ it("Watch shows the retained window, pauses on K, explains expired history and g
   expect(ipc.argsOf("playback.open")).toHaveLength(1);
 });
 
+it("pauses timeline polling while Watch controls are hidden during playback and refreshes on wake", async () => {
+  vi.useFakeTimers();
+  const end = Date.now();
+
+  const { container } = await watch({
+    start: end - 5 * 60_000,
+    end,
+    cursor: end,
+    expired: false,
+  });
+
+  // Wait past IDLE_MS (3000 ms) so controls fade out during steady live playback.
+  await act(() => vi.advanceTimersByTimeAsync(3_500));
+  const watchView = container.querySelector<HTMLElement>('[data-view="watch"]')!;
+  expect(watchView.hasAttribute("data-controls")).toBe(false);
+  const callsWhenHidden = ipc.argsOf("playback.timeline").length;
+
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(ipc.argsOf("playback.timeline")).toHaveLength(callsWhenHidden);
+
+  // Waking controls refreshes immediately with the latest retained window.
+  ipc.always("playback.timeline", {
+    start: end - 5 * 60_000,
+    end: end + 15_000,
+    cursor: end + 15_000,
+    expired: false,
+  });
+  await act(async () => {
+    watchView.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    await Promise.resolve();
+  });
+  expect(ipc.argsOf("playback.timeline")).toHaveLength(callsWhenHidden + 1);
+  expect(
+    container.querySelector('[role="group"][aria-label="Live rewind"]')?.textContent,
+  ).toContain("5:15 kept");
+
+  // Hiding the document also pauses polling, even while controls are visible.
+  const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+
+  try {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const callsBeforeDocHidden = ipc.argsOf("playback.timeline").length;
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(ipc.argsOf("playback.timeline")).toHaveLength(callsBeforeDocHidden);
+  } finally {
+    if (visibility) Object.defineProperty(document, "visibilityState", visibility);
+    else Reflect.deleteProperty(document, "visibilityState");
+  }
+});
+
 it("Watch offers no timeline on a stream that can't rewind, and says so for its keys", async () => {
   vi.useFakeTimers();
   const { container, press } = await watch(null);

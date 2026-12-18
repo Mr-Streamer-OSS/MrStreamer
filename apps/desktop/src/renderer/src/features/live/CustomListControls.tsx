@@ -267,6 +267,8 @@ export function ListMenu({
   onNew: () => void;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const [engaged, setEngaged] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const open = useRef(false);
   useEffect(
     () => () => {
@@ -275,29 +277,70 @@ export function ListMenu({
     [onOpenChange],
   );
 
+  const label = t("Lists for {name}", { name: channel.title });
+
+  const triggerClass = cn(
+    "grid size-8 place-items-center rounded-full text-muted-foreground outline-none hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-white/10 data-popup-open:text-white data-popup-open:opacity-100",
+    !shown && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+  );
+
+  if (!engaged) {
+    const openNow = () => {
+      open.current = true;
+      setEngaged(true);
+      setMenuOpen(true);
+      onOpenChange?.(true);
+    };
+
+    return (
+      <span onClick={keep} onKeyDown={keep}>
+        <button
+          type="button"
+          aria-label={label}
+          title={t("Lists")}
+          aria-haspopup="menu"
+          aria-expanded={false}
+          onMouseDown={(event) => event.preventDefault()}
+          onPointerEnter={(event) => {
+            if (document.activeElement !== event.currentTarget) setEngaged(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              openNow();
+            }
+          }}
+          onClick={openNow}
+          className={triggerClass}
+        >
+          <ListPlus className="size-4" />
+        </button>
+      </span>
+    );
+  }
+
   return (
     <span onClick={keep} onKeyDown={keep}>
       <Menu.Root
+        open={menuOpen}
         onOpenChange={(next) => {
           open.current = next;
+          setMenuOpen(next);
           onOpenChange?.(next);
         }}
       >
         <Menu.Trigger
-          aria-label={t("Lists for {name}", { name: channel.title })}
+          aria-label={label}
           title={t("Lists")}
           onMouseDown={(event) => event.preventDefault()}
-          className={cn(
-            "grid size-8 place-items-center rounded-full text-muted-foreground outline-none hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-white/10 data-popup-open:text-white data-popup-open:opacity-100",
-            !shown && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-          )}
+          className={triggerClass}
         >
           <ListPlus className="size-4" />
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner side="bottom" align="end" sideOffset={6} className="z-[60]">
             <Menu.Popup
-              aria-label={t("Lists for {name}", { name: channel.title })}
+              aria-label={label}
               className={cn(
                 menuSurface,
                 "max-h-[min(60vh,var(--available-height))] w-[15rem] overflow-y-auto text-[0.875rem] text-white",

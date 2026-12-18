@@ -40,6 +40,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -232,6 +233,39 @@ export function ChannelTable({
   const now = useNow();
   const sourceOf = useSourceOf();
   const subscriptionName = useSearchSubscriptionNames();
+  const organizes = useChannelChoicesAllowed();
+
+  const callbacks = useRef({
+    onToggleCopies,
+    onSelectSearch,
+    onWatch,
+    onWatchArchive,
+    onToggleSchedule,
+    onToggleFavourite,
+  });
+
+  callbacks.current = {
+    onToggleCopies,
+    onSelectSearch,
+    onWatch,
+    onWatchArchive,
+    onToggleSchedule,
+    onToggleFavourite,
+  };
+
+  const rowActions = useMemo(
+    () => ({
+      onToggleCopies: (groupKey: string) => callbacks.current.onToggleCopies?.(groupKey),
+      onSelectSearch: (index: number) => callbacks.current.onSelectSearch?.(index),
+      onWatch: (channel: LiveChannel, index: number) => callbacks.current.onWatch(channel, index),
+      onWatchArchive: (channel: LiveChannel, index: number, programme: Programme) =>
+        callbacks.current.onWatchArchive(channel, index, programme),
+      onToggleSchedule: (channelKey: string) => callbacks.current.onToggleSchedule(channelKey),
+      onToggleFavourite: (channel: LiveChannel) => callbacks.current.onToggleFavourite(channel),
+    }),
+    [],
+  );
+
   // The row with the focus stays in the page when it scrolls out of view, so it keeps the focus.
   const kept = order || searchRows ? selected : null;
 
@@ -273,6 +307,15 @@ export function ChannelTable({
   useEffect(() => {
     virtualizer.measure();
   }, [rem, virtualizer]);
+
+  // Unexpanded rows match `rowPx` exactly; only expanded rows register with `measureElement`, so
+  // collapsing or moving an open schedule resets the cached heights once.
+  const previousExpanded = useRef(expandedKey);
+  useEffect(() => {
+    if (previousExpanded.current !== null && previousExpanded.current !== expandedKey)
+      virtualizer.measure();
+    previousExpanded.current = expandedKey;
+  }, [expandedKey, virtualizer]);
 
   // The list opens on the playing channel, unless it was kept.
   useEffect(() => {
@@ -330,52 +373,41 @@ export function ChannelTable({
 
           if (!channel) return null;
           const key = ownedKey(channel);
+          const searchRow = searchRows?.[item.index] ?? null;
+
+          const expanded =
+            key === expandedKey &&
+            !(searchRow && !searchRow.copy && searchRow.group.copies.length > 1);
 
           return (
             <div
               key={item.key}
-              ref={virtualizer.measureElement}
+              ref={expanded ? virtualizer.measureElement : undefined}
               data-index={item.index}
               className="absolute inset-x-0"
               style={{ transform: `translateY(${item.start}px)` }}
             >
               <ChannelRow
+                index={item.index}
+                channelKey={key}
                 channel={channel}
                 source={
-                  searchRows?.[item.index]?.copy
-                    ? subscriptionName(channel.subscriptionId)
-                    : sourceOf(channel)
+                  searchRow?.copy ? subscriptionName(channel.subscriptionId) : sourceOf(channel)
                 }
                 subscription={subscriptionName(channel.subscriptionId)}
-                searchRow={searchRows?.[item.index] ?? null}
-                category={
-                  channel.categoryIds
-                    .map((id) =>
-                      categories?.get(ownedKey({ subscriptionId: channel.subscriptionId, id })),
-                    )
-                    .find(Boolean) ?? null
-                }
-                copiesOpen={expandedCopies.has(searchRows?.[item.index]?.group.key ?? "")}
-                onToggleCopies={() => {
-                  const row = searchRows?.[item.index];
-
-                  if (row) onToggleCopies?.(row.group.key);
-                }}
-                onSelectSearch={() => onSelectSearch?.(item.index)}
+                searchRow={searchRow}
+                category={channelCategory(channel, categories)}
+                copiesOpen={searchRow ? expandedCopies.has(searchRow.group.key) : false}
+                onToggleCopies={rowActions.onToggleCopies}
+                onSelectSearch={rowActions.onSelectSearch}
                 listing={listings.get(key) ?? null}
                 now={now}
-                playing={rowPlays(channel, searchRows?.[item.index], playingKey)}
+                playing={rowPlays(channel, searchRow ?? undefined, playingKey)}
                 selected={item.index === selected}
                 covered={covered || listMenuOpen}
-                expanded={
-                  key === expandedKey &&
-                  !(
-                    searchRows?.[item.index] &&
-                    !searchRows[item.index]!.copy &&
-                    searchRows[item.index]!.group.copies.length > 1
-                  )
-                }
+                expanded={expanded}
                 favourite={favourites.has(key)}
+                organizes={organizes}
                 words={words}
                 match={matches[key] ?? null}
                 order={
@@ -391,10 +423,10 @@ export function ChannelTable({
                 }
                 lists={lists}
                 onListMenuOpenChange={setListMenuOpen}
-                onWatch={() => onWatch(channel, item.index)}
-                onWatchArchive={(programme) => onWatchArchive(channel, item.index, programme)}
-                onToggleSchedule={() => onToggleSchedule(key)}
-                onToggleFavourite={() => onToggleFavourite(channel)}
+                onWatch={rowActions.onWatch}
+                onWatchArchive={rowActions.onWatchArchive}
+                onToggleSchedule={rowActions.onToggleSchedule}
+                onToggleFavourite={rowActions.onToggleFavourite}
               />
             </div>
           );
@@ -405,7 +437,24 @@ export function ChannelTable({
   );
 }
 
-function ChannelRow({
+function channelCategory(
+  channel: LiveChannel,
+  categories: ReadonlyMap<string, Category> | undefined,
+): Category | null {
+  if (!categories) return null;
+
+  for (const id of channel.categoryIds) {
+    const found = categories.get(ownedKey({ subscriptionId: channel.subscriptionId, id }));
+
+    if (found) return found;
+  }
+
+  return null;
+}
+
+const ChannelRow = memo(function ChannelRow({
+  index,
+  channelKey,
   channel,
   source,
   subscription,
@@ -421,6 +470,7 @@ function ChannelRow({
   covered,
   expanded,
   favourite,
+  organizes,
   words,
   match,
   order,
@@ -431,6 +481,8 @@ function ChannelRow({
   onToggleSchedule,
   onToggleFavourite,
 }: {
+  index: number;
+  channelKey: string;
   channel: LiveChannel;
   /** The subscription it is from, by name, where another's channel is called the same. */
   source: string | null;
@@ -438,8 +490,8 @@ function ChannelRow({
   searchRow: SearchChannelRow | null;
   category: Category | null;
   copiesOpen: boolean;
-  onToggleCopies: () => void;
-  onSelectSearch: () => void;
+  onToggleCopies: (groupKey: string) => void;
+  onSelectSearch: (index: number) => void;
   listing: Listing | null;
   now: number;
   playing: boolean;
@@ -447,16 +499,17 @@ function ChannelRow({
   covered: boolean;
   expanded: boolean;
   favourite: boolean;
+  organizes: boolean;
   words: readonly string[];
   match: ListingMatch | null;
   /** Set while the list is being put in another order: the row moves, and plays nothing. */
   order: RowOrder | null;
   lists: TableLists | null;
   onListMenuOpenChange: (open: boolean) => void;
-  onWatch: () => void;
-  onWatchArchive: (programme: Programme) => void;
-  onToggleSchedule: () => void;
-  onToggleFavourite: () => void;
+  onWatch: (channel: LiveChannel, index: number) => void;
+  onWatchArchive: (channel: LiveChannel, index: number, programme: Programme) => void;
+  onToggleSchedule: (channelKey: string) => void;
+  onToggleFavourite: (channel: LiveChannel) => void;
 }) {
   const searching = words.length > 0;
   const grouped = searchRow && !searchRow.copy && searchRow.group.copies.length > 1;
@@ -485,7 +538,7 @@ function ChannelRow({
       .join(" · ") ||
       null);
 
-  const organizes = useChannelChoicesAllowed();
+  const watchRow = () => onWatch(channel, index);
 
   const current = listing?.now ?? null;
   const next = listing?.next ?? null;
@@ -531,10 +584,10 @@ function ChannelRow({
               role: "button",
               "data-search-row": searchRow ? "" : undefined,
               tabIndex: searchRow && selected ? 0 : -1,
-              onClick: onWatch,
+              onClick: watchRow,
               onFocus: searchRow
                 ? (event: FocusEvent) => {
-                    if (event.target === event.currentTarget && !selected) onSelectSearch();
+                    if (event.target === event.currentTarget && !selected) onSelectSearch(index);
                   }
                 : undefined,
               "aria-label": searchRow
@@ -560,7 +613,7 @@ function ChannelRow({
                 if (event.key === " ") {
                   event.preventDefault();
                   event.stopPropagation();
-                  onWatch();
+                  watchRow();
                 }
               },
             })}
@@ -643,7 +696,7 @@ function ChannelRow({
               {!grouped && (
                 <IconButton
                   label={favourite ? t("Remove from favourites") : t("Add to favourites")}
-                  onClick={onToggleFavourite}
+                  onClick={() => onToggleFavourite(channel)}
                   className={cn(!favourite && !selected && "opacity-0 group-hover:opacity-100")}
                 >
                   <Star className={cn("size-4", favourite && "fill-current")} />
@@ -669,7 +722,7 @@ function ChannelRow({
               {grouped ? (
                 <IconButton
                   label={copiesOpen ? t("Hide copies") : t("Show copies")}
-                  onClick={onToggleCopies}
+                  onClick={() => onToggleCopies(searchRow.group.key)}
                 >
                   <ChevronDown className={cn("size-4", !copiesOpen && "-rotate-90")} />
                 </IconButton>
@@ -677,7 +730,7 @@ function ChannelRow({
                 listing && (
                   <IconButton
                     label={expanded ? t("Hide later programmes") : t("Later programmes")}
-                    onClick={onToggleSchedule}
+                    onClick={() => onToggleSchedule(channelKey)}
                     className={cn(!expanded && !selected && "opacity-0 group-hover:opacity-100")}
                   >
                     <ChevronDown className={cn("size-4", expanded && "rotate-180")} />
@@ -694,13 +747,13 @@ function ChannelRow({
           now={now}
           words={words}
           match={match}
-          onWatch={onWatch}
-          onWatchArchive={onWatchArchive}
+          onWatch={watchRow}
+          onWatchArchive={(programme) => onWatchArchive(channel, index, programme)}
         />
       )}
     </div>
   );
-}
+});
 
 /**
  * A row's name, with the playing dot, over the line that tells its stream apart. Each line ends in
@@ -729,6 +782,14 @@ function ChannelName({
   const line = useRef<HTMLSpanElement>(null);
   const [hovered, setHovered] = useState(false);
   const [holding, setHolding] = useState(false);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearHoverTimer = () => {
+    if (hoverTimer.current !== null) {
+      clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+  };
 
   const clipped = () =>
     [name.current, line.current].some(
@@ -754,14 +815,63 @@ function ChannelName({
   }, [held, channel.title, details, playing]);
   // Covered, the pointer can leave unheard: the label waits for the next hover.
   useLayoutEffect(() => {
-    if (covered) setHovered(false);
+    if (covered) {
+      clearHoverTimer();
+      setHovered(false);
+    }
   }, [covered]);
+  useEffect(() => clearHoverTimer, []);
+
+  const showTooltip = !covered && (hovered || holding);
+
+  const content = (
+    <span
+      onPointerEnter={() => {
+        if (covered || hovered || hoverTimer.current !== null || !clipped()) return;
+        hoverTimer.current = setTimeout(() => {
+          hoverTimer.current = null;
+
+          if (clipped()) setHovered(true);
+        }, 400);
+      }}
+      onPointerLeave={() => {
+        clearHoverTimer();
+
+        if (hovered) setHovered(false);
+      }}
+      className="flex w-[13rem] min-w-0 flex-none flex-col justify-center gap-0.5"
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <span
+          ref={name}
+          data-name={channel.name}
+          className={cn(
+            "truncate text-[0.9375rem] leading-tight",
+            playing && "font-semibold text-white",
+          )}
+        >
+          <Marked text={channel.title} words={words} />
+        </span>
+        {playing && <span className="size-1.5 flex-none rounded-full bg-white" />}
+      </span>
+      {details && (
+        <span
+          ref={line}
+          className={cn("truncate text-xs", bright ? "text-white" : "text-muted-foreground")}
+        >
+          {details}
+        </span>
+      )}
+    </span>
+  );
+
+  if (!showTooltip) return content;
 
   return (
     <Tooltip
       side="bottom"
       disableHoverablePopup
-      open={!covered && (hovered || holding)}
+      open
       onOpenChange={(open, change) => {
         // Escape stays the page's, which ends a search or an order with the label up.
         const escape = change.reason === "escape-key";
@@ -772,7 +882,10 @@ function ChannelName({
           change.allowPropagation();
         }
 
-        setHovered(open && !escape && clipped());
+        if (!open || escape) {
+          clearHoverTimer();
+          setHovered(false);
+        }
       }}
       label={
         <span className="block max-w-[min(24rem,calc(100vw-2rem))] break-words whitespace-normal">
@@ -781,29 +894,7 @@ function ChannelName({
         </span>
       }
     >
-      <span className="flex w-[13rem] min-w-0 flex-none flex-col justify-center gap-0.5">
-        <span className="flex min-w-0 items-center gap-2">
-          <span
-            ref={name}
-            data-name={channel.name}
-            className={cn(
-              "truncate text-[0.9375rem] leading-tight",
-              playing && "font-semibold text-white",
-            )}
-          >
-            <Marked text={channel.title} words={words} />
-          </span>
-          {playing && <span className="size-1.5 flex-none rounded-full bg-white" />}
-        </span>
-        {details && (
-          <span
-            ref={line}
-            className={cn("truncate text-xs", bright ? "text-white" : "text-muted-foreground")}
-          >
-            {details}
-          </span>
-        )}
-      </span>
+      {content}
     </Tooltip>
   );
 }
@@ -1180,6 +1271,7 @@ function ChannelOptions({
   shown: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const [engaged, setEngaged] = useState(false);
   const [open, setOpen] = useState(false);
   const opened = useRef(false);
   useEffect(
@@ -1190,6 +1282,38 @@ function ChannelOptions({
   );
 
   const label = t("Options for {name}", { name: channel.title });
+
+  const triggerClass = cn(
+    "grid size-8 place-items-center rounded-full text-muted-foreground outline-none hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-white/10 data-popup-open:text-white data-popup-open:opacity-100",
+    !shown && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+  );
+
+  if (!engaged) {
+    return (
+      <span onClick={keep} onKeyDown={keep}>
+        <button
+          type="button"
+          aria-label={label}
+          title={t("Channel options")}
+          aria-haspopup="dialog"
+          aria-expanded={false}
+          onMouseDown={(event) => event.preventDefault()}
+          onPointerEnter={(event) => {
+            if (document.activeElement !== event.currentTarget) setEngaged(true);
+          }}
+          onClick={() => {
+            opened.current = true;
+            setEngaged(true);
+            setOpen(true);
+            onOpenChange(true);
+          }}
+          className={triggerClass}
+        >
+          <SlidersHorizontal className="size-4" />
+        </button>
+      </span>
+    );
+  }
 
   return (
     <span onClick={keep} onKeyDown={keep}>
@@ -1205,10 +1329,7 @@ function ChannelOptions({
           aria-label={label}
           title={t("Channel options")}
           onMouseDown={(event) => event.preventDefault()}
-          className={cn(
-            "grid size-8 place-items-center rounded-full text-muted-foreground outline-none hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-white/10 data-popup-open:text-white data-popup-open:opacity-100",
-            !shown && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-          )}
+          className={triggerClass}
         >
           <SlidersHorizontal className="size-4" />
         </Popover.Trigger>
