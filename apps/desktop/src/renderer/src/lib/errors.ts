@@ -47,6 +47,11 @@ export function describeError(error: AppError): string {
     case "needs-secret":
       return t("This subscription needs its password or link again, in Settings.");
     case "keychain-refused":
+      if (error.portal === "open")
+        return t(
+          "Mr. Streamer couldn't open this login. Unlock your keyring and reopen Mr. Streamer. If that fails, enter the login again.",
+        );
+
       return isMac
         ? t(
             "The macOS Keychain would not store your password. Quit and reopen Mr. Streamer, then try again. See Troubleshooting before resetting Safe Storage.",

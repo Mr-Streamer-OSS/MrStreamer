@@ -442,7 +442,7 @@ function seriesDetailsHold() {
 describe.skipIf(!hasTools)("transfer identity callback failures", () => {
   const advice = {
     kind: "keychain-refused",
-    portal: true,
+    portal: "open",
   } satisfies AppError;
 
   it.each([
@@ -3320,12 +3320,12 @@ describe.skipIf(!hasTools)("the queue", () => {
       cause: new Failed({
         error: {
           kind: "keychain-refused",
-          portal: true,
+          portal: "open",
         },
       }),
       error: {
         kind: "keychain-refused",
-        portal: true,
+        portal: "open",
       } satisfies AppError,
     },
     {

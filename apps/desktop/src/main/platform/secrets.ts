@@ -7,33 +7,38 @@ export interface Secrets {
   open(sealed: string): string | Promise<string>;
 }
 
-const refused = () => new AppFailure({ kind: "keychain-refused", portal: true });
-
 /**
  * Chromium 156's SecretPortalKeyProvider uses v12. The async API can report availability
  * and encrypt with the fixed v10 key when the portal is unavailable. Accept only the
  * portal provider, including on read. Recheck this tag when upgrading Electron.
  */
 function portalCiphertext(bytes: Buffer) {
-  if (bytes.subarray(0, 3).toString() !== "v12") throw refused();
-  return bytes;
+  return bytes.subarray(0, 3).toString() === "v12";
 }
 
 const portalSecrets: Secrets = {
   async seal(plain) {
     try {
-      return portalCiphertext(await safeStorage.encryptStringAsync(plain)).toString("base64");
+      const bytes = await safeStorage.encryptStringAsync(plain);
+
+      if (portalCiphertext(bytes)) return bytes.toString("base64");
     } catch {
-      throw refused();
+      // Discard provider details, which may contain secrets.
     }
+
+    throw new AppFailure({ kind: "keychain-refused", portal: "save" });
   },
   async open(sealed) {
     try {
-      const bytes = portalCiphertext(Buffer.from(sealed, "base64"));
-      return (await safeStorage.decryptStringAsync(bytes)).result;
+      const bytes = Buffer.from(sealed, "base64");
+
+      // Reading a login never rewrites it, even if Chromium recommends re-encryption.
+      if (portalCiphertext(bytes)) return (await safeStorage.decryptStringAsync(bytes)).result;
     } catch {
-      throw refused();
+      // An unavailable key and an obsolete ciphertext both leave the stored login intact.
     }
+
+    throw new AppFailure({ kind: "keychain-refused", portal: "open" });
   },
 };
 

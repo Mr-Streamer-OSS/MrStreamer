@@ -449,6 +449,8 @@ export const de: Translation = {
     "Der macOS-Schlüsselbund konnte dein Passwort nicht speichern. Beende und öffne Mr. Streamer erneut und versuche es noch einmal. Lies vor dem Zurücksetzen von Safe Storage die Fehlerbehebung.",
   "Your system's keychain would not store your password.":
     "Der Schlüsselbund deines Systems wollte dein Passwort nicht speichern.",
+  "Mr. Streamer couldn't open this login. Unlock your keyring and reopen Mr. Streamer. If that fails, enter the login again.":
+    "Mr. Streamer konnte diese Anmeldedaten nicht lesen. Entsperre deinen Schlüsselbund und öffne Mr. Streamer erneut. Falls das nicht hilft, gib die Anmeldedaten erneut ein.",
   "The Secret Portal is unavailable. Unlock your desktop keyring and reopen Mr. Streamer.":
     "Das Secret-Portal ist nicht verfügbar. Entsperre deinen Schlüsselbund und öffne Mr. Streamer erneut.",
   "This channel is no longer in the provider's list.":

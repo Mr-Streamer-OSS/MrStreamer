@@ -459,8 +459,10 @@ export const fr: Translation = {
     "Le trousseau macOS n’a pas pu enregistrer votre mot de passe. Quittez et rouvrez Mr. Streamer, puis réessayez. Consultez le guide de dépannage avant de réinitialiser Safe Storage.",
   "Your system's keychain would not store your password.":
     "Le trousseau de votre système n'a pas voulu enregistrer votre mot de passe.",
+  "Mr. Streamer couldn't open this login. Unlock your keyring and reopen Mr. Streamer. If that fails, enter the login again.":
+    "Mr. Streamer n’a pas pu lire ces identifiants. Déverrouillez votre trousseau et rouvrez Mr. Streamer. Si le problème persiste, saisissez à nouveau vos identifiants.",
   "The Secret Portal is unavailable. Unlock your desktop keyring and reopen Mr. Streamer.":
-    "Le portail de secrets est indisponible. Déverrouillez votre trousseau de clés et rouvrez Mr. Streamer.",
+    "Le portail de secrets est indisponible. Déverrouillez votre trousseau et rouvrez Mr. Streamer.",
   "This channel is no longer in the provider's list.":
     "Cette chaîne ne figure plus dans la liste du fournisseur.",
   "This channel has no catch-up.": "Cette chaîne ne propose pas de replay.",

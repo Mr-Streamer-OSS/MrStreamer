@@ -115,7 +115,6 @@ jobs:
       - name: Take the label off
         if: github.event_name == 'pull_request'
         run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/${{ github.event.pull_request.number }}/labels/release%20dry%20run" --silent || echo "The label was already off."
-      # A pull request event is always a dry run, whatever else it says.
       # Rebuild the current stable version from a reviewed main commit for the Snap Store.
       # Require the caller to pin both. This path has no publish step or Store credentials.
       - id: snap
@@ -127,7 +126,15 @@ jobs:
           test "$EXPECTED" = "$GITHUB_SHA"
           test "$VERSION" = "$(node -p "require('./apps/desktop/package.json').version")"
           test "v$VERSION" = "$(gh release view --json tagName --jq .tagName)"
+          git merge-base --is-ancestor "v$VERSION" HEAD
+          {
+            echo "### Snap rebuild of v$VERSION from $GITHUB_SHA"
+            echo '```'
+            git log --oneline "v$VERSION..HEAD"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      # A pull request event is always a dry run, whatever else it says.
       - id: plan
         if: inputs.operation != 'snap'
         env:
@@ -857,14 +864,18 @@ jobs:
           retention-days: 14
 
   # The strict Snap, made from the Linux job's deb and smoke-tested installed, for a maintainer to
-  # upload by hand once the Store grants its connections: packaging/snap/README.md. Snapcraft's
+  # upload by hand following packaging/snap/README.md. Snapcraft's
   # output differs from build to build, so the one this job tests is the one to upload, by the
   # SHA-256 in its summary. Never uploaded or published here, and not a release-* artifact, so
   # publish leaves it out.
   snap:
     name: Package Snap
-    needs: [plan, package]
-    if: inputs.operation == 'snap' || needs.plan.outputs.dry-run == 'true' || needs.plan.outputs.channel == 'stable'
+    needs: [plan, validation, check, test, package]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.package.result == 'success'
+      && needs.validation.result == 'success'
+      && (needs.validation.outputs.reused == 'true' || (needs.check.result == 'success' && needs.test.result == 'success'))
+      && (inputs.operation == 'snap' || needs.plan.outputs.dry-run == 'true' || needs.plan.outputs.channel == 'stable')
     continue-on-error: ${{ needs.plan.outputs.channel == 'stable' && needs.plan.outputs.dry-run != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -928,7 +939,7 @@ jobs:
       - name: Name the tested Snap
         run: |
           {
-            echo "### Snap $VERSION"
+            echo "### Snap $VERSION from ${{ needs.plan.outputs.sha }}"
             echo '```'
             cat dist-snap/SHA256SUMS.txt
             echo '```'

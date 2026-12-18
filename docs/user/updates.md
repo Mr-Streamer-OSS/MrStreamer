@@ -87,8 +87,6 @@ To uninstall, run `sudo pacman -R mrstreamer-bin`. This removes the app and keep
 
 ## Installed as a Snap
 
-_Not in the Snap Store yet. A Snap installed by hand never updates on its own._
-
 Recording behavior in this section requires 0.0.23. Stable 0.0.22 and earlier cannot record live TV.
 
 If you installed a local Snap file by hand with `--dangerous`, install the next file the same way. Local builds do not update automatically.

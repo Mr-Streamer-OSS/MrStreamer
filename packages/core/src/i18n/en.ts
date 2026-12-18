@@ -435,6 +435,8 @@ export const en = {
     "The macOS Keychain would not store your password. Quit and reopen Mr. Streamer, then try again. See Troubleshooting before resetting Safe Storage.",
   "Your system's keychain would not store your password.":
     "Your system's keychain would not store your password.",
+  "Mr. Streamer couldn't open this login. Unlock your keyring and reopen Mr. Streamer. If that fails, enter the login again.":
+    "Mr. Streamer couldn't open this login. Unlock your keyring and reopen Mr. Streamer. If that fails, enter the login again.",
   "The Secret Portal is unavailable. Unlock your desktop keyring and reopen Mr. Streamer.":
     "The Secret Portal is unavailable. Unlock your desktop keyring and reopen Mr. Streamer.",
   "This channel is no longer in the provider's list.":

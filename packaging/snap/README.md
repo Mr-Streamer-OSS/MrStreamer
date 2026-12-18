@@ -16,14 +16,18 @@ records the revised confinement and storage checks.
   version is the deb's, with a nightly's `~` written back as `-`.
 - **Strict Snap confinement.** The Snap launcher uses ordinary `browser-support` and passes
   `--no-sandbox`. Snapd confines all the processes together. Chromium's extra isolation between
-  the renderer and other processes is off, so a compromised renderer could reach more of the
-  Snap's resources. Other packages keep their existing launch settings.
+  the renderer and other processes is off. A compromised renderer could use the Snap's network
+  access, read and change non-hidden files in the home folder and retrieve the app's portal
+  secret to decrypt saved logins. It could also use removable media if connected. Other
+  packages keep their existing launch settings.
 - **Secrets scoped to this app.** The launcher enables Chromium's Secret Portal provider.
   Electron's async safeStorage can encrypt with a fixed key even when it reports success.
   Accept only the Secret Portal provider's `v12` ciphertext on read and write. Verify that
   tag again on Electron upgrades. A portal outage leaves saved credentials intact and blocks
   new saves. Older sideloaded builds used a different key and need their logins entered again.
   GNOME Keyring provides the tested backend. Other desktops need a compatible Secret Portal.
+  Avoid overriding Chromium's feature switches. This can disable portal storage or restore
+  the media key handler.
 - **Updates belong to snapd.** The app reports the `snap` distribution: no update checks,
   downloads, installer, channel or update notice. Settings > Updates names
   `sudo snap refresh mr-streamer`.

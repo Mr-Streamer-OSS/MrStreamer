@@ -29,8 +29,8 @@ export type AppError =
    * nothing of it plays or refreshes until the viewer enters it again.
    */
   | { readonly kind: "needs-secret"; readonly subscriptionId: string }
-  /** An unavailable Secret Portal needs Snap-specific recovery advice. */
-  | { readonly kind: "keychain-refused"; readonly portal?: true }
+  /** Snap recovery advice distinguishes unreadable credentials from a failed save. */
+  | { readonly kind: "keychain-refused"; readonly portal?: "save" | "open" }
   | { readonly kind: "channel-not-found"; readonly channelId: string }
   /**
    * A programme asked for from the provider's catch-up archive that it doesn't keep: the channel

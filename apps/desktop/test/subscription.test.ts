@@ -275,16 +275,20 @@ describe("subscriptions", () => {
     const { dataDir, create } = await subscriptions();
     const login = demoLogin(await fakeProvider());
     let locked = false;
+
     const secrets = {
       async seal(plain: string) {
         if (locked) throw new AppFailure({ kind: "keychain-refused" });
+
         return testSecrets.seal(plain);
       },
       async open(sealed: string) {
         if (locked) throw new AppFailure({ kind: "keychain-refused" });
+
         return testSecrets.open(sealed);
       },
     };
+
     const { id } = await (await create(secrets)).add(login);
     const original = await saved(dataDir, "subscription.json");
     locked = true;

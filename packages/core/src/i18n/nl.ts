@@ -443,8 +443,10 @@ export const nl: Translation = {
     "De macOS-sleutelhanger kon je wachtwoord niet bewaren. Stop en open Mr. Streamer opnieuw en probeer het nog eens. Lees de probleemoplossing voordat je Safe Storage opnieuw instelt.",
   "Your system's keychain would not store your password.":
     "De sleutelhanger van je systeem wilde je wachtwoord niet bewaren.",
+  "Mr. Streamer couldn't open this login. Unlock your keyring and reopen Mr. Streamer. If that fails, enter the login again.":
+    "Mr. Streamer kon deze inloggegevens niet lezen. Ontgrendel je sleutelhanger en open Mr. Streamer opnieuw. Lukt het nog steeds niet, voer je inloggegevens dan opnieuw in.",
   "The Secret Portal is unavailable. Unlock your desktop keyring and reopen Mr. Streamer.":
-    "De Secret Portal is niet beschikbaar. Ontgrendel je sleutelbos en open Mr. Streamer opnieuw.",
+    "De Secret Portal is niet beschikbaar. Ontgrendel je sleutelhanger en open Mr. Streamer opnieuw.",
   "This channel is no longer in the provider's list.":
     "Deze zender staat niet meer in de lijst van de provider.",
   "This channel has no catch-up.": "Op deze zender kun je niet terugkijken.",
