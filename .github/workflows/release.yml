@@ -922,8 +922,7 @@ jobs:
           file="dist-snap/mr-streamer_${VERSION}_amd64.snap"
           (cd dist-snap && sha256sum -- *.snap | tee SHA256SUMS.txt)
           echo "sha256=$(sha256sum "$file" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Review the Stable package before Store delivery
-        if: needs.plan.outputs.channel == 'stable' && needs.plan.outputs.dry-run == 'false'
+      - name: Run Canonical review on the package
         run: |
           sudo snap install review-tools
           mkdir -p ~/snap/review-tools/common
@@ -1270,7 +1269,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.sha || github.sha }}
+          ref: ${{ needs.plan.outputs.sha || format('refs/tags/v{0}', needs.snap-edge.outputs.version) }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1279,6 +1278,7 @@ jobs:
           sparse-checkout: |
             .github/actions
             .github/scripts
+            packaging/snap
           persist-credentials: false
       - uses: ./.workflow/.github/actions/setup
         with:

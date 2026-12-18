@@ -22,6 +22,10 @@ connections=$(snap connections mr-streamer)
 grep -Eq '^browser-support +mr-streamer:browser-support +:browser-support' <<<"$connections"
 if grep -Eq 'password-manager-service|mpris' <<<"$connections"; then exit 1; fi
 
+# The first Store build was a Snap-only rebuild. Its release tag predates the portal launcher.
+smoke=packaging/snap/smoke.sh
+if [[ "$1" == edge && ! -f "$smoke" ]]; then smoke=".workflow/$smoke"; fi
+
 sudo apt-get update -qq
 sudo apt-get install -y -qq xvfb gnome-keyring dbus-user-session xdg-desktop-portal xdg-desktop-portal-gtk
 # The Secret Portal identifies the caller by its snap scope on the user's session bus.
@@ -33,4 +37,4 @@ mkdir -p ~/snap-e2e
 systemd-run --user --wait --pipe --collect --working-directory="$PWD" \
   --setenv=PATH="$PATH" --setenv=TMPDIR="$HOME/snap-e2e" \
   --setenv=MR_STREAMER_FFMPEG=/snap/mr-streamer/current/app/resources/ffmpeg/ffmpeg \
-  xvfb-run -a bash packaging/snap/smoke.sh
+  xvfb-run -a bash "$smoke"

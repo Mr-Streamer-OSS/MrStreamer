@@ -257,7 +257,7 @@ this tool configures none of them.
 
 ## Snap package
 
-The **Package Snap** job builds and tests the strict Snap for dry runs, Stable releases and Snap-only rebuilds. An approved Stable release on `main` also runs Canonical review. After GitHub publication, the workflow uploads the tested artifact to Edge, installs it on a fresh runner without Store credentials and checks revision, checksum, confinement, login and playback before promoting the same revision to Stable. Snap failures fail the run while other platforms publish independently. Nightlies, dry runs and Snap-only rebuilds never write to the Store. The [Snap runbook](../../packaging/snap/README.md#store-delivery) covers the credential, read-only `snap-check` operation and recovery.
+The **Package Snap** job builds, reviews and tests the strict Snap for dry runs, Stable releases and Snap-only rebuilds. After an approved Stable release on `main` publishes to GitHub, the workflow uploads the tested artifact to Edge, installs it on a fresh runner without Store credentials and checks revision, checksum, confinement, login and playback before promoting the same revision to Stable. Snap failures fail the run while other platforms publish independently. Nightlies, dry runs and Snap-only rebuilds never write to the Store. The [Snap runbook](../../packaging/snap/README.md#store-delivery) covers the credential, read-only `snap-check` operation and recovery.
 
 ## Microsoft Store package
 

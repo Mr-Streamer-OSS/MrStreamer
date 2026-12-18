@@ -33,6 +33,7 @@
     "fc-match",
     "electron-builder",
     "script",
+    "snapcraft",
     "openssl",
     "osascript",
     "dbus-send"

@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { compareVersions, formatVersion, parseVersion } from "../packages/contracts/src/version.ts";
 
 const app = "mr-streamer";
@@ -96,9 +97,19 @@ function revisions() {
   };
 }
 
-function write(...args: string[]) {
+// An accepted change can take a moment to appear. Repeat only the read, never the write.
+async function release(channel: "edge" | "stable", ...args: string[]) {
   checkRelease();
   execFileSync("snapcraft", args, { stdio: "inherit" });
+  let state = revisions();
+
+  for (const ms of [500, 1000]) {
+    if (state[channel].version === version) break;
+    await delay(ms);
+    state = revisions();
+  }
+
+  return state;
 }
 
 if (!process.env["SNAPCRAFT_STORE_CREDENTIALS"]) throw new Error("Missing Snap Store credentials.");
@@ -117,8 +128,11 @@ if (stage === "edge") {
   }
 
   if (!state.exists) {
-    write("upload", "--release=edge", file);
-    state = revisions();
+    state = await release("edge", "upload", "--release=edge", file);
+  } else {
+    console.log(
+      "This version already exists. Verify its installed bytes against the original artifact. Rerun failed jobs only.",
+    );
   }
 } else if (stage !== "check" && stage !== "stable") {
   throw new Error("Expected edge, stable or check.");
@@ -137,8 +151,7 @@ if (stage === "stable") {
   if (edge.revision !== tested) throw new Error("Edge changed after installation.");
 
   if (state.stable.revision !== tested) {
-    write("release", app, tested, "stable");
-    state = revisions();
+    state = await release("stable", "release", app, tested, "stable");
   }
 }
 
@@ -156,7 +169,7 @@ if (stage !== "edge" && state.stable.revision !== edge.revision) {
   throw new Error("Stable does not match Edge. Inspect the Store before retrying.");
 }
 
-const receipt = `mr-streamer ${version}, revision ${edge.revision}, SHA-256 ${digest}`;
+const receipt = `mr-streamer ${version}, revision ${edge.revision}, expected SHA-256 ${digest}`;
 
 console.log(receipt);
 
