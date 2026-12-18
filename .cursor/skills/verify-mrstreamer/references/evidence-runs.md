@@ -25,7 +25,7 @@ const journey: Journey = async (d, { tmdb, named, poster, dialog }) => {
 export default journey;
 ```
 
-The module's imports are type imports, so nothing resolves from `.local/`. Everything it drives comes through `d` (the `Driver` in [language.ts](../scripts/language.ts)) and the kit: the fake `provider` and `tmdb` with their request counters, and the selectors.
+A module that needs the 20-season series "TEST | Long-running (EN)" also exports `provider = { longSeries: true }`; the runner rejects any other provider option. The module's imports are type imports, so nothing resolves from `.local/`. Everything it drives comes through `d` (the `Driver` in [language.ts](../scripts/language.ts)) and the kit: the fake `provider` and `tmdb` with their request counters, and the selectors.
 
 ### Named causes
 
