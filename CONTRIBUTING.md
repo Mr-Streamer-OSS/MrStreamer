@@ -23,7 +23,7 @@ A security problem goes to security@mrstreamer.app instead, as [SECURITY.md](.gi
 3. You don't need a subscription to try live TV: on the Connect screen, choose **Use an M3U link** and paste `https://iptv-org.github.io/iptv/index.m3u`, a public playlist of channels broadcasters stream for free. The tests run against a fake provider. If you use your own subscription, keep its details in the gitignored `.local/` folder and out of commits, issues, logs and screenshots.
 4. Keep the change small and limited to the bug. Add a test of the behaviour it fixes where one fits; [testing](docs/contributing/testing.md) describes the suite and the fake provider.
 5. If the fix changes what Mr. Streamer stores on your computer or sends over the network, update the [privacy policy](docs/privacy.md) in the same pull request.
-6. Run `pnpm knip`, `pnpm lint`, `pnpm fmt:check`, `pnpm typecheck` and `pnpm test`, the checks CI runs.
+6. Run `pnpm check` (lint, formatting, typecheck, unused code, workflows and documentation paths) and `pnpm test`, the checks CI runs.
 7. Describe the bug and how you checked the fix in the pull request.
 
 The [architecture](docs/contributing/architecture.md) shows where things live: what runs in the main process, what the window does, and how playback works.

@@ -15,6 +15,8 @@ pnpm vitest list --filesOnly                                           # the fil
 
 [`test/suites.ts`](../../test/suites.ts) says where test files live: `*.test.ts` under `test/`, `packages/*/test/` and `apps/*/test/`. Vitest runs every one, and [CI](#ci) requires every one in its report, so a new test file needs no list of its own. `pnpm check` runs the static checks; tests and the production build run separately. `pnpm lint:fix` keeps lint's failure flags while applying safe fixes. CI's Check job runs the static checks and the production build.
 
+External contributors and local laptops run the commands above directly. On Forge, keep targeted single-file runs (`pnpm vitest run <file>`), formatting (`pnpm fmt:check`) and documentation path checks (`node scripts/docs-references.ts`) local, and run the full `pnpm check && pnpm test`, production builds and built-app or e2e verification on one held boat.dev VM per PR (`fleet-boat-bench hold --label <ticket> --ttl 7200 HEAD`, `fleet-boat-bench exec --vm <vm-id> HEAD -- 'pnpm check && pnpm test'`, then `fleet-boat-bench release <vm-id>`). Commit changes before running them on Boat; see `fleet-boat-bench --help` for `--in`, `--out`, `--record` and `reset`.
+
 Before any test runs, Vitest's global setup, [`catalogue-worker-bundle.ts`](../../apps/desktop/test/catalogue-worker-bundle.ts), bundles the catalogue worker from its source, as the app's build does, and every app a test starts runs that bundle. Watch mode makes none, and starts the worker from its source, so a rerun runs the code as it is. Started from the source files, each worker found and read some 150 modules one by one, a third or more of its start.
 
 Media tests need `ffmpeg` and `ffprobe`, among them `playback`, `titles`, `receiver`, `output`, `playlist-playback`, `title-filter-playback`, `online-subtitle-playback`, `downloads` and `recordings` in `apps/desktop/test`. They use the ones on PATH, or `MR_STREAMER_FFMPEG` and the ffprobe beside it (except `recordings`, which requires both commands on PATH), and skip their media groups without them. That skip is for a laptop: CI installs both and fails a run where any of them skipped. `apps/ios/test/native-fixtures.test.ts` needs both too and doesn't skip. The setup wizard's test types into a terminal that util-linux's `script` makes, so it runs on Linux and skips elsewhere. `airplay-helper-key.test.ts` runs only on macOS. Tests that run a workflow's bash step skip on Windows.
@@ -201,18 +203,25 @@ No suite needs a TV. `apps/desktop/test/fake-cast-receiver.ts` is a Cast device 
 xvfb-run -a node test/e2e/cast-tv.ts node_modules/electron/dist/electron -- . --no-sandbox
 ```
 
-A Linux machine without such a network can make one that touches nothing else, in a network namespace:
+A Linux machine without such a network can make one that touches nothing else, in a uniquely named network namespace inside a subshell that deletes only the namespace it created (never a shared fixed name such as `tv`, which would collide with or tear down another session). On Forge, run this on a disposable boat.dev VM rather than creating namespaces on the shared host:
 
 ```sh
-sudo ip netns add tv
-sudo ip netns exec tv ip link set lo up
-sudo ip netns exec tv ip link add eth0 type dummy
-sudo ip netns exec tv ip addr add 192.168.77.1/24 dev eth0
-sudo ip netns exec tv ip link set eth0 multicast on up
-sudo ip netns exec tv ip route add 224.0.0.0/4 dev eth0
-sudo ip netns exec tv sudo -u "$USER" env PATH="$PATH" HOME="$HOME" \
-  xvfb-run -a node test/e2e/cast-tv.ts node_modules/electron/dist/electron -- . --no-sandbox
-sudo ip netns delete tv
+(
+  set -eu
+  ns=$(mktemp -u mrstreamer-tv-XXXXXX)
+  sudo ip netns add "$ns"
+  cleanup() { sudo ip netns delete "$ns"; }
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  sudo ip netns exec "$ns" ip link set lo up
+  sudo ip netns exec "$ns" ip link add eth0 type dummy
+  sudo ip netns exec "$ns" ip addr add 192.168.77.1/24 dev eth0
+  sudo ip netns exec "$ns" ip link set eth0 multicast on up
+  sudo ip netns exec "$ns" ip route add 224.0.0.0/4 dev eth0
+  sudo ip netns exec "$ns" sudo -u "$USER" env PATH="$PATH" HOME="$HOME" \
+    xvfb-run -a node test/e2e/cast-tv.ts node_modules/electron/dist/electron -- . --no-sandbox
+)
 ```
 
 `apps/desktop/test/e2e/airplay-tv.ts` runs AirPlay through a development build's window on a Mac, by hand, and closes that window while the TV plays: only macOS keeps the app running without its window. The TV is the stand-in helper. The app looks for its helper in its own folder, so the script starts the built app from a folder it makes, with the stand-in in the helper's place, and plays the system, the viewer at Apple's list and the TV, which fetches what it is sent from the app's local network address. The window closes as from its close button, `BrowserWindow.close` through the main process's inspector, and comes back by the event a click on the Dock icon sends. It checks that:
@@ -507,7 +516,7 @@ node scripts/ci-test-results.ts .local/test-results.json
 
 Run it from the repository's root. Without ffmpeg the media files fail it, and on Windows so do the files that skip there: the rule is CI's, on Linux.
 
-The Test job uploads the report as the artifact `test-results-<run id>-<attempt>`, kept seven days, whether or not the tests passed. Release fallback names it `test-results-<version>-<attempt>`, identifying the one candidate. When Release reuses validation, no new Test report is uploaded; the run summary names the producer Checks run, attempt and immutable validation artifact. The report's paths are the runner's, so read a downloaded one with `jq` rather than the check:
+The Test job uploads the report as the artifact `test-results-<run id>-<attempt>`, kept seven days, whether or not the tests passed. Release fallback names it `test-results-<version>-<attempt>`, identifying the one candidate. When Release reuses validation, no new Test report is uploaded; the run summary names the producer Checks run, attempt and immutable validation artifact. When T3's PR and CI tools are available, use `pull_request_read` (with `include: ["checks", "artifacts"]`), `ci_logs` and `ci_rerun` to inspect PR checks, failing logs and artifacts; otherwise, or for runs outside a PR, use `gh run view <run id> --log-failed -R Mr-Streamer-OSS/MrStreamer` or download the report and read it with `jq` (its paths are the runner's, so don't pass a downloaded report to `scripts/ci-test-results.ts`):
 
 ```sh
 gh run download <run id> -n test-results-<run id>-<attempt> -D .local/ci-report
