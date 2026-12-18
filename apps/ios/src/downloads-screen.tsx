@@ -52,7 +52,9 @@ interface Section {
 /** A section's heading, said in the interface language as it draws. */
 const heading = (key: Section["key"]) => (key === "queue" ? t("Queue") : t("On this device"));
 
-export function DownloadsScreen() {
+export function DownloadsScreen({
+  providerKnown = true,
+}: { readonly providerKnown?: boolean } = {}) {
   // Drawn again in a new language where it stands; the queue and its order are left as they are.
   const locale = useLocale();
   const list = useDownloads();
@@ -99,7 +101,12 @@ export function DownloadsScreen() {
         ) : null
       }
       renderItem={({ item }) => (
-        <Row item={item} first={line[0] === item} last={line.at(-1) === item} />
+        <Row
+          item={item}
+          first={line[0] === item}
+          last={line.at(-1) === item}
+          providerKnown={providerKnown}
+        />
       )}
       ItemSeparatorComponent={Separator}
       ListEmptyComponent={
@@ -152,11 +159,13 @@ const Row = memo(function Row({
   item,
   first,
   last,
+  providerKnown,
 }: {
   item: Download;
   /** Whether it is the first, or last, of the downloads waiting their turn. */
   first: boolean;
   last: boolean;
+  providerKnown: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
   // A row draws again by itself in a new language, as the list keeps its rows.
@@ -184,7 +193,10 @@ const Row = memo(function Row({
       : null;
 
   const left = watched ? timeLeftOf({ ...watched, finished: false }) : null;
-  const kept = copy && !item.subscription ? t("Provider removed, copy kept") : null;
+
+  const kept =
+    copy && !item.subscription && providerKnown ? t("Provider removed, copy kept") : null;
+
   const red = status.kind === "failed" || status.kind === "missing";
   const primary = PRIMARY[status.kind];
 

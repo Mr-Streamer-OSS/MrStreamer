@@ -5,7 +5,6 @@ import { type } from "arktype";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import type { Title } from "@mrstreamer/contracts/ondemand";
 import { ownedId, sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
-import { File, Paths } from "expo-file-system";
 import { readJson, writeJson } from "./files.ts";
 import { store, useStore } from "./store.ts";
 
@@ -52,11 +51,6 @@ const EMPTY: SavedState = { subscription: null, recent: [], region: null };
 const RECENT = 12;
 
 const FILE = "state.json";
-
-/** Whether nothing was saved since the app was installed. */
-export function firstLaunch(): boolean {
-  return !new File(Paths.document, FILE).exists;
-}
 
 /** The file's state, read once, then kept as written. */
 const cached = store<SavedState | null>(null);

@@ -37,6 +37,8 @@ vi.mock("../src/telemetry/index.ts", () => ({
 }));
 
 vi.mock("../src/account.ts", () => ({
+  useRoster: () => ({ kind: "ready", members: [] }),
+  retryRestore: async () => undefined,
   add: (input: { server: string }) =>
     new Promise<void>((resolve, reject) => {
       signIns.push({
