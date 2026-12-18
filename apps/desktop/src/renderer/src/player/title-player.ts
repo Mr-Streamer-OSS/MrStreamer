@@ -21,12 +21,14 @@ import {
 // An episode knows the next one in its series: the next the viewer hasn't watched, in the version
 // that plays, since one played or marked watched already is passed over. At its end that one
 // plays after a countdown, unless the viewer turned it off or cancels; Next plays it at once.
-// Which one it is comes from the viewing record alone: it is asked as the episode opens, as the
-// record changes, as the episode ends and once more before the next one opens, so a mark made
-// meanwhile counts, and while the record doesn't answer none is offered and none opens. A mark
-// alone never stops, moves or starts anything that plays. Watching an episode into its credits
-// records that the series is finished once no numbered episode is left to watch: one before it
-// that isn't watched keeps the series in Continue watching.
+// The next episode opens only once main kept this episode's progress, unless the viewer
+// deliberately chooses to advance without saving: a refused save stops the countdown, warns, and
+// offers Retry or Next episode. Which one it is comes from the viewing record alone: it is asked
+// as the episode opens, as the record changes, as the episode ends and once more before the next
+// one opens, so a mark made meanwhile counts, and while the record doesn't answer none is offered
+// and none opens. A mark alone never stops, moves or starts anything that plays. Watching an
+// episode into its credits records that the series is finished once no numbered episode is left
+// to watch: one before it that isn't watched keeps the series in Continue watching.
 //
 // With a receiver on the network connected (see output.ts), a title plays there instead: it is
 // opened and loaded through the main process, the controls here command the receiver, and the
@@ -302,6 +304,11 @@ export interface TitlePlayerState {
   /** Seconds until the next episode. Zero is pending Instant; null means no countdown. */
   readonly countdown: number | null;
   /**
+   * Saving this streamed episode's progress failed before advancing: the countdown stopped and
+   * the transition UI offers Retry (save and advance) or Next episode (advance without saving).
+   */
+  readonly nextSaveFailed: boolean;
+  /**
    * Started as the next episode, by the countdown or Next, and not played yet: a failure then
    * means it didn't start.
    */
@@ -339,6 +346,7 @@ const idle: TitlePlayerState = {
   next: undefined,
   nextCopy: undefined,
   countdown: null,
+  nextSaveFailed: false,
   continued: false,
   shows: null,
   confirmed: null,
@@ -552,6 +560,24 @@ let checkpoint: ReturnType<typeof setInterval> | null = null;
 
 /** Settles once the main process answered the last save of how far a title got. */
 let saving: Promise<void> = Promise.resolve();
+
+/**
+ * An in-flight streamed progress save for the open play, so an immediate advance (such as
+ * Instant autoplay or a rapid second Retry press) awaits the save already under way instead of
+ * sending a duplicate write for the same position.
+ */
+let activeProviderSave: {
+  readonly play: number;
+  readonly position: number;
+  readonly duration: number;
+  readonly kept: Promise<boolean>;
+} | null = null;
+
+/**
+ * Set synchronously around `titlePlayer.open` from `playNextProvider`, so `closeTitle` does not
+ * send a duplicate progress write after saving succeeded or after the viewer skipped saving.
+ */
+let skipCloseSave = false;
 
 // A refused final save stays retryable even after the player closes. A newer save for
 // the same copy cancels the older retry, including a late answer from that save.
@@ -785,25 +811,43 @@ function save(): Promise<boolean> {
   // A copy keeps its own, whatever its subscription's record says.
   if (now.kind === "copy") return saveCopy(now, position, duration);
   const owner = playOwner;
+  const myPlay = play;
+  const clamped = Math.min(position, duration);
 
   let saved: Promise<unknown> = callForProfile(owner, "viewing.recordProgress", {
     commandId: crypto.randomUUID(),
     title: now.title,
-    position: Math.min(position, duration),
+    position: clamped,
     duration,
     since: openedAt,
   });
 
   if (next === null && isFinished(position, duration)) {
-    const mine = { play, since: openedAt, owner };
+    const mine = { play: myPlay, since: openedAt, owner };
     saved = saved.then(() => finishSeries(now, mine));
   }
 
+  let pending: NonNullable<typeof activeProviderSave> | null = null;
+
   const kept = saved.then(
-    () => true,
-    () => false,
+    () => {
+      if (activeProviderSave === pending) activeProviderSave = null;
+
+      if (myPlay === play && store.getState().nextSaveFailed) {
+        store.setState({ nextSaveFailed: false });
+      }
+
+      return true;
+    },
+    () => {
+      if (activeProviderSave === pending) activeProviderSave = null;
+
+      return false;
+    },
   );
 
+  pending = { play: myPlay, position: clamped, duration, kept };
+  activeProviderSave = pending;
   saving = kept.then(() => {});
 
   return kept;
@@ -943,7 +987,7 @@ function stopCountdown(): void {
  * marked and a change made while it played count. Nothing counts down while the record doesn't
  * say what comes next, or for a copy, until main's list says the next one's copy is complete here.
  */
-function countDown(mine: number): Promise<void> {
+function countDown(mine: number, endedSave?: Promise<boolean>): Promise<void> {
   // A sleep timer for the end is spent here: the record is still asked, for the series' end.
   const asleep = store.getState().sleep?.kind === "end";
 
@@ -970,7 +1014,7 @@ function countDown(mine: number): Promise<void> {
     if (countdownHeld || request !== nextRequest) return;
 
     if (preferences.autoplayNext === false) return stopCountdown();
-    tickCountdown();
+    tickCountdown(endedSave);
   })();
 
   return pending.ready;
@@ -1000,9 +1044,16 @@ async function resumeCountdown(): Promise<void> {
 }
 
 /** Takes a second off the countdown each second, and plays the next episode at zero. */
-function tickCountdown(): void {
+function tickCountdown(endedSave?: Promise<boolean>): void {
   // Instant and an expired countdown have no artificial tick, including after a Settings hold.
-  if (store.getState().countdown === 0) return titlePlayer.playNext();
+  if (store.getState().countdown === 0) {
+    if (endedSave && store.getState().now?.kind === "provider") {
+      return void playNextProvider({ endedSave });
+    }
+
+    return titlePlayer.playNext();
+  }
+
   countdownTimer = setInterval(() => {
     const left = (store.getState().countdown ?? 0) - 1;
 
@@ -1014,6 +1065,97 @@ function tickCountdown(): void {
     store.setState({ countdown: 0 });
     titlePlayer.playNext();
   }, 1000);
+}
+
+/**
+ * Ensures the open streamed episode's progress is kept before advancing, reusing an in-flight
+ * save for the exact same play and position (or `endedSave` for an immediate Instant transition)
+ * rather than sending duplicate writes.
+ */
+function saveProviderBeforeNext(endedSave?: Promise<boolean>): Promise<boolean> {
+  if (receiver) return Promise.resolve(true);
+
+  if (endedSave) return endedSave;
+  const state = store.getState();
+  const duration = savedLength(state);
+
+  if (!state.now || duration === null || state.position <= 0) return Promise.resolve(true);
+  const clamped = Math.min(state.position, duration);
+
+  if (
+    activeProviderSave &&
+    activeProviderSave.play === play &&
+    activeProviderSave.position === clamped &&
+    activeProviderSave.duration === duration
+  ) {
+    return activeProviderSave.kept;
+  }
+
+  return save();
+}
+
+/**
+ * Opens the next unwatched streamed episode once main kept this episode's progress (unless
+ * `skipSave` was deliberately chosen) and the record read again still names a next episode.
+ * A refused save stops the countdown, keeps this episode on screen, alerts the viewer and offers
+ * Retry or a deliberate advance without saving.
+ */
+async function playNextProvider({
+  skipSave = false,
+  endedSave,
+}: {
+  readonly skipSave?: boolean;
+  readonly endedSave?: Promise<boolean>;
+} = {}): Promise<void> {
+  const { now, continued, phase } = store.getState();
+
+  if (continued && phase.kind !== "failed") return;
+
+  if (now?.kind !== "provider" || !now.series) return;
+
+  if (countdownTimer) clearInterval(countdownTimer);
+  countdownTimer = null;
+  const { series } = now;
+  const mine = ++nextRequest;
+
+  if (!skipSave) {
+    // When the record hasn't named a next episode yet, check before saving so N with none left
+    // does not report a spurious save refusal.
+    if (!store.getState().next) {
+      const known = await refreshNext();
+
+      if (mine !== nextRequest) return;
+
+      if (!known || !store.getState().next) return stopCountdown();
+    }
+
+    const kept = await saveProviderBeforeNext(endedSave);
+
+    if (mine !== nextRequest) return;
+
+    if (!kept) {
+      stopCountdown();
+      store.setState({ nextSaveFailed: true });
+      flash(t("Couldn't save. Try again."));
+
+      return;
+    }
+  }
+
+  const known = await refreshNext();
+
+  // Taken back meanwhile, or asked for again: the last press opens it, once.
+  if (mine !== nextRequest) return;
+  const { next } = store.getState();
+
+  if (!known || !next) return stopCountdown();
+  skipCloseSave = true;
+
+  try {
+    void titlePlayer.open(episodeNow(series, next), 0, true);
+  } finally {
+    skipCloseSave = false;
+  }
 }
 
 /**
@@ -1120,6 +1262,7 @@ async function run(asked: number, attempt = 0, paused = false): Promise<void> {
         ? { kind: "starting" }
         : { kind: "reconnecting", attempt, of: RECONNECT_DELAYS_MS.length },
     position: start,
+    nextSaveFailed: false,
   });
 
   const started = titleEngine(video, {
@@ -1173,8 +1316,8 @@ async function run(asked: number, attempt = 0, paused = false): Promise<void> {
     observation.end();
     const { duration: length } = store.getState();
     store.setState({ phase: { kind: "ended" }, position: length ?? started.position() });
-    save();
-    void countDown(mine);
+    const endedSave = save();
+    void countDown(mine, endedSave);
   });
   started.onFailure((error) => {
     if (mine !== generation) return;
@@ -1591,6 +1734,7 @@ function moveToReceiver(media: RemoteMedia | null): void {
     subtitleSessionId: null,
     savedSubtitle: null,
     downloadedOn: false,
+    nextSaveFailed: false,
   });
   void openOnReceiver(mine, now, at, { audioId, subtitle }, paused);
 }
@@ -1790,6 +1934,9 @@ outputs.subscribe(outputChanged);
 
 /** Synchronous self-cleanup also serves replacement, which keeps the controller's media claim. */
 function closeTitle(keepObservation = false): void {
+  const skipSave = skipCloseSave;
+  skipCloseSave = false;
+
   if (!receiver && !keepObservation) observation.end();
   const { now, phase } = store.getState();
 
@@ -1812,7 +1959,7 @@ function closeTitle(keepObservation = false): void {
     return;
   }
 
-  save();
+  if (!skipSave) save();
   sought = false;
   generation++;
   stopCountdown();
@@ -2156,14 +2303,15 @@ export const titlePlayer = {
 
   /**
    * Plays the next episode the viewer hasn't watched from its beginning, in the same version of
-   * the series, once this one has closed: for the countdown, Next, N and the system's next track.
+   * the series, once main kept this episode's progress (unless `skipSave` was deliberately chosen)
+   * and this one has closed: for the countdown, Next, N and the system's next track.
    * Which one that is, the record is asked once more first, and only its latest answer opens
    * one: when it doesn't answer, the countdown stops and the episode on offer stays for another
    * try. Nothing opens once the viewer cancelled, skipped back or opened something else while it
    * was asked. Does nothing for movies, with none left after this one, and while the next episode
    * is already starting. A copy goes on to the next copy instead (`playNextCopy`).
    */
-  playNext(): void {
+  playNext(options?: { readonly skipSave?: boolean }): void {
     const { now, continued, phase } = store.getState();
 
     if (continued && phase.kind !== "failed") return;
@@ -2172,18 +2320,7 @@ export const titlePlayer = {
 
     if (now?.kind !== "provider" || !now.series) return;
 
-    if (countdownTimer) clearInterval(countdownTimer);
-    countdownTimer = null;
-    const { series } = now;
-    const mine = ++nextRequest;
-    void refreshNext().then((known) => {
-      // Taken back meanwhile, or asked for again: the last press opens it, once.
-      if (mine !== nextRequest) return;
-      const { next } = store.getState();
-
-      if (!known || !next) return stopCountdown();
-      void titlePlayer.open(episodeNow(series, next), 0, true);
-    });
+    void playNextProvider({ skipSave: options?.skipSave === true });
   },
 
   /** Stops the countdown to the next episode, leaving the end on screen. */
