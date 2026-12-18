@@ -72,5 +72,5 @@ class MainActivity : ReactActivity() {
   }
   override fun onStart() { super.onStart(); app.mrstreamer.player.PlayerPip.started() }
   override fun onStop() { super.onStop(); app.mrstreamer.player.PlayerPip.stopped(this) }
-  override fun onDestroy() { app.mrstreamer.player.PlayerPip.detach(this); super.onDestroy() }
+  override fun onDestroy() { app.mrstreamer.player.PlayerPip.detach(this); reactDelegate?.unloadApp(); super.onDestroy() }
 }
