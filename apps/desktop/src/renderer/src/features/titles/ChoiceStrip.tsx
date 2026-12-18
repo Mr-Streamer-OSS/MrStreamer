@@ -60,7 +60,7 @@ export function ChoiceStrip<T extends string | number>({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => onPick(each.value)}
               className={cn(
-                "h-8 flex-none cursor-default rounded-full px-3.5 text-[0.9375rem] whitespace-nowrap outline-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white/90",
+                "h-8 flex-none cursor-default rounded-full px-3.5 text-[0.9375rem] whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white/90",
                 on
                   ? "bg-primary font-semibold text-primary-foreground"
                   : "font-medium text-muted-foreground hover:bg-white/10 hover:text-foreground",
