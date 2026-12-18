@@ -1800,6 +1800,12 @@ function make(deps: RecordingsDeps) {
       return at === -1 ? key : key.slice(0, at);
     };
 
+    const forgetOccurrence = (key: string) => {
+      why.delete(key);
+      tried.delete(key);
+      absent.delete(key);
+    };
+
     /** Drops in-memory scheduler state for a removed or settled schedule without a relaunch. */
     const forgetSchedule = (id: string) => {
       expiredStarts.delete(id);
@@ -1810,6 +1816,22 @@ function make(deps: RecordingsDeps) {
       for (const key of tried.keys()) if (scheduleOfKey(key) === id) tried.delete(key);
 
       for (const key of absent) if (scheduleOfKey(key) === id) absent.delete(key);
+    };
+
+    /** Drops stale occurrence keys for `id` whose start no longer belongs to `plan`. */
+    const forgetStaleOccurrences = (id: string, plan: RecordingPlan) => {
+      const stale = (key: string) => {
+        if (scheduleOfKey(key) !== id) return false;
+        const start = Number(key.slice(key.lastIndexOf("@") + 1));
+
+        return !occurrences(plan, start, start + 1).some((each) => each.start === start);
+      };
+
+      for (const key of why.keys()) if (stale(key)) why.delete(key);
+
+      for (const key of tried.keys()) if (stale(key)) tried.delete(key);
+
+      for (const key of absent) if (stale(key)) absent.delete(key);
     };
 
     /** The recording a schedule made of `occurrence`, if one did. */
@@ -2053,6 +2075,7 @@ function make(deps: RecordingsDeps) {
             if (!was.settled && !startsOf.has(was.id) && !recordingOf(was.id)) {
               was.plan = match.plan;
               was.channelName = match.channelName;
+              forgetStaleOccurrences(was.id, match.plan);
             }
           } else if (was === null) {
             // Ambiguous overlap cannot safely revive a settled or active airing.
@@ -2135,7 +2158,10 @@ function make(deps: RecordingsDeps) {
         else schedules.delete(id);
         const written = yield* Effect.result(saveSchedules);
 
-        if (written._tag === "Success" && !schedule) forgetSchedule(id);
+        if (written._tag === "Success") {
+          if (!schedule) forgetSchedule(id);
+          else if (was) forgetStaleOccurrences(id, schedule.plan);
+        }
 
         if (written._tag === "Failure") {
           if (was) schedules.set(id, was);
@@ -2607,13 +2633,12 @@ function make(deps: RecordingsDeps) {
           // Taken out meanwhile, as with its subscription, or aborted for sleep/deadline: start nothing.
           if (controller.signal.aborted || !schedules.has(schedule.id)) return null;
 
-          if (startingOn.has(owner))
-            pendingStart.holder = {
-              kind: "schedule",
-              id: schedule.id,
-              title: listed?.title ?? plan.title,
-              until: occurrence.stop,
-            };
+          pendingStart.holder = {
+            kind: "schedule",
+            id: schedule.id,
+            title: listed?.title ?? plan.title,
+            until: occurrence.stop,
+          };
 
           return yield* start(
             plan.channel,
@@ -2625,7 +2650,10 @@ function make(deps: RecordingsDeps) {
             controller,
             {
               onStage: (stage) => {
+                if (startEntry.stage === stage) return;
                 startEntry.stage = stage;
+
+                if (Date.now() - startEntry.started >= RETRY_MS) Effect.runFork(wake);
               },
               onAdmitted: (admitted) => {
                 pendingStart.admitted = admitted;
@@ -2642,9 +2670,7 @@ function make(deps: RecordingsDeps) {
                 return;
 
               if (!schedules.has(schedule.id)) {
-                why.delete(key);
-                tried.delete(key);
-                absent.delete(key);
+                forgetOccurrence(key);
 
                 return;
               }
@@ -2659,9 +2685,7 @@ function make(deps: RecordingsDeps) {
                 return;
 
               if (!schedules.has(schedule.id)) {
-                why.delete(key);
-                tried.delete(key);
-                absent.delete(key);
+                forgetOccurrence(key);
 
                 return;
               }
@@ -2676,9 +2700,7 @@ function make(deps: RecordingsDeps) {
                 return;
 
               if (!schedules.has(schedule.id)) {
-                why.delete(key);
-                tried.delete(key);
-                absent.delete(key);
+                forgetOccurrence(key);
 
                 return;
               }
@@ -2779,8 +2801,8 @@ function make(deps: RecordingsDeps) {
     );
 
     /**
-     * Goes on with each paused recording whose time remains, asking at most every RETRY_MS and
-     * one start at a time on its subscription, and ends for good one whose time passed meanwhile.
+     * Goes on with each paused recording whose time remains, asking at most every RETRY_MS up to
+     * its subscription's connection limit, and ends for good one whose time passed meanwhile.
      * Answers whether one still pauses. Only runs in a turn.
      */
     const resumeDue = (now: number) =>
@@ -2850,6 +2872,9 @@ function make(deps: RecordingsDeps) {
           const { subscriptionId } = record.channel;
 
           if (yield* pendingFull(subscriptionId)) continue;
+
+          // Suspend may land while pendingFull reads subscriptions; check synchronously before starting.
+          if (asleep !== null) continue;
 
           if ((resumeTried.get(record.id) ?? -Infinity) + RETRY_MS > now) continue;
           resumeTried.set(record.id, now);
@@ -3072,9 +3097,7 @@ function make(deps: RecordingsDeps) {
             }
 
             if (expired?.start === occurrence.start) expiredStarts.delete(kept.id);
-            why.delete(key);
-            absent.delete(key);
-            tried.delete(key);
+            forgetOccurrence(key);
 
             if (settling) through = occurrence.stop;
             continue;
@@ -3083,9 +3106,7 @@ function make(deps: RecordingsDeps) {
           // Recorded, and stopped or cut short already: the rest of its time is done with too.
           // Not while its start is still answering: one whose record couldn't be kept goes.
           if (made && !isLive(made) && reason !== "starting") {
-            why.delete(key);
-            absent.delete(key);
-            tried.delete(key);
+            forgetOccurrence(key);
 
             if (settling) through = occurrence.stop;
             continue;
@@ -3097,21 +3118,26 @@ function make(deps: RecordingsDeps) {
           else if (hold === undefined) {
             if (reason === undefined) why.set(key, "unread");
             retry = true;
-          } else if (asleep !== null) {
-            retry = true;
-          } else if (yield* pendingFull(kept.plan.channel.subscriptionId)) {
-            // Pending starts fill this subscription's connections; this occurrence waits.
-            if (reason === undefined) why.set(key, "busy");
-            retry = true;
+          } else {
+            const full = asleep === null && (yield* pendingFull(kept.plan.channel.subscriptionId));
+
+            // Re-check synchronously after pendingFull so suspend cannot race startOccurrence.
+            if (asleep !== null) {
+              retry = true;
+            } else if (full) {
+              // Pending starts fill this subscription's connections; this occurrence waits.
+              if (reason === undefined) why.set(key, "busy");
+              retry = true;
+            }
+            // Busy asks again soon; a failed start, which may not change, once a minute.
+            else if (
+              (tried.get(key) ?? -Infinity) + (reason === "busy" ? RETRY_MS : CHECK_MS) <=
+              now
+            ) {
+              tried.set(key, now);
+              startOccurrence(kept, occurrence, now);
+            } else retry = true;
           }
-          // Busy asks again soon; a failed start, which may not change, once a minute.
-          else if (
-            (tried.get(key) ?? -Infinity) + (reason === "busy" ? RETRY_MS : CHECK_MS) <=
-            now
-          ) {
-            tried.set(key, now);
-            startOccurrence(kept, occurrence, now);
-          } else retry = true;
         }
 
         kept = { ...kept, through };
@@ -3123,6 +3149,7 @@ function make(deps: RecordingsDeps) {
         if (once) {
           schedules.delete(kept.id);
           forgetSchedule(kept.id);
+          found.delete(kept.id);
         } else schedules.set(kept.id, kept);
         dirty ||= once || !isDeepStrictEqual(kept, schedule);
       }

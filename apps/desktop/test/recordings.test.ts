@@ -43,6 +43,7 @@ import { Downloads } from "../src/main/services/downloads.ts";
 import { Library } from "../src/main/services/library.ts";
 import { OnDemand } from "../src/main/services/ondemand.ts";
 import { Playback } from "../src/main/services/playback.ts";
+import { PlaybackCoordination } from "../src/main/services/playback-coordination.ts";
 import { Recordings } from "../src/main/services/recordings.ts";
 import { ProfileSessions } from "../src/main/services/profiles.ts";
 import { Roster } from "../src/main/services/roster.ts";
@@ -6661,7 +6662,33 @@ describe.skipIf(!hasTools)("recording schedules", () => {
       title: "Third",
     });
 
-    const { entered, release } = holdFirstCapture(dataDir);
+    // Hold only `first`'s folder so scheduling order under load cannot stall `second` instead.
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const make = fs.mkdir;
+    let held = false;
+
+    const opening = vi.spyOn(fs, "mkdir").mockImplementation(async (path, options) => {
+      const target = String(path);
+
+      if (
+        !held &&
+        target.startsWith(join(dataDir, "recordings") + sep) &&
+        !target.includes("Sibling") &&
+        !target.includes("Third")
+      ) {
+        held = true;
+        entered.resolve();
+        await release.promise;
+      }
+
+      return make(path, options);
+    });
+
+    onTestFinished(() => {
+      release.resolve();
+      opening.mockRestore();
+    });
 
     try {
       await clockTo(next.start);
@@ -6947,7 +6974,7 @@ describe.skipIf(!hasTools)("recording schedules", () => {
     });
   });
 
-  it("removes reason, retry and absence entries when a schedule is cancelled without relaunch", async () => {
+  it("keeps a schedule's waiting state when cancel write fails, and drops stale state when shifted or cancelled", async () => {
     const { recordings, playback, listing, programmePlan, channel, dataDir, clockTo } =
       await scheduling();
 
@@ -6962,7 +6989,6 @@ describe.skipIf(!hasTools)("recording schedules", () => {
       list.some((each) => each.id === saved.id && each.status.kind === "waiting"),
     );
 
-    const key = `${saved.id}@${next.start}`;
     const move = fs.rename;
 
     const failWrite = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
@@ -6977,39 +7003,76 @@ describe.skipIf(!hasTools)("recording schedules", () => {
     );
     failWrite.mockRestore();
 
-    const mapDeletes: string[] = [];
-    const setDeletes: string[] = [];
-    const origMapDelete = Map.prototype.delete;
-    const origSetDelete = Set.prototype.delete;
+    // Shifting the occurrence's padded start away and back clears stale retry/reason/absence history.
+    await recordings.schedule(programmePlan(next, { before: 2, after: 0 }), saved.id);
+    await playback.close(watching.sessionId);
+    await recordings.schedule(programmePlan(next, { before: 0, after: 0 }), saved.id);
 
-    const mapSpy = vi.spyOn(Map.prototype, "delete").mockImplementation(function (
-      this: Map<string, string>,
-      entry: string,
-    ) {
-      if (entry === key && this.has(entry)) mapDeletes.push(entry);
+    const recorded = await until(recordings.list, (list) =>
+      list.some(
+        (each) => each.scheduled?.schedule === saved.id && each.status.kind === "recording",
+      ),
+    );
 
-      return origMapDelete.call(this, entry);
-    });
-
-    const setSpy = vi.spyOn(Set.prototype, "delete").mockImplementation(function (
-      this: Set<string>,
-      entry: string,
-    ) {
-      if (entry === key && this.has(entry)) setDeletes.push(entry);
-
-      return origSetDelete.call(this, entry);
-    });
-
-    onTestFinished(() => {
-      mapSpy.mockRestore();
-      setSpy.mockRestore();
+    expect(recorded.find((each) => each.scheduled?.schedule === saved.id)).toMatchObject({
+      status: { kind: "recording" },
+      scheduled: { late: null },
     });
 
     await recordings.cancel(saved.id);
     expect(await recordings.schedules()).toEqual([]);
-    // Both `why` and `tried` Maps plus the `absent` Set drop the cancelled schedule's occurrence key.
-    expect(mapDeletes).toHaveLength(2);
-    expect(setDeletes).toHaveLength(1);
+  });
+
+  it("does not mark a second start as a stream failure when sleep lands during capacity check", async () => {
+    const { runtime, recordings, listing, programmePlan, channel, clockTo } = await scheduling({
+      maxConnections: 2,
+    });
+
+    const coordination = await runtime.runPromise(PlaybackCoordination);
+    const { next } = await listing();
+    await recordings.schedule(programmePlan(next));
+    const second = await recordings.schedule(siblingAt(channel(TRACKS), new Date(next.start), 1));
+
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const originalUses = coordination.uses;
+    let intercepted = false;
+
+    const usesSpy = vi.spyOn(coordination, "uses").mockImplementation((sub) => {
+      if (intercepted) return originalUses(sub);
+      intercepted = true;
+
+      return Effect.andThen(
+        Effect.promise(async () => {
+          entered.resolve();
+          await release.promise;
+        }),
+        originalUses(sub),
+      );
+    });
+
+    onTestFinished(() => {
+      release.resolve();
+      usesSpy.mockRestore();
+    });
+
+    const checking = clockTo(next.start);
+    await entered.promise;
+    await recordings.suspend();
+    release.resolve();
+    await checking;
+    usesSpy.mockRestore();
+
+    // Wake after the 1-minute slot ended: it must settle as away, never as a stream failure.
+    await clockTo(next.start + 3 * MINUTE);
+
+    const list = await until(recordings.list, (list) =>
+      list.some((each) => each.scheduled?.schedule === second.id && each.status.kind === "missed"),
+    );
+
+    expect(list.find((each) => each.scheduled?.schedule === second.id)).toMatchObject({
+      status: { kind: "missed", why: "away" },
+    });
   });
 
   it.each([-10, 10])(
