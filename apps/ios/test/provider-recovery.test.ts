@@ -133,14 +133,56 @@ vi.mock("react-native-safe-area-context", async () => ({
   SafeAreaView: (await import("./react-native.ts")).reactNative.View,
 }));
 
-vi.mock("react-native", async () => ({
-  ...(await import("./react-native.ts")).reactNative,
-  Alert: { alert: (title: string) => void scenario.alerts.push(title) },
-  AppState: {
-    currentState: "active",
-    addEventListener: () => ({ remove: () => undefined }),
-  },
-}));
+vi.mock("react-native", async () => {
+  const { createElement, Fragment } = await import("react");
+  const base = (await import("./react-native.ts")).reactNative;
+
+  return {
+    ...base,
+    Alert: { alert: (title: string) => void scenario.alerts.push(title) },
+    AppState: {
+      currentState: "active",
+      addEventListener: () => ({ remove: () => undefined }),
+    },
+    Animated: {
+      View: base.View,
+      Value: class {
+        setValue() {}
+      },
+      timing: () => ({ start: () => undefined }),
+    },
+    PanResponder: { create: () => ({ panHandlers: {} }) },
+    SectionList: (props: {
+      sections: readonly { key: string; data: readonly { id: string }[] }[];
+      renderSectionHeader: (info: {
+        section: { key: string; data: readonly { id: string }[] };
+      }) => React.ReactNode;
+      renderSectionFooter: (info: {
+        section: { key: string; data: readonly { id: string }[] };
+      }) => React.ReactNode;
+      renderItem: (info: { item: { id: string } }) => React.ReactNode;
+      ListEmptyComponent?: React.ReactNode;
+      ListFooterComponent?: React.ReactNode;
+    }) =>
+      createElement(
+        "div",
+        null,
+        props.sections.length === 0 ? props.ListEmptyComponent : null,
+        props.sections.map((section) =>
+          createElement(
+            Fragment,
+            { key: section.key },
+            props.renderSectionHeader({ section }),
+            section.data.map((item) =>
+              createElement(Fragment, { key: item.id }, props.renderItem({ item })),
+            ),
+            props.renderSectionFooter({ section }),
+          ),
+        ),
+        props.ListFooterComponent,
+      ),
+  };
+});
 
 vi.mock("expo-router", async () => {
   const { createElement } = await import("react");
@@ -232,6 +274,7 @@ function resetFilesystem() {
 
 let unmountRoot = () => {};
 let unmountConnect = () => {};
+let unmountOffline = () => {};
 
 beforeEach(async () => {
   await background.forceQuit();
@@ -260,6 +303,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  unmountOffline();
+  unmountOffline = () => {};
+
   unmountConnect();
   unmountConnect = () => {};
 
@@ -401,6 +447,7 @@ async function launchApp() {
   const reminders = await import("../src/reminders.ts");
   const { default: RootLayout } = await import("../src/app/_layout.tsx");
   const { default: Connect } = await import("../src/app/connect.tsx");
+  const { default: OfflineDownloads } = await import("../src/app/offline.tsx");
 
   const rootContainer = document.createElement("div");
   const root = createRoot(rootContainer);
@@ -423,7 +470,18 @@ async function launchApp() {
     return connectContainer;
   };
 
-  return { account, startup, downloads, reminders, rootContainer, mountConnect };
+  const mountOffline = async () => {
+    const offlineContainer = document.createElement("div");
+    const offlineRoot = createRoot(offlineContainer);
+    await React.act(async () => {
+      offlineRoot.render(React.createElement(OfflineDownloads));
+    });
+    unmountOffline = () => React.act(() => offlineRoot.unmount());
+
+    return offlineContainer;
+  };
+
+  return { account, startup, downloads, reminders, rootContainer, mountConnect, mountOffline };
 }
 
 describe("iOS provider registry recovery", () => {
@@ -434,6 +492,7 @@ describe("iOS provider registry recovery", () => {
     { mode: "list-refused", legacyState: false, expectedReason: "unreadable" },
     { mode: "corrupt-json", legacyState: true, expectedReason: "corrupt" },
     { mode: "corrupt-json", legacyState: false, expectedReason: "corrupt" },
+    { mode: "fractional-version", legacyState: false, expectedReason: "corrupt" },
     { mode: "newer-version", legacyState: true, expectedReason: "newer" },
     { mode: "newer-version", legacyState: false, expectedReason: "newer" },
     { mode: "stale-temp-with-refused-primary", legacyState: true, expectedReason: "unreadable" },
@@ -458,6 +517,9 @@ describe("iOS provider registry recovery", () => {
         scenario.refuseList = true;
       } else if (mode === "corrupt-json") {
         expectedRegistryBytes = "{not valid json";
+        writeFileSync(docPath("subscriptions.json"), expectedRegistryBytes);
+      } else if (mode === "fractional-version") {
+        expectedRegistryBytes = JSON.stringify({ version: 1.5, subscriptions: [] });
         writeFileSync(docPath("subscriptions.json"), expectedRegistryBytes);
       } else if (mode === "newer-version") {
         expectedRegistryBytes = JSON.stringify({ version: 2, subscriptions: [] });
@@ -536,8 +598,14 @@ describe("iOS provider registry recovery", () => {
       expect(scenario.fileWrites).toEqual([]);
       expect(scenario.keychainWrites).toEqual([]);
 
-      // Offline downloads remain accessible and playable while refused.
+      // Offline downloads remain accessible and playable while refused, without claiming providers were removed.
       expect(app.downloads.downloadList().items.map((item) => item.id)).toEqual([COPY_ID]);
+      const offline = await app.mountOffline();
+      expect(offline.textContent).toContain("Saved Film");
+      expect(offline.textContent).not.toContain("Provider removed, copy kept");
+      unmountOffline();
+      unmountOffline = () => {};
+
       app.downloads.playDownload(COPY_ID);
       await until(() => scenario.played.length === 1, "local copy playback");
       expect(scenario.played[0]).toContain(`${COPY_ID}/media.mp4`);
@@ -593,7 +661,12 @@ describe("iOS provider registry recovery", () => {
       scenario.refuseList = false;
       scenario.hideExists = false;
 
-      if (mode !== "refused-read" && mode !== "hidden-exists-refused" && mode !== "list-refused") {
+      if (
+        mode !== "refused-read" &&
+        mode !== "hidden-exists-refused" &&
+        mode !== "list-refused" &&
+        mode !== "stale-temp-with-refused-primary"
+      ) {
         writeFileSync(docPath("subscriptions.json"), seeded.registryBytes);
       }
 
@@ -696,15 +769,26 @@ describe("iOS provider registry recovery", () => {
     expect(scenario.keychainWrites).toEqual([]);
   });
 
-  it("refuses without clearing Keychain when legacy state.json is unreadable and subscriptions.json is absent", async () => {
+  it("refuses without clearing Keychain when legacy state.json is unreadable or malformed and subscriptions.json is absent", async () => {
     writeFileSync(
-      docPath("state.json"),
+      docPath("viewing.json"),
       JSON.stringify({
-        subscription: { id: LEGACY_ID, server: one.url, username: ONE.username },
-        recent: ["1"],
-        region: null,
+        version: 1,
+        sequence: 0,
+        receipts: [],
+        imported: true,
+        accounts: {},
+        favouriteMembership: { version: 1, accounts: {} },
       }),
     );
+
+    const legacyBytes = JSON.stringify({
+      subscription: { id: LEGACY_ID, server: one.url, username: ONE.username },
+      recent: ["1"],
+      region: null,
+    });
+
+    writeFileSync(docPath("state.json"), legacyBytes);
     scenario.keychain.set("index", JSON.stringify([LEGACY_ID]));
     scenario.keychain.set(`s.${LEGACY_ID}`, ONE.password);
     scenario.refuseRead = (path) => path.endsWith("/state.json");
@@ -718,13 +802,29 @@ describe("iOS provider registry recovery", () => {
       reason: "unreadable",
       retrying: false,
     });
-    expect(scenario.fileWrites.filter((each) => !each.path.includes("/viewing.json"))).toEqual([]);
+    expect(scenario.fileWrites).toEqual([]);
     expect(scenario.keychainWrites).toEqual([]);
     expect(scenario.keychain.get(`s.${LEGACY_ID}`)).toBe(ONE.password);
     expect(existsSync(docPath("subscriptions.json"))).toBe(false);
 
-    // Once state.json is readable again, retry migrates the legacy subscription cleanly.
+    // Valid JSON with an invalid State schema also refuses without clearing Keychain or writing an empty registry.
     scenario.refuseRead = null;
+    writeFileSync(docPath("state.json"), JSON.stringify({ subscription: "damaged" }));
+    await React.act(async () => {
+      await app.account.retryRestore();
+    });
+    expect(app.account.currentRoster()).toEqual({
+      kind: "failed",
+      reason: "corrupt",
+      retrying: false,
+    });
+    expect(scenario.fileWrites).toEqual([]);
+    expect(scenario.keychainWrites).toEqual([]);
+    expect(scenario.keychain.get(`s.${LEGACY_ID}`)).toBe(ONE.password);
+    expect(existsSync(docPath("subscriptions.json"))).toBe(false);
+
+    // Once state.json is valid and readable again, retry migrates the legacy subscription cleanly.
+    writeFileSync(docPath("state.json"), legacyBytes);
     await React.act(async () => {
       await app.account.retryRestore();
     });

@@ -117,11 +117,20 @@ export type RegistryFailure = "unreadable" | "corrupt" | "newer";
 
 export type RegistryRead =
   | { readonly kind: "present"; readonly file: RegistryFile }
-  | { readonly kind: "absent"; readonly legacyState: boolean }
+  | { readonly kind: "absent"; readonly legacyState: SavedState | null }
   | { readonly kind: "failed"; readonly reason: RegistryFailure };
 
 const DemoValue = lazy(() => type({ version: "1", state: "'active' | 'erasing'" }));
-const NewerVersion = lazy(() => type("number > 1"));
+const NewerVersion = lazy(() => type("number.integer > 1"));
+
+const LegacyState = lazy(() =>
+  type({
+    subscription: type({ id: "string", server: "string", username: "string" }).or("null"),
+    recent: "string[]",
+    "recentChannels?": "string[]",
+    region: "string | null",
+  }),
+);
 
 const isJsonObject = (value: Json): value is JsonObject =>
   type.keywords.object.root.allows(value) && !isCallable(value) && !Array.isArray(value);
@@ -238,17 +247,26 @@ export function loadRegistry(): RegistryRead {
       return { kind: "failed", reason: "unreadable" };
     }
 
+    let raw: Json;
+
     try {
-      JSON.parse(text);
+      raw = JSON.parse(text);
     } catch {
       return { kind: "failed", reason: "corrupt" };
     }
+
+    if (!isJsonObject(raw)) return { kind: "failed", reason: "corrupt" };
+    const parsed = LegacyState()(raw);
+
+    if (parsed instanceof type.errors) return { kind: "failed", reason: "corrupt" };
+
+    return { kind: "absent", legacyState: { ...raw, ...parsed } };
   }
 
-  return { kind: "absent", legacyState: legacyName !== null };
+  return { kind: "absent", legacyState: null };
 }
 
-/** The saved registry when readable and valid, else null (callers fail closed). */
+/** The saved registry when readable and valid, else null for absence or any failure kind so callers fail closed. */
 export function readRegistry(): RegistryFile | null {
   const loaded = loadRegistry();
 

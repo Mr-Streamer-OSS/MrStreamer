@@ -75,7 +75,6 @@ import {
 } from "./sources.ts";
 import {
   migrateRecentChannels,
-  readState,
   rememberChannel,
   withoutVersions,
   writeState,
@@ -941,7 +940,7 @@ function runRestore(): Promise<void> {
       loaded.kind === "present"
         ? loaded.file
         : {
-            registry: loaded.legacyState ? migrated(readState()) : EMPTY_REGISTRY,
+            registry: loaded.legacyState ? migrated(loaded.legacyState) : EMPTY_REGISTRY,
             demo: { kind: "absent" },
             opaque: {},
           };
