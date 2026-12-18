@@ -2,6 +2,16 @@ import { Window } from "happy-dom";
 import { act, createElement as h, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+const frame = vi.hoisted(() => ({ layout: "bar" as "bar" | "rail" }));
+
+const flatLists = vi.hoisted(
+  () =>
+    [] as {
+      stickyHeaderIndices?: readonly number[] | undefined;
+      removeClippedSubviews?: boolean | undefined;
+    }[],
+);
+
 vi.mock("react-native", () => {
   const view = ({
     children,
@@ -36,14 +46,20 @@ vi.mock("react-native", () => {
       ListHeaderComponent,
       ListEmptyComponent,
       ListFooterComponent,
+      stickyHeaderIndices,
+      removeClippedSubviews,
     }: {
       data: unknown[];
       renderItem: (value: { item: unknown; index: number }) => ReactNode;
       ListHeaderComponent?: ReactNode;
       ListEmptyComponent?: ReactNode;
       ListFooterComponent?: ReactNode;
-    }) =>
-      h(
+      stickyHeaderIndices?: readonly number[] | undefined;
+      removeClippedSubviews?: boolean | undefined;
+    }) => {
+      flatLists.push({ stickyHeaderIndices, removeClippedSubviews });
+
+      return h(
         "div",
         {},
         ListHeaderComponent,
@@ -51,7 +67,8 @@ vi.mock("react-native", () => {
           ? data.map((item, i) => h("div", { key: i }, renderItem({ item, index: i })))
           : ListEmptyComponent,
         ListFooterComponent,
-      ),
+      );
+    },
     BackHandler: { addEventListener: () => ({ remove() {} }) },
   };
 });
@@ -104,7 +121,7 @@ vi.mock("../src/live/chrome.tsx", () => {
       h("div", {}, title, actions),
     Snackbar: () => null,
     StatusLine: () => null,
-    useFrame: () => ({ layout: "bar", framed: {} }),
+    useFrame: () => ({ layout: frame.layout, framed: {} }),
     useLargeText: () => false,
     useGaps: () => ({}),
   };
@@ -172,6 +189,8 @@ const root = createRoot(container);
 
 afterEach(async () => {
   await act(async () => root.render(null));
+  frame.layout = "bar";
+  flatLists.length = 0;
   params.country = "";
   sources.state.set({ kind: "ready", sources: [] });
 });
@@ -348,3 +367,53 @@ it.each([
     }
   },
 );
+
+it("keeps Android subview clipping off on Live lists across portrait and landscape rotations", async () => {
+  sources.state.set({
+    kind: "ready",
+    sources: [
+      {
+        id: "source",
+        label: "Provider",
+        kind: "m3u",
+        channels: {
+          kind: "ready",
+          rows: [
+            {
+              key: "source:news",
+              sourceId: "source",
+              title: "News",
+              number: 1,
+              category: "General",
+            },
+          ],
+        },
+      },
+    ],
+  });
+  lists.state.set({ kind: "ready", lists: [] });
+
+  const renderAt = async (layout: "bar" | "rail") => {
+    frame.layout = layout;
+    flatLists.length = 0;
+    await act(async () => root.render(h(LiveScreen)));
+    const rendered = flatLists.at(-1);
+    expect(rendered).toBeDefined();
+
+    return rendered!;
+  };
+
+  const portrait = await renderAt("bar");
+  expect(portrait.stickyHeaderIndices).toEqual([1]);
+  expect(portrait.removeClippedSubviews).toBe(false);
+
+  const landscape = await renderAt("rail");
+  expect(landscape.stickyHeaderIndices).toBeUndefined();
+  expect(landscape.removeClippedSubviews).toBe(false);
+  expect(container.textContent).toContain("News");
+
+  const returned = await renderAt("bar");
+  expect(returned.stickyHeaderIndices).toEqual([1]);
+  expect(returned.removeClippedSubviews).toBe(false);
+  expect(container.textContent).toContain("News");
+});
