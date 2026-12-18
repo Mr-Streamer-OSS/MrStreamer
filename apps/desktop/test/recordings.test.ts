@@ -43,6 +43,7 @@ import { Downloads } from "../src/main/services/downloads.ts";
 import { Library } from "../src/main/services/library.ts";
 import { OnDemand } from "../src/main/services/ondemand.ts";
 import { Playback } from "../src/main/services/playback.ts";
+import { PlaybackCoordination } from "../src/main/services/playback-coordination.ts";
 import { Recordings } from "../src/main/services/recordings.ts";
 import { ProfileSessions } from "../src/main/services/profiles.ts";
 import { Roster } from "../src/main/services/roster.ts";
@@ -6647,6 +6648,433 @@ describe.skipIf(!hasTools)("recording schedules", () => {
     }
   });
 
+  it("starts a second scheduled recording on a spare connection while the first is stalled, and queues a third", async () => {
+    const { provider, recordings, listing, programmePlan, channel, clockTo, dataDir } =
+      await scheduling({ maxConnections: 2 });
+
+    const { next } = await listing();
+    const first = await recordings.schedule(programmePlan(next));
+    const at = new Date(next.start);
+    const second = await recordings.schedule(siblingAt(channel(TRACKS), at, 30));
+
+    const third = await recordings.schedule({
+      ...siblingAt(channel("TEST | H.264 + MP2"), at, 30),
+      title: "Third",
+    });
+
+    // Hold only `first`'s folder so scheduling order under load cannot stall `second` instead.
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const make = fs.mkdir;
+    let held = false;
+
+    const opening = vi.spyOn(fs, "mkdir").mockImplementation(async (path, options) => {
+      const target = String(path);
+
+      if (
+        !held &&
+        target.startsWith(join(dataDir, "recordings") + sep) &&
+        !target.includes("Sibling") &&
+        !target.includes("Third")
+      ) {
+        held = true;
+        entered.resolve();
+        await release.promise;
+      }
+
+      return make(path, options);
+    });
+
+    onTestFinished(() => {
+      release.resolve();
+      opening.mockRestore();
+    });
+
+    try {
+      await clockTo(next.start);
+      await entered.promise;
+
+      const recorded = await until(recordings.list, (list) =>
+        list.some(
+          (each) => each.scheduled?.schedule === second.id && each.status.kind === "recording",
+        ),
+      );
+
+      expect(recorded.find((each) => each.scheduled?.schedule === second.id)).toMatchObject({
+        status: { kind: "recording" },
+        scheduled: { late: null },
+      });
+
+      await clockTo(next.start + 10_000);
+      const shown = await recordings.schedules();
+
+      expect(shown.find((each) => each.id === first.id)?.status).toEqual({
+        kind: "retrying",
+        why: "disk",
+      });
+
+      const waiting = shown.find((each) => each.id === third.id)?.status;
+      expect(waiting?.kind).toBe("waiting");
+
+      if (waiting?.kind === "waiting") {
+        expect(waiting.holders).toHaveLength(2);
+        expect(waiting.holders).toEqual(
+          expect.arrayContaining([
+            { kind: "schedule", title: next.title, until: next.stop },
+            { kind: "recording", title: "Sibling", until: next.start + 30 * MINUTE },
+          ]),
+        );
+      }
+
+      expect(provider.activeStreams()).toBe(1);
+    } finally {
+      release.resolve();
+    }
+
+    await until(
+      recordings.list,
+      (list) =>
+        list.some(
+          (each) => each.scheduled?.schedule === first.id && each.status.kind === "recording",
+        ) &&
+        list.some(
+          (each) => each.scheduled?.schedule === second.id && each.status.kind === "recording",
+        ),
+    );
+    expect(provider.activeStreams()).toBe(2);
+    expect((await recordings.schedules()).find((each) => each.id === third.id)?.status.kind).toBe(
+      "waiting",
+    );
+  });
+
+  it("respects Watch without preemption while a first start stalls in guide lookup, then uses the freed slot", async () => {
+    const { runtime, provider, recordings, playback, channel, clockTo } = await scheduling({
+      maxConnections: 2,
+    });
+
+    const guide = await runtime.runPromise(Guide);
+    const watching = await playback.open(channel("TEST | H.264 + MP2"), ["h264", "aac"]);
+    const player = await fetch(watching.url);
+    await player.body?.getReader().read();
+
+    const at = new Date(TEN_PAST + 2 * MINUTE);
+
+    const first = await recordings.schedule({
+      ...siblingAt(channel(GUIDED), at, 30),
+      title: "First",
+    });
+
+    const second = await recordings.schedule({
+      ...siblingAt(channel(TRACKS), at, 30),
+      title: "Second",
+    });
+
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const schedule = guide.schedule;
+    let held = false;
+
+    const lookup = vi.spyOn(guide, "schedule").mockImplementation((ch, from, to) => {
+      if (held || to !== from + 1) return schedule(ch, from, to);
+      held = true;
+
+      return Effect.promise(async () => {
+        entered.resolve();
+        await release.promise;
+
+        return [];
+      });
+    });
+
+    onTestFinished(() => {
+      release.resolve();
+      lookup.mockRestore();
+    });
+
+    try {
+      await clockTo(at.getTime());
+      await entered.promise;
+      await clockTo(at.getTime() + 10_000);
+
+      const shown = await recordings.schedules();
+      expect(shown.find((each) => each.id === first.id)?.status).toEqual({
+        kind: "retrying",
+        why: "stream",
+      });
+
+      const waiting = shown.find((each) => each.id === second.id)?.status;
+      expect(waiting?.kind).toBe("waiting");
+
+      if (waiting?.kind === "waiting") {
+        expect(waiting.holders).toEqual(
+          expect.arrayContaining([
+            { kind: "schedule", title: "First", until: at.getTime() + 30 * MINUTE },
+            { kind: "watch" },
+          ]),
+        );
+      }
+
+      expect(provider.activeStreams()).toBe(1);
+      await playback.close(watching.sessionId);
+      await clockTo(at.getTime() + 20_000);
+
+      await until(recordings.list, (list) =>
+        list.some(
+          (each) => each.scheduled?.schedule === second.id && each.status.kind === "recording",
+        ),
+      );
+      expect(provider.activeStreams()).toBe(1);
+    } finally {
+      release.resolve();
+    }
+
+    await until(recordings.list, (list) =>
+      list.some(
+        (each) => each.scheduled?.schedule === first.id && each.status.kind === "recording",
+      ),
+    );
+    expect(provider.activeStreams()).toBe(2);
+  });
+
+  it("treats an unknown provider connection limit conservatively as one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(TEN_PAST);
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    const provider = await fakeProvider({ live: true, maxConnections: 2, slotReleaseMs: 0 });
+
+    const host = createServer(async (request, response) => {
+      const url = new URL(request.url ?? "/", provider.url);
+
+      if (url.pathname !== "/player_api.php" || url.searchParams.has("action")) {
+        response.writeHead(307, { Location: url.href }).end();
+
+        return;
+      }
+
+      const answer = (await (await fetch(url)).json()) as { user_info: object };
+      const user_info = { ...answer.user_info, max_connections: "" };
+      response
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ ...answer, user_info }));
+    });
+
+    await new Promise<void>((resolve) => host.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => {
+      host.closeAllConnections();
+      host.close();
+    });
+    const address = host.address();
+
+    if (!address || arkType.keywords.string.root.allows(address)) throw new Error("No address");
+    const dataDir = await tempDir();
+    const started = await app(dataDir);
+    onTestFinished(started.quit);
+
+    const { id: subscriptionId } = await started.subscriptions.add({
+      ...demoLogin(provider),
+      server: `http://127.0.0.1:${address.port}`,
+    });
+
+    await started.library.refresh(subscriptionId);
+    await started.guide.refresh(subscriptionId);
+
+    const channel = (name: string) => ({
+      subscriptionId,
+      id: String(provider.catalogue.channels.find((each) => each.name === name)!.streamId),
+    });
+
+    const at = new Date(TEN_PAST + 2 * MINUTE);
+    await started.recordings.schedule(siblingAt(channel(GUIDED), at, 30));
+    const second = await started.recordings.schedule(siblingAt(channel(TRACKS), at, 30));
+    const { entered, release } = holdFirstCapture(dataDir);
+
+    try {
+      vi.setSystemTime(at.getTime());
+      await started.recordings.check();
+      await entered.promise;
+      await started.recordings.check();
+      expect(
+        (await started.recordings.schedules()).find((each) => each.id === second.id)?.status.kind,
+      ).toBe("waiting");
+      expect(provider.activeStreams()).toBe(0);
+    } finally {
+      release.resolve();
+    }
+
+    await until(started.recordings.list, (list) =>
+      list.some((each) => each.status.kind === "recording"),
+    );
+    expect(provider.activeStreams()).toBe(1);
+  });
+
+  it("clears stale reason and absence history when a rule schedule is dropped and restored", async () => {
+    const { provider, guide, recordings, playback, listing, channel, subscriptionId, clockTo } =
+      await scheduling();
+
+    const { next } = await listing();
+    const guideId = provider.catalogue.channels.find((each) => each.name === GUIDED)!.guideId!;
+    const laterStart = next.stop + 30 * MINUTE;
+    const laterStop = laterStart + 30 * MINUTE;
+
+    const guideWithBoth =
+      `<tv><channel id="${guideId}"><display-name>Test</display-name></channel>` +
+      `<programme channel="${guideId}" start="${xmltvTime(next.start)}" stop="${xmltvTime(next.stop)}"><title>${next.title}</title></programme>` +
+      `<programme channel="${guideId}" start="${xmltvTime(laterStart)}" stop="${xmltvTime(laterStop)}"><title>${next.title}</title></programme></tv>`;
+
+    const guideWithoutNext =
+      `<tv><channel id="${guideId}"><display-name>Test</display-name></channel>` +
+      `<programme channel="${guideId}" start="${xmltvTime(next.start)}" stop="${xmltvTime(next.stop)}"><title>Breaking Special</title></programme>` +
+      `<programme channel="${guideId}" start="${xmltvTime(laterStart)}" stop="${xmltvTime(laterStop)}"><title>${next.title}</title></programme></tv>`;
+
+    provider.serveGuide(guideWithBoth);
+    await guide.refresh(subscriptionId);
+    await recordings.saveRule({
+      title: next.title,
+      channels: [channel(GUIDED)],
+      padding: { before: 0, after: 0 },
+    });
+    await recordings.check();
+    const airing = (await recordings.schedules()).find((each) => each.next?.start === next.start)!;
+    expect(airing).toBeDefined();
+
+    // Sleep past the airing's start while Watch holds the connection so absent, why and tried are all set.
+    const watching = await playback.open(channel(TRACKS), ["h264", "aac"]);
+    const player = await fetch(watching.url);
+    await player.body?.getReader().read();
+    await recordings.suspend();
+    await clockTo(next.start + 3 * MINUTE);
+    await until(recordings.schedules, (list) =>
+      list.some((each) => each.id === airing.id && each.status.kind === "waiting"),
+    );
+
+    // Drop the airing from the guide (leaving the later match) so reconcileRules removes its schedule.
+    provider.serveGuide(guideWithoutNext);
+    await guide.refresh(subscriptionId);
+    await recordings.check();
+    expect((await recordings.schedules()).some((each) => each.id === airing.id)).toBe(false);
+
+    // Close Watch and restore the airing: the re-added rule schedule must not inherit stale busy/away state.
+    await playback.close(watching.sessionId);
+    provider.serveGuide(guideWithBoth);
+    await guide.refresh(subscriptionId);
+    await recordings.check();
+
+    const list = await until(recordings.list, (list) =>
+      list.some(
+        (each) => each.scheduled?.schedule === airing.id && each.status.kind === "recording",
+      ),
+    );
+
+    expect(list.find((each) => each.scheduled?.schedule === airing.id)).toMatchObject({
+      status: { kind: "recording" },
+      scheduled: { late: null },
+    });
+  });
+
+  it("keeps a schedule's waiting state when cancel write fails, and drops stale state when shifted or cancelled", async () => {
+    const { recordings, playback, listing, programmePlan, channel, dataDir, clockTo } =
+      await scheduling();
+
+    const { next } = await listing();
+    const saved = await recordings.schedule(programmePlan(next));
+    const watching = await playback.open(channel(TRACKS), ["h264", "aac"]);
+    const player = await fetch(watching.url);
+    await player.body?.getReader().read();
+    await recordings.suspend();
+    await clockTo(next.start + 3 * MINUTE);
+    await until(recordings.schedules, (list) =>
+      list.some((each) => each.id === saved.id && each.status.kind === "waiting"),
+    );
+
+    const move = fs.rename;
+
+    const failWrite = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (to === join(dataDir, "recordings", "schedules.json")) throw new Error("disk full");
+      await move(from, to);
+    });
+
+    onTestFinished(() => failWrite.mockRestore());
+    await expect(recordings.cancel(saved.id)).rejects.toThrow();
+    expect((await recordings.schedules()).find((each) => each.id === saved.id)?.status.kind).toBe(
+      "waiting",
+    );
+    failWrite.mockRestore();
+
+    // Shifting the occurrence's padded start away and back clears stale retry/reason/absence history.
+    await recordings.schedule(programmePlan(next, { before: 2, after: 0 }), saved.id);
+    await playback.close(watching.sessionId);
+    await recordings.schedule(programmePlan(next, { before: 0, after: 0 }), saved.id);
+
+    const recorded = await until(recordings.list, (list) =>
+      list.some(
+        (each) => each.scheduled?.schedule === saved.id && each.status.kind === "recording",
+      ),
+    );
+
+    expect(recorded.find((each) => each.scheduled?.schedule === saved.id)).toMatchObject({
+      status: { kind: "recording" },
+      scheduled: { late: null },
+    });
+
+    await recordings.cancel(saved.id);
+    expect(await recordings.schedules()).toEqual([]);
+  });
+
+  it("does not mark a second start as a stream failure when sleep lands during capacity check", async () => {
+    const { runtime, recordings, listing, programmePlan, channel, clockTo } = await scheduling({
+      maxConnections: 2,
+    });
+
+    const coordination = await runtime.runPromise(PlaybackCoordination);
+    const { next } = await listing();
+    await recordings.schedule(programmePlan(next));
+    const second = await recordings.schedule(siblingAt(channel(TRACKS), new Date(next.start), 1));
+
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const originalUses = coordination.uses;
+    let intercepted = false;
+
+    const usesSpy = vi.spyOn(coordination, "uses").mockImplementation((sub) => {
+      if (intercepted) return originalUses(sub);
+      intercepted = true;
+
+      return Effect.andThen(
+        Effect.promise(async () => {
+          entered.resolve();
+          await release.promise;
+        }),
+        originalUses(sub),
+      );
+    });
+
+    onTestFinished(() => {
+      release.resolve();
+      usesSpy.mockRestore();
+    });
+
+    const checking = clockTo(next.start);
+    await entered.promise;
+    await recordings.suspend();
+    release.resolve();
+    await checking;
+    usesSpy.mockRestore();
+
+    // Wake after the 1-minute slot ended: it must settle as away, never as a stream failure.
+    await clockTo(next.start + 3 * MINUTE);
+
+    const list = await until(recordings.list, (list) =>
+      list.some((each) => each.scheduled?.schedule === second.id && each.status.kind === "missed"),
+    );
+
+    expect(list.find((each) => each.scheduled?.schedule === second.id)).toMatchObject({
+      status: { kind: "missed", why: "away" },
+    });
+  });
+
   it.each([-10, 10])(
     "settles the original timed-out occurrence when the guide revises its end by %s minutes",
     async (minutes) => {
@@ -6851,7 +7279,7 @@ describe.skipIf(!hasTools)("recording schedules", () => {
     await clockTo(asked + limit - 10_000);
     expect(provider.activeStreams()).toBe(1);
     expect(await recordings.schedules()).toMatchObject([
-      { next: time, status: { kind: "planned" } },
+      { next: time, status: { kind: "retrying", why: "stream" } },
     ]);
 
     // Missed as a stream that couldn't be opened; the request is given up, so the provider's late
@@ -6971,7 +7399,9 @@ describe.skipIf(!hasTools)("recording schedules", () => {
       vi.setSystemTime(at.getTime() + late + limit - 1000);
       await recordings.check();
       expect(await recordings.list()).toEqual([]);
-      expect(await recordings.schedules()).toMatchObject([{ status: { kind: "planned" } }]);
+      expect(await recordings.schedules()).toMatchObject([
+        { status: { kind: "retrying", why: "stream" } },
+      ]);
       vi.setSystemTime(at.getTime() + late + limit);
 
       if (succeeds) {
