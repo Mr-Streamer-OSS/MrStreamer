@@ -181,15 +181,22 @@ it("Watch shows the retained window, pauses on K, explains expired history and g
   expect(ipc.argsOf("playback.open")).toHaveLength(1);
 });
 
-it("pauses timeline polling while Watch controls are hidden during playback and refreshes on wake", async () => {
+it("pauses timeline polling while Watch controls are hidden during playback and refreshes on wake or skip", async () => {
   vi.useFakeTimers();
   const end = Date.now();
 
-  const { container } = await watch({
+  const { container, press } = await watch({
     start: end - 5 * 60_000,
     end,
     cursor: end,
     expired: false,
+  });
+
+  // Settle playback cursor so liveCursor() advances with video.currentTime.
+  await act(async () => {
+    player.element.currentTime = 1;
+    player.element.dispatchEvent(new Event("playing"));
+    await Promise.resolve();
   });
 
   // Wait past IDLE_MS (3000 ms) so controls fade out during steady live playback.
@@ -201,21 +208,45 @@ it("pauses timeline polling while Watch controls are hidden during playback and 
   await act(() => vi.advanceTimersByTimeAsync(10_000));
   expect(ipc.argsOf("playback.timeline")).toHaveLength(callsWhenHidden);
 
-  // Waking controls refreshes immediately with the latest retained window.
+  // Playback advances 20 s while controls stay hidden; J refreshes bounds before seeking so it
+  // rewinds 10 s instead of comparing against the stale end and calling goLive().
+  player.element.currentTime = 20;
   ipc.always("playback.timeline", {
     start: end - 5 * 60_000,
-    end: end + 15_000,
-    cursor: end + 15_000,
+    end: end + 20_000,
+    cursor: end + 20_000,
+    expired: false,
+  });
+  ipc.always("playback.seekLive", {
+    start: end - 5 * 60_000,
+    end: end + 20_000,
+    cursor: end + 10_000,
+    expired: false,
+  });
+  await press("j");
+  await vi.waitFor(() => expect(ipc.argsOf("playback.seekLive").length).toBeGreaterThan(0));
+  expect(ipc.argsOf("playback.seekLive").at(-1)?.at).not.toBeNull();
+  expect(ipc.argsOf("playback.seekLive").at(-1)?.at).toBeCloseTo(end + 10_000, -2);
+
+  // Let controls hide again; waking refreshes immediately with the latest retained window.
+  await act(() => vi.advanceTimersByTimeAsync(3_500));
+  expect(watchView.hasAttribute("data-controls")).toBe(false);
+  const callsBeforeWake = ipc.argsOf("playback.timeline").length;
+
+  ipc.always("playback.timeline", {
+    start: end - 5 * 60_000,
+    end: end + 35_000,
+    cursor: end + 35_000,
     expired: false,
   });
   await act(async () => {
     watchView.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
     await Promise.resolve();
   });
-  expect(ipc.argsOf("playback.timeline")).toHaveLength(callsWhenHidden + 1);
+  expect(ipc.argsOf("playback.timeline")).toHaveLength(callsBeforeWake + 1);
   expect(
     container.querySelector('[role="group"][aria-label="Live rewind"]')?.textContent,
-  ).toContain("5:15 kept");
+  ).toContain("5:35 kept");
 
   // Hiding the document also pauses polling, even while controls are visible.
   const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");

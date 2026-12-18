@@ -347,7 +347,8 @@ function createLiveController(video: HTMLVideoElement) {
   const observation = new PlaybackObservation("live");
   let explicitlySelected: LiveChannel | null = null;
   let selectedOwner: ActiveProfile | null = null;
-  let readingTimeline = false;
+  let readingTimeline: Promise<void> | null = null;
+  let skipGeneration = 0;
   let retainedInfo: StreamInfo | null = null;
   let decoderReleased = false;
 
@@ -1787,15 +1788,15 @@ function createLiveController(video: HTMLVideoElement) {
 
     /** Refreshes retained bounds; a failed read preserves the last observed window. */
     async refreshTimeline(): Promise<void> {
+      if (readingTimeline) return readingTimeline;
       const session = retainedSession;
 
-      if (!session || onReceiver || readingTimeline) return;
+      if (!session || onReceiver) return;
       const scope = pane;
       const owner = selectedOwner;
       const revision = selection;
-      readingTimeline = true;
 
-      try {
+      const reading = (async () => {
         const timeline = await readTimeline(session.sessionId);
 
         if (
@@ -1809,9 +1810,13 @@ function createLiveController(video: HTMLVideoElement) {
         store.setState({
           timeline: timeline ? { ...timeline, cursor, expired: cursor < timeline.start } : null,
         });
-      } finally {
-        readingTimeline = false;
-      }
+      })().finally(() => {
+        if (readingTimeline === reading) readingTimeline = null;
+      });
+
+      readingTimeline = reading;
+
+      return reading;
     },
 
     /** Pauses the picture while the main process keeps this view's capture running. */
@@ -1894,11 +1899,32 @@ function createLiveController(video: HTMLVideoElement) {
     },
 
     /** Moves the retained cursor by `ms`; reaching the newest data goes live. */
-    skip(ms: number): Promise<void> {
+    async skip(ms: number): Promise<void> {
+      const session = retainedSession;
+
+      if (!session || onReceiver || admissionPending() || !store.getState().timeline) return;
+      const requested = rewindSelection;
+      const rev = selection;
+      const scope = pane;
+      const owner = selectedOwner;
+      const attempt = ++skipGeneration;
+      const from = liveCursor();
+      await player.refreshTimeline().catch(() => {});
+
+      if (
+        retainedSession !== session ||
+        rewindSelection !== requested ||
+        selection !== rev ||
+        pane !== scope ||
+        !currentProfile(owner) ||
+        admissionPending() ||
+        attempt !== skipGeneration
+      )
+        return;
       const { timeline } = store.getState();
 
-      if (!timeline) return Promise.resolve();
-      const target = liveCursor() + ms;
+      if (!timeline) return;
+      const target = from + ms;
 
       return target >= timeline.end - LIVE_EDGE_MS
         ? player.goLive()

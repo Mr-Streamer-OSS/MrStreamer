@@ -5,7 +5,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Ellipsis, ListPlus, Plus } from "lucide-react";
-import { useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
 import { CUSTOM_LIST_NAME_MAX, type CustomList } from "@mrstreamer/contracts/custom-lists";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { t } from "@mrstreamer/core/i18n";
@@ -270,12 +270,19 @@ export function ListMenu({
   const [engaged, setEngaged] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const open = useRef(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   useEffect(
     () => () => {
       if (open.current) onOpenChange?.(false);
     },
     [onOpenChange],
   );
+  useLayoutEffect(() => {
+    if (!engaged || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    triggerRef.current?.focus({ preventScroll: true });
+  }, [engaged]);
 
   const label = t("Lists for {name}", { name: channel.title });
 
@@ -285,13 +292,6 @@ export function ListMenu({
   );
 
   if (!engaged) {
-    const openNow = () => {
-      open.current = true;
-      setEngaged(true);
-      setMenuOpen(true);
-      onOpenChange?.(true);
-    };
-
     return (
       <span onClick={keep} onKeyDown={keep}>
         <button
@@ -304,13 +304,16 @@ export function ListMenu({
           onPointerEnter={(event) => {
             if (document.activeElement !== event.currentTarget) setEngaged(true);
           }}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowDown") {
-              event.preventDefault();
-              openNow();
-            }
+          onFocus={() => {
+            restoreFocus.current = true;
+            setEngaged(true);
           }}
-          onClick={openNow}
+          onClick={() => {
+            open.current = true;
+            setEngaged(true);
+            setMenuOpen(true);
+            onOpenChange?.(true);
+          }}
           className={triggerClass}
         >
           <ListPlus className="size-4" />
@@ -330,6 +333,7 @@ export function ListMenu({
         }}
       >
         <Menu.Trigger
+          ref={triggerRef}
           aria-label={label}
           title={t("Lists")}
           onMouseDown={(event) => event.preventDefault()}

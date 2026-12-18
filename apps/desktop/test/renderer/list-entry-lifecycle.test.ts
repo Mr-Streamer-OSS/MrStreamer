@@ -939,4 +939,41 @@ describe("a saved order's answer, and lists newer than it", () => {
     expect(page.rows()).toEqual(["Channel 2", "Channel 1", "Channel 9"]);
     expect(page.text()).not.toContain("from a subscription that isn't saved");
   });
+
+  it("opens a row's lists menu from keyboard focus with Base UI navigation and returns focus on Escape", async () => {
+    await livePage({ kind: "all" }, [ALPHA]);
+
+    const trigger = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Lists for Channel 1"]',
+    )!;
+
+    await act(async () => {
+      trigger.focus();
+    });
+
+    const mountedTrigger = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Lists for Channel 1"]',
+    )!;
+
+    expect(document.activeElement).toBe(mountedTrigger);
+
+    await act(async () => {
+      mountedTrigger.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+      );
+    });
+    await settled();
+    const menu = document.querySelector('[role="menu"]');
+    expect(menu).not.toBeNull();
+    expect(document.activeElement?.getAttribute("role")).toMatch(/^menuitem/);
+
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    await settled();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(mountedTrigger);
+  });
 });

@@ -102,6 +102,7 @@ import { ListMenu, UnlistedRows, type UnlistedChannel } from "./CustomListContro
 import { defined } from "@mrstreamer/core/defined";
 import { useKeptScroll, type KeptSpot } from "../../lib/use-kept-scroll.ts";
 
+/** Fixed unexpanded row height: `h-[3.5rem]` row plus `pb-1` (`0.25rem`). */
 const ROW_REM = 3.75;
 const NONE: readonly string[] = [];
 
@@ -244,14 +245,16 @@ export function ChannelTable({
     onToggleFavourite,
   });
 
-  callbacks.current = {
-    onToggleCopies,
-    onSelectSearch,
-    onWatch,
-    onWatchArchive,
-    onToggleSchedule,
-    onToggleFavourite,
-  };
+  useLayoutEffect(() => {
+    callbacks.current = {
+      onToggleCopies,
+      onSelectSearch,
+      onWatch,
+      onWatchArchive,
+      onToggleSchedule,
+      onToggleFavourite,
+    };
+  });
 
   const rowActions = useMemo(
     () => ({
@@ -796,6 +799,9 @@ function ChannelName({
       (text) => text !== null && text.scrollWidth > text.clientWidth,
     );
 
+  const showTooltip = !covered && (hovered || holding);
+
+  // Reattach when the tooltip wrapper mounts or unmounts so the live spans stay observed.
   useLayoutEffect(() => {
     if (!held) {
       setHolding(false);
@@ -812,7 +818,7 @@ function ChannelName({
     if (line.current) observer.observe(line.current);
 
     return () => observer.disconnect();
-  }, [held, channel.title, details, playing]);
+  }, [held, channel.title, details, playing, showTooltip]);
   // Covered, the pointer can leave unheard: the label waits for the next hover.
   useLayoutEffect(() => {
     if (covered) {
@@ -821,8 +827,6 @@ function ChannelName({
     }
   }, [covered]);
   useEffect(() => clearHoverTimer, []);
-
-  const showTooltip = !covered && (hovered || holding);
 
   const content = (
     <span
@@ -1274,12 +1278,19 @@ function ChannelOptions({
   const [engaged, setEngaged] = useState(false);
   const [open, setOpen] = useState(false);
   const opened = useRef(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   useEffect(
     () => () => {
       if (opened.current) onOpenChange(false);
     },
     [onOpenChange],
   );
+  useLayoutEffect(() => {
+    if (!engaged || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    triggerRef.current?.focus({ preventScroll: true });
+  }, [engaged]);
 
   const label = t("Options for {name}", { name: channel.title });
 
@@ -1300,6 +1311,10 @@ function ChannelOptions({
           onMouseDown={(event) => event.preventDefault()}
           onPointerEnter={(event) => {
             if (document.activeElement !== event.currentTarget) setEngaged(true);
+          }}
+          onFocus={() => {
+            restoreFocus.current = true;
+            setEngaged(true);
           }}
           onClick={() => {
             opened.current = true;
@@ -1326,6 +1341,7 @@ function ChannelOptions({
         }}
       >
         <Popover.Trigger
+          ref={triggerRef}
           aria-label={label}
           title={t("Channel options")}
           onMouseDown={(event) => event.preventDefault()}

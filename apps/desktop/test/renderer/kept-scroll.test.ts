@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function list() {
+async function list(from: number | null = 700) {
   let ready = false;
   ipc.reset();
   let saved = -1;
@@ -28,7 +28,7 @@ async function list() {
     useKeptScroll(
       ref,
       {
-        from: 700,
+        from,
         keep: (top) => {
           saved = top;
         },
@@ -190,13 +190,13 @@ it("waits for the poster grid width before restoring a deep offset", async () =>
 });
 
 it("defers scrollTop reads out of scroll events while preserving the latest offset on unmount", async () => {
-  const page = await list();
+  const page = await list(null);
   page.grow(1000);
   await page.complete();
-  expect(page.position()).toBe(700);
+  expect(page.position()).toBe(0);
 
   let reads = 0;
-  let current = 700;
+  let current = 0;
   const scheduled: FrameRequestCallback[] = [];
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     scheduled.push(callback);
@@ -218,7 +218,7 @@ it("defers scrollTop reads out of scroll events while preserving the latest offs
   });
 
   await act(async () => {
-    for (const next of [760, 820, 880, 940]) {
+    for (const next of [200, 400, 700, 940]) {
       current = next;
       page.element.dispatchEvent(new Event("scroll"));
     }
