@@ -2,8 +2,8 @@
 
 A built-app evidence run proves a ticket's journeys in the built Linux window. Before its first launch:
 
-1. From the checkout's root: `pnpm install --frozen-lockfile`, `pnpm build`, `xvfb-run -a pnpm verify:desktop doctor`. When Electron's download is missing, doctor prints the `node …/install.js` command that fetches it; run it and doctor again.
-2. Select the scenario or journey that the feature entry names. For a path none drives, write a **journey module** in `.local/<ticket>/` and run it with `xvfb-run -a pnpm verify:desktop journey <module>`.
+1. From the checkout's root: `pnpm install --frozen-lockfile`, `pnpm build`, `xvfb-run -a pnpm verify:desktop doctor`. When Electron's download is missing, doctor prints the `node …/install.js` command that fetches it; run it and doctor again. On Forge, run builds and desktop scenarios on the PR's held boat.dev VM (`fleet-boat-bench`) after committing your changes; pass an uncommitted journey folder with `--in .local/<ticket>` (available as `$FLEET_IN` on the VM), copy `.local/verification` into `$FLEET_OUT`, and retrieve it with `--out` kept beside `--in`, never inside it. Omit `xvfb-run` under `fleet-boat-bench exec --record`, which sets `DISPLAY`.
+2. Select the scenario or journey that the feature entry names. For a path none drives, write a **journey module** in `.local/<ticket>/` and run it with `xvfb-run -a pnpm verify:desktop journey <module>` (or `xvfb-run -a pnpm verify:desktop journey "$FLEET_IN/<file>"` on Boat, where `<file>` is the module filename inside `--in .local/<ticket>`).
 3. Check the module against every cause below, then run it. Each one stopped an earlier run. The runner imports and validates a journey before building or launching, so path, syntax and runtime-import failures stop before an app attempt.
 
 ### Journey modules

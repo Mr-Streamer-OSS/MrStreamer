@@ -18,32 +18,32 @@ Nothing in them comes from a real provider, film or person. The channels, progra
 
 ## What you need
 
-Native marketing captures use the workbench Mac mini. Follow the installed `mac-mini` skill, run `onmac check` first, and stop if the Mac or its GUI grants are unavailable. Never switch to a personal Mac. Name the native target before launch. The checkout's own unsigned source build uses a temporary profile, mock keychain, fake provider and fake TMDB. No signing or account is needed.
+Native marketing captures run on the Mac mini (`mini`) from Forge in its `agent` account. Follow the installed `mac-mini` skill, run `onmac check` first, and stop if the Mac, its Agent session or its GUI grants are unavailable. Never switch to a personal Mac. Name the native target before launch. The checkout's own unsigned source build uses a temporary profile, mock keychain, fake provider and fake TMDB. No signing or account is needed.
 
-The Mac needs ffmpeg/ffprobe and the installed CuaDriver daemon with Accessibility and Screen Recording granted to `com.trycua.driver`. Start it with `workbench-cua-driver start`; do not restart a healthy shared daemon. The capture script uses a dedicated session and the owned PID's window titled `Mr. Streamer`. It records full native window captures alongside the page masters and closes only its own instance and session.
+The Mac needs ffmpeg/ffprobe and the installed CuaDriver daemon in the agent account's background session with Accessibility and Screen Recording granted to `com.trycua.driver`. Check grants with `ssh mac-mini 'cua-driver permissions status --json'` and, if the daemon is not running, start it via LaunchServices with `ssh mac-mini 'open -n -g -a CuaDriver --args serve'`; do not restart a healthy shared daemon. The capture script uses a dedicated session and the owned PID's window titled `Mr. Streamer`. It records full native window captures alongside the page masters and closes only its own instance and session.
 
 For a fresh media cache, allow 2.2 GB for the two source downloads and clips. `MR_STREAMER_FFMPEG` can name another ffmpeg, with ffprobe beside it. Existing cache clips and stills can be copied into this checkout's ignored cache. Check the original download sizes/hashes against the demo manifest and retain that evidence, then compare the copied clip/still hashes. Install dependencies on the Mac, never copy Linux `node_modules`.
 
 ## Run it
 
-From this checkout on the workbench:
+From this checkout on Forge (wrap dependency installs and builds in `onmac-job` so heavy Mac work queues on efficiency cores):
 
 ```sh
 onmac check
-onmac run -- pnpm install --frozen-lockfile
-onmac run -- pnpm build
+onmac run -- onmac-job pnpm install --frozen-lockfile
+onmac run -- onmac-job pnpm build
 onmac run -- pnpm verify:desktop doctor
-onmac run -- node apps/desktop/scripts/marketing-demo.ts --cache-dir .local/marketing-media
+onmac run -- onmac-job node apps/desktop/scripts/marketing-demo.ts --cache-dir .local/marketing-media
 onmac run -- node apps/desktop/scripts/marketing-capture.ts --cache-dir .local/marketing-media [--only tv-guide]
 onmac pull docs/assets .local/marketing-masters
 onmac pull .local/marketing-captures .local/marketing-proof
 ```
 
-If doctor reports a missing Electron binary, run the documented `onmac run -- node apps/desktop/node_modules/electron/install.js`, then repeat doctor. Inspect the pulled original PNGs before copying masters and `marketing-capture.json` from the pulled `assets/` folder into `docs/assets`. `--only` with capture names (`library`, `watching`, `live-tv`, `tv-guide`, `home`) refreshes those alone: it takes only the stages they need, writes only their masters and replaces only their manifest entries, each with its own `provenance`. Every master's entry is replaced as soon as the master is written, so a stage that fails later leaves no stale hash. Copy just those files. Keep the unchanged masters and their original provenance; an entry's `provenance` overrides the manifest's top-level capture provenance. Retain raw PNGs and proof on Linux, then run `onmac clean` for this checkout only. Leave every other app, checkout and capture alone.
+If doctor reports a missing Electron binary, run the documented `onmac run -- onmac-job node apps/desktop/node_modules/electron/install.js`, then repeat doctor. Inspect the pulled original PNGs before copying masters and `marketing-capture.json` from the pulled `assets/` folder into `docs/assets`. `--only` with capture names (`library`, `watching`, `live-tv`, `tv-guide`, `home`) refreshes those alone: it takes only the stages they need, writes only their masters and replaces only their manifest entries, each with its own `provenance`. Every master's entry is replaced as soon as the master is written, so a stage that fails later leaves no stale hash. Copy just those files. Keep the unchanged masters and their original provenance; an entry's `provenance` overrides the manifest's top-level capture provenance. Retain raw PNGs and proof on Linux, then run `onmac clean` for this checkout only. Leave every other app, checkout and capture alone.
 
-Finally run `pnpm build:marketing` locally and inspect the real site at wide and 390px widths, then `node apps/marketing/scripts/prepare-assets.ts --readme` for the README's poster. This builds local output; deployment is separate.
+Finally run `pnpm build:marketing` and inspect the real site at wide and 390px widths, then `node apps/marketing/scripts/prepare-assets.ts --readme` for the README's poster. On Forge, `fleet-boat-bench` runs committed `HEAD` rather than working-tree edits, so either commit the copied masters on the branch before running `pnpm build:marketing` and `xvfb-run -a pnpm verify:website` on a held boat.dev VM with `--out` (amending if inspection fails), or pass uncommitted assets with `--in`. Off Forge, run `pnpm build:marketing` locally. This builds local output; deployment is separate.
 
-Linux captures remain available with `xvfb-run -a node apps/desktop/scripts/marketing-capture.ts --cache-dir <ignored cache>`. Linux needs Inter and fontconfig. A Linux capture does not establish native macOS rendering. Do not replace masters with partial or blank captures.
+Linux captures remain available with `xvfb-run -a node apps/desktop/scripts/marketing-capture.ts --cache-dir <ignored cache>` (on Forge, run on a boat.dev VM via `fleet-boat-bench` and copy `docs/assets` and `.local/marketing-captures` into `$FLEET_OUT` with `--out`). Linux needs Inter and fontconfig. A Linux capture does not establish native macOS rendering. Do not replace masters with partial or blank captures.
 
 ## Sources
 
@@ -108,6 +108,6 @@ The cuts are in points of the 1280 × 800 window, one beside each trick. The Hom
 
 `marketing-iphone-home.png`, `-live.png`, `-guide.png`, `-library.png` and `-watching.png` are the iOS app on the iPhone simulator, signed in to the same made-up subscription. Watching is landscape. `apps/ios/scripts/marketing-fixture.ts` starts the desktop demo unchanged and adds what the iOS app needs: live HLS cut from the Earth loop, the app's own login, the demo's pictures at its own address and the TMDB stand-in. Its header has the commands and the build settings.
 
-Build the app on the Mac mini with the fixture's TMDB settings, open it in the simulator in dark appearance, sign in and take each screen with T3's device session at the simulator's own pixels. Each capture's entry in `marketing-capture.json` records its own provenance: source, app version and build, simulator, runtime, Xcode, bundle and binary hashes, and the demo and fixture script hashes. `prepare-assets.ts` checks every iPhone file against its entry and makes the whole screen at 402 and 804 pixels wide, twice that for landscape.
+Build the app on the Mac mini with `onmac-job` and the fixture's TMDB settings, take the simulator queue slot per the `mac-mini` skill (`ssh mac-mini "onmac-device wait '<run title>'"`), open it in the simulator in dark appearance, sign in and take each screen with T3's device session at the simulator's own pixels. Each capture's entry in `marketing-capture.json` records its own provenance: source, app version and build, simulator, runtime, Xcode, bundle and binary hashes, and the demo and fixture script hashes. `prepare-assets.ts` checks every iPhone file against its entry and makes the whole screen at 402 and 804 pixels wide, twice that for landscape.
 
 The five were captured on 2 November 2026 from source `dbc0fbad3ffbebf5635a17374512500240e3a8bb`, a Release simulator build reporting 0.1.0 (17) on an iPhone 18 Pro simulator with iOS 27.0. Library and Watching were taken earlier that day, before the demo's guide gained its own programme lengths, so their entries record the earlier demo script hash; neither shows the guide. The Guide was taken again later that day from source `6f2c5e8a4b56840b09aafae37ab25b9343114f6a`, the same build and simulator, once its quarter-hour programmes showed their titles. The status bar is as the simulator showed it.
