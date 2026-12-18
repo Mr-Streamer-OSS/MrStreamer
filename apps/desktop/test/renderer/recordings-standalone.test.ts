@@ -121,10 +121,36 @@ it("can retry a failed local list on Connect without waiting for a network", asy
   await until(() => button(screen, "Recordings") !== undefined);
   expect(screen.textContent).not.toContain("Unreadable recording list");
   expect(screen.textContent).toContain("Unreadable downloads");
+  expect(screen.querySelector('[role="alert"]')?.textContent).toContain("reopen Mr. Streamer");
   const reads = ipc.argsOf("recordings.list").length;
-  ipc.always("downloads.list", { items: [], series: {}, bytes: 0, free: null, ended: 0 });
+  ipc.always("downloads.list", {
+    items: [
+      {
+        id: "d1",
+        title: { kind: "movie", id: "m1" },
+        subscription: { id: SUBSCRIPTION, name: "Home" },
+        name: "Noon",
+        episodeName: null,
+        year: null,
+        duration: 600,
+        originalLanguage: null,
+        posterUrl: null,
+        wideUrl: null,
+        size: 2_000_000,
+        status: { kind: "complete" },
+        progress: null,
+        series: null,
+      },
+    ],
+    series: {},
+    bytes: 2_000_000,
+    free: null,
+    ended: 0,
+  });
   await click(button(screen, "Retry"));
-  await until(() => !button(screen, "Retry"));
+  await until(() => button(screen, "Downloads") !== undefined);
+  expect(button(screen, "Retry")).toBeUndefined();
+  expect(screen.querySelector('[role="alert"]')).toBeNull();
   expect(ipc.argsOf("recordings.list")).toHaveLength(reads);
   expect(button(screen, "Recordings")).toBeDefined();
   expect(onlineManager.isOnline()).toBe(false);

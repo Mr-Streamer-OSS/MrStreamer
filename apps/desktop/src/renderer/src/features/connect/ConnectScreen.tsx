@@ -26,10 +26,12 @@ export function ConnectScreen() {
   const client = useQueryClient();
   const downloads = useDownloads();
   const recordings = useRecordings();
+
   const failed = [
     { name: t("Downloads"), list: downloads },
     { name: t("Recordings"), list: recordings },
   ].filter(({ list }) => list.isError);
+
   const controls = !useWindowFullScreen();
 
   return (
@@ -55,7 +57,7 @@ export function ConnectScreen() {
         )}
         <ProfileMenu />
       </div>
-      <div className="w-[26rem] py-12">
+      <div className="w-[26rem] pb-12" style={{ paddingTop: WINDOW_BAR.height + 16 }}>
         {failed.length > 0 && (
           <div role="alert" className="mb-6 flex items-center gap-3 text-sm">
             <div className="min-w-0 flex-1 wrap-anywhere text-destructive select-text">
@@ -64,6 +66,9 @@ export function ConnectScreen() {
                   {name} · {describeError(appError(list.error))}
                 </p>
               ))}
+              <p className="mt-1 text-muted-foreground">
+                {t("If Retry fails, quit and reopen Mr. Streamer.")}
+              </p>
             </div>
             <Button
               variant="secondary"

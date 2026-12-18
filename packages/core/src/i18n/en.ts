@@ -1526,6 +1526,7 @@ export const en = {
   "Download it to go on.": "Download it to go on.",
   "{episode} is still downloading": "{episode} is still downloading",
   "{episode} didn't download": "{episode} didn't download",
+  "If Retry fails, quit and reopen Mr. Streamer.": "If Retry fails, quit and reopen Mr. Streamer.",
   "Recordings could not be read.": "Recordings could not be read.",
   "Recordings could not be saved.": "Recordings could not be saved.",
   "A recording you stopped couldn't be saved as stopped. Check its storage, then try again.":
