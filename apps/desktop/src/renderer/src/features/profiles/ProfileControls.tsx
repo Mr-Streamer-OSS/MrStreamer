@@ -193,7 +193,7 @@ export function PicturePicker({
             </span>
             <span
               className={cn(
-                "max-w-full truncate text-xs leading-[14px]",
+                "max-w-full truncate text-xs leading-tight",
                 checked ? "font-semibold text-foreground" : "text-muted-foreground",
               )}
             >
