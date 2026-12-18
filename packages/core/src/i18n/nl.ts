@@ -1189,7 +1189,7 @@ export const nl: Translation = {
   "Direct HLS streams can only delay sound.":
     "Directe HLS-streams kunnen het geluid alleen vertragen.",
   "Recordings still in progress can only delay sound.":
-    "Opnamen die nog lopen kunnen het geluid alleen vertragen.",
+    "Opnames die nog lopen kunnen het geluid alleen vertragen.",
   "This stream can only delay sound.": "Deze stream kan het geluid alleen vertragen.",
   "Playing at 0 ms here; {milliseconds} ms earlier stays saved.":
     "Speelt hier op 0 ms; {milliseconds} ms eerder blijft bewaard.",

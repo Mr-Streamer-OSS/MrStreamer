@@ -355,6 +355,47 @@ it("applies packetAdvanceMs to timestampOffset only when video and audio are bot
   // At start=0, currentTime=0 never fires seeked in Chromium; loadeddata must settle the paused run.
   video.dispatchEvent(new Event("loadeddata"));
   await expect(engine.started).resolves.toBeUndefined();
+  engine.destroy();
+
+  // Audio-only titles must not apply packetAdvanceMs to timestampOffset.
+  vi.mocked(mp4.readMp4Start).mockReturnValue({
+    codecs: "mp4a.40.2",
+    firstFragment: 4,
+    hasVideo: false,
+    hasAudio: true,
+  });
+  engine = titleEngine(video, { ...run, start: 0, paused: true, packetAdvanceMs: 1000 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(createdBuffers.at(-1)?.timestampOffset).toBe(0);
+});
+
+it("passes malformed truncated tfhd/tfdt boxes through createMp4VideoShift without throwing", async () => {
+  const { createMp4VideoShift } = await vi.importActual<
+    typeof import("../../src/renderer/src/player/mp4.ts")
+  >("../../src/renderer/src/player/mp4.ts");
+
+  const box = (type: string, body: Uint8Array) => {
+    const out = new Uint8Array(8 + body.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, out.length);
+
+    for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(body, 8);
+
+    return out;
+  };
+
+  // Truncated tfhd (4 bytes) and v1 tfdt (8 bytes) inside moof must pass through without RangeError.
+  const badTfhd = box("tfhd", new Uint8Array(4));
+  const badTfdt = box("tfdt", new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0]));
+  const trafBody = new Uint8Array(badTfhd.length + badTfdt.length);
+  trafBody.set(badTfhd, 0);
+  trafBody.set(badTfdt, badTfhd.length);
+  const badMoof = box("moof", box("traf", trafBody));
+
+  const shifter = createMp4VideoShift(1000);
+  expect(() => shifter.push(badMoof)).not.toThrow();
+  expect(shifter.push(new Uint8Array(0))).toEqual(new Uint8Array(0));
 });
 
 it("caps stability credit to elapsed time when the clock jumps or plays faster", async () => {

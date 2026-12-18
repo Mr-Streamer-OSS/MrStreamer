@@ -529,3 +529,27 @@ it("routes an unrouted shifted element on ratechange when slowing down requires 
   });
   expect(delayTargets.at(-1)).toBe(1000);
 });
+
+it("compensates full packet advance when marked unsupported and scopes setters to each attachment", async () => {
+  await menu(DEFAULT_PLAYBACK_ADJUSTMENTS, { soundAdvanceMs: 1000 });
+  const { element, detach: first } = soundDevice(1000);
+  await act(async () => {});
+  expect(delayTargets).toHaveLength(0);
+
+  // Marking the shifted stream unsupported (e.g. entering Multiview before reload settles) holds
+  // the full 1000 ms packet advance so zero earlier sound leaks.
+  first.setSupported(false);
+  await act(async () => {});
+  expect(delayTargets.at(-1)).toBe(1000);
+
+  // A newer attachment on the shared element cannot be clobbered by the older attachment's setter.
+  const second = attachSound(element, { packetAdvanceMs: 0 });
+  await act(async () => {});
+  expect(delayTargets.at(-1)).toBe(0);
+
+  first.setPacketAdvance(1000);
+  first.setSupported(true);
+  await act(async () => {});
+  expect(delayTargets.at(-1)).toBe(0);
+  second();
+});

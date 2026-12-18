@@ -1324,7 +1324,9 @@ function make(deps: PlaybackDeps) {
       const outputFilter = (initial?: InitialShiftPids) => {
         const captions = captionCopy();
 
-        if (advanceMs <= 0 || !layout || !video) return captions;
+        // Confirmed audio-only MPEG-TS radio stays unshifted; slow starts with no PAT/PMT yet still
+        // pass through createTimestampShift, which parses PAT/PMT on the fly when they arrive.
+        if (advanceMs <= 0 || (layout && !video)) return captions;
         const shift = createTimestampShift(advanceMs, initial);
 
         return {
@@ -1336,7 +1338,11 @@ function make(deps: PlaybackDeps) {
 
       const directInitial: InitialShiftPids | undefined =
         layout && video
-          ? { video: [video.pid], privateData: layout.subtitles.map((each) => each.pid) }
+          ? {
+              programPid: layout.programPid,
+              video: [video.pid],
+              privateData: layout.subtitles.map((each) => each.pid),
+            }
           : undefined;
 
       const chunks = conversion ? chosenFirst : filtered(chosenFirst, outputFilter(directInitial));

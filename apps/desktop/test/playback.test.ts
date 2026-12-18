@@ -3864,6 +3864,130 @@ describe("MPEG-TS video timestamp shift for earlier sound", () => {
     expect(readPts(out.subarray(564, 752))).toBe(45_000); // subtitle PID shifted
   });
 
+  it("allowlists only subtitle/teletext/CC08 descriptors on stream_type 0x06 and respects pinned programPid", () => {
+    const tablePacket = (pid: number, section: number[]): Uint8Array => {
+      const packet = new Uint8Array(188).fill(0xff);
+      packet[0] = 0x47;
+      packet[1] = 0x40 | ((pid >> 8) & 0x1f);
+      packet[2] = pid & 0xff;
+      packet[3] = 0x10;
+      packet[4] = 0; // pointer field
+      packet.set(section, 5);
+
+      return packet;
+    };
+
+    const pmtSection = (entries: { type: number; pid: number; desc: number[] }[]): number[] => {
+      const body: number[] = [];
+
+      for (const entry of entries) {
+        body.push(
+          entry.type,
+          0xe0 | ((entry.pid >> 8) & 0x1f),
+          entry.pid & 0xff,
+          0xf0 | ((entry.desc.length >> 8) & 0x0f),
+          entry.desc.length & 0xff,
+          ...entry.desc,
+        );
+      }
+
+      const sectionLen = 9 + body.length + 4;
+
+      return [
+        0x02,
+        0xb0 | ((sectionLen >> 8) & 0x0f),
+        sectionLen & 0xff,
+        0x00,
+        0x01,
+        0xc1,
+        0x00,
+        0x00,
+        0xe1,
+        0x00,
+        0xf0,
+        0x00,
+        ...body,
+        0,
+        0,
+        0,
+        0,
+      ];
+    };
+
+    // Multi-program PAT listing program 1 -> PMT 0x1000, program 2 -> PMT 0x1002.
+    const patLen = 5 + 8 + 4;
+
+    const pat = tablePacket(0, [
+      0x00,
+      0xb0 | ((patLen >> 8) & 0x0f),
+      patLen & 0xff,
+      0x00,
+      0x01,
+      0xc1,
+      0x00,
+      0x00,
+      0x00,
+      0x01,
+      0xf0,
+      0x00, // prog 1 -> 0x1000
+      0x00,
+      0x02,
+      0xf0,
+      0x02, // prog 2 -> 0x1002
+      0,
+      0,
+      0,
+      0,
+    ]);
+
+    // Unselected program 1 PMT (0x1000) carries a different video PID 0x111.
+    const otherPmt = tablePacket(0x1000, pmtSection([{ type: 0x1b, pid: 0x111, desc: [] }]));
+
+    // Selected program 2 PMT (0x1002): video 0x200, DVB sub 0x201 (0x59), teletext 0x202 (0x56),
+    // CC08 0x203, unknown 0x06 private audio DTSH 0x204, AC-4 ext 0x7f 0x205, SCTE-35 0x206.
+    const selectedPmt = tablePacket(
+      0x1002,
+      pmtSection([
+        { type: 0x1b, pid: 0x200, desc: [] },
+        { type: 0x06, pid: 0x201, desc: [0x59, 0x02, 0x00, 0x00] },
+        { type: 0x06, pid: 0x202, desc: [0x56, 0x02, 0x00, 0x00] },
+        { type: 0x06, pid: 0x203, desc: [0x05, 0x04, 0x43, 0x43, 0x30, 0x38] }, // CC08
+        { type: 0x06, pid: 0x204, desc: [0x05, 0x04, 0x44, 0x54, 0x53, 0x48] }, // DTSH audio
+        { type: 0x06, pid: 0x205, desc: [0x7f, 0x02, 0x15, 0x00] }, // AC-4 audio
+        { type: 0x06, pid: 0x206, desc: [] }, // unknown private data
+      ]),
+    );
+
+    const basePts = 180_000;
+
+    const packets = [
+      pat,
+      otherPmt,
+      selectedPmt,
+      pesPacket(0x111, 0xe0, basePts),
+      pesPacket(0x200, 0xe0, basePts),
+      pesPacket(0x201, 0xbd, basePts),
+      pesPacket(0x202, 0xbd, basePts),
+      pesPacket(0x203, 0xbd, basePts),
+      pesPacket(0x204, 0xbd, basePts),
+      pesPacket(0x205, 0xbd, basePts),
+      pesPacket(0x206, 0xbd, basePts),
+    ];
+
+    const input = Buffer.concat(packets);
+    const out = createTimestampShift(1000, { programPid: 0x1002 }).push(input);
+    const ptsAt = (index: number) => readPts(out.subarray(index * 188, (index + 1) * 188));
+
+    expect(ptsAt(3)).toBe(basePts); // unselected program video untouched
+    expect(ptsAt(4)).toBe(basePts + 90_000); // selected video shifted
+    expect(ptsAt(5)).toBe(basePts + 90_000); // DVB subtitle shifted
+    expect(ptsAt(6)).toBe(basePts + 90_000); // teletext shifted
+    expect(ptsAt(7)).toBe(basePts + 90_000); // CC08 shifted
+    expect(ptsAt(8)).toBe(basePts); // DTSH private audio untouched
+    expect(ptsAt(9)).toBe(basePts); // AC-4 private audio untouched
+    expect(ptsAt(10)).toBe(basePts); // unknown private data untouched
+  });
+
   it.runIf(hasFfmpeg)(
     "shifts direct and converted live MPEG-TS video PTS by +1 s when ?advance=1000 is requested",
     async () => {

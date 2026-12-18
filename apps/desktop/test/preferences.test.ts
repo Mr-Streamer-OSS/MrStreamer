@@ -8,7 +8,6 @@ import * as Layer from "effect/Layer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_PLAYBACK_ADJUSTMENTS,
-  PlaybackAdjustments,
   Preferences,
   rememberedTrack,
   soundTimingMs,
@@ -1119,13 +1118,31 @@ describe("earlier sound preference", () => {
     expect(reloaded.soundAdvanceMs).toBe(500);
     expect(soundTimingMs(reloaded)).toBe(-500);
 
-    // Exact 0.0.24 schemas: `playbackAdjustments.soundDelayMs` is 0..2000 and `soundAdvanceMs` is
-    // unknown. Reading the file in 0.0.24 must keep leveling, aspect, crop, zoom and volume intact.
+    // Frozen 0.0.24 schemas (copied verbatim from v0.0.24 so future contract changes cannot hide
+    // regressions): `playbackAdjustments.soundDelayMs` is 0..2000 and `soundAdvanceMs` is unknown.
+    // Reading the file in 0.0.24 must keep leveling, aspect, crop, zoom and volume intact.
     const onDisk = await stored(dataDir);
 
-    const v0024Stored = Preferences()
-      .omit("nextEpisodeDelaySeconds", "multiviewLayouts", "playbackAdjustments", "soundAdvanceMs")
-      .merge(SubscriptionPreferences())(onDisk);
+    const v0024PlaybackAdjustments = type({
+      soundDelayMs: "0 <= number.integer <= 2000",
+      leveling: "boolean",
+      aspect: "'source' | '16:9' | '4:3' | '21:9'",
+      crop: "'none' | '16:9' | '4:3' | '21:9'",
+      zoom: "100 <= number.integer <= 300",
+    });
+
+    const v0024Stored = type({
+      volume: "0 <= number <= 1",
+      muted: "boolean",
+      "audioLanguage?": "string | null",
+      "subtitleLanguage?": "string | null",
+      "titleLanguage?": "string",
+      "tmdbKey?": "string",
+      "adultTitles?": "boolean",
+      "autoplayNext?": "boolean",
+      "seekStepSeconds?": "1 <= number.integer <= 600",
+      "analyticsEnabled?": "boolean",
+    })(onDisk);
 
     if (v0024Stored instanceof type.errors) throw new Error(v0024Stored.summary);
 
@@ -1134,7 +1151,7 @@ describe("earlier sound preference", () => {
       soundAdvanceMs?: Json;
     } = v0024Stored;
 
-    expect(PlaybackAdjustments().allows(v0024Record.playbackAdjustments)).toBe(true);
+    expect(v0024PlaybackAdjustments.allows(v0024Record.playbackAdjustments)).toBe(true);
     expect(v0024Record.soundAdvanceMs).toBe(500);
 
     // If 0.0.24 later sets a positive soundDelayMs while keeping the unknown soundAdvanceMs leaf,

@@ -128,6 +128,10 @@ export interface Engine {
    * as unsupported rather than leaving another in its place. Engines without qualities ignore it.
    */
   fix?(variant: string | null): void;
+  /** Notifies when MPEG-TS demuxing confirms the stream has no video track (audio-only radio). */
+  onAudioOnly?(listener: () => void): void;
+  /** Updates whether this route permits earlier sound on its active sound chain attachment. */
+  setSoundSupported?(supported: boolean): void;
   info(): StreamInfo;
   /** Stops playback, closes the connection and frees the video element. */
   destroy(): void;
@@ -233,6 +237,8 @@ function loadingEngine(
       return current ? current.tracks : format === "hls" ? tracks : null;
     },
     fix: (variant) => forward((engine) => engine.fix?.(variant)),
+    onAudioOnly: (listener) => forward((engine) => engine.onAudioOnly?.(listener)),
+    setSoundSupported: (supported) => forward((engine) => engine.setSoundSupported?.(supported)),
     info: () => current?.info() ?? elementInfo(video),
     destroy() {
       if (destroyed) return;
@@ -304,6 +310,15 @@ function mpegtsEngine(
   });
 
   let privateData: ((pid: number, data: Uint8Array, at: number) => void) | null = null;
+  let audioOnlyListener: (() => void) | null = null;
+  let audioOnly = false;
+  // mpegts.js reports hasVideo once PAT/PMT is parsed; clear packet advance on audio-only radio.
+  player.on(mpegts.Events.MEDIA_INFO, (media: mpegts.MSEPlayerMediaInfo) => {
+    if (media.hasVideo !== false || audioOnly) return;
+    audioOnly = true;
+    life.clearPacketAdvance();
+    audioOnlyListener?.();
+  });
   // mpegts.js times private data in milliseconds on the timeline it gives the element.
   player.on(mpegts.Events.PES_PRIVATE_DATA_ARRIVED, (packet: PESPrivateData) => {
     if (!privateData || !PrivatePacket().allows(packet)) return;
@@ -323,6 +338,11 @@ function mpegtsEngine(
     ...life.handle,
     onPrivateData(listener) {
       privateData = listener;
+    },
+    onAudioOnly(listener) {
+      audioOnlyListener = listener;
+
+      if (audioOnly) listener();
     },
     tracks: null,
     info() {
@@ -914,9 +934,16 @@ function lifecycle(
 
   return {
     fail,
+    clearPacketAdvance() {
+      rebased = true;
+      releaseSound.setPacketAdvance(0);
+    },
     handle: {
       onPlayback: observation.listen,
       started,
+      setSoundSupported(supported: boolean): void {
+        releaseSound.setSupported(supported);
+      },
       onFailure(listener: (error: EngineError) => void): void {
         failureListener = listener;
 

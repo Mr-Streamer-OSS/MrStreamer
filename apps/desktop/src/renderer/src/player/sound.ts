@@ -24,7 +24,15 @@ type ChainAdjustments = Pick<PlaybackAdjustments, "soundDelayMs" | "leveling">;
 export interface SoundAttachmentOptions {
   /** Media-timeline video shift (+ms) applied to this element's stream, or 0 when delay-only. */
   readonly packetAdvanceMs?: number;
+  /** Whether earlier sound is permitted for this route (defaults to true). */
+  readonly supported?: boolean;
 }
+
+/** Callable detach handle returned by `attachSound`, with setters scoped to this attachment. */
+export type SoundAttachment = (() => void) & {
+  setPacketAdvance(packetAdvanceMs: number): void;
+  setSupported(supported: boolean): void;
+};
 
 /**
  * Leveling: a gentle compressor raises quiet passages through its own makeup gain, and a limiter
@@ -58,10 +66,11 @@ export function effectiveSoundDelayMs(
   sound: SoundAdjustments,
   packetAdvanceMs = 0,
   playbackRate = 1,
+  supported = true,
 ): number {
   const rate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
   const advanceWallMs = Math.max(0, packetAdvanceMs) / rate;
-  const advance = sound.soundAdvanceMs ?? 0;
+  const advance = supported ? (sound.soundAdvanceMs ?? 0) : 0;
   const signedOffsetMs = sound.soundDelayMs > 0 ? sound.soundDelayMs : -advance;
 
   return Math.max(0, Math.min(SOUND_DELAY_MAX_MS, advanceWallMs + signedOffsetMs));
@@ -168,6 +177,7 @@ let context: AudioContext | null = null;
 
 interface Attachment {
   packetAdvanceMs: number;
+  supported: boolean;
 }
 
 interface AttachedElement {
@@ -180,13 +190,20 @@ const attached = new Map<HTMLMediaElement, AttachedElement>();
 let reportSound: ((cause: unknown | null) => void) | undefined;
 const resumes = new WeakMap<HTMLMediaElement, object>();
 
-function packetAdvanceOf(element: HTMLMediaElement): number {
-  return attached.get(element)?.holders.at(-1)?.packetAdvanceMs ?? 0;
+function activeHolder(element: HTMLMediaElement): Attachment | undefined {
+  return attached.get(element)?.holders.at(-1);
 }
 
 function elementChainAdjustments(element: HTMLMediaElement): ChainAdjustments {
+  const holder = activeHolder(element);
+
   return {
-    soundDelayMs: effectiveSoundDelayMs(current, packetAdvanceOf(element), element.playbackRate),
+    soundDelayMs: effectiveSoundDelayMs(
+      current,
+      holder?.packetAdvanceMs ?? 0,
+      element.playbackRate,
+      holder?.supported ?? true,
+    ),
     leveling: current.leveling,
   };
 }
@@ -269,7 +286,7 @@ async function route(element: HTMLMediaElement): Promise<void> {
 export function attachSound(
   element: HTMLMediaElement,
   options?: SoundAttachmentOptions,
-): () => void {
+): SoundAttachment {
   let entry = attached.get(element);
 
   if (!entry) {
@@ -286,13 +303,23 @@ export function attachSound(
     element.addEventListener("ratechange", onRateChange);
   }
 
-  const holder: Attachment = { packetAdvanceMs: options?.packetAdvanceMs ?? 0 };
+  const holder: Attachment = {
+    packetAdvanceMs: options?.packetAdvanceMs ?? 0,
+    supported: options?.supported ?? true,
+  };
+
   entry.holders.push(holder);
 
   if (routes.has(element) || needsRoute(element)) observeSound(element, () => route(element));
   let held = true;
 
-  return () => {
+  const syncIfActive = () => {
+    if (!held || activeHolder(element) !== holder) return;
+
+    if (routes.has(element) || needsRoute(element)) observeSound(element, () => route(element));
+  };
+
+  const detach = () => {
     if (!held) return;
     held = false;
     const index = entry.holders.indexOf(holder);
@@ -311,19 +338,19 @@ export function attachSound(
     routes.get(element)?.flush();
     routes.get(element)?.output.disconnect();
   };
-}
 
-/**
- * Updates the active media-timeline packet advance of `element`'s current holder once the stream
- * format is confirmed (for example after reading a title's initialization segment).
- */
-export function setSoundPacketAdvance(element: HTMLMediaElement, packetAdvanceMs: number): void {
-  const holder = attached.get(element)?.holders.at(-1);
-
-  if (!holder || holder.packetAdvanceMs === packetAdvanceMs) return;
-  holder.packetAdvanceMs = packetAdvanceMs;
-
-  if (routes.has(element) || needsRoute(element)) observeSound(element, () => route(element));
+  return Object.assign(detach, {
+    setPacketAdvance(packetAdvanceMs: number) {
+      if (!held || holder.packetAdvanceMs === packetAdvanceMs) return;
+      holder.packetAdvanceMs = packetAdvanceMs;
+      syncIfActive();
+    },
+    setSupported(supported: boolean) {
+      if (!held || holder.supported === supported) return;
+      holder.supported = supported;
+      syncIfActive();
+    },
+  });
 }
 
 /**

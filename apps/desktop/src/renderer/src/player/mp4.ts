@@ -68,6 +68,8 @@ export function createMp4VideoShift(advanceMs: number) {
       const tfdt = child(view, traf, "tfdt");
 
       if (!tfhd || !tfdt) continue;
+
+      if (tfhd.end - tfhd.start < 8 || tfdt.end - tfdt.start < 8) continue;
       const track = tracks.get(view.getUint32(tfhd.start + 4));
 
       if (!track || track.handler !== "vide" || track.timescale <= 0) continue;
@@ -75,6 +77,7 @@ export function createMp4VideoShift(advanceMs: number) {
       const version = view.getUint8(tfdt.start);
 
       if (version === 1) {
+        if (tfdt.end - tfdt.start < 12) continue;
         const next = view.getBigUint64(tfdt.start + 4) + BigInt(deltaTicks);
         view.setBigUint64(tfdt.start + 4, next);
       } else {
@@ -144,7 +147,7 @@ export function createMp4VideoShift(advanceMs: number) {
         }
 
         // Malformed box header: pass remaining bytes through untouched so MSE reports its own error.
-        if (size < header) {
+        if (!Number.isSafeInteger(size) || size < header) {
           out.push(data.subarray(offset));
           passRemaining = -1;
           offset = data.length;

@@ -295,14 +295,15 @@ function liveSoundAdvance(
   engineName: EngineName | null,
   isPane: boolean,
   isPreview: boolean,
+  hasVideo = true,
 ): SoundAdvanceSupport {
-  if (isPane || isPreview) return STREAM_DELAY_ONLY;
+  if (isPane || isPreview || !hasVideo) return STREAM_DELAY_ONLY;
 
   if (!session) return SUPPORTED_ADVANCE;
 
-  if (session.format === "hls" || session.convertedHls) return HLS_DELAY_ONLY;
+  if (session.format === "hls") return HLS_DELAY_ONLY;
 
-  if (session.archive || engineName === "native") return STREAM_DELAY_ONLY;
+  if (session.convertedHls || session.archive || engineName === "native") return STREAM_DELAY_ONLY;
 
   return SUPPORTED_ADVANCE;
 }
@@ -436,7 +437,8 @@ function createLiveController(video: HTMLVideoElement) {
       readonly from: number;
       readonly length: number;
     } | null;
-    readonly packetAdvanceMs: number;
+    packetAdvanceMs: number;
+    hasVideo: boolean;
   } | null = null;
 
   let volumeSave: ReturnType<typeof setTimeout> | null = null;
@@ -518,6 +520,21 @@ function createLiveController(video: HTMLVideoElement) {
     zapTimer = null;
   }
 
+  function refreshSoundAdvance(reload = true): void {
+    const support = liveSoundAdvance(
+      retainedSession,
+      current?.engine.name ?? null,
+      pane !== null,
+      quiet,
+      current?.hasVideo ?? true,
+    );
+
+    store.setState({ soundAdvance: support });
+    current?.engine.setSoundSupported?.(support.supported);
+
+    if (reload) reconcileSoundAdvance();
+  }
+
   function reconcileSoundAdvance(): void {
     if (disposed || !current || onReceiver) return;
     const { channel, phase, paused, timeline, soundAdvance } = store.getState();
@@ -534,6 +551,8 @@ function createLiveController(video: HTMLVideoElement) {
     if (retained) {
       const cursor = liveCursor();
       void player.seekLive(cursor >= timeline.end - LIVE_EDGE_MS ? null : cursor);
+    } else if (pane && retainedSession) {
+      void start(channel, false, false, retainedSession);
     } else if (!pane && !quiet) {
       void begin(channel);
     }
@@ -934,7 +953,20 @@ function createLiveController(video: HTMLVideoElement) {
       packetAdvanceMs,
     );
 
-    current = { sessionId: session.sessionId, engine, archived: opened, packetAdvanceMs };
+    current = {
+      sessionId: session.sessionId,
+      engine,
+      archived: opened,
+      packetAdvanceMs,
+      hasVideo: true,
+    };
+    engine.setSoundSupported?.(support.supported);
+    engine.onAudioOnly?.(() => {
+      if (mine !== selection || current?.engine !== engine) return;
+      current.hasVideo = false;
+      current.packetAdvanceMs = 0;
+      refreshSoundAdvance(false);
+    });
     decoderReleased = false;
     engine.onPlayback?.((state) => {
       if (mine === selection) observation.note(state);
@@ -972,7 +1004,13 @@ function createLiveController(video: HTMLVideoElement) {
     if (failure?.kind === "wrong-container" && mine === selection) {
       engine.destroy();
       engine = nativeEngine(video, session.url, opened?.length ?? null);
-      current = { sessionId: session.sessionId, engine, archived: opened, packetAdvanceMs: 0 };
+      current = {
+        sessionId: session.sessionId,
+        engine,
+        archived: opened,
+        packetAdvanceMs: 0,
+        hasVideo: true,
+      };
       store.setState({ soundAdvance: liveSoundAdvance(session, "native", pane !== null, quiet) });
       decoderReleased = false;
       engine.onPlayback?.((state) => {
@@ -1772,6 +1810,7 @@ function createLiveController(video: HTMLVideoElement) {
         if (current) observation.bind(current.sessionId);
         quiet = false;
         store.setState({ stopped: false });
+        refreshSoundAdvance();
 
         return;
       }
@@ -1822,8 +1861,12 @@ function createLiveController(video: HTMLVideoElement) {
      * leaving Watch stops it from reconnecting against another device.
      */
     setAudible(audible: boolean): void {
-      quiet = !pane && !audible;
+      const nextQuiet = !pane && !audible;
+      const quietChanged = quiet !== nextQuiet;
+      quiet = nextQuiet;
       observation.setEligible(audible);
+
+      if (quietChanged) refreshSoundAdvance();
 
       if (store.getState().audible === audible) return;
       store.setState({ audible });
@@ -2276,11 +2319,9 @@ function createLiveController(video: HTMLVideoElement) {
       pane = { id, owner, lifetime: groupLifetime };
       selectedOwner = owner;
       quiet = false;
-      store.setState({
-        soundAdvance: liveSoundAdvance(retainedSession, current?.engine.name ?? null, true, false),
-      });
-      reconcileSoundAdvance();
+      refreshSoundAdvance(false);
     },
+    reconcileSoundAdvance,
     followGroup() {
       unsubscribeGroup();
       unsubscribeGroup = store.subscribe(publishPanes);
@@ -2288,10 +2329,7 @@ function createLiveController(video: HTMLVideoElement) {
     detach() {
       pane = null;
       unsubscribeGroup();
-      store.setState({
-        soundAdvance: liveSoundAdvance(retainedSession, current?.engine.name ?? null, false, quiet),
-      });
-      reconcileSoundAdvance();
+      refreshSoundAdvance();
     },
     dispose() {
       disposed = true;
@@ -2490,6 +2528,8 @@ export const paneGroup = {
 
     try {
       paneValue(await adoption);
+
+      if (controllers.get(id) === controller) controller.reconcileSoundAdvance();
     } catch (cause) {
       if (controllers.get(id) === controller) {
         controllers.delete(id);

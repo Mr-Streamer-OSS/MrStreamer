@@ -12,19 +12,17 @@ const PTS_WRAP = 2 ** 33;
 /** Elementary stream types carrying video pictures in MPEG-TS PMTs. */
 const VIDEO_TYPES = new Set([0x01, 0x02, 0x10, 0x1b, 0x24]);
 
-/** Elementary stream types carrying audio in MPEG-TS PMTs. */
-const AUDIO_TYPES = new Set([0x03, 0x04, 0x0f, 0x11, 0x81, 0x87]);
+/** DVB descriptors inside stream_type 0x06 that identify teletext or DVB subtitles. */
+const SUBTITLE_DESCRIPTORS = new Set([0x46, 0x56, 0x59]);
 
-/** DVB descriptors inside stream_type 0x06 that identify audio rather than subtitles/captions. */
-const DVB_AUDIO_DESCRIPTORS = new Set([0x6a, 0x7a, 0x7b, 0x7c]);
-
-/** Registration fourCCs inside stream_type 0x06 that identify audio. */
-const AUDIO_REGISTRATIONS = new Set(["AC-3", "EAC3", "Opus", "DTS1", "DTS2", "DTS3"]);
+/** Registration fourCCs inside stream_type 0x06 that identify copied closed captions. */
+const CAPTION_REGISTRATIONS = new Set(["CC08"]);
 
 /** PES stream_ids that do not carry the standard optional MPEG-2 PES header. */
 const NO_OPTIONAL_HEADER = new Set([0xbc, 0xbe, 0xbf, 0xf0, 0xf1, 0xf2, 0xf8, 0xff]);
 
 export interface InitialShiftPids {
+  readonly programPid?: number;
   readonly video?: readonly number[];
   readonly privateData?: readonly number[];
 }
@@ -37,7 +35,8 @@ export interface InitialShiftPids {
 export function createTimestampShift(advanceMs: number, initial?: InitialShiftPids) {
   const ticks = advanceMs > 0 ? Math.round(advanceMs * 90) : 0;
   let carry = new Uint8Array(0);
-  let programPid: number | null = null;
+  const pinnedProgramPid = initial?.programPid ?? null;
+  let programPid: number | null = pinnedProgramPid;
   let videoPids = new Set<number>(initial?.video);
   let privatePids = new Set<number>([CAPTION_PID, ...(initial?.privateData ?? [])]);
 
@@ -82,7 +81,10 @@ export function createTimestampShift(advanceMs: number, initial?: InitialShiftPi
         if (pStart < 0) continue;
 
         if (pid === 0) {
-          programPid = parsePat(data, pStart, offset + PACKET) ?? programPid;
+          if (pinnedProgramPid === null) {
+            programPid = parsePat(data, pStart, offset + PACKET) ?? programPid;
+          }
+
           continue;
         }
 
@@ -200,8 +202,8 @@ function parsePmt(
 
     if (VIDEO_TYPES.has(streamType)) {
       videoPids.add(pid);
-    } else if (!AUDIO_TYPES.has(streamType) && streamType === 0x06) {
-      if (!isPrivateAudio(buf, offset + 5, descEnd)) privatePids.add(pid);
+    } else if (streamType === 0x06 && isPrivateSubtitle(buf, offset + 5, descEnd)) {
+      privatePids.add(pid);
     }
 
     offset += 5 + esLen;
@@ -210,12 +212,12 @@ function parsePmt(
   return { videoPids, privatePids };
 }
 
-function isPrivateAudio(buf: Uint8Array, start: number, end: number): boolean {
+function isPrivateSubtitle(buf: Uint8Array, start: number, end: number): boolean {
   for (let offset = start; offset + 2 <= end;) {
     const tag = buf[offset]!;
     const len = buf[offset + 1]!;
 
-    if (DVB_AUDIO_DESCRIPTORS.has(tag)) return true;
+    if (SUBTITLE_DESCRIPTORS.has(tag)) return true;
 
     if (tag === 0x05 && len >= 4 && offset + 6 <= end) {
       const fourCC = String.fromCharCode(
@@ -225,7 +227,7 @@ function isPrivateAudio(buf: Uint8Array, start: number, end: number): boolean {
         buf[offset + 5]!,
       );
 
-      if (AUDIO_REGISTRATIONS.has(fourCC)) return true;
+      if (CAPTION_REGISTRATIONS.has(fourCC)) return true;
     }
 
     offset += 2 + len;

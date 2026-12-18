@@ -23,7 +23,7 @@ import type { SubtitleChange } from "@mrstreamer/core/subtitles/screen";
 import { t } from "@mrstreamer/core/i18n";
 import { isEngineError, type EngineError, type StreamInfo } from "./engine.ts";
 import { createMp4VideoShift, readMp4Start } from "./mp4.ts";
-import { attachSound, setSoundPacketAdvance } from "./sound.ts";
+import { attachSound } from "./sound.ts";
 import {
   addTextCue,
   clearSubtitles,
@@ -505,12 +505,14 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
 
     if (run.duration) mediaSource.duration = run.duration;
 
+    if (abort.signal.aborted) return;
+
     const activeAdvanceMs =
       run.packetAdvanceMs && run.packetAdvanceMs > 0 && start.hasVideo && start.hasAudio
         ? run.packetAdvanceMs
         : 0;
 
-    setSoundPacketAdvance(video, activeAdvanceMs);
+    releaseSound.setPacketAdvance(activeAdvanceMs);
     const shifter = activeAdvanceMs > 0 ? createMp4VideoShift(activeAdvanceMs) : null;
     buffer = mediaSource.addSourceBuffer(type);
     buffer.timestampOffset = pictureStart - start.firstFragment - activeAdvanceMs / 1000;
