@@ -141,7 +141,8 @@ export interface Inventory {
   readonly unreadable: ReadonlySet<string>;
 }
 
-const Cleanup = type({ path: "string", "token?": "string", "device?": "string" });
+const StoredText = type("string");
+const Cleanup = type({ path: "string > 0", "token?": "string", "device?": "string" });
 
 export type PendingCleanup = typeof Cleanup.infer;
 
@@ -199,6 +200,13 @@ export const downloadStoreLayer = Layer.effect(
         on conflict (id) do update set record = excluded.record`);
 
       const remove = db.prepare("delete from downloads where id = ?");
+      const allCleanups = db.prepare("select path, record from download_cleanup");
+
+      const insertCleanup = db.prepare(
+        "insert or replace into download_cleanup (path, record) values (?, ?)",
+      );
+
+      const deleteCleanup = db.prepare("delete from download_cleanup where path = ?");
 
       // Restore the connection's actual policy, including on a failed durable write.
       const durable = (run: () => void) => {
@@ -217,21 +225,28 @@ export const downloadStoreLayer = Layer.effect(
       };
 
       return {
-        cleanups: attempt(() =>
-          db
-            .prepare("select record from download_cleanup")
-            .all()
-            .map((row) => Cleanup.assert(JSON.parse(String(row.record)))),
+        cleanups: attempt(() => allCleanups.all()).pipe(
+          Effect.flatMap((rows) => {
+            const pending: PendingCleanup[] = [];
+
+            for (const row of rows) {
+              const parsed = readCleanup(row.record);
+
+              if (parsed === null || parsed.path !== row.path) {
+                return unavailable(t("Downloads can't be opened."));
+              }
+
+              pending.push(parsed);
+            }
+
+            return Effect.succeed(pending);
+          }),
         ),
         deferCleanup: (download: StoredDownload, pending: readonly PendingCleanup[]) =>
           attempt(() =>
             durable(() =>
               transaction(db, () => {
-                for (const item of pending)
-                  db.prepare("insert or replace into download_cleanup values (?, ?)").run(
-                    item.path,
-                    JSON.stringify(item),
-                  );
+                for (const item of pending) insertCleanup.run(item.path, JSON.stringify(item));
                 save(download);
               }),
             ),
@@ -239,7 +254,7 @@ export const downloadStoreLayer = Layer.effect(
         forgetCleanup: (path: string) =>
           attempt(() =>
             durable(() => {
-              db.prepare("delete from download_cleanup where path = ?").run(path);
+              deleteCleanup.run(path);
             }),
           ),
         folder: attempt(() => {
@@ -287,6 +302,23 @@ export const downloadStoreLayer = Layer.effect(
     }).pipe(Effect.catch(() => Effect.succeed(closed(() => t("Downloads can't be opened.")))));
   }),
 );
+
+/** A pending cleanup row as this build knows them, or null. */
+function readCleanup(
+  record: import("node:sqlite").SQLOutputValue | undefined,
+): PendingCleanup | null {
+  const text = StoredText(record);
+
+  if (text instanceof type.errors) return null;
+
+  try {
+    const parsed = Cleanup(JSON.parse(text));
+
+    return parsed instanceof type.errors ? null : parsed;
+  } catch {
+    return null;
+  }
+}
 
 /** A row's record as this build knows them, or null. */
 function readRecord(

@@ -20,12 +20,14 @@ import type { TitleRef } from "@mrstreamer/contracts/ondemand";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import { playlistGroupId } from "@mrstreamer/core/playlist/import";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OperationObserver } from "../src/main/analytics/operations.ts";
 import type { AnalyticsFailure } from "@mrstreamer/contracts/analytics";
 import type { OperationOutcome } from "../src/main/analytics/operations.ts";
 import { fileDisk, type Disk } from "../src/main/downloads/transfer.ts";
-import { Database } from "../src/main/platform/database.ts";
+import { Database, databaseLayer } from "../src/main/platform/database.ts";
+import { DownloadStore, downloadStoreLayer } from "../src/main/platform/downloads-store.ts";
 import { Profiles } from "../src/main/platform/profile-store.ts";
 import { copyProgress } from "../src/main/platform/profile-copy-progress.ts";
 import { mainLayer } from "../src/main/runtime.ts";
@@ -3858,6 +3860,175 @@ it("says Downloads can't be opened in the interface language picked since the st
   ).rejects.toMatchObject(closed);
   await quit();
   expect(await readdir(join(dataDir, "downloads"))).toEqual([kept]);
+});
+
+it("explains malformed download_cleanup records in every interface language without parser details, preserves bytes, and recovers after reopen", async () => {
+  const started = await connected();
+  const { provider, subscriptionId, downloads, dataDir, find } = started;
+  const film = movie(provider, subscriptionId, "TEST | Index at the end");
+  const done = await downloads.add(film.ref);
+  await vi.waitFor(async () => expect((await find(done.id))?.status.kind).toBe("complete"), {
+    timeout: LONG,
+  });
+  await started.quit();
+
+  onTestFinished(() => setLanguage({ locale: "en-US", formats: "en-US" }));
+  const dbPath = join(dataDir, "mrstreamer.db");
+
+  const languages = [
+    ["en-US", "Downloads can't be opened."],
+    ["nl-NL", "Downloads kunnen niet worden geopend."],
+    ["de-DE", "Downloads können nicht geöffnet werden."],
+    ["fr-FR", "Impossible d'ouvrir les téléchargements."],
+    ["es-ES", "No se pueden abrir las descargas."],
+  ] as const;
+
+  const malformed = [
+    {
+      path: "corrupt-probe",
+      record: "{corrupt-json /Users/alice/secret https://user:pass@provider.example",
+      checkAllLanguages: true,
+    },
+    {
+      path: "/Users/alice/secret",
+      record: JSON.stringify({ path: "/Users/alice/secret", token: 42 }),
+      checkAllLanguages: false,
+    },
+    {
+      path: "",
+      record: JSON.stringify({ path: "" }),
+      checkAllLanguages: false,
+    },
+    {
+      path: "corrupt-probe",
+      record: JSON.stringify({ path: "/Users/alice/other" }),
+      checkAllLanguages: false,
+    },
+  ] as const;
+
+  const setCleanupRow = (path: string, record: string) => {
+    const db = new DatabaseSync(dbPath);
+
+    try {
+      db.exec("delete from download_cleanup");
+      db.prepare("insert into download_cleanup (path, record) values (?, ?)").run(path, record);
+    } finally {
+      db.close();
+    }
+  };
+
+  // A startup failure stays latched until restart. Give each row its own startup read.
+  for (const probe of malformed) {
+    setCleanupRow(probe.path, probe.record);
+    setLanguage({ locale: "en-US", formats: "en-US" });
+    const broken = await app(dataDir);
+
+    try {
+      const checks = probe.checkAllLanguages ? languages : [languages[0]];
+
+      for (const [locale, expected] of checks) {
+        setLanguage({ locale, formats: locale });
+
+        const listError = await broken.downloads.list().then(
+          () => null,
+          (cause: unknown) => cause,
+        );
+
+        expect(listError).toMatchObject({ error: { kind: "unexpected", detail: expected } });
+
+        if (probe.checkAllLanguages && locale === "fr-FR") {
+          const addError = await broken.downloads.add(film.ref).then(
+            () => null,
+            (cause: unknown) => cause,
+          );
+
+          expect(addError).toMatchObject({ error: { kind: "unexpected", detail: expected } });
+        }
+      }
+
+      // Original malformed row bytes and completed download bytes stay untouched.
+      const inspectDb = new DatabaseSync(dbPath, { readOnly: true });
+
+      try {
+        expect(
+          inspectDb.prepare("select record from download_cleanup where path = ?").get(probe.path)?.[
+            "record"
+          ],
+        ).toBe(probe.record);
+      } finally {
+        inspectDb.close();
+      }
+
+      expect(digest(await copyOf(dataDir, done.id))).toBe(digest(film.bytes));
+
+      // Repairing on disk without reopening still refuses startup-skipped inventory until restart.
+      setLanguage({ locale: "en-US", formats: "en-US" });
+      const repairDb = new DatabaseSync(dbPath);
+
+      try {
+        repairDb.exec("delete from download_cleanup");
+      } finally {
+        repairDb.close();
+      }
+
+      await expect(broken.downloads.list()).rejects.toMatchObject({
+        error: { kind: "unexpected", detail: "Downloads can't be opened." },
+      });
+    } finally {
+      await broken.quit();
+    }
+  }
+
+  // Reopening after repair restores the complete copy intact.
+  const recovered = await app(dataDir);
+
+  try {
+    expect((await recovered.downloads.list()).items).toMatchObject([
+      { id: done.id, status: { kind: "complete" } },
+    ]);
+    expect(digest(await copyOf(dataDir, done.id))).toBe(digest(film.bytes));
+  } finally {
+    await recovered.quit();
+  }
+}, 60_000);
+
+it("preserves specific unrelated SQLite errors on download_cleanup reads while sanitizing broken table schema", async () => {
+  onTestFinished(() => setLanguage({ locale: "en-US", formats: "en-US" }));
+
+  // Incompatible download_cleanup schema at startup fails cleanly in the current language.
+  const brokenDir = await tempDir();
+  const brokenDb = new DatabaseSync(join(brokenDir, "mrstreamer.db"));
+  brokenDb.exec("create table download_cleanup (path text primary key)");
+  brokenDb.close();
+  const broken = await app(brokenDir);
+  setLanguage({ locale: "nl-NL", formats: "nl-NL" });
+  await expect(broken.downloads.list()).rejects.toMatchObject({
+    error: { kind: "unexpected", detail: "Downloads kunnen niet worden geopend." },
+  });
+  await broken.quit();
+
+  // An unrelated SQLite runtime error keeps its specific error detail.
+  setLanguage({ locale: "en-US", formats: "en-US" });
+  const runtimeDir = await tempDir();
+
+  const runtime = runtimeFor(
+    downloadStoreLayer.pipe(Layer.provideMerge(databaseLayer(runtimeDir))),
+  );
+
+  const store = await promised(runtime, DownloadStore);
+  expect(await store.cleanups()).toEqual([]);
+  const external = new DatabaseSync(join(runtimeDir, "mrstreamer.db"));
+
+  try {
+    external.exec("drop table download_cleanup");
+  } finally {
+    external.close();
+  }
+
+  await expect(store.cleanups()).rejects.toMatchObject({
+    error: { kind: "unexpected", detail: expect.stringContaining("no such table") },
+  });
+  await runtime.dispose();
 });
 
 it("observes actual download runs, successful completion, disk failure and cancelled transfers with bounded codes", async () => {
