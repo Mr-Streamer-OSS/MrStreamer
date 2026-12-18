@@ -28,6 +28,7 @@ internal class Relay(
   private val retirement = Object()
   private var readers = 0
   private var acknowledged = false
+  private val acceptor: Thread
   private fun <T> reading(block: () -> T): T {
     synchronized(retirement) { check(active); readers++ }
     try { return block() }
@@ -39,10 +40,11 @@ internal class Relay(
       try { qualifyFile() }
       catch (cause: Exception) { server.close(); incoming.shutdown(); pool.shutdown(); throw IllegalArgumentException("Range-readable MP4/MOV required") }
     }
-    Thread({
+    acceptor = Thread({
       while (active) {
         val socket = try { server.accept() } catch (_: IOException) { break }
-        synchronized(retirement) { if (!active) { socket.close(); break }; sockets.add(socket) }
+        val accepted = synchronized(retirement) { if (!active) false else { sockets.add(socket); true } }
+        if (!accepted) { runCatching { socket.close() }; break }
         try { incoming.execute {
           try {
             val parsed = parse(socket)
@@ -57,11 +59,11 @@ internal class Relay(
             pool.execute {
               try { reading { check(!socket.isClosed); serve(socket, parsed) } }
               catch (_: Exception) {}
-              finally { requests.remove(parsed.id, socket); sockets.remove(socket); socket.close() }
+              finally { requests.remove(parsed.id, socket); sockets.remove(socket); runCatching { socket.close() } }
             }
-          } catch (_: Exception) { requests.entries.removeIf { it.value === socket }; sockets.remove(socket); socket.close() }
+          } catch (_: Exception) { requests.entries.removeIf { it.value === socket }; sockets.remove(socket); runCatching { socket.close() } }
         } }
-        catch (_: RejectedExecutionException) { sockets.remove(socket); socket.close() }
+        catch (_: RejectedExecutionException) { sockets.remove(socket); runCatching { socket.close() } }
       }
     }, "cast-relay").apply { isDaemon = true; start() }
   }
@@ -220,6 +222,12 @@ internal class Relay(
     incoming.shutdown()
     pool.shutdown()
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+    // Join the accept loop outside retirement so ServerSocket.close() finishes releasing the kernel listener fd before revoke returns.
+    while (Thread.currentThread() !== acceptor && acceptor.isAlive) {
+      val remaining = deadline - System.nanoTime()
+      check(remaining > 0) { "Listener did not close" }
+      acceptor.join(remaining / 1_000_000L, (remaining % 1_000_000L).toInt())
+    }
     synchronized(retirement) {
       while (readers > 0) {
         val remaining = deadline - System.nanoTime()

@@ -5,29 +5,59 @@ import java.nio.file.Files
 
 /** Runs the production native relay on loopback with an owned file, never an Android device. */
 class CastRelayTest {
+  private sealed class Probe {
+    data class Refused(val cause: ConnectException) : Probe()
+    object Empty : Probe()
+    data class Content(val response: String) : Probe()
+    data class Failed(val cause: Exception) : Probe()
+  }
+
+  private fun probe(path: String, range: String? = null): Probe {
+    val url = URL(path)
+    val socket = try {
+      Socket(url.host, url.port)
+    } catch (cause: ConnectException) {
+      return Probe.Refused(cause)
+    } catch (cause: Exception) {
+      return Probe.Failed(cause)
+    }
+    return try {
+      socket.use { s ->
+        s.soTimeout = 1500
+        s.getOutputStream().write(("GET ${url.path} HTTP/1.1\r\nHost: test\r\n${range?.let { "Range: $it\r\n" } ?: ""}\r\n").toByteArray())
+        val body = s.getInputStream().readBytes().toString(Charsets.US_ASCII)
+        if (body.isEmpty()) Probe.Empty else Probe.Content(body)
+      }
+    } catch (cause: Exception) {
+      Probe.Failed(cause)
+    }
+  }
+
+  private fun assertRefused(result: Probe) {
+    when (result) {
+      is Probe.Refused -> Unit
+      Probe.Empty -> error("Revoked capability accepted a connection and returned an empty response")
+      is Probe.Content -> error("Revoked capability served content (${result.response.length} bytes)")
+      is Probe.Failed -> error("Revoked capability failed without refusing the connection: ${result.cause}")
+    }
+  }
+
   @org.junit.Test fun capability() {
     val file = Files.createTempFile("cast-contract", ".mp4").toFile()
     file.writeText("0123ftyp89ab")
-    var released = false
-    val relay = Relay(InetAddress.getLoopbackAddress(), file.toURI().toString(), emptyMap(), false, { _, _ -> null }, { released = true })
-    fun request(path: String, range: String? = null): String {
-      val url = URL(path)
-      return Socket(url.host, url.port).use { socket ->
-        socket.soTimeout = 1500
-        socket.getOutputStream().write(("GET ${url.path} HTTP/1.1\r\nHost: test\r\n${range?.let { "Range: $it\r\n" } ?: ""}\r\n").toByteArray())
-        socket.getInputStream().readBytes().toString(Charsets.US_ASCII)
-      }
-    }
+    val released = java.util.concurrent.atomic.AtomicInteger(0)
+    val relay = Relay(InetAddress.getLoopbackAddress(), file.toURI().toString(), emptyMap(), false, { _, _ -> null }, { released.incrementAndGet() })
     try {
-      val response = request(relay.address + "0.mp4", "bytes=2-5")
+      val response = (probe(relay.address + "0.mp4", "bytes=2-5") as? Probe.Content)?.response
+        ?: error("Valid range request did not return content")
       check(response.startsWith("HTTP/1.1 206"))
       check(response.endsWith("23ft")) { "Range bytes were not preserved" }
       check(response.contains("Content-Range: bytes 2-5/12"))
       check(!response.contains(file.path))
-      check(request(relay.address.replace(relay.token, "invalid") + "0.mp4").isEmpty()) { "Token was not checked" }
+      check(probe(relay.address.replace(relay.token, "invalid") + "0.mp4") === Probe.Empty) { "Token was not checked" }
       relay.revoke()
-      check(released) { "Reader closure was not reported" }
-      check(runCatching { request(relay.address + "0.mp4") }.isFailure) { "Revoked capability still accepts connections" }
+      check(released.get() == 1) { "Reader closure was not reported once" }
+      assertRefused(probe(relay.address + "0.mp4"))
       println("PASS opaque token, file ranges and drained revocation")
     } finally { runCatching { relay.revoke() }; file.delete() }
   }
@@ -69,24 +99,31 @@ class CastRelayTest {
         socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n#EXTM3U\n".toByteArray())
       }
     }.apply { isDaemon = true; start() }
-    val drained = java.util.concurrent.atomic.AtomicBoolean(false)
+    val drained = java.util.concurrent.atomic.AtomicInteger(0)
     val relay = Relay(InetAddress.getLoopbackAddress(), "http://127.0.0.1:${upstream.localPort}/playlist", emptyMap(), true,
-      { _, body -> arrived.countDown(); check(finish.await(3, java.util.concurrent.TimeUnit.SECONDS)); body }, { drained.set(true) })
+      { _, body -> arrived.countDown(); check(finish.await(3, java.util.concurrent.TimeUnit.SECONDS)); body }, { drained.incrementAndGet() })
     val request = Thread { runCatching { URL(relay.address + "0.m3u8").readText() } }.apply { start() }
+    val concurrentStarted = java.util.concurrent.CountDownLatch(1)
+    val revokeErrors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
     var retirement: Thread? = null
+    var concurrentRetirement: Thread? = null
     try {
       check(arrived.await(3, java.util.concurrent.TimeUnit.SECONDS))
-      retirement = Thread { drainStarted.countDown(); relay.revoke() }.apply { start() }
+      retirement = Thread { drainStarted.countDown(); runCatching { relay.revoke() }.onFailure { revokeErrors.add(it) } }.apply { start() }
       check(drainStarted.await(3, java.util.concurrent.TimeUnit.SECONDS))
       // Direct preflight cannot enter after retirement, nor may retirement acknowledge this blocked reader.
       val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
       while (runCatching { relay.route("9", "http://localhost/segment", false) }.isSuccess) { check(System.nanoTime() < deadline); Thread.yield() }
-      check(!drained.get())
+      concurrentRetirement = Thread { concurrentStarted.countDown(); runCatching { relay.revoke() }.onFailure { revokeErrors.add(it) } }.apply { start() }
+      check(concurrentStarted.await(3, java.util.concurrent.TimeUnit.SECONDS))
+      check(drained.get() == 0)
       check(runCatching { relay.read("0") }.isFailure)
       finish.countDown()
       retirement.join(3000)
-      check(!retirement.isAlive && drained.get())
-    } finally { finish.countDown(); request.join(3000); retirement?.join(3000); relay.revoke(); upstream.close(); worker.join(3000) }
+      concurrentRetirement.join(3000)
+      check(!retirement.isAlive && !concurrentRetirement.isAlive && revokeErrors.isEmpty() && drained.get() == 1)
+      assertRefused(probe(relay.address + "0.m3u8"))
+    } finally { finish.countDown(); request.join(3000); retirement?.join(3000); concurrentRetirement?.join(3000); relay.revoke(); upstream.close(); worker.join(3000) }
   }
 
   @org.junit.Test fun livePlaylistsAndMapsSurviveMediaRollover() {
@@ -227,6 +264,103 @@ class CastRelayTest {
       check(result.get(3, java.util.concurrent.TimeUnit.SECONDS) == "#EXTM3U\n")
     } finally {
       finish.countDown(); old.close(); relay.revoke(); upstream.close(); read?.join(3000); accept.join(3000); workers.forEach { it.join(3000) }
+    }
+  }
+
+  @org.junit.Test fun concurrentRevokeDrainsActiveFileReadsAndRefusesUnderContention() {
+    val largeFile = Files.createTempFile("cast-active-revoke", ".mp4").toFile()
+    val smallFile = Files.createTempFile("cast-contention", ".mp4").toFile()
+    largeFile.writeText("0123ftyp89ab")
+    java.io.RandomAccessFile(largeFile, "rw").use { it.setLength(16 * 1024 * 1024) }
+    smallFile.writeText("0123ftyp89ab")
+    val stopLoad = java.util.concurrent.atomic.AtomicBoolean(false)
+    val loadSink = java.util.concurrent.atomic.AtomicLong(0)
+    val loadThreads = mutableListOf<Thread>()
+    var activeRelay: Relay? = null
+    var activeSocket: Socket? = null
+    val revokers = mutableListOf<Thread>()
+    val revokeStart = java.util.concurrent.CountDownLatch(1)
+    try {
+      // 1. Concurrent close during an active file read drains the reader, fires the callback once and refuses new connections.
+      val drained = java.util.concurrent.atomic.AtomicInteger(0)
+      val relay = Relay(InetAddress.getLoopbackAddress(), largeFile.toURI().toString(), emptyMap(), false, { _, _ -> null }, { drained.incrementAndGet() })
+      activeRelay = relay
+      val url = URL(relay.address + "0.mp4")
+      val socket = Socket(url.host, url.port)
+      activeSocket = socket
+      socket.soTimeout = 3000
+      socket.getOutputStream().write("GET ${url.path} HTTP/1.1\r\nHost: test\r\n\r\n".toByteArray())
+      val input = socket.getInputStream().bufferedReader()
+      check(input.readLine().contains("200"))
+      while (!input.readLine().isNullOrEmpty()) {}
+      val revokeErrors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+      repeat(2) {
+        revokers.add(Thread {
+          try {
+            check(revokeStart.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            relay.revoke()
+          } catch (cause: Throwable) {
+            revokeErrors.add(cause)
+          }
+        }.apply { start() })
+      }
+      revokeStart.countDown()
+      revokers.forEach { it.join(5000); check(!it.isAlive) { "Concurrent revoke did not finish" } }
+      check(revokeErrors.isEmpty()) { "Concurrent revoke failed: ${revokeErrors.first()}" }
+      check(drained.get() == 1) { "Drained callback ran ${drained.get()} times" }
+      assertRefused(probe(relay.address + "0.mp4"))
+      check(runCatching { relay.read("0") }.isFailure) { "Direct read entered after revoke" }
+      check(runCatching { relay.route("1", "http://127.0.0.1/segment", false) }.isFailure) { "Route accepted after revoke" }
+      var remainingBytes = 0L
+      val drainBuffer = ByteArray(8192)
+      try {
+        while (true) {
+          val read = socket.getInputStream().read(drainBuffer)
+          if (read < 0) break
+          remainingBytes += read
+        }
+      } catch (_: SocketException) {
+        // Peer reset after revoke closed the active reader's socket.
+      }
+      check(remainingBytes < 16 * 1024 * 1024 - 65536) { "Interrupted active file read delivered the entire file" }
+      socket.close()
+      activeSocket = null
+
+      // 2. Under CPU contention, post-revoke loopback probes must be refused rather than accepted with an empty response or content.
+      val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 32)
+      repeat(workers) { index ->
+        loadThreads.add(Thread({
+          var acc = System.nanoTime() + index
+          while (!stopLoad.get()) acc = acc * 6364136223846793005L + 1442695040888963407L
+          loadSink.addAndGet(acc)
+        }, "cast-relay-load-$index").apply { isDaemon = true; start() })
+      }
+      repeat(30) {
+        val released = java.util.concurrent.atomic.AtomicInteger(0)
+        val candidate = Relay(InetAddress.getLoopbackAddress(), smallFile.toURI().toString(), emptyMap(), false, { _, _ -> null }, { released.incrementAndGet() })
+        try {
+          val range = (probe(candidate.address + "0.mp4", "bytes=2-5") as? Probe.Content)?.response
+            ?: error("Range request did not return content")
+          check(range.startsWith("HTTP/1.1 206") && range.endsWith("23ft"))
+          check(probe(candidate.address.replace(candidate.token, "invalid") + "0.mp4") === Probe.Empty)
+          candidate.revoke()
+          check(released.get() == 1) { "Drained callback ran ${released.get()} times" }
+          assertRefused(probe(candidate.address + "0.mp4"))
+          candidate.revoke()
+          check(released.get() == 1) { "Second revoke re-fired drained callback" }
+        } finally {
+          runCatching { candidate.revoke() }
+        }
+      }
+    } finally {
+      revokeStart.countDown()
+      stopLoad.set(true)
+      loadThreads.forEach { it.join(3000) }
+      runCatching { activeSocket?.close() }
+      runCatching { activeRelay?.revoke() }
+      revokers.forEach { it.join(3000) }
+      largeFile.delete()
+      smallFile.delete()
     }
   }
 
