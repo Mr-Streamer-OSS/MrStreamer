@@ -168,6 +168,60 @@ export function isDebugCertificate(sha256: string, subjectDn: string): boolean {
   );
 }
 
+interface XmlTreeNode {
+  readonly tag: string;
+  readonly attrs: Map<string, string>;
+}
+
+/** Parses `aapt2 dump xmltree` line-by-line so attributes remain scoped to their owning element. */
+function parseXmlTreeElements(xmlTree: string): XmlTreeNode[] {
+  const nodes: XmlTreeNode[] = [];
+
+  let current: {
+    readonly tag: string;
+    readonly indent: number;
+    readonly attrs: Map<string, string>;
+  } | null = null;
+
+  for (const line of xmlTree.split("\n")) {
+    const elemMatch = /^(\s*)E:\s+([A-Za-z0-9_.:-]+)\b/.exec(line);
+
+    if (elemMatch) {
+      current = {
+        tag: elemMatch[2] ?? "",
+        indent: (elemMatch[1] ?? "").length,
+        attrs: new Map<string, string>(),
+      };
+
+      nodes.push({ tag: current.tag, attrs: current.attrs });
+      continue;
+    }
+
+    if (!current) continue;
+
+    const attrMatch =
+      /^(\s*)A:\s+(?:http:\/\/schemas\.android\.com\/apk\/res\/android:)?([A-Za-z0-9_.:-]+)(?:\([^)]+\))?=(.+)$/.exec(
+        line,
+      );
+
+    if (attrMatch && (attrMatch[1] ?? "").length > current.indent) {
+      const name = attrMatch[2];
+      const rawValue = (attrMatch[3] ?? "").trim();
+
+      if (name) current.attrs.set(name, rawValue);
+    }
+  }
+
+  return nodes;
+}
+
+function unquoteXmlAttr(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const quoted = /^"([^"]*)"/.exec(raw);
+
+  return quoted ? (quoted[1] ?? "") : raw;
+}
+
 /** Parses `aapt2 dump badging` and `aapt2 dump xmltree --file AndroidManifest.xml` output. */
 export function parseAapt2ManifestAudit(badging: string, xmlTree: string): ManifestAuditSummary {
   const pkgMatch = /package:\s+name='([^']+)'\s+versionCode='(\d+)'\s+versionName='([^']*)'/.exec(
@@ -190,6 +244,7 @@ export function parseAapt2ManifestAudit(badging: string, xmlTree: string): Manif
   const targetSdkVersion = Number.parseInt(targetMatch?.[1] ?? "0", 10);
   const compileSdkVersion = Number.parseInt(compileMatch?.[1] ?? "0", 10);
 
+  const nodes = parseXmlTreeElements(xmlTree);
   const permissionSet = new Set<string>();
 
   for (const match of badging.matchAll(/uses-permission:\s+name='([^']+)'/g)) {
@@ -198,30 +253,19 @@ export function parseAapt2ManifestAudit(badging: string, xmlTree: string): Manif
     if (name) permissionSet.add(name);
   }
 
-  for (const match of xmlTree.matchAll(
-    /E:\s+uses-permission[\s\S]*?A:\s+http:\/\/schemas\.android\.com\/apk\/res\/android:name\([^)]+\)="([^"]+)"/g,
-  )) {
-    const name = match[1];
+  for (const node of nodes) {
+    if (node.tag === "uses-permission") {
+      const name = unquoteXmlAttr(node.attrs.get("name"));
 
-    if (name) permissionSet.add(name);
+      if (name) permissionSet.add(name);
+    }
   }
 
   const permissions = [...permissionSet].sort();
+  const applicationNode = nodes.find((node) => node.tag === "application");
 
-  const applicationAttr = (attrName: string): string | null => {
-    const appBlockMatch =
-      /\n\s*E:\s+application\b([\s\S]*?)(?:\n\s*E:\s+(?:activity|service|receiver|provider|meta-data|uses-library)\b|$)/.exec(
-        xmlTree,
-      );
-
-    const block = appBlockMatch?.[1] ?? "";
-
-    const attrPattern = new RegExp(
-      `A:\\s+http:\\/\\/schemas\\.android\\.com\\/apk\\/res\\/android:${attrName}\\([^)]+\\)=([^\\n]+)`,
-    );
-
-    return attrPattern.exec(block)?.[1]?.trim() ?? null;
-  };
+  const applicationAttr = (attrName: string): string | null =>
+    applicationNode?.attrs.get(attrName) ?? null;
 
   const parseBoolAttr = (raw: string | null, fallback: boolean): boolean => {
     if (raw === null) return fallback;
@@ -241,24 +285,25 @@ export function parseAapt2ManifestAudit(badging: string, xmlTree: string): Manif
 
   const usesCleartextTraffic = parseBoolAttr(applicationAttr("usesCleartextTraffic"), false);
 
-  const updatesEnabledMatch =
-    /A:\s+http:\/\/schemas\.android\.com\/apk\/res\/android:name\([^)]+\)="expo\.modules\.updates\.ENABLED"[\s\S]*?A:\s+http:\/\/schemas\.android\.com\/apk\/res\/android:value\([^)]+\)=([^\n]+)/.exec(
-      xmlTree,
-    );
+  const updatesMeta = nodes.find(
+    (node) =>
+      node.tag === "meta-data" &&
+      unquoteXmlAttr(node.attrs.get("name")) === "expo.modules.updates.ENABLED",
+  );
 
-  const expoUpdatesEnabled = updatesEnabledMatch
-    ? parseBoolAttr(updatesEnabledMatch[1] ?? null, false)
+  const expoUpdatesEnabled = updatesMeta
+    ? parseBoolAttr(updatesMeta.attrs.get("value") ?? null, false)
     : false;
 
   const declaredComponents = new Set<string>();
 
-  for (const match of xmlTree.matchAll(
-    /E:\s+(?:activity|service|receiver)\b[\s\S]*?A:\s+http:\/\/schemas\.android\.com\/apk\/res\/android:name\([^)]+\)="([^"]+)"/g,
-  )) {
-    const name = match[1];
+  for (const node of nodes) {
+    if (node.tag === "activity" || node.tag === "service" || node.tag === "receiver") {
+      const name = unquoteXmlAttr(node.attrs.get("name"));
 
-    if (name) {
-      declaredComponents.add(name.startsWith(".") ? `${packageId}${name}` : name);
+      if (name) {
+        declaredComponents.add(name.startsWith(".") ? `${packageId}${name}` : name);
+      }
     }
   }
 
@@ -447,7 +492,7 @@ export function parseApksignerOutput(
   const lineageSet = new Set<string>(certificates.map((cert) => cert.sha256));
 
   for (const match of stdout.matchAll(
-    /Source Stamp|Signer #\d+ in lineage certificate SHA-256 digest:\s*([0-9a-fA-F]{64})/g,
+    /Signer #\d+ in lineage certificate SHA-256 digest:\s*([0-9a-fA-F]{64})/g,
   )) {
     const digest = match[1]?.toLowerCase();
 
@@ -474,14 +519,10 @@ export function parseApksignerOutput(
 }
 
 export function inspectApkSignature(apkPath: string, tools: AndroidSdkTools): ApkSignatureSummary {
-  const result = spawnSync(
-    tools.apksigner,
-    ["verify", "--verbose", "--print-certs", "--print-certs-pem", apkPath],
-    {
-      encoding: "utf8",
-      maxBuffer: 8 * 1024 * 1024,
-    },
-  );
+  const result = spawnSync(tools.apksigner, ["verify", "--verbose", "--print-certs", apkPath], {
+    encoding: "utf8",
+    maxBuffer: 8 * 1024 * 1024,
+  });
 
   return parseApksignerOutput(result.stdout ?? "", result.stderr ?? "", result.status ?? 1);
 }
@@ -534,15 +575,23 @@ export function inspectAabSignature(aabPath: string, tools: AndroidSdkTools): Aa
     };
   }
 
-  const verifyRun = spawnSync(tools.jarsigner, ["-verify", aabPath], {
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-  });
+  const verifyRun = spawnSync(
+    tools.jarsigner,
+    ["-J-Duser.language=en", "-J-Duser.country=US", "-verify", aabPath],
+    {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
 
-  const certRun = spawnSync(tools.keytool, ["-printcert", "-jarfile", aabPath], {
-    encoding: "utf8",
-    maxBuffer: 8 * 1024 * 1024,
-  });
+  const certRun = spawnSync(
+    tools.keytool,
+    ["-J-Duser.language=en", "-J-Duser.country=US", "-printcert", "-jarfile", aabPath],
+    {
+      encoding: "utf8",
+      maxBuffer: 8 * 1024 * 1024,
+    },
+  );
 
   const verifyStdout = verifyRun.stdout ?? "";
   const certificates = parseKeytoolJarCerts(certRun.stdout ?? "");
@@ -672,7 +721,9 @@ export function auditLicenceInventory(appDir: string, repoRoot: string): Licence
     issues.push("Repository privacy policy docs/privacy.md is missing.");
   }
 
-  if (existsSync(settingsScreenPath)) {
+  if (!existsSync(settingsScreenPath)) {
+    issues.push("Android Settings screen src/settings/settings-screen.tsx is missing.");
+  } else {
     const settingsSource = readFileSync(settingsScreenPath, "utf8");
 
     if (!settingsSource.includes(EXPECTED_PRIVACY_POLICY_URL)) {
@@ -743,12 +794,14 @@ export function auditShippedBytesBuffer(
   const bundleEntry = entries.find((entry) => entry.name === bundlePath);
 
   const dataExtractionPath =
-    resolvedDataExtractionPath ??
-    (kind === "aab"
-      ? "base/res/xml/data_extraction_rules.xml"
-      : "res/xml/data_extraction_rules.xml");
+    resolvedDataExtractionPath === undefined
+      ? kind === "aab"
+        ? "base/res/xml/data_extraction_rules.xml"
+        : "res/xml/data_extraction_rules.xml"
+      : resolvedDataExtractionPath;
 
-  const hasDataExtractionRulesXml = entries.some((entry) => entry.name === dataExtractionPath);
+  const hasDataExtractionRulesXml =
+    dataExtractionPath !== null && entries.some((entry) => entry.name === dataExtractionPath);
 
   const hasPlayDependenciesMetadata = entries.some(
     (entry) => entry.name === "BUNDLE-METADATA/com.android.tools.build.libraries/dependencies.pb",
@@ -759,7 +812,9 @@ export function auditShippedBytesBuffer(
   }
 
   if (!hasDataExtractionRulesXml) {
-    issues.push(`Missing ${dataExtractionPath} in ${kind.toUpperCase()}.`);
+    issues.push(
+      `Missing or invalid ${dataExtractionPath ?? "xml/data_extraction_rules"} in ${kind.toUpperCase()}.`,
+    );
   }
 
   const forbiddenEntries: string[] = [];
@@ -805,6 +860,16 @@ export function auditShippedBytesBuffer(
       issues.push(
         `Forbidden fixture or secret strings found in ${bundlePath}: ${forbiddenStrings.join(", ")}.`,
       );
+    }
+
+    if (!bundleLatin1.includes(EXPECTED_PRIVACY_POLICY_URL)) {
+      issues.push(
+        `Shipped ${bundlePath} is missing privacy policy URL ${EXPECTED_PRIVACY_POLICY_URL}.`,
+      );
+    }
+
+    if (!bundleLatin1.includes("GPL-3.0-only")) {
+      issues.push(`Shipped ${bundlePath} is missing the GPL-3.0-only licence notice.`);
     }
   }
 
@@ -874,6 +939,16 @@ export function inspectApksBundleSplits(
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       const splitBytes = extractZipEntry(archive, entry);
       const splitName = entry.name.slice("splits/".length);
+
+      if (
+        !splitName ||
+        splitName.includes("/") ||
+        splitName.includes("\\") ||
+        splitName.includes("..")
+      ) {
+        throw new Error(`Unsafe split entry path in ${apksPath}: ${entry.name}.`);
+      }
+
       const splitPath = join(scratch, splitName);
       writeFileSync(splitPath, splitBytes);
 

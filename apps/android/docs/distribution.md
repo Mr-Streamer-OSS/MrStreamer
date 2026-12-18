@@ -30,9 +30,11 @@ retains the release signing guards, `dependenciesInfo` stripping and Play bundle
 
 Android `PackageManager` allows an in-place update (preserving sealed Keystore logins, settings,
 viewing progress, downloads and reminders) **only** when the installed APK's signing certificate
-matches the previously installed APK's certificate (or carries a verified APK Signature Scheme v3
-key-rotation lineage from it). A mismatch fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` and
-forces uninstall + data loss.
+matches the previously installed APK's certificate (or, on Android 9 / API 28+, carries a verified
+APK Signature Scheme v3 key-rotation lineage from it; because `minSdkVersion` is 26, Android
+8.0–8.1 / API 26–27 ignores v3 and still requires the original v2 certificate for in-place
+updates). A mismatch fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` and forces uninstall + data
+loss.
 
 Do **not** confuse the **Play Upload Key** with the **App Signing Key**:
 
@@ -68,17 +70,27 @@ one-time key custody setup offline (never on CI runners or agent machines):
 `MR_STREAMER_ANDROID_SIGNING_MODE`):
 
 - `unsigned`: sets `signingConfig null` and refuses any signing environment variables. Produces
-  unsigned production-ready `.aab` and `.apk` inputs for offline owner signing.
-- `release`: requires all four inputs via Gradle properties or environment variables:
+  unsigned `.aab` and `.apk` inspection/build inputs without signing material. Because signing an
+  unsigned file afterward changes its bytes and hashes, signed owner release candidates should be
+  produced directly with `--mode release` so `receipt.json` and `SHA256SUMS.txt` match the final
+  signed artifacts.
+- `release`: requires the App Signing Key via Gradle properties or environment variables:
   - `MR_STREAMER_ANDROID_KEYSTORE_PATH` (`-Pmrstreamer.signing.storeFile`)
   - `MR_STREAMER_ANDROID_KEYSTORE_PASSWORD` (`-Pmrstreamer.signing.storePassword`)
   - `MR_STREAMER_ANDROID_KEY_ALIAS` (`-Pmrstreamer.signing.keyAlias`)
   - `MR_STREAMER_ANDROID_KEY_PASSWORD` (`-Pmrstreamer.signing.keyPassword`)
 
-  Fails closed if any input is missing, if the keystore file does not exist, or if the path or alias
-  resolves to `apps/android/android/app/debug.keystore` or `androiddebugkey`. Direct APKs use v2 and
-  v3 signing (`enableV1Signing false`, `enableV2Signing true`, `enableV3Signing true`). Passwords
-  and keystore paths are never written to receipts or logs.
+  To sign the Play `.aab` with a separate **Play Upload Key** while signing the direct `.apk` and
+  local verification splits with the **App Signing Key**, also set all four
+  `MR_STREAMER_ANDROID_UPLOAD_KEYSTORE_PATH`, `MR_STREAMER_ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
+  `MR_STREAMER_ANDROID_UPLOAD_KEY_ALIAS` and `MR_STREAMER_ANDROID_UPLOAD_KEY_PASSWORD` environment
+  variables (partial upload variables fail closed; when all four are omitted, `--mode release` signs
+  both outputs with the single `MR_STREAMER_ANDROID_KEYSTORE_*` key).
+
+  Gradle fails closed if any input is missing, if the keystore file does not exist, or if the path
+  or alias resolves to `apps/android/android/app/debug.keystore` or `androiddebugkey`. Direct APKs
+  use v2 and v3 signing (`enableV1Signing false`, `enableV2Signing true`, `enableV3Signing true`).
+  Passwords and keystore paths are never written to receipts or logs.
 
 - `debug-local`: default only when neither a signing mode nor any release signing input is supplied,
   preserving local emulator builds (`fleet-android gradle assembleRelease`). Rejected by all release
@@ -108,21 +120,25 @@ node apps/android/scripts/release/package.ts check-compatibility \
   --next .local/android-v2/receipt.json
 ```
 
-Owner release signing uses `--mode release` with the four private signing environment variables
-loaded from owner-managed custody (never committed, never printed). Production release builds
-require a clean committed working tree (`git status --porcelain` empty) and refuse `--version-code`
-or `--version-name` overrides so the built manifest matches `apps/android/app.json` and
-`apps/android/android/app/build.gradle` verbatim.
+Owner release signing uses `--mode release` with the four private App Signing Key environment
+variables (and optionally the four `MR_STREAMER_ANDROID_UPLOAD_*` variables for a separate Play
+Upload Key) loaded from owner-managed custody (never committed, never printed). Production release
+builds refuse `--allow-dirty`, require a clean committed working tree (`git status --porcelain`
+empty), and refuse `--version-code` or `--version-name` overrides so the built manifest matches
+`apps/android/app.json` and `apps/android/android/app/build.gradle` verbatim.
 
 Ephemeral test-only runs generate a disposable 30-day PKCS12 keypair with subject
 `CN=Mr Streamer Ephemeral Test (…), OU=Non-Production Verification, O=Mr Streamer Test Only, C=XX`,
-delete it on completion (unless `--save-ephemeral-keystore` is passed for a local upgrade pair), and
+delete it on completion (unless `--save-ephemeral-keystore <path>` is paired with
+`--ephemeral-keystore-pass-env <VAR>` for a local upgrade pair), and
 stamp `"signingClass": "ephemeral-test"`, `"testOnly": true`, `"distributionReady": false` in
 `receipt.json`. Never present an ephemeral-test or unsigned artifact as an accepted public candidate.
 
 ## What `receipt.json` and verification prove
 
-Every `build` and `verify` run writes and checks:
+`build` writes `receipt.json` and `SHA256SUMS.txt` only after every audit passes; `verify`
+re-checks `SHA256SUMS.txt` coverage, artifact hashes, signatures, certificate fingerprints, merged
+manifest identity, 4 KB/16 KB alignment and shipped-bytes hygiene against `receipt.json`:
 
 - **Source & toolchain binding:** full 40-character Git commit SHA, tree SHA, clean/dirty state,
   Node, pnpm, Java, Gradle, AGP, NDK, Kotlin, Android build-tools, SDK versions, Expo, React Native,

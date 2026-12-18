@@ -1,12 +1,9 @@
 // Expo config plugin that keeps Android release signing, Play bundle split rules and
 // reproducible dependency-metadata stripping intact across `expo prebuild --clean`.
-const { withAppBuildGradle } = require("expo/config-plugins");
-
 const BEGIN_MARKER = "// @mrstreamer begin release-packaging";
 const END_MARKER = "// @mrstreamer end release-packaging";
 
-const SIGNING_HELPER_BLOCK = `
-${BEGIN_MARKER}
+const SIGNING_HELPER_BLOCK = `${BEGIN_MARKER}
 def mrstreamerReleaseSigningMode = (findProperty('mrstreamer.signing.mode') ?: System.getenv('MR_STREAMER_ANDROID_SIGNING_MODE') ?: '').toString().trim()
 def mrstreamerStoreFile = (findProperty('mrstreamer.signing.storeFile') ?: System.getenv('MR_STREAMER_ANDROID_KEYSTORE_PATH') ?: '').toString().trim()
 def mrstreamerStorePassword = (findProperty('mrstreamer.signing.storePassword') ?: System.getenv('MR_STREAMER_ANDROID_KEYSTORE_PASSWORD') ?: '').toString()
@@ -41,8 +38,7 @@ if (mrstreamerVersionCodeOverride && !(mrstreamerVersionCodeOverride ==~ /^[1-9]
     throw new GradleException("mrstreamer.versionCode must be a positive integer.")
 }
 def mrstreamerVersionNameOverride = (findProperty('mrstreamer.versionName') ?: '').toString().trim()
-${END_MARKER}
-`;
+${END_MARKER}`;
 
 const SIGNING_CONFIG_SNIPPET = `        if (mrstreamerEffectiveSigningMode == 'release') {
             release {
@@ -83,19 +79,19 @@ function applyReleasePackagingGradle(contents) {
       throw new Error("Could not find android { block in android/app/build.gradle");
     }
 
-    next = next.replace(target, `\n${SIGNING_HELPER_BLOCK}\nandroid {\n`);
+    next = next.replace(target, `\n${SIGNING_HELPER_BLOCK}\n\nandroid {\n`);
   }
 
   next = next.replace(
-    /        versionCode (\d+)/,
-    "        versionCode mrstreamerVersionCodeOverride ? mrstreamerVersionCodeOverride.toInteger() : $1",
+    /        versionCode (\d+)\n/,
+    "        versionCode mrstreamerVersionCodeOverride ? mrstreamerVersionCodeOverride.toInteger() : $1\n",
   );
   next = next.replace(
-    /        versionName "([^"]+)"/,
-    '        versionName mrstreamerVersionNameOverride ?: "$1"',
+    /        versionName "([^"]+)"\n/,
+    '        versionName mrstreamerVersionNameOverride ?: "$1"\n',
   );
 
-  if (!next.includes("mrstreamerEffectiveSigningMode == 'release'")) {
+  if (!next.includes("enableV3Signing true")) {
     const debugSigningTarget = `        debug {
             storeFile file('debug.keystore')
             storePassword 'android'
@@ -110,13 +106,15 @@ function applyReleasePackagingGradle(contents) {
     next = next.replace(debugSigningTarget, `${debugSigningTarget}\n${SIGNING_CONFIG_SNIPPET}`);
   }
 
-  const releaseSigningTarget = "            signingConfig signingConfigs.debug";
+  // Anchor strictly inside `buildTypes { ... release {` so `buildTypes.debug` stays untouched.
+  const releaseBlockPattern =
+    /(    buildTypes \{\n[\s\S]*?\n        release \{\n(?:[ \t]*\/\/[^\n]*\n)*)(            signingConfig signingConfigs\.debug\n)/;
 
   const releaseSigningReplacement =
-    "            signingConfig mrstreamerEffectiveSigningMode == 'release' ? signingConfigs.release : (mrstreamerEffectiveSigningMode == 'unsigned' ? null : signingConfigs.debug)";
+    "            signingConfig mrstreamerEffectiveSigningMode == 'release' ? signingConfigs.release : (mrstreamerEffectiveSigningMode == 'unsigned' ? null : signingConfigs.debug)\n";
 
-  if (next.includes(releaseSigningTarget)) {
-    next = next.replace(releaseSigningTarget, releaseSigningReplacement);
+  if (releaseBlockPattern.test(next)) {
+    next = next.replace(releaseBlockPattern, `$1${releaseSigningReplacement}`);
   }
 
   if (!next.includes("dependenciesInfo {")) {
@@ -132,11 +130,16 @@ function applyReleasePackagingGradle(contents) {
   return next;
 }
 
-module.exports = (config) =>
-  withAppBuildGradle(config, (mod) => {
+module.exports = (config) => {
+  // Load lazily so Vitest in the root workspace can test `applyReleasePackagingGradle`
+  // without installing `apps/android/node_modules`.
+  const { withAppBuildGradle } = require("expo/config-plugins");
+
+  return withAppBuildGradle(config, (mod) => {
     mod.modResults.contents = applyReleasePackagingGradle(mod.modResults.contents);
 
     return mod;
   });
+};
 
 module.exports.applyReleasePackagingGradle = applyReleasePackagingGradle;

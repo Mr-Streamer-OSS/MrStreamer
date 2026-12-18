@@ -256,10 +256,13 @@ function sharesInstalledLineage(
     };
   }
 
-  if (nextLineage.includes(previousCert) && nextLineage.includes(nextCert)) {
+  const prevIdx = nextLineage.indexOf(previousCert);
+  const nextIdx = nextLineage.indexOf(nextCert);
+
+  if (prevIdx !== -1 && nextIdx !== -1 && prevIdx < nextIdx) {
     return {
       compatible: true,
-      detail: `Installed certificate rotated via verified APK Signature Scheme v3 lineage (${previousCert.slice(0, 16)}… -> ${nextCert.slice(0, 16)}…).`,
+      detail: `Installed certificate rotated via verified APK Signature Scheme v3 lineage (${previousCert.slice(0, 16)}… -> ${nextCert.slice(0, 16)}…; API 28+ rotation — Android 8.0-8.1 / API 26-27 still requires the original v2 signer).`,
     };
   }
 
@@ -332,18 +335,29 @@ export function evaluateUpdateCompatibility(
       : "A candidate carries the debug signing certificate; debug keys are invalid for update lineage.",
   );
 
+  const allSplitsVerified =
+    previous.artifacts.bundleSplitsArchive.splits.every(
+      (split) => split.signature.verified && (split.signature.v2 || split.signature.v3),
+    ) &&
+    next.artifacts.bundleSplitsArchive.splits.every(
+      (split) => split.signature.verified && (split.signature.v2 || split.signature.v3),
+    );
+
   const bothSigned =
     previous.signing.signingClass !== "unsigned" &&
     next.signing.signingClass !== "unsigned" &&
     previous.signing.directApk.verified &&
-    next.signing.directApk.verified;
+    next.signing.directApk.verified &&
+    previous.signing.aabUpload.verified &&
+    next.signing.aabUpload.verified &&
+    allSplitsVerified;
 
   record(
     "signed-candidates",
     bothSigned,
     bothSigned
-      ? `Both candidates have verified APK signatures (${previous.signing.signingClass} -> ${next.signing.signingClass}).`
-      : `Unsigned or unverified candidate cannot prove installed update compatibility (${previous.signing.signingClass} -> ${next.signing.signingClass}).`,
+      ? `Both candidates have verified direct APK, AAB and split APK signatures (${previous.signing.signingClass} -> ${next.signing.signingClass}).`
+      : `Unsigned or unverified direct APK, AAB or split signature cannot prove installed update compatibility (${previous.signing.signingClass} -> ${next.signing.signingClass}).`,
   );
 
   const v2v3Ok =
@@ -389,12 +403,20 @@ export function evaluateUpdateCompatibility(
       prevSplitCert === prevDirectCert &&
       nextSplitCert === nextDirectCert;
 
+    const splitLineagesCompatible = next.artifacts.bundleSplitsArchive.splits.every(
+      (split) =>
+        sharesInstalledLineage(prevSplitCert, nextSplitCert, split.signature.lineageSha256s)
+          .compatible,
+    );
+
+    const crossChannelOk = directMatchesSplit && splitLineagesCompatible;
+
     record(
       "play-split-direct-apk-parity",
-      directMatchesSplit,
-      directMatchesSplit
-        ? "Direct APK and bundle-generated split APKs share one installed app-signing certificate."
-        : "Direct APK and bundle-generated split APKs use different signing certificates; Play and direct APK installs would fail cross-channel updates.",
+      crossChannelOk,
+      crossChannelOk
+        ? "Direct APK and bundle-generated split APKs share one compatible installed app-signing certificate lineage."
+        : "Direct APK and bundle-generated split APKs diverge in signing certificate or v3 rotation lineage; Play and direct APK installs would fail cross-channel updates.",
     );
   } else {
     record(
@@ -436,8 +458,10 @@ export function evaluateUpdateCompatibility(
     failures.length === 0 &&
     previous.signing.signingClass === "release" &&
     next.signing.signingClass === "release" &&
-    previous.distributionReady &&
-    next.distributionReady;
+    !previous.source.dirty &&
+    !next.source.dirty &&
+    !previous.source.versionOverrideApplied &&
+    !next.source.versionOverrideApplied;
 
   const limits = [
     "Offline compatibility checks verify package ID, versionCode order, manifest backup rules, 4 KB/16 KB alignment and APK/split signing certificates; they do not execute Android PackageManager installation.",

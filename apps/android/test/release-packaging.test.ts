@@ -24,7 +24,7 @@ import {
   parseApksignerOutput,
   parseKeytoolJarCerts,
 } from "../scripts/release/inspect.ts";
-import { runPreflight } from "../scripts/release/package.ts";
+import { parseArgs, runPreflight } from "../scripts/release/package.ts";
 
 const require = createRequire(import.meta.url);
 const APP_DIR = resolve(import.meta.dirname, "..");
@@ -220,9 +220,9 @@ function makeReceipt(overrides: {
       commit: sha,
       tree: sha,
       dirty: false,
-      appJsonVersion: "0.1.0",
-      appJsonVersionCode: 1,
-      versionOverrideApplied: (overrides.versionCode ?? 1) !== 1,
+      appJsonVersion: overrides.versionName ?? "0.1.0",
+      appJsonVersionCode: overrides.versionCode ?? 1,
+      versionOverrideApplied: signingClass !== "release" && (overrides.versionCode ?? 1) !== 1,
     },
     toolchain: {
       node: "v24.0.0",
@@ -385,18 +385,66 @@ describe("Android release packaging preflight and Gradle plugin", () => {
     expect(report.configuredAbis).toContain("arm64-v8a");
   });
 
-  it("keeps release Gradle configuration idempotent across expo prebuild regeneration", () => {
+  it("transforms a stock Expo build.gradle cleanly without touching debug and is a no-op on the committed file", () => {
     const plugin = require("../scripts/release/gradle-plugin.cjs") as {
       readonly applyReleasePackagingGradle: (contents: string) => string;
     };
 
-    const current = readFileSync(resolve(APP_DIR, "android/app/build.gradle"), "utf8");
-    const once = plugin.applyReleasePackagingGradle(current);
-    const twice = plugin.applyReleasePackagingGradle(once);
-    expect(twice).toBe(once);
-    expect(once).toContain("mrstreamerEffectiveSigningMode == 'release'");
-    expect(once).toContain("includeInApk = false");
-    expect(once).toContain("includeInBundle = false");
+    const stockTemplate = `
+android {
+    defaultConfig {
+        applicationId 'app.mrstreamer.player'
+        versionCode 1
+        versionName "0.1.0"
+    }
+    signingConfigs {
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+        release {
+            // Caution!
+            signingConfig signingConfigs.debug
+            minifyEnabled enableMinifyInReleaseBuilds
+        }
+    }
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging false
+        }
+    }
+}
+`;
+
+    const transformed = plugin.applyReleasePackagingGradle(stockTemplate);
+    expect(transformed).toContain("// @mrstreamer begin release-packaging");
+    expect(transformed).toContain("enableV3Signing true");
+    expect(transformed).toContain("includeInApk = false");
+    expect(transformed).toContain("includeInBundle = false");
+    expect(transformed).toContain("enableSplit = false");
+    expect(transformed).toMatch(
+      /buildTypes \{\n        debug \{\n            signingConfig signingConfigs\.debug\n        \}/,
+    );
+    expect(transformed).toContain(
+      "signingConfig mrstreamerEffectiveSigningMode == 'release' ? signingConfigs.release : (mrstreamerEffectiveSigningMode == 'unsigned' ? null : signingConfigs.debug)",
+    );
+    expect(plugin.applyReleasePackagingGradle(transformed)).toBe(transformed);
+
+    const committed = readFileSync(resolve(APP_DIR, "android/app/build.gradle"), "utf8");
+    expect(plugin.applyReleasePackagingGradle(committed)).toBe(committed);
+  });
+
+  it("rejects unknown CLI flags", () => {
+    expect(() => parseArgs(["--mod", "release"], new Set(["mode", "out"]))).toThrow(
+      /Unknown CLI flag: --mod/,
+    );
   });
 });
 
@@ -562,13 +610,28 @@ describe("manifest, signature and shipped-bytes audits", () => {
 
   it("rejects leaked fixtures, secrets, keystores and Play dependency blocks in shipped bytes", () => {
     const cleanApk = makeZip([
-      { name: "assets/index.android.bundle", data: Buffer.from("hermes-release-bytes") },
+      {
+        name: "assets/index.android.bundle",
+        data: Buffer.from("hermes-release-bytes https://mrstreamer.app/privacy GPL-3.0-only"),
+      },
       { name: "res/xml/data_extraction_rules.xml", data: Buffer.from("<data-extraction-rules/>") },
     ]);
 
     const cleanAudit = auditShippedBytesBuffer(cleanApk, "apk", APP_DIR, REPO_ROOT);
     expect(cleanAudit.issues).toEqual([]);
     expect(cleanAudit.passed).toBe(true);
+
+    const nullRulesAudit = auditShippedBytesBuffer(cleanApk, "apk", APP_DIR, REPO_ROOT, null);
+    expect(nullRulesAudit.passed).toBe(false);
+    expect(nullRulesAudit.hasDataExtractionRulesXml).toBe(false);
+
+    const missingNoticeApk = makeZip([
+      { name: "assets/index.android.bundle", data: Buffer.from("hermes-release-bytes") },
+      { name: "res/xml/data_extraction_rules.xml", data: Buffer.from("<data-extraction-rules/>") },
+    ]);
+
+    const missingNoticeAudit = auditShippedBytesBuffer(missingNoticeApk, "apk", APP_DIR, REPO_ROOT);
+    expect(missingNoticeAudit.passed).toBe(false);
 
     const taintedAab = makeZip([
       {
@@ -638,6 +701,18 @@ describe("certificate lineage and update compatibility", () => {
     const rotatedReport = evaluateUpdateCompatibility(v1Release, v2Rotated);
     expect(rotatedReport.compatible).toBe(true);
     expect(rotatedReport.productionDistributionEligible).toBe(true);
+
+    const reversedLineage = makeReceipt({
+      versionCode: 2,
+      versionName: "0.1.1",
+      signingClass: "release",
+      directCert: rotatedKey,
+      splitCert: rotatedKey,
+      uploadCert: "d".repeat(64),
+      lineage: [rotatedKey, "a".repeat(64)],
+    });
+
+    expect(evaluateUpdateCompatibility(v1Release, reversedLineage).compatible).toBe(false);
   });
 
   it("refuses downgrades, mismatched signing keys, Play/direct split divergence, unsigned and debug builds", () => {

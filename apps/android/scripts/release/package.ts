@@ -124,14 +124,17 @@ export function runPreflight(appDir = APP_DIR, repoRoot = REPO_ROOT): PreflightR
     `app.json (${packageId}) and android/app/build.gradle must agree on ${ANDROID_PACKAGE_ID}.`,
   );
 
-  const gradleVersionCodeOk =
-    buildGradle.includes(
-      `versionCode mrstreamerVersionCodeOverride ? mrstreamerVersionCodeOverride.toInteger() : ${versionCode}`,
-    ) || buildGradle.includes(`versionCode ${versionCode}`);
+  const escapedVersionName = versionName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-  const gradleVersionNameOk =
-    buildGradle.includes(`versionName mrstreamerVersionNameOverride ?: "${versionName}"`) ||
-    buildGradle.includes(`versionName "${versionName}"`);
+  const gradleVersionCodeOk = new RegExp(
+    `^\\s*versionCode\\s+(?:mrstreamerVersionCodeOverride\\s*\\?\\s*mrstreamerVersionCodeOverride\\.toInteger\\(\\)\\s*:\\s*)?${versionCode}\\s*$`,
+    "m",
+  ).test(buildGradle);
+
+  const gradleVersionNameOk = new RegExp(
+    `^\\s*versionName\\s+(?:mrstreamerVersionNameOverride\\s*\\?:\\s*)?"${escapedVersionName}"\\s*$`,
+    "m",
+  ).test(buildGradle);
 
   record(
     "version-alignment",
@@ -430,7 +433,10 @@ function validateProductionEnvironment(env: NodeJS.ProcessEnv) {
   };
 }
 
-function parseArgs(argv: readonly string[]): Map<string, string> {
+export function parseArgs(
+  argv: readonly string[],
+  allowedFlags: ReadonlySet<string>,
+): Map<string, string> {
   const flags = new Map<string, string>();
 
   for (let i = 0; i < argv.length; i++) {
@@ -441,19 +447,29 @@ function parseArgs(argv: readonly string[]): Map<string, string> {
     }
 
     const eq = arg.indexOf("=");
+    let key: string;
+    let value: string;
 
     if (eq !== -1) {
-      flags.set(arg.slice(2, eq), arg.slice(eq + 1));
+      key = arg.slice(2, eq);
+      value = arg.slice(eq + 1);
     } else {
+      key = arg.slice(2);
       const next = argv[i + 1];
 
       if (!next || next.startsWith("--")) {
-        flags.set(arg.slice(2), "true");
+        value = "true";
       } else {
-        flags.set(arg.slice(2), next);
+        value = next;
         i++;
       }
     }
+
+    if (!allowedFlags.has(key)) {
+      throw new Error(`Unknown CLI flag: --${key}.`);
+    }
+
+    flags.set(key, value);
   }
 
   return flags;
@@ -523,8 +539,195 @@ function buildGates(
   return { ownerGates, deviceGates };
 }
 
+const BUILD_FLAGS = new Set([
+  "mode",
+  "out",
+  "allow-dirty",
+  "version-code",
+  "version-name",
+  "ephemeral-keystore-path",
+  "ephemeral-keystore-pass-env",
+  "save-ephemeral-keystore",
+]);
+
+const VERIFY_FLAGS = new Set(["dir"]);
+const COMPAT_FLAGS = new Set(["previous", "next", "allow-same-version", "out"]);
+
+interface EvaluatedArtifacts {
+  readonly directAudit: ReturnType<typeof auditDirectApk>;
+  readonly aabAlignment: ReturnType<typeof auditArchiveAlignment>;
+  readonly aabSignature: ReturnType<typeof inspectAabSignature>;
+  readonly splits: ReturnType<typeof inspectApksBundleSplits>;
+  readonly directBytesAudit: ReturnType<typeof auditShippedBytes>;
+  readonly aabBytesAudit: ReturnType<typeof auditShippedBytes>;
+  readonly directPrimaryCert: string | null;
+  readonly splitPrimaryCert: string | null;
+  readonly uploadPrimaryCert: string | null;
+  readonly debugRejected: boolean;
+  readonly allSplitsPassed4k: boolean;
+  readonly allSplitsPassed16k: boolean;
+  readonly directAndSplitMatch: boolean;
+  readonly failures: string[];
+}
+
+function evaluateCandidateArtifacts(
+  paths: {
+    readonly aabPath: string;
+    readonly apkPath: string;
+    readonly apksPath: string;
+  },
+  expect: {
+    readonly expectSigned: boolean;
+    readonly expectedVersionCode: number;
+    readonly expectedVersionName: string;
+    readonly configuredAbis: readonly string[];
+  },
+  tools: AndroidSdkTools,
+): EvaluatedArtifacts {
+  const directAudit = auditDirectApk(paths.apkPath, tools);
+  const aabAlignment = auditArchiveAlignment(paths.aabPath, "aab");
+  const aabSignature = inspectAabSignature(paths.aabPath, tools);
+  const splits = inspectApksBundleSplits(paths.apksPath, tools, expect.expectSigned);
+  const directBytesAudit = auditShippedBytes(paths.apkPath, "apk", APP_DIR, REPO_ROOT, tools);
+  const aabBytesAudit = auditShippedBytes(paths.aabPath, "aab", APP_DIR, REPO_ROOT, tools);
+
+  const directPrimaryCert = directAudit.signature.certificates[0]?.sha256 ?? null;
+  const splitCerts = new Set<string>();
+
+  for (const split of splits) {
+    const cert = split.signature.certificates[0]?.sha256;
+
+    if (cert) splitCerts.add(cert);
+  }
+
+  const splitPrimaryCert = splitCerts.size === 1 ? [...splitCerts][0]! : null;
+  const uploadPrimaryCert = aabSignature.certificates[0]?.sha256 ?? null;
+
+  const debugRejected =
+    !directAudit.signature.certificates.some((cert) => cert.isDebugCertificate) &&
+    !aabSignature.certificates.some((cert) => cert.isDebugCertificate) &&
+    splits.every((split) => !split.signature.certificates.some((cert) => cert.isDebugCertificate));
+
+  const allSplitsPassed4k = splits.every((split) => split.passed4k);
+  const allSplitsPassed16k = splits.every((split) => split.passed16k);
+
+  const directAndSplitMatch =
+    directPrimaryCert !== null &&
+    splitPrimaryCert !== null &&
+    directPrimaryCert === splitPrimaryCert;
+
+  const failures: string[] = [
+    ...directAudit.manifest.issues,
+    ...directAudit.alignment.issues,
+    ...aabAlignment.issues,
+    ...directBytesAudit.issues,
+    ...aabBytesAudit.issues,
+  ];
+
+  if (directAudit.manifest.versionCode !== expect.expectedVersionCode) {
+    failures.push(
+      `Built manifest versionCode (${directAudit.manifest.versionCode}) does not match expected ${expect.expectedVersionCode}.`,
+    );
+  }
+
+  if (directAudit.manifest.versionName !== expect.expectedVersionName) {
+    failures.push(
+      `Built manifest versionName (${directAudit.manifest.versionName}) does not match expected ${expect.expectedVersionName}.`,
+    );
+  }
+
+  if (directAudit.alignment.libraries.length === 0) {
+    failures.push("Direct APK contains no native libraries.");
+  }
+
+  if (aabAlignment.libraries.length === 0) {
+    failures.push("AAB contains no native libraries.");
+  }
+
+  const splitAbiSet = new Set<string>();
+
+  for (const split of splits) {
+    for (const abi of split.abis) splitAbiSet.add(abi);
+  }
+
+  for (const abi of expect.configuredAbis) {
+    if (!directAudit.alignment.abis.includes(abi)) {
+      failures.push(`Direct APK is missing configured native ABI: ${abi}.`);
+    }
+
+    if (!aabAlignment.abis.includes(abi)) {
+      failures.push(`AAB is missing configured native ABI: ${abi}.`);
+    }
+
+    if (!splitAbiSet.has(abi)) {
+      failures.push(`Bundle splits are missing configured native ABI: ${abi}.`);
+    }
+  }
+
+  if (!directAudit.zipalign16k) {
+    failures.push("Direct APK failed zipalign -c -P 16 -v 4.");
+  }
+
+  if (!debugRejected) {
+    failures.push("Built artifact carries the committed Android debug certificate.");
+  }
+
+  if (expect.expectSigned) {
+    if (!directAudit.signature.verified) {
+      failures.push("Direct APK signature failed verification.");
+    }
+
+    if (!directAudit.signature.v2 || !directAudit.signature.v3) {
+      failures.push("Direct APK must carry verified v2 and v3 signatures.");
+    }
+
+    if (!aabSignature.verified) {
+      failures.push("AAB upload signature failed verification.");
+    }
+
+    if (!directAndSplitMatch) {
+      failures.push("Direct APK and bundle-generated split APK signing certificates differ.");
+    }
+  } else {
+    if (directAudit.signature.signed) {
+      failures.push("Unsigned build unexpectedly produced a signed direct APK.");
+    }
+
+    if (aabSignature.signed) {
+      failures.push("Unsigned build unexpectedly produced a signed AAB.");
+    }
+
+    if (splits.some((split) => split.signature.signed)) {
+      failures.push("Unsigned build unexpectedly produced signed bundle split APKs.");
+    }
+  }
+
+  for (const split of splits) {
+    for (const issue of split.issues) {
+      failures.push(`split/${split.name}: ${issue}`);
+    }
+  }
+
+  return {
+    directAudit,
+    aabAlignment,
+    aabSignature,
+    splits,
+    directBytesAudit,
+    aabBytesAudit,
+    directPrimaryCert,
+    splitPrimaryCert,
+    uploadPrimaryCert,
+    debugRejected,
+    allSplitsPassed4k,
+    allSplitsPassed16k,
+    directAndSplitMatch,
+    failures,
+  };
+}
+
 function buildCommand(argv: readonly string[]): void {
-  const flags = parseArgs(argv);
+  const flags = parseArgs(argv, BUILD_FLAGS);
   const modeRaw = flags.get("mode") ?? "unsigned";
 
   if (modeRaw !== "unsigned" && modeRaw !== "ephemeral-test" && modeRaw !== "release") {
@@ -551,6 +754,10 @@ function buildCommand(argv: readonly string[]): void {
   const reuseKeystorePassEnv = flags.get("ephemeral-keystore-pass-env") ?? "";
   const keepKeystorePath = flags.get("save-ephemeral-keystore") ?? "";
 
+  if (signingClass === "release" && allowDirty) {
+    throw new Error("Production release builds refuse --allow-dirty; commit all changes first.");
+  }
+
   if ((versionCodeOverride || versionNameOverride) && signingClass === "release") {
     throw new Error(
       "Production release builds refuse --version-code/--version-name overrides; commit the stamped version in app.json and build.gradle.",
@@ -559,6 +766,16 @@ function buildCommand(argv: readonly string[]): void {
 
   if (versionCodeOverride && !/^[1-9][0-9]*$/.test(versionCodeOverride)) {
     throw new Error(`Invalid --version-code: ${versionCodeOverride}. Expected a positive integer.`);
+  }
+
+  if (keepKeystorePath) {
+    const explicitPass = reuseKeystorePassEnv ? (process.env[reuseKeystorePassEnv] ?? "") : "";
+
+    if (!reuseKeystorePassEnv || !explicitPass) {
+      throw new Error(
+        "--save-ephemeral-keystore requires --ephemeral-keystore-pass-env naming a non-empty environment variable so a follow-up upgrade build can reuse the keystore.",
+      );
+    }
   }
 
   const preflight = runPreflight(APP_DIR, REPO_ROOT);
@@ -592,6 +809,8 @@ function buildCommand(argv: readonly string[]): void {
       ANDROID_SDK_ROOT: tools.androidHome,
       MR_STREAMER_ANDROID_SIGNING_MODE: gradleMode,
     };
+
+    let uploadGradleEnv: NodeJS.ProcessEnv | null = null;
 
     if (signingClass === "unsigned") {
       delete gradleEnv["MR_STREAMER_ANDROID_KEYSTORE_PATH"];
@@ -627,23 +846,64 @@ function buildCommand(argv: readonly string[]): void {
         gradleEnv["MR_STREAMER_ANDROID_KEY_ALIAS"] = ephemeral.keyAlias;
         gradleEnv["MR_STREAMER_ANDROID_KEY_PASSWORD"] = ephemeral.keyPassword;
       }
+    } else {
+      // Normalize relative keystore paths before running gradlew from apps/android/android.
+      const appKeystorePath = process.env["MR_STREAMER_ANDROID_KEYSTORE_PATH"]?.trim() ?? "";
+
+      if (appKeystorePath) {
+        gradleEnv["MR_STREAMER_ANDROID_KEYSTORE_PATH"] = resolve(appKeystorePath);
+      }
+
+      const uploadStore = process.env["MR_STREAMER_ANDROID_UPLOAD_KEYSTORE_PATH"]?.trim() ?? "";
+      const uploadStorePass = process.env["MR_STREAMER_ANDROID_UPLOAD_KEYSTORE_PASSWORD"] ?? "";
+      const uploadAlias = process.env["MR_STREAMER_ANDROID_UPLOAD_KEY_ALIAS"]?.trim() ?? "";
+      const uploadKeyPass = process.env["MR_STREAMER_ANDROID_UPLOAD_KEY_PASSWORD"] ?? "";
+
+      const anyUpload = Boolean(uploadStore || uploadStorePass || uploadAlias || uploadKeyPass);
+
+      if (anyUpload) {
+        if (!uploadStore || !uploadStorePass || !uploadAlias || !uploadKeyPass) {
+          throw new Error(
+            "Separate Play Upload Key signing requires all four MR_STREAMER_ANDROID_UPLOAD_* environment variables.",
+          );
+        }
+
+        uploadGradleEnv = {
+          ...gradleEnv,
+          MR_STREAMER_ANDROID_KEYSTORE_PATH: resolve(uploadStore),
+          MR_STREAMER_ANDROID_KEYSTORE_PASSWORD: uploadStorePass,
+          MR_STREAMER_ANDROID_KEY_ALIAS: uploadAlias,
+          MR_STREAMER_ANDROID_KEY_PASSWORD: uploadKeyPass,
+        };
+      }
     }
 
-    const gradleArgs = [
-      ":app:bundleRelease",
-      ":app:assembleRelease",
-      ":app:makeApkFromBundleForRelease",
-      "--console=plain",
-    ];
+    const versionArgs: string[] = [];
 
-    if (versionCodeOverride) gradleArgs.push(`-Pmrstreamer.versionCode=${versionCodeOverride}`);
+    if (versionCodeOverride) versionArgs.push(`-Pmrstreamer.versionCode=${versionCodeOverride}`);
 
-    if (versionNameOverride) gradleArgs.push(`-Pmrstreamer.versionName=${versionNameOverride}`);
+    if (versionNameOverride) versionArgs.push(`-Pmrstreamer.versionName=${versionNameOverride}`);
 
     const androidDir = join(APP_DIR, "android");
     const gradleBin = join(androidDir, "gradlew");
 
-    const buildRun = spawnSync(gradleBin, gradleArgs, {
+    // Force Metro JS bundle regeneration so toggled EXPO_PUBLIC_* analytics inputs never reuse a stale bundle.
+    const primaryTasks = uploadGradleEnv
+      ? [
+          ":app:createBundleReleaseJsAndAssets",
+          "--rerun",
+          ":app:assembleRelease",
+          ":app:makeApkFromBundleForRelease",
+        ]
+      : [
+          ":app:createBundleReleaseJsAndAssets",
+          "--rerun",
+          ":app:bundleRelease",
+          ":app:assembleRelease",
+          ":app:makeApkFromBundleForRelease",
+        ];
+
+    const buildRun = spawnSync(gradleBin, [...primaryTasks, ...versionArgs, "--console=plain"], {
       cwd: androidDir,
       env: gradleEnv,
       stdio: "inherit",
@@ -651,6 +911,24 @@ function buildCommand(argv: readonly string[]): void {
 
     if (buildRun.status !== 0) {
       throw new Error(`Gradle release packaging failed with exit code ${buildRun.status}.`);
+    }
+
+    if (uploadGradleEnv) {
+      const uploadRun = spawnSync(
+        gradleBin,
+        [":app:bundleRelease", ...versionArgs, "--console=plain"],
+        {
+          cwd: androidDir,
+          env: uploadGradleEnv,
+          stdio: "inherit",
+        },
+      );
+
+      if (uploadRun.status !== 0) {
+        throw new Error(
+          `Gradle Play upload AAB signing failed with exit code ${uploadRun.status}.`,
+        );
+      }
     }
 
     const sourceCommitAfter = gitOutput(["rev-parse", "HEAD"], REPO_ROOT);
@@ -685,17 +963,34 @@ function buildCommand(argv: readonly string[]): void {
       }
     }
 
-    const directAudit = auditDirectApk(directApkSource, tools);
-    const aabAlignment = auditArchiveAlignment(aabSource, "aab");
-    const aabSignature = inspectAabSignature(aabSource, tools);
-    const expectSigned = gradleMode === "release";
-    const splits = inspectApksBundleSplits(apksSource, tools, expectSigned);
-    const directBytesAudit = auditShippedBytes(directApkSource, "apk", APP_DIR, REPO_ROOT, tools);
-    const aabBytesAudit = auditShippedBytes(aabSource, "aab", APP_DIR, REPO_ROOT, tools);
     const actualToolchain = parseToolchain(APP_DIR, tools);
 
-    const versionName = directAudit.manifest.versionName;
-    const versionCode = directAudit.manifest.versionCode;
+    const expectedVersionCode = versionCodeOverride
+      ? Number.parseInt(versionCodeOverride, 10)
+      : preflight.versionCode;
+
+    const expectedVersionName = versionNameOverride || preflight.versionName;
+    const expectSigned = gradleMode === "release";
+
+    const evaluated = evaluateCandidateArtifacts(
+      { aabPath: aabSource, apkPath: directApkSource, apksPath: apksSource },
+      {
+        expectSigned,
+        expectedVersionCode,
+        expectedVersionName,
+        configuredAbis: actualToolchain.configuredAbis,
+      },
+      tools,
+    );
+
+    if (evaluated.failures.length > 0) {
+      throw new Error(
+        `Android candidate verification failed:\n- ${evaluated.failures.join("\n- ")}`,
+      );
+    }
+
+    const versionName = evaluated.directAudit.manifest.versionName;
+    const versionCode = evaluated.directAudit.manifest.versionCode;
     const suffix = signingClass === "release" ? "" : `-${signingClass}`;
     const baseName = `mr-streamer-android-${versionName}-vc${versionCode}${suffix}`;
 
@@ -711,33 +1006,6 @@ function buildCommand(argv: readonly string[]): void {
     copyFileSync(directApkSource, apkDest);
     copyFileSync(apksSource, apksDest);
 
-    const directPrimaryCert = directAudit.signature.certificates[0]?.sha256 ?? null;
-    const splitCerts = new Set<string>();
-
-    for (const split of splits) {
-      const cert = split.signature.certificates[0]?.sha256;
-
-      if (cert) splitCerts.add(cert);
-    }
-
-    const splitPrimaryCert = splitCerts.size === 1 ? [...splitCerts][0]! : null;
-    const uploadPrimaryCert = aabSignature.certificates[0]?.sha256 ?? null;
-
-    const debugRejected =
-      !directAudit.signature.certificates.some((cert) => cert.isDebugCertificate) &&
-      !aabSignature.certificates.some((cert) => cert.isDebugCertificate) &&
-      splits.every(
-        (split) => !split.signature.certificates.some((cert) => cert.isDebugCertificate),
-      );
-
-    const allSplitsPassed4k = splits.every((split) => split.passed4k);
-    const allSplitsPassed16k = splits.every((split) => split.passed16k);
-
-    const directAndSplitMatch =
-      directPrimaryCert !== null &&
-      splitPrimaryCert !== null &&
-      directPrimaryCert === splitPrimaryCert;
-
     const versionOverrideApplied = Boolean(versionCodeOverride || versionNameOverride);
 
     const { ownerGates, deviceGates } = buildGates(
@@ -746,60 +1014,10 @@ function buildCommand(argv: readonly string[]): void {
       versionOverrideApplied,
     );
 
-    const auditFailures: string[] = [
-      ...directAudit.manifest.issues,
-      ...directAudit.alignment.issues,
-      ...aabAlignment.issues,
-      ...directBytesAudit.issues,
-      ...aabBytesAudit.issues,
-    ];
-
-    if (!directAudit.zipalign16k) {
-      auditFailures.push("Direct APK failed zipalign -c -P 16 -v 4.");
-    }
-
-    if (!debugRejected) {
-      auditFailures.push("Built artifact carries the committed Android debug certificate.");
-    }
-
-    if (expectSigned) {
-      if (!directAudit.signature.verified) {
-        auditFailures.push("Direct APK signature failed verification.");
-      }
-
-      if (!directAudit.signature.v2 || !directAudit.signature.v3) {
-        auditFailures.push("Direct APK must carry verified v2 and v3 signatures.");
-      }
-
-      if (!aabSignature.verified) {
-        auditFailures.push("AAB upload signature failed verification.");
-      }
-
-      if (!directAndSplitMatch) {
-        auditFailures.push(
-          "Direct APK and bundle-generated split APK signing certificates differ.",
-        );
-      }
-    } else {
-      if (directAudit.signature.signed) {
-        auditFailures.push("Unsigned build unexpectedly produced a signed direct APK.");
-      }
-
-      if (aabSignature.signed) {
-        auditFailures.push("Unsigned build unexpectedly produced a signed AAB.");
-      }
-    }
-
-    for (const split of splits) {
-      for (const issue of split.issues) {
-        auditFailures.push(`split/${split.name}: ${issue}`);
-      }
-    }
-
     const receipt: AndroidReleaseReceipt = AndroidReleaseReceipt.assert({
       schemaVersion: 1,
       generatedAt: new Date().toISOString(),
-      packageId: directAudit.manifest.packageId,
+      packageId: evaluated.directAudit.manifest.packageId,
       versionCode,
       versionName,
       distributionReady: false,
@@ -817,13 +1035,13 @@ function buildCommand(argv: readonly string[]): void {
       signing: {
         signingClass,
         gradleMode,
-        debugCertificateRejected: debugRejected,
-        directApk: directAudit.signature,
-        aabUpload: aabSignature,
-        splitApkPrimaryCertSha256: splitPrimaryCert,
-        directApkPrimaryCertSha256: directPrimaryCert,
-        uploadCertSha256: uploadPrimaryCert,
-        directAndSplitCertificatesMatch: directAndSplitMatch,
+        debugCertificateRejected: evaluated.debugRejected,
+        directApk: evaluated.directAudit.signature,
+        aabUpload: evaluated.aabSignature,
+        splitApkPrimaryCertSha256: evaluated.splitPrimaryCert,
+        directApkPrimaryCertSha256: evaluated.directPrimaryCert,
+        uploadCertSha256: evaluated.uploadPrimaryCert,
+        directAndSplitCertificatesMatch: evaluated.directAndSplitMatch,
         lineagePlan:
           "Single installed App Signing Key across Google Play App Signing (imported via PEPK) and Direct APK; separate Play Upload Key signs the .aab uploaded to Play Console.",
       },
@@ -832,35 +1050,35 @@ function buildCommand(argv: readonly string[]): void {
           fileName: aabDestName,
           bytes: statSync(aabDest).size,
           sha256: sha256File(aabDest),
-          abis: [...aabAlignment.abis],
-          libraryCount: aabAlignment.libraries.length,
-          passed4k: aabAlignment.passed4k,
-          passed16k: aabAlignment.passed16k,
+          abis: [...evaluated.aabAlignment.abis],
+          libraryCount: evaluated.aabAlignment.libraries.length,
+          passed4k: evaluated.aabAlignment.passed4k,
+          passed16k: evaluated.aabAlignment.passed16k,
         },
         directApk: {
           fileName: apkDestName,
           bytes: statSync(apkDest).size,
           sha256: sha256File(apkDest),
-          abis: [...directAudit.alignment.abis],
-          libraryCount: directAudit.alignment.libraries.length,
-          passed4k: directAudit.alignment.passed4k,
-          passed16k: directAudit.alignment.passed16k && directAudit.zipalign16k,
-          zipalign16k: directAudit.zipalign16k,
+          abis: [...evaluated.directAudit.alignment.abis],
+          libraryCount: evaluated.directAudit.alignment.libraries.length,
+          passed4k: evaluated.directAudit.alignment.passed4k,
+          passed16k: evaluated.directAudit.alignment.passed16k && evaluated.directAudit.zipalign16k,
+          zipalign16k: evaluated.directAudit.zipalign16k,
         },
         bundleSplitsArchive: {
           fileName: apksDestName,
           bytes: statSync(apksDest).size,
           sha256: sha256File(apksDest),
-          splitCount: splits.length,
-          splits,
-          allSplitsPassed4k,
-          allSplitsPassed16k,
+          splitCount: evaluated.splits.length,
+          splits: evaluated.splits,
+          allSplitsPassed4k: evaluated.allSplitsPassed4k,
+          allSplitsPassed16k: evaluated.allSplitsPassed16k,
         },
       },
-      manifest: directAudit.manifest,
+      manifest: evaluated.directAudit.manifest,
       shippedBytes: {
-        directApk: directBytesAudit,
-        aab: aabBytesAudit,
+        directApk: evaluated.directBytesAudit,
+        aab: evaluated.aabBytesAudit,
       },
       ownerGates,
       deviceGates,
@@ -877,10 +1095,6 @@ function buildCommand(argv: readonly string[]): void {
     ];
 
     writeFileSync(join(outDir, "SHA256SUMS.txt"), checksumLines.join("\n") + "\n");
-
-    if (auditFailures.length > 0) {
-      throw new Error(`Android candidate verification failed:\n- ${auditFailures.join("\n- ")}`);
-    }
 
     console.log(
       JSON.stringify(
@@ -910,7 +1124,7 @@ function buildCommand(argv: readonly string[]): void {
 }
 
 function verifyCommand(argv: readonly string[]): void {
-  const flags = parseArgs(argv);
+  const flags = parseArgs(argv, VERIFY_FLAGS);
   const dirArg = flags.get("dir");
 
   if (!dirArg) {
@@ -931,6 +1145,15 @@ function verifyCommand(argv: readonly string[]): void {
   const tools = findAndroidSdkTools();
   const failures: string[] = [];
 
+  const requiredFiles = [
+    receipt.artifacts.aab.fileName,
+    receipt.artifacts.directApk.fileName,
+    receipt.artifacts.bundleSplitsArchive.fileName,
+    "receipt.json",
+  ].sort();
+
+  const listedFiles: string[] = [];
+
   for (const line of readFileSync(sumsPath, "utf8").split("\n").filter(Boolean)) {
     const match = /^([0-9a-f]{64})  (.+)$/.exec(line);
 
@@ -941,6 +1164,7 @@ function verifyCommand(argv: readonly string[]): void {
 
     const expectedHash = match[1]!;
     const fileName = match[2]!;
+    listedFiles.push(fileName);
     const targetPath = join(candidateDir, fileName);
 
     if (!existsSync(targetPath)) {
@@ -955,6 +1179,12 @@ function verifyCommand(argv: readonly string[]): void {
         `SHA-256 mismatch for ${fileName}: expected ${expectedHash}, got ${actualHash}.`,
       );
     }
+  }
+
+  if (JSON.stringify([...listedFiles].sort()) !== JSON.stringify(requiredFiles)) {
+    failures.push(
+      `SHA256SUMS.txt must cover exactly ${requiredFiles.join(", ")}; found ${listedFiles.join(", ") || "<empty>"}.`,
+    );
   }
 
   const aabPath = join(candidateDir, receipt.artifacts.aab.fileName);
@@ -973,33 +1203,49 @@ function verifyCommand(argv: readonly string[]): void {
     failures.push("Bundle splits archive hash disagrees with receipt.json.");
   }
 
-  const directAudit = auditDirectApk(apkPath, tools);
-  const aabAlignment = auditArchiveAlignment(aabPath, "aab");
-  const expectSigned = receipt.signing.gradleMode === "release";
-  const splits = inspectApksBundleSplits(apksPath, tools, expectSigned);
-  const directBytesAudit = auditShippedBytes(apkPath, "apk", APP_DIR, REPO_ROOT, tools);
-  const aabBytesAudit = auditShippedBytes(aabPath, "aab", APP_DIR, REPO_ROOT, tools);
+  if (receipt.signing.signingClass === "release" && receipt.source.dirty) {
+    failures.push("Release-signed receipt cannot come from a dirty working tree.");
+  }
 
-  for (const issue of [
-    ...directAudit.manifest.issues,
-    ...directAudit.alignment.issues,
-    ...aabAlignment.issues,
-    ...directBytesAudit.issues,
-    ...aabBytesAudit.issues,
-  ]) {
+  const expectSigned = receipt.signing.gradleMode === "release";
+
+  const evaluated = evaluateCandidateArtifacts(
+    { aabPath, apkPath, apksPath },
+    {
+      expectSigned,
+      expectedVersionCode: receipt.versionCode,
+      expectedVersionName: receipt.versionName,
+      configuredAbis: receipt.toolchain.configuredAbis,
+    },
+    tools,
+  );
+
+  for (const issue of evaluated.failures) {
     failures.push(issue);
   }
 
-  if (!directAudit.zipalign16k) failures.push("Direct APK failed zipalign -c -P 16 -v 4.");
-
-  if (splits.length !== receipt.artifacts.bundleSplitsArchive.splitCount) {
+  if (evaluated.directAudit.manifest.packageId !== receipt.packageId) {
     failures.push(
-      `Split APK count changed: receipt=${receipt.artifacts.bundleSplitsArchive.splitCount}, actual=${splits.length}.`,
+      `Direct APK packageId (${evaluated.directAudit.manifest.packageId}) disagrees with receipt (${receipt.packageId}).`,
     );
   }
 
-  for (const split of splits) {
-    for (const issue of split.issues) failures.push(`split/${split.name}: ${issue}`);
+  if (evaluated.directPrimaryCert !== receipt.signing.directApkPrimaryCertSha256) {
+    failures.push("Direct APK signing certificate fingerprint disagrees with receipt.json.");
+  }
+
+  if (evaluated.splitPrimaryCert !== receipt.signing.splitApkPrimaryCertSha256) {
+    failures.push("Bundle split APK signing certificate fingerprint disagrees with receipt.json.");
+  }
+
+  if (evaluated.uploadPrimaryCert !== receipt.signing.uploadCertSha256) {
+    failures.push("AAB upload signing certificate fingerprint disagrees with receipt.json.");
+  }
+
+  if (evaluated.splits.length !== receipt.artifacts.bundleSplitsArchive.splitCount) {
+    failures.push(
+      `Split APK count changed: receipt=${receipt.artifacts.bundleSplitsArchive.splitCount}, actual=${evaluated.splits.length}.`,
+    );
   }
 
   if (failures.length > 0) {
@@ -1024,7 +1270,7 @@ function verifyCommand(argv: readonly string[]): void {
 }
 
 function checkCompatibilityCommand(argv: readonly string[]): void {
-  const flags = parseArgs(argv);
+  const flags = parseArgs(argv, COMPAT_FLAGS);
   const prevArg = flags.get("previous");
   const nextArg = flags.get("next");
 

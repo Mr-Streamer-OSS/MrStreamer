@@ -85,10 +85,11 @@ node apps/android/scripts/release/package.ts check-compatibility \
 
 Owner release signing passes `--mode release` with `MR_STREAMER_ANDROID_KEYSTORE_PATH`,
 `MR_STREAMER_ANDROID_KEYSTORE_PASSWORD`, `MR_STREAMER_ANDROID_KEY_ALIAS` and
-`MR_STREAMER_ANDROID_KEY_PASSWORD` from private custody. Ephemeral-test and unsigned candidates are
-marked `distributionReady: false` in `receipt.json` and never substitute for owner signing or
-installed device upgrade checks; see [docs/distribution.md](docs/distribution.md) for the full
-signing-lineage plan, 4 KB/16 KB audit, Data safety checklist and device update runbook.
+`MR_STREAMER_ANDROID_KEY_PASSWORD` (plus optional `MR_STREAMER_ANDROID_UPLOAD_*` variables for a
+separate Play Upload Key) from private custody. Ephemeral-test and unsigned candidates are marked
+`distributionReady: false` and `testOnly: true` in `receipt.json` and never substitute for owner
+signing or installed device upgrade checks; see [docs/distribution.md](docs/distribution.md) for the
+full signing-lineage plan, 4 KB/16 KB audit, Data safety checklist and device update runbook.
 
 ## Native project
 
