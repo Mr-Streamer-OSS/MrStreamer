@@ -881,11 +881,15 @@ function make(deps: DownloadsDeps) {
         },
         // Throws when it can't be written down, before the transfer touches the partial.
         identify: (identity) => {
-          transferring.identity = identity;
+          if (sameIdentity(records.get(record.id)?.identity ?? null, identity)) {
+            transferring.identity = identity;
 
-          if (sameIdentity(records.get(record.id)?.identity ?? null, identity)) return;
+            return;
+          }
+
           const { received, size, restarted } = transferring;
           update(record.id, (latest) => ({ ...latest, received, size, identity, restarted }));
+          transferring.identity = identity;
         },
       });
     };

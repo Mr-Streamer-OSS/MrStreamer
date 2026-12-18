@@ -3382,8 +3382,14 @@ describe.skipIf(!hasTools)("the queue", () => {
     expect(provider.fileBytes() - sent).toBe(film.bytes.length - 200_000);
   }, 60_000);
 
-  it("starts the first download allowed once a held admission lets go, as moved meanwhile, and keeps that order", async () => {
-    const { provider, dataDir, runtime, subscriptionId, downloads, find, quit } = await connected();
+  async function expectMovedOrderThroughRestart(options?: {
+    readonly disk?: Disk;
+    readonly beforeRelease?: () => void;
+  }) {
+    const { provider, dataDir, runtime, subscriptionId, downloads, find, quit } = await connected(
+      {},
+      options?.disk,
+    );
 
     const [missing, held, first, second] = [
       "TEST | Missing file",
@@ -3420,6 +3426,7 @@ describe.skipIf(!hasTools)("the queue", () => {
       [f, "failed"],
     ]);
     const sent = provider.fileBytes();
+    options?.beforeRelease?.();
     await letGo();
     // The one moved first is the one asked for: the first bytes the provider sends are its own.
     await vi.waitFor(
@@ -3451,8 +3458,49 @@ describe.skipIf(!hasTools)("the queue", () => {
     await vi.waitFor(async () =>
       expect((await again.find(a))?.status).toMatchObject({ received: 200_000 }),
     );
+    expect(digest(await copyOf(dataDir, b))).toBe(digest(second!.bytes));
     expect(provider.fileBytes() - sent).toBe(second!.bytes.length + 200_000);
     expect(provider.mostFilesAtOnce()).toBe(1);
+  }
+
+  it("starts the first download allowed once a held admission lets go, as moved meanwhile, and keeps that order", async () => {
+    await expectMovedOrderThroughRestart();
+  }, 60_000);
+
+  it("resumes a moved download in order when quitting immediately after partial media is visible on disk", async () => {
+    let holding = false;
+
+    const disk: Disk = {
+      ...fileDisk,
+      write: (path, start) => {
+        const sink = fileDisk.write(path, start);
+
+        if (!holding) return sink;
+        holding = false;
+        const write = sink.write.bind(sink);
+        const pending: Array<(error?: Error | null) => void> = [];
+
+        sink.once("close", () => {
+          const error = sink.destroyed
+            ? Object.assign(new Error("Cannot call write after a stream was destroyed"), {
+                code: "ERR_STREAM_DESTROYED",
+              })
+            : null;
+
+          for (const done of pending.splice(0)) done(error);
+        });
+
+        sink.write = ((chunk: Uint8Array, callback?: (error?: Error | null) => void) =>
+          write(chunk, (error?: Error | null) => {
+            if (error || !callback) callback?.(error);
+            else pending.push(callback);
+          })) as typeof sink.write;
+
+        return sink;
+      },
+    };
+
+    await expectMovedOrderThroughRestart({ disk, beforeRelease: () => void (holding = true) });
   }, 60_000);
 
   it("gives back the connection lent for one subscription when another's download was moved first meanwhile", async () => {

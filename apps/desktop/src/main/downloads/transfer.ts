@@ -10,8 +10,8 @@ import { type } from "arktype";
 // What the partial is of is written down (`identify`) in step with its bytes, so a crash or a
 // failure at any moment leaves it under a mark it really holds, or under none. The old file's mark
 // stays until a fresh start is sure to go ahead, as when there is room for it; then the partial is
-// written down as of nothing before it is touched, and as of the new file once a byte of it is on
-// disk, which means the partial was emptied for it.
+// written down as of nothing before it is touched, and as of the new file once the partial is
+// opened empty for it or a byte is written, so stopping right after bytes land keeps its mark.
 //
 // What ends a transfer is what it answers: complete, with what it wrote; stopped, when its signal
 // aborted, with the partial kept for later; or failed, with why. A complete transfer has every
@@ -252,7 +252,7 @@ async function receive(
   let received = from;
   asked.progress({ received, size, restarted });
   // Going on, the partial is of this answer's file already. Starting again, it may hold another's
-  // bytes until it is emptied, so it is of none until a byte of this one is on disk.
+  // bytes until it is emptied, so it is of none until opened empty for this file or written to.
   let onDisk = from > 0 ? identity : null;
 
   try {
@@ -264,15 +264,21 @@ async function receive(
     return { kind: "failed", failure: { kind: "app", error: failure.error } };
   }
 
-  const written = (error?: Error | null) => {
-    if (error || onDisk === identity) return;
-    onDisk = identity;
+  let broken: unknown = null;
+
+  const markOnDisk = () => {
+    if (broken || onDisk === identity) return;
 
     try {
-      asked.identify(onDisk);
+      asked.identify(identity);
+      onDisk = identity;
     } catch {
       // Written down as of none until the end: a restart takes it from its first byte.
     }
+  };
+
+  const written = (error?: Error | null) => {
+    if (!error) markOnDisk();
   };
 
   let stalled: NodeJS.Timeout | undefined;
@@ -287,9 +293,14 @@ async function receive(
   const stop = AbortSignal.any([signal, stall.signal]);
   const reader = body.getReader();
   const sink = disk.write(asked.part, from);
+
+  const opened = () => {
+    if (!sink.destroyed) markOnDisk();
+  };
+
+  if (from === 0) sink.once("open", opened);
   // Stopping, or the disk failing, cancels the read under way, which then answers done. Nothing
   // waits on a promise that outlives one chunk, so no chunk is kept by what waited for it.
-  let broken: unknown = null;
   const cancel = () => void reader.cancel().catch(() => {});
   stop.addEventListener("abort", cancel, { once: true });
   sink.on("error", (cause) => {
@@ -330,6 +341,7 @@ async function receive(
   } finally {
     clearTimeout(stalled);
     stop.removeEventListener("abort", cancel);
+    sink.off("open", opened);
     // The provider's request is over, and the partial file closed, before this answers.
     await reader.cancel().catch(() => {});
 
