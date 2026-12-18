@@ -1,13 +1,15 @@
 import "./native-assets.ts";
-import { background } from "./native-downloads.ts";
+import { background, type FixtureModules } from "./native-downloads.ts";
+import { guideFixture } from "./native-guide.ts";
 import { createRoot, document, Event } from "./dom.ts";
 import { nativePlayer } from "./native-player.ts";
 import { native } from "./native-files.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as React from "react";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, aroundEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Roster } from "../src/account.ts";
 
 // Provider registry recovery when subscriptions.json cannot be read, holds corrupt JSON, was
@@ -16,18 +18,40 @@ import type { Roster } from "../src/account.ts";
 // (native-files, in-memory Keychain, fake Xtream panels and happy-dom). Does not exercise a real
 // iOS Keychain, Data Protection lock state or native UIKit navigation.
 
-const scenario = vi.hoisted(() => ({
-  root: "",
-  keychain: new Map<string, string>(),
-  keychainWrites: [] as { readonly op: "set" | "delete"; readonly key: string }[],
-  fileWrites: [] as { readonly op: "write" | "move"; readonly path: string }[],
-  played: [] as string[],
-  pushed: [] as string[],
-  alerts: [] as string[],
-  refuseRead: null as ((path: string) => boolean) | null,
-  refuseList: false,
-  hideExists: false,
-}));
+function newScenario() {
+  const root = mkdtempSync(join(tmpdir(), "mrstreamer-ios-recovery-"));
+  mkdirSync(join(root, "documents"));
+  mkdirSync(join(root, "cache"));
+
+  return {
+    root,
+    screens: [] as ReturnType<typeof createRoot>[],
+    keychain: new Map<string, string>(),
+    keychainWrites: [] as { readonly op: "set" | "delete"; readonly key: string }[],
+    fileWrites: [] as { readonly op: "write" | "move"; readonly path: string }[],
+    played: [] as string[],
+    pushed: [] as string[],
+    alerts: [] as string[],
+    refuseRead: null as ((path: string) => boolean) | null,
+    refuseList: false,
+    hideExists: false,
+  };
+}
+
+// An unmounted app can still finish a catalogue load and check its reminders. Even a late
+// callback from a shared mock must read and write only the state of the app that started it.
+const apps = new AsyncLocalStorage<ReturnType<typeof newScenario>>();
+
+function active() {
+  const state = apps.getStore();
+
+  if (!state) throw new Error("No running test app");
+
+  return state;
+}
+
+const host: { expo?: { modules?: FixtureModules } } = globalThis;
+const expo = host.expo;
 
 vi.mock("expo-constants", () => ({ default: { expoConfig: { version: "0.2.0" } } }));
 
@@ -36,15 +60,21 @@ vi.mock("expo-file-system", async () => {
 
   class File extends actual.File {
     override get exists() {
-      if (scenario.hideExists && this.path.endsWith("/subscriptions.json")) return false;
+      if (active().hideExists && this.path.endsWith("/subscriptions.json")) return false;
 
       return super.exists;
     }
   }
 
   class Directory extends actual.Directory {
+    override create(options?: Parameters<typeof actual.Directory.prototype.create>[0]) {
+      // Late catalogue saves must not recreate a removed test folder.
+      if (!existsSync(active().root)) throw new Error("App directory removed");
+      super.create(options);
+    }
+
     override list() {
-      if (scenario.refuseList && this.path === join(scenario.root, "documents")) {
+      if (active().refuseList && this.path === docs()) {
         throw new Error("Documents inaccessible");
       }
 
@@ -58,10 +88,10 @@ vi.mock("expo-file-system", async () => {
     Directory,
     Paths: {
       get document() {
-        return new Directory(scenario.root, "documents");
+        return new Directory(active().root, "documents");
       },
       get cache() {
-        return new Directory(scenario.root, "cache");
+        return new Directory(active().root, "cache");
       },
       get availableDiskSpace() {
         return actual.Paths.availableDiskSpace;
@@ -72,21 +102,21 @@ vi.mock("expo-file-system", async () => {
 
 vi.mock("expo-secure-store", () => ({
   AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0,
-  getItemAsync: async (key: string) => scenario.keychain.get(key) ?? null,
+  getItemAsync: async (key: string) => active().keychain.get(key) ?? null,
   setItemAsync: async (key: string, value: string) => {
-    scenario.keychainWrites.push({ op: "set", key });
-    scenario.keychain.set(key, value);
+    active().keychainWrites.push({ op: "set", key });
+    active().keychain.set(key, value);
   },
   deleteItemAsync: async (key: string) => {
-    scenario.keychainWrites.push({ op: "delete", key });
-    scenario.keychain.delete(key);
+    active().keychainWrites.push({ op: "delete", key });
+    active().keychain.delete(key);
   },
 }));
 
 vi.mock("expo-video", () => ({
   createVideoPlayer: () =>
     nativePlayer((source) => {
-      scenario.played.push(source.uri);
+      active().played.push(source.uri);
     }),
 }));
 
@@ -139,7 +169,7 @@ vi.mock("react-native", async () => {
 
   return {
     ...base,
-    Alert: { alert: (title: string) => void scenario.alerts.push(title) },
+    Alert: { alert: (title: string) => void active().alerts.push(title) },
     AppState: {
       currentState: "active",
       addEventListener: () => ({ remove: () => undefined }),
@@ -201,7 +231,7 @@ vi.mock("expo-router", async () => {
     ThemeProvider: ({ children }: { children?: React.ReactNode }) => children,
     Stack,
     usePathname: () => "/",
-    router: { push: (href: string) => scenario.pushed.push(href) },
+    router: { push: (href: string) => active().pushed.push(href) },
   };
 });
 
@@ -253,10 +283,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.unstubAllGlobals();
   await Promise.all([one.close(), two.close()]);
 });
 
-const docs = () => join(scenario.root, "documents");
+const docs = () => join(active().root, "documents");
 const docPath = (name: string) => join(docs(), name);
 
 async function until(ready: () => boolean, what = "condition") {
@@ -266,29 +297,26 @@ async function until(ready: () => boolean, what = "condition") {
   }
 }
 
-function resetFilesystem() {
-  scenario.root = mkdtempSync(join(tmpdir(), "mrstreamer-ios-recovery-"));
-  mkdirSync(join(scenario.root, "documents"), { recursive: true });
-  mkdirSync(join(scenario.root, "cache"), { recursive: true });
+async function mount(element: React.ReactNode) {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  active().screens.push(root);
+  await React.act(async () => root.render(element));
+
+  return container;
 }
 
-let unmountRoot = () => {};
-let unmountConnect = () => {};
-let unmountOffline = () => {};
+async function unmountScreen() {
+  const screen = active().screens.pop();
 
-beforeEach(async () => {
+  if (screen) await React.act(() => screen.unmount());
+}
+
+aroundEach(async (runTest) => {
   await background.forceQuit();
   background.reset();
-  resetFilesystem();
-  scenario.keychain.clear();
-  scenario.keychainWrites.length = 0;
-  scenario.fileWrites.length = 0;
-  scenario.played.length = 0;
-  scenario.pushed.length = 0;
-  scenario.alerts.length = 0;
-  scenario.refuseRead = null;
-  scenario.refuseList = false;
-  scenario.hideExists = false;
+  vi.stubGlobal("expo", { ...expo, modules: { ...expo?.modules, Guide: guideFixture().native } });
+  const scenario = newScenario();
   native.sync = (operation, path) => {
     if (!path.startsWith(scenario.root)) return;
 
@@ -300,29 +328,27 @@ beforeEach(async () => {
       scenario.fileWrites.push({ op: operation, path });
     }
   };
+
+  try {
+    await apps.run(scenario, runTest);
+  } finally {
+    native.sync = null;
+    rmSync(scenario.root, { recursive: true, force: true });
+  }
 });
 
 afterEach(async () => {
-  unmountOffline();
-  unmountOffline = () => {};
-
-  unmountConnect();
-  unmountConnect = () => {};
-
-  unmountRoot();
-  unmountRoot = () => {};
-
-  await background.forceQuit();
-  native.sync = null;
-  scenario.refuseRead = null;
-  scenario.refuseList = false;
-  scenario.hideExists = false;
-
-  if (scenario.root) rmSync(scenario.root, { recursive: true, force: true });
+  try {
+    while (active().screens.length) await unmountScreen();
+  } finally {
+    await background.forceQuit();
+  }
 });
 
 /** Seeds two saved providers, a future reminder and a completed offline copy on disk + Keychain. */
 function seedSavedState(options: { readonly legacyState: boolean }) {
+  const scenario = active();
+
   const providerA = {
     id: "xtream-a",
     kind: "xtream" as const,
@@ -449,37 +475,11 @@ async function launchApp() {
   const { default: Connect } = await import("../src/app/connect.tsx");
   const { default: OfflineDownloads } = await import("../src/app/offline.tsx");
 
-  const rootContainer = document.createElement("div");
-  const root = createRoot(rootContainer);
-
-  await React.act(async () => {
-    root.render(React.createElement(RootLayout));
-  });
-  unmountRoot = () => React.act(() => root.unmount());
-
+  const rootContainer = await mount(React.createElement(RootLayout));
   await until(() => startup.currentStartup().kind === "open", "startup to open");
 
-  const mountConnect = async () => {
-    const connectContainer = document.createElement("div");
-    const connectRoot = createRoot(connectContainer);
-    await React.act(async () => {
-      connectRoot.render(React.createElement(Connect));
-    });
-    unmountConnect = () => React.act(() => connectRoot.unmount());
-
-    return connectContainer;
-  };
-
-  const mountOffline = async () => {
-    const offlineContainer = document.createElement("div");
-    const offlineRoot = createRoot(offlineContainer);
-    await React.act(async () => {
-      offlineRoot.render(React.createElement(OfflineDownloads));
-    });
-    unmountOffline = () => React.act(() => offlineRoot.unmount());
-
-    return offlineContainer;
-  };
+  const mountConnect = () => mount(React.createElement(Connect));
+  const mountOffline = () => mount(React.createElement(OfflineDownloads));
 
   return { account, startup, downloads, reminders, rootContainer, mountConnect, mountOffline };
 }
@@ -501,6 +501,7 @@ describe("iOS provider registry recovery", () => {
   ] as const)(
     "protects saved providers, credentials, reminders and local copies on $mode (legacyState=$legacyState) and recovers on retry",
     async ({ mode, legacyState, expectedReason }) => {
+      const scenario = active();
       const seeded = seedSavedState({ legacyState });
       const stateBefore = legacyState ? readFileSync(docPath("state.json"), "utf8") : null;
       const keychainBefore = new Map(scenario.keychain);
@@ -603,8 +604,7 @@ describe("iOS provider registry recovery", () => {
       const offline = await app.mountOffline();
       expect(offline.textContent).toContain("Saved Film");
       expect(offline.textContent).not.toContain("Provider removed, copy kept");
-      unmountOffline();
-      unmountOffline = () => {};
+      await unmountScreen();
 
       app.downloads.playDownload(COPY_ID);
       await until(() => scenario.played.length === 1, "local copy playback");
@@ -710,6 +710,7 @@ describe("iOS provider registry recovery", () => {
   );
 
   it("follows normal first-launch behavior when registry and legacy state are genuinely absent", async () => {
+    const scenario = active();
     scenario.keychain.set("index", JSON.stringify(["old-install-id"]));
     scenario.keychain.set("s.old-install-id", "stale-secret");
 
@@ -730,6 +731,7 @@ describe("iOS provider registry recovery", () => {
   });
 
   it("preserves legacy beta 2 migration when subscriptions.json is genuinely absent", async () => {
+    const scenario = active();
     writeFileSync(
       docPath("state.json"),
       JSON.stringify({
@@ -753,6 +755,7 @@ describe("iOS provider registry recovery", () => {
   });
 
   it("recovers a valid staged subscriptions.json.next left after primary deletion", async () => {
+    const scenario = active();
     const seeded = seedSavedState({ legacyState: false });
     rmSync(docPath("subscriptions.json"));
     writeFileSync(docPath("subscriptions.json.next"), seeded.registryBytes);
@@ -770,6 +773,7 @@ describe("iOS provider registry recovery", () => {
   });
 
   it("refuses without clearing Keychain when legacy state.json is unreadable or malformed and subscriptions.json is absent", async () => {
+    const scenario = active();
     writeFileSync(
       docPath("viewing.json"),
       JSON.stringify({
