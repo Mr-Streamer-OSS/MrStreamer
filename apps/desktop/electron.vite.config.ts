@@ -39,14 +39,16 @@ export default defineConfig(({ command }) => {
     preload: {
       plugins: [notices("preload")],
       // Sandboxed preload scripts must be CommonJS.
-      build: { rollupOptions: { output: { format: "cjs", entryFileNames: "[name].cjs" } } },
+      build: { rolldownOptions: { output: { format: "cjs", entryFileNames: "[name].cjs" } } },
     },
     renderer: {
       plugins: [react(), tailwindcss(), notices("renderer")],
       define: { __BUILD_COMMIT__: commit },
-      // electron-vite leaves the renderer unminified, and Vite's esbuild drops licence comments.
-      esbuild: { legalComments: "inline" },
-      build: { minify: "esbuild" },
+      // Keep inline licence comments in the minified renderer.
+      build: {
+        minify: "oxc",
+        rolldownOptions: { output: { comments: { legal: true } } },
+      },
     },
   };
 });

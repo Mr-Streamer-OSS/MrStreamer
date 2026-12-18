@@ -35,7 +35,7 @@ export default async function bundleCatalogueWorker(project: TestProject) {
       target: "node24",
       minify: false,
       reportCompressedSize: false,
-      rollupOptions: { output: { entryFileNames: "catalogue-worker.js" } },
+      rolldownOptions: { output: { entryFileNames: "catalogue-worker.js" } },
     },
     ssr: { noExternal: true },
   });

@@ -76,7 +76,7 @@
       }
     },
     "electron-builder": {
-      "version": "26.15.7",
+      "version": "26.18.0",
       "pins": {
         "NSIS_BUNDLE": "3.0.4.1"
       }

@@ -37,13 +37,13 @@
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "5.2.0",
+    "@vitejs/plugin-react": "6.3.0",
     "arktype": "2.2.9",
     "class-variance-authority": "0.7.1",
     "dns-packet": "5.6.1",
     "effect": "4.0.0-rc.118",
     "electron": "45.3.2",
-    "electron-builder": "26.15.7",
+    "electron-builder": "26.18.0",
     "electron-updater": "6.8.12",
     "electron-vite": "6.0.0",
     "fflate": "0.8.3",
@@ -57,7 +57,7 @@
     "tailwind-merge": "3.7.0",
     "tailwindcss": "4.3.3",
     "undici": "8.12.3",
-    "vite": "7.3.7",
+    "vite": "8.4.4",
     "zustand": "5.1.0"
   }
 }
