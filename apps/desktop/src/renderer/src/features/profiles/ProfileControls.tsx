@@ -48,7 +48,7 @@ const ARTWORK: Record<ProfilePicture, string> = {
 };
 
 /** Each picture's name, for its label and the picker. */
-export function pictureName(picture: ProfilePicture | null): string {
+function pictureName(picture: ProfilePicture | null): string {
   switch (picture) {
     case "fox":
       return t("Fox");
