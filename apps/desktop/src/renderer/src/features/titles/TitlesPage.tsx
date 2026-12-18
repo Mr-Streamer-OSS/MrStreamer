@@ -209,7 +209,7 @@ export function TitlesPage({ kind, active }: { kind: TitleKind; active: boolean 
         />
       ) : (
         <>
-          <nav className="flex flex-none items-center gap-4 px-10 pt-2 pb-4">
+          <nav className="flex flex-none flex-wrap items-center gap-x-4 gap-y-2 px-10 pt-2 pb-4">
             <ChoiceStrip
               choices={tabs}
               picked={searching ? null : tab}

@@ -1219,7 +1219,7 @@ function Episodes({
   return (
     <section className="mt-10">
       {(details.seasons.length > 1 || bulkMarks) && (
-        <div className="mb-2 flex items-center gap-4">
+        <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2">
           {details.seasons.length > 1 && (
             <ChoiceStrip
               choices={details.seasons.map((each) => ({ value: each.number, label: each.name }))}
@@ -1227,10 +1227,8 @@ function Episodes({
               onPick={setSeason}
             />
           )}
-          <span className="ml-auto flex flex-none items-center gap-3">
-            {source && (
-              <span className="max-w-[12rem] truncate text-xs text-muted-foreground">{source}</span>
-            )}
+          <span className="ml-auto flex min-w-0 items-center gap-3">
+            {source && <span className="min-w-0 text-xs text-muted-foreground">{source}</span>}
             {bulkMarks}
           </span>
         </div>

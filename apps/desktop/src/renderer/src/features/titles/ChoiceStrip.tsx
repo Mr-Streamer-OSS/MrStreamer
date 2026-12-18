@@ -10,7 +10,8 @@ import { revealFocused } from "./RelatedTitles.tsx";
  * was, so the arrow keys keep driving the page.
  *
  * A strip wider than its room scrolls: a trackpad or Shift and the wheel scroll it, the keyboard
- * brings the button it reaches in whole, and an arrow at a hidden end pages it for a mouse.
+ * brings the button it reaches in whole, and an arrow at a hidden end pages it for a mouse. In a
+ * row that wraps it keeps 16rem, so what stands beside it moves below before it is squeezed away.
  */
 export function ChoiceStrip<T extends string | number>({
   choices,
@@ -25,29 +26,47 @@ export function ChoiceStrip<T extends string | number>({
   const values = choices.map((each) => each.value).join("\n");
   const hidden = useHiddenEnds(strip, values);
 
-  // The picked button shows, as when details open on a late season in a narrow window.
+  // The picked button shows, clear of the arrows, as details open on a late season or the window
+  // narrows under the picked tab.
   useLayoutEffect(() => {
-    const button = strip?.querySelector('[aria-pressed="true"]');
+    if (!strip) return;
 
-    if (!strip || !button) return;
+    const reveal = () => {
+      const button = strip.querySelector('[aria-pressed="true"]');
 
-    const room = strip.getBoundingClientRect();
-    const at = button.getBoundingClientRect();
-    const clear = parseFloat(getComputedStyle(strip).scrollPaddingLeft) || 0;
+      if (!button) return;
 
-    if (at.left < room.left + clear) strip.scrollLeft -= room.left + clear - at.left;
-    else if (at.right > room.right - clear) strip.scrollLeft += at.right - (room.right - clear);
+      const room = strip.getBoundingClientRect();
+      const at = button.getBoundingClientRect();
+      const clear = parseFloat(getComputedStyle(strip).scrollPaddingLeft) || 0;
+
+      if (at.left < room.left + clear) strip.scrollLeft -= room.left + clear - at.left;
+      else if (at.right > room.right - clear) strip.scrollLeft += at.right - (room.right - clear);
+    };
+
+    reveal();
+
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+
+    return () => observer.disconnect();
   }, [strip, picked, values]);
 
-  const page = (direction: -1 | 1) =>
-    strip?.scrollBy({ left: direction * strip.clientWidth * 0.8, behavior: "smooth" });
+  // A page is what shows between the arrows, so no button passes from under one to the other.
+  const page = (direction: -1 | 1) => {
+    if (!strip) return;
+
+    const clear = parseFloat(getComputedStyle(strip).scrollPaddingLeft) || 0;
+    const step = Math.max(clear, (strip.clientWidth - 2 * clear) * 0.9);
+    strip.scrollBy({ left: direction * step, behavior: "smooth" });
+  };
 
   return (
-    <div className="relative flex min-w-0">
+    <div className="relative flex min-w-0 max-w-max grow basis-64">
       <div
         ref={setStrip}
         onFocus={revealFocused}
-        className="flex min-w-0 scroll-px-14 gap-0.5 overflow-x-auto rounded-full bg-white/7 p-[0.1875rem] [scrollbar-width:none]"
+        className="flex min-w-0 scroll-px-14 gap-0.5 overflow-x-auto rounded-full bg-white/7 p-1 [scrollbar-width:none]"
       >
         {choices.map((each) => {
           const on = each.value === picked;
@@ -86,10 +105,10 @@ function PageArrow({ side, onPage }: { side: "start" | "end"; onPage: () => void
     <div
       aria-hidden
       className={cn(
-        "pointer-events-none absolute inset-y-0 flex w-14 items-center px-[0.1875rem]",
+        "pointer-events-none absolute inset-y-0 flex w-14 items-center px-1",
         side === "start"
-          ? "left-0 justify-start bg-linear-to-r from-black from-50% to-transparent"
-          : "right-0 justify-end bg-linear-to-l from-black from-50% to-transparent",
+          ? "left-0 justify-start bg-linear-to-r from-background from-50% to-transparent"
+          : "right-0 justify-end bg-linear-to-l from-background from-50% to-transparent",
       )}
     >
       <button
