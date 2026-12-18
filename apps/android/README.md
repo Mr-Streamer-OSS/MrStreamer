@@ -61,9 +61,34 @@ APK is aligned for 16 KB pages.
 | Engine          | Hermes, New Architecture          | `gradle.properties`        |
 
 Expo 58.0.22 with React Native 0.88.1 (stable) has since been released; moving to it is a
-separate change for both mobile apps. Release builds are signed with React Native's public debug
-key in `android/app/debug.keystore` for local qualification only. Upload and app signing keys,
-and which ABIs ship, belong to the release build card.
+separate change for both mobile apps. Plain local `fleet-android gradle assembleRelease` defaults to
+`debug-local` signing with React Native's public debug key in `android/app/debug.keystore` for local
+emulator qualification only. Release packaging enforces explicit `unsigned` or `release` signing and
+refuses `debug.keystore`; see [Android packaging, signing and distribution](docs/distribution.md)
+for the single Play/direct APK signing lineage and owner gates.
+
+## Release packaging recipe
+
+Run from the repository root after both frozen installs above. These commands build and verify
+source-bound `.aab`, direct `.apk` and bundle-generated split `.apks` candidates without touching
+production signing keys, Google Play or public releases:
+
+```sh
+node apps/android/scripts/release/package.ts preflight
+node apps/android/scripts/release/package.ts build --mode unsigned --out .local/android-unsigned
+node apps/android/scripts/release/package.ts build --mode ephemeral-test --out .local/android-ephemeral
+node apps/android/scripts/release/package.ts verify --dir .local/android-ephemeral
+node apps/android/scripts/release/package.ts check-compatibility \
+  --previous .local/android-v1/receipt.json \
+  --next .local/android-v2/receipt.json
+```
+
+Owner release signing passes `--mode release` with `MR_STREAMER_ANDROID_KEYSTORE_PATH`,
+`MR_STREAMER_ANDROID_KEYSTORE_PASSWORD`, `MR_STREAMER_ANDROID_KEY_ALIAS` and
+`MR_STREAMER_ANDROID_KEY_PASSWORD` from private custody. Ephemeral-test and unsigned candidates are
+marked `distributionReady: false` in `receipt.json` and never substitute for owner signing or
+installed device upgrade checks; see [docs/distribution.md](docs/distribution.md) for the full
+signing-lineage plan, 4 KB/16 KB audit, Data safety checklist and device update runbook.
 
 ## Native project
 
