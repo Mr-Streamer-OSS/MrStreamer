@@ -64,6 +64,8 @@ const PLAYLIST = [
   "http://backup.example/cartoons.ts",
   '#EXTINF:-1 catchup="append" catchup-days="3" catchup-source="?utc={utc}&lutc={lutc}",Archive',
   "http://cdn.example/archive.ts",
+  '#EXTINF:-1 catchup="default" catchup-days="3" catchup-source="https://cdn.example/archive/{utc}-{duration}.m3u8",Archive HLS',
+  "http://cdn.example/archive-hls.ts",
   ...Array.from({ length: 200 }, (_, index) => [
     `#EXTINF:-1,Filler ${index}`,
     `http://cdn.example/filler/${index}.ts`,
@@ -136,7 +138,27 @@ describe("player addresses", () => {
       mode: "archive",
       // From the minute the panel starts on, 30 s before the window, to 10 min into it.
       startMs: 30_000 + 10 * 60_000,
+      archiveDurationMs: HOUR + 30_000,
     });
+  });
+
+  it("does not turn malformed recording bounds into a finite lifetime", async () => {
+    const resolve = resolveWith(xtream, async () => Response.json({ user_info: { auth: 1 } }));
+    const start = NOW - HOUR + 30_000;
+
+    const request = await resolve(
+      {
+        kind: "catch-up",
+        sourceId: "source",
+        channelId: "7",
+        title: "News",
+        window: { start, end: start - 1 },
+        days: 2,
+      },
+      signal,
+    );
+
+    expect(request).not.toHaveProperty("archiveDurationMs");
   });
 
   it("refuses a recording outside the days the channel keeps, and a source with no login", async () => {
@@ -222,8 +244,30 @@ describe("player addresses", () => {
 
     expect(recording).toMatchObject({
       url: `http://cdn.example/archive.ts?utc=${start / 1000}&lutc=${NOW / 1000}`,
+      format: "mpegts",
       mode: "archive",
       startMs: 0,
+      archiveDurationMs: HOUR,
+    });
+
+    const hlsRecording = await resolveWith({ kind: "m3u", link }, serving(PLAYLIST).fetchImpl)(
+      {
+        kind: "catch-up",
+        sourceId: "source",
+        channelId: "Archive HLS",
+        title: "Archive HLS",
+        window: { start, end: start + HOUR },
+        days: 3,
+      },
+      signal,
+    );
+
+    expect(hlsRecording).toMatchObject({
+      url: `https://cdn.example/archive/${start / 1000}-${HOUR / 1000}.m3u8`,
+      format: "hls",
+      mode: "archive",
+      startMs: 0,
+      archiveDurationMs: HOUR,
     });
 
     await expect(

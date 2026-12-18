@@ -1,7 +1,11 @@
 import { AppFailure } from "@mrstreamer/contracts/errors";
 import { archiveHolds } from "@mrstreamer/core/catchup";
 import { archiveAddress } from "@mrstreamer/core/playlist/catchup";
-import { playlistCatalogue, type PlaylistStream } from "@mrstreamer/core/playlist/catalogue";
+import {
+  playlistCatalogue,
+  streamFormat,
+  type PlaylistStream,
+} from "@mrstreamer/core/playlist/catalogue";
 import { safeName } from "@mrstreamer/core/playlist/import";
 import { m3uReader, type PlaylistEntry } from "@mrstreamer/core/playlist/m3u";
 import { providerFetch, type LiveStream, type ProviderLogin } from "@mrstreamer/core/provider";
@@ -243,9 +247,30 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
       sourceId,
     });
 
-    /** A recording starting at `start` plays from the intent's `from`, else its window's start. */
-    const archiveStartMs = (start: number) =>
-      intent.kind === "catch-up" ? Math.max(0, (intent.from ?? intent.window.start) - start) : 0;
+    /**
+     * A recording starting at `start` plays from the intent's `from`, else its window's start.
+     * It ends with the window only when every bound is a safe integer and they are in order.
+     */
+    const recording = (
+      stream: Pick<LiveStream, "url" | "headers">,
+      format: StreamFormat,
+      start: number,
+    ): StreamRequest => {
+      if (intent.kind !== "catch-up") return request(stream, format, "archive");
+
+      const { window } = intent;
+      const archiveDurationMs = window.end - start;
+
+      const trusted =
+        [start, window.start, window.end, archiveDurationMs].every(Number.isSafeInteger) &&
+        start <= window.start &&
+        window.start < window.end;
+
+      return {
+        ...request(stream, format, "archive", Math.max(0, (intent.from ?? window.start) - start)),
+        ...(trusted && { archiveDurationMs }),
+      };
+    };
 
     if (authority.kind === "xtream") {
       const provider = xtreamProvider(authority, {
@@ -263,7 +288,7 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
         case "catch-up": {
           const stream = await provider.archiveStream(intent.channelId, intent.window, signal);
 
-          return request(stream, stream.format, "archive", archiveStartMs(stream.start));
+          return recording(stream, stream.format, stream.start);
         }
 
         case "title": {
@@ -287,11 +312,10 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
 
     if (!archive) throw new AppFailure({ kind: "catch-up", reason: "none" });
 
-    return request(
+    return recording(
       { url: archive.url, headers: stream.headers },
-      stream.format,
-      "archive",
-      archiveStartMs(archive.start),
+      streamFormat(archive.url) ?? stream.format,
+      archive.start,
     );
   };
 

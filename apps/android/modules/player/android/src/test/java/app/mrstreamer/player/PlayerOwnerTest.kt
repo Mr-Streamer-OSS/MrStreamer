@@ -26,6 +26,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -429,7 +430,7 @@ class PlayerOwnerTest {
     val playing = recorder.of("a").last()
     assertTrue(playing.positionMs >= 3_000)
     assertFalse(playing.live)
-    assertTrue(playing.durationMs != null)
+    assertNull(playing.durationMs)
     assertTrue(owner.setSpeed("a", 1.5f))
   }
 

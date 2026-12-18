@@ -394,6 +394,42 @@ test("measurement title pacing permits control before full buffering and records
   });
 });
 
+test("advancing EVENT adds continuous segments without declaring a finite end", async () => {
+  const url = `${fixture.url}/advancing/index.m3u8`;
+  const initial = await fetch(url);
+  expect(initial.status).toBe(200);
+  const first = await initial.text();
+  expect(first).toContain("#EXT-X-PLAYLIST-TYPE:EVENT");
+  expect(first).not.toContain("#EXT-X-ENDLIST");
+
+  const segments = (text: string) =>
+    text.split("\n").filter((line) => line.startsWith("/advancing/"));
+
+  const before = segments(first);
+  let after: string[] = [];
+  await expect
+    .poll(
+      async () => {
+        const response = await fetch(url);
+        const playlist = await response.text();
+        expect(playlist).not.toContain("#EXT-X-ENDLIST");
+        after = segments(playlist);
+
+        return after.length;
+      },
+      { timeout: 5000 },
+    )
+    .toBeGreaterThan(before.length);
+  expect(after.slice(0, before.length)).toEqual(before);
+  const oldSegment = await fetch(new URL(before.at(-1)!, fixture.url));
+  const newSegment = await fetch(new URL(after.at(-1)!, fixture.url));
+  expect(oldSegment.status).toBe(200);
+  expect(newSegment.status).toBe(200);
+  expect(
+    Buffer.from(await newSegment.arrayBuffer()).equals(Buffer.from(await oldSegment.arrayBuffer())),
+  ).toBe(false);
+}, 10000);
+
 test("closing a stalled server settles active and held accounting before the retained log", async () => {
   const abort = new AbortController();
   await conditions("startupMs=0&kbps=0&stalled=true");

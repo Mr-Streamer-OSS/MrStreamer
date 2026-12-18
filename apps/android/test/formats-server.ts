@@ -177,6 +177,61 @@ export async function startFormats(options: {
     "continuing.ts",
   );
 
+  // Split the same continuous silent encoder timeline, then publish more of it over time.
+  // This is a five-minute EVENT producer, not a loop of segments with reset timestamps.
+  const advancing = maker.make("advancing", ["-i", networkPath, "-map", "0", "-c", "copy"], 2);
+  const advancingDirectory = join(options.out, "advancing");
+
+  const advancingTargetDuration = Math.max(
+    2,
+    ...advancing.segments.map((segment) => Math.ceil(segment.seconds)),
+  );
+
+  const advancingBodies = new Map(
+    advancing.segments.map((segment) => [
+      `/advancing/${segment.file}`,
+      readFileSync(join(advancing.dir, segment.file)),
+    ]),
+  );
+
+  let advancingStart: number | null = null;
+  const snapshots = new Map<number, Buffer>();
+
+  function advancingPlaylist() {
+    advancingStart ??= performance.now();
+
+    const count = Math.min(
+      advancing.segments.length,
+      2 + Math.floor((performance.now() - advancingStart) / 2000),
+    );
+
+    const existing = snapshots.get(count);
+
+    if (existing) return existing;
+
+    const body = Buffer.from(
+      [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        `#EXT-X-TARGETDURATION:${advancingTargetDuration}`,
+        "#EXT-X-MEDIA-SEQUENCE:0",
+        "#EXT-X-PLAYLIST-TYPE:EVENT",
+        ...advancing.segments
+          .slice(0, count)
+          .map((segment) => `#EXTINF:${segment.seconds.toFixed(6)},\n/advancing/${segment.file}`),
+        "",
+      ].join("\n"),
+    );
+
+    mkdirSync(advancingDirectory, { recursive: true });
+    const path = join(advancingDirectory, `snapshot-${count}.m3u8`);
+    writeFileSync(path, body);
+    maker.served(`advancing-snapshot-${count}`, path);
+    snapshots.set(count, body);
+
+    return body;
+  }
+
   const networkBody = readFileSync(networkPath);
 
   const facts = JSON.parse(
@@ -431,7 +486,7 @@ export async function startFormats(options: {
   ) {
     const abort = new AbortController();
     res.on("close", () => abort.abort());
-    const media = /^\/(files|live|timeshift|native)\//.test(req.url ?? "");
+    const media = /^\/(files|live|timeshift|native|advancing)\//.test(req.url ?? "");
 
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
     const fileMatch = /^\/files\/\d+\/(movie|series)\/(\d+)/.exec(path);
@@ -452,9 +507,11 @@ export async function startFormats(options: {
           ? `episode/${fileMatch[2]}`
           : channelMatch
             ? `${channelMatch[1]}/${channel?.streamId === 7998 ? "network/continuing.ts" : (channel?.fixture ?? "unknown")}`
-            : nativeHls.includes(path.slice(8))
-              ? `native/${path.slice(8)}`
-              : "unknown"),
+            : path.startsWith("/advancing/")
+              ? "advancing/event"
+              : nativeHls.includes(path.slice(8))
+                ? `native/${path.slice(8)}`
+                : "unknown"),
       range: /^bytes=\d+-\d*$/.test(req.headers.range ?? "") ? req.headers.range! : null,
       status: 0,
       bytes: 0,
@@ -505,10 +562,16 @@ export async function startFormats(options: {
 
       const staticName = (req.url ?? "").replace(/^\/native\//, "");
 
-      let upstream = nativeHls.includes(staticName)
-        ? new Response(new Uint8Array(bytes(join(native, staticName))), {
+      const served =
+        path === "/advancing/index.m3u8"
+          ? advancingPlaylist()
+          : (advancingBodies.get(path) ??
+            (nativeHls.includes(staticName) ? bytes(join(native, staticName)) : undefined));
+
+      let upstream = served
+        ? new Response(new Uint8Array(served), {
             headers: {
-              "Content-Type": staticName.endsWith(".m3u8")
+              "Content-Type": path.endsWith(".m3u8")
                 ? "application/vnd.apple.mpegurl"
                 : "video/mp2t",
             },

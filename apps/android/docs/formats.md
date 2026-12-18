@@ -98,6 +98,8 @@ The server defaults to silent sound in the same codecs/tracks and preserves subt
 
 ### HLS and catch-up rows
 
+`native/hls/event.m3u8` is a fixed two-segment snapshot without ENDLIST or PLAYLIST-TYPE:EVENT, not a growing event producer. In title mode its unknown bound stays unbounded. Finite Android HLS archive handling receives only a validated catch-up interval measured from the provider recording start to the requested window end, including provider start rounding. Native playback seals only snapshots covering that interval and clips to its end; shorter snapshots keep loading. Source proof is separate from installed end, seek, retry, picture and sound acceptance, which remain pending. The formats server also serves `/advancing/index.m3u8`: an EVENT that starts with two segments and adds one every two seconds from the continuous silent network encoder timeline. It has no ENDLIST, and stops growing after its five-minute input is exhausted; keep Live trials inside that interval. Snapshot and segment provenance are retained with the other served media.
+
 Reuse the existing mobile fixture for HLS, not its iOS player. Run from the root:
 
 ```sh
@@ -118,7 +120,7 @@ Keep control port 8792 on forge. Its fake Xtream panel is reached at `http://127
 | TEST subtitle channel HLS                 | distinguish captions in video from DVB/teletext absent from the HLS remux                                                                                                    |
 | 7999 Live sound and subtitles EN/NL       | both audio selections, WebVTT cue rendering, Off, language; list-only does not pass                                                                                          |
 | Native hls/index.m3u8                     | finite VOD playlist, ending and seeking; named movie on the formats panel; installed outcome unqualified                                                                     |
-| Native hls/event.m3u8                     | event playlist without ENDLIST; end is bounded archive end, not perpetual Live                                                                                               |
+| Native hls/event.m3u8                     | fixed unended snapshot without PLAYLIST-TYPE:EVENT; title mode has no trusted bound; installed outcome unqualified                                                           |
 | Native hls-ladder/index.m3u8              | both video renditions and Automatic, picture after switching; named movie on the formats panel; installed outcome unqualified                                                |
 | Xtream H.264/AAC and HEVC/AAC TS catch-up | Guide programme → Watch, finite archive, seek/resume, correct programme/start/duration; formats panel serves a silent finite clip                                            |
 | Xtream HLS catch-up                       | explicit `.m3u8` request, finite recording despite no ENDLIST, end/seek/release; Android's normal TS route does not qualify this                                             |

@@ -26,6 +26,7 @@ class AdmissionRecord : Record {
   @Field val format: String = "progressive"
   @Field val mode: String = "title"
   @Field val startMs: Double = 0.0
+  @Field val archiveDurationMs: Double? = null
   @Field val title: String = ""
   @Field val preview: Boolean = false
   @Field val sourceId: String? = null
@@ -68,7 +69,8 @@ class PlayerModule : Module() {
         record.path?.let { HoldRef.LocalFile(it) }
           ?: HoldRef.Source(record.sourceId ?: throw IllegalArgumentException("An admission names its source or file"))
       owner().admit(
-        Admission(record.attempt, record.url, record.headers, record.format, record.mode, record.startMs.toLong(), hold, record.title, record.preview),
+        Admission(record.attempt, record.url, record.headers, record.format, record.mode, record.startMs.toLong(), hold, record.title, record.preview,
+          record.archiveDurationMs?.takeIf { record.mode == "archive" && it.isFinite() && it > 0 && it <= PlayerOwner.MAX_ARCHIVE_DURATION_MS && it % 1.0 == 0.0 }?.toLong()),
       )
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("remotePosition") { attempt: String, positionMs: Double -> owner().updateRemotePosition(attempt, positionMs.toLong()) }.runOnQueue(Queues.MAIN)
