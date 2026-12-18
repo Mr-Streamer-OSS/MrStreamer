@@ -1,5 +1,6 @@
 import {
   fileRequest,
+  indexRecording,
   recordingFile,
   type RecordingExtent,
   type RecordingFile,
@@ -2653,24 +2654,99 @@ describe("growing copy readers", () => {
     }
   });
 
+  function copyRuntime(dataDir: string) {
+    return runtimeFor(
+      Playback.layer({ userAgent, ffmpeg: FFMPEG, ffprobe: FFPROBE }).pipe(
+        Layer.provideMerge(PlaybackCoordination.layer),
+        Layer.provideMerge(
+          Subscriptions.layer({
+            dataDir,
+            secrets: testSecrets,
+            providerOptions: { userAgent },
+          }),
+        ),
+      ),
+    );
+  }
+
+  it.skipIf(!hasFfmpeg).each([
+    { indexed: false, start: 0, packets: 165 },
+    { indexed: true, start: 0, packets: 400 },
+    { indexed: true, start: 1.1, packets: 600 },
+  ])(
+    "plays a growing recording at $start before more bytes arrive (indexed: $indexed)",
+    async ({ indexed, start, packets }) => {
+      // Each start has about two seconds of video and fewer than eight AAC PES packets per track.
+      const bytes = indexed ? fixture("h264-subtitles.mpegts") : fixture("h264-aac.mpegts");
+      const file = await growing(bytes.subarray(0, packets * 188));
+      const runtime = copyRuntime(file.root);
+      const local = await promised(runtime, Playback);
+
+      try {
+        const copy = await local.openCopy(
+          {
+            id: "in-progress",
+            kind: "recording",
+            path: file.path,
+            container: "ts",
+            title: { kind: "movie", id: "in-progress" },
+            progress: null,
+            recording: indexed
+              ? indexRecording(file.path, recordingFile(file.path, file.source))
+              : file.source,
+          },
+          LINUX,
+        );
+
+        if (indexed) {
+          expect((await local.copyState(copy.sessionId))?.recording?.seekable).toHaveLength(1);
+        }
+
+        const response = await fetch(start ? copy.url + "?start=" + start : copy.url, {
+          signal: AbortSignal.timeout(4000),
+        });
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toBe("video/mp4");
+
+        // The second keyframe is at 2.4 s, relative to a file origin of 1.378667 s.
+        if (start > 0)
+          expect(Number(response.headers.get("x-start"))).toBeCloseTo(2.4 - 1.378667, 3);
+
+        // Keep the source open until actual media follows the MP4 initialization segment.
+        let body = Buffer.alloc(0);
+        let started = false;
+
+        for await (const chunk of response.body!) {
+          body = Buffer.concat([body, chunk]);
+
+          const media = body.indexOf("mdat");
+
+          if (!started && media >= 0 && body.length > media + 4) {
+            expect((await file.source.read()).final).toBe(false);
+            started = true;
+            file.update({ final: true, status: { kind: "complete" } });
+          }
+        }
+
+        expect(started).toBe(true);
+        expect(playerReceivesBytes(body)).toEqual({
+          video: "h264",
+          audio: "aac",
+        });
+      } finally {
+        await runtime.dispose();
+        await file.clean();
+      }
+    },
+  );
+
   it.skipIf(!hasFfmpeg)(
     "binds state to the exact session owner and recording identity, retaining unknown media facts",
     async () => {
       const file = await growing(fixture("h264-aac.mpegts"));
 
-      const runtime = runtimeFor(
-        Playback.layer({ userAgent, ffmpeg: FFMPEG, ffprobe: FFPROBE }).pipe(
-          Layer.provideMerge(PlaybackCoordination.layer),
-          Layer.provideMerge(
-            Subscriptions.layer({
-              dataDir: file.root,
-              secrets: testSecrets,
-              providerOptions: { userAgent },
-            }),
-          ),
-        ),
-      );
-
+      const runtime = copyRuntime(file.root);
       const local = await promised(runtime, Playback);
       const changed = await collect(runtime, local.copyChanged);
 

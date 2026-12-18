@@ -128,8 +128,9 @@ features=(
   --enable-gpl --enable-libx264 --enable-libdav1d --enable-swscale --enable-swresample
   # Live streams arrive on stdin, files from the app's loopback server: no TLS.
   --enable-protocol=pipe,file,http,tcp
-  # mpegvideo recognises the MPEG-2 picture in an MPEG-PS file; it reads no files itself.
-  --enable-demuxer=mpegts,matroska,mov,avi,flv,mpegps,mpegvideo
+  # mpegvideo recognises MPEG-2 pictures in MPEG-PS. The AAC demuxer identifies ADTS
+  # packets inside MPEG-TS without waiting for the end of a growing recording.
+  --enable-demuxer=mpegts,matroska,mov,avi,flv,mpegps,mpegvideo,aac
   # sup writes PGS subtitles as they are stored, beside the picture. segment cuts a stream into
   # the MPEG-TS files a receiver's HLS player asks for, at the times it is given.
   --enable-muxer=mpegts,mp4,webvtt,framecrc,sup,segment
