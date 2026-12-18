@@ -9,11 +9,15 @@ import { SeriesFollows } from "./series-follows.ts";
 import { type } from "arktype";
 import {
   KidsProfilePolicySchema,
+  isMainProfile,
   type KidsPolicy,
   type KidsApproval,
+  type LocalProfile,
+  type ProfilePicture,
+  type ProfileSession,
 } from "@mrstreamer/contracts/profiles";
 import { transaction } from "../platform/database.ts";
-import { randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { rm } from "node:fs/promises";
 import {
   DEFAULT_PROFILE_ID,
@@ -41,7 +45,7 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import { profileDirectory, profileStorage } from "../platform/profile-store.ts";
+import { profileDirectory, profileStorage, type PersonalPin } from "../platform/profile-store.ts";
 import { WatchlistStore, watchlistStoreLayer } from "../platform/watchlist-store.ts";
 import { CustomListStore, customListStoreLayer } from "../platform/custom-lists-store.ts";
 import { CollectionsStore, collectionsStoreLayer } from "../platform/collections-store.ts";
@@ -224,22 +228,19 @@ export function makeProfiles({
       catch: policyFailure,
     });
 
-    const savePolicy = (next: {
-      readonly pin: string;
-      readonly salt: string;
-      readonly revision: number;
-      readonly profiles: KidsPolicy["profiles"];
-    }) =>
-      Effect.try({
-        try: () => {
-          const saved = db()
-            .prepare("UPDATE kids_policy SET value = ? WHERE id = 1")
-            .run(JSON.stringify(next));
+    type StoredPolicy = Effect.Success<typeof readPolicy>;
 
-          if (saved.changes !== 1) throw policyFailure();
-        },
-        catch: policyFailure,
-      });
+    /** Throws on failure; runs inside a caller's transaction when it has one. */
+    const writePolicy = (next: StoredPolicy) => {
+      const saved = db()
+        .prepare("UPDATE kids_policy SET value = ? WHERE id = 1")
+        .run(JSON.stringify(next));
+
+      if (saved.changes !== 1) throw policyFailure();
+    };
+
+    const savePolicy = (next: StoredPolicy) =>
+      Effect.try({ try: () => writePolicy(next), catch: policyFailure });
 
     const pinRequired = () =>
       new Failed({
@@ -260,6 +261,42 @@ export function makeProfiles({
         catch: pinRequired,
       });
 
+    const validPin = (pin: string | undefined): pin is string =>
+      pin !== undefined && /^[0-9]{4,12}$/.test(pin);
+
+    const personalPinRequired = () =>
+      new Failed({
+        error: { kind: "invalid-input", detail: t("Profile PIN: enter the correct PIN.") },
+      });
+
+    /** A fresh salt for every PIN saved, so no two PINs share one. */
+    const hashPin = (pin: string): PersonalPin => {
+      const salt = randomBytes(16).toString("hex");
+
+      return { hash: scryptSync(pin, salt, 32).toString("hex"), salt };
+    };
+
+    /** Checks `id`'s personal PIN; a profile without one refuses, since nothing can prove it. */
+    const checkPersonalPin = (id: string, pin?: string) =>
+      Effect.flatMap(storage.secret(id), (secret) =>
+        Effect.try({
+          try: () => {
+            if (!secret || !validPin(pin)) throw personalPinRequired();
+            const hash = scryptSync(pin, secret.salt, 32);
+            const saved = Buffer.from(secret.hash, "hex");
+
+            if (saved.length !== hash.length || !timingSafeEqual(saved, hash))
+              throw personalPinRequired();
+          },
+          catch: personalPinRequired,
+        }),
+      );
+
+    const notMain = () =>
+      new Failed({
+        error: { kind: "invalid-input", detail: t("Only the Main profile can do this.") },
+      });
+
     const events = yield* PubSub.unbounded<ProfileUpdate>();
     const scope = yield* Effect.scope;
     const subscriptions = yield* Subscriptions;
@@ -271,6 +308,9 @@ export function makeProfiles({
     const original = yield* Effect.context<PersonalServices>();
     const one = yield* Semaphore.make(1);
     let active = yield* storage.active;
+    // A viewer who asks for their PIN starts every run locked. Unlocking holds for this visit
+    // only: any switch replaces it, and a restart starts locked again.
+    let locked = (yield* storage.list).some((row) => row.id === active.id && row.requirePin);
     let configuredFor: string | null = active.id === DEFAULT_PROFILE_ID ? active.id : null;
     let configurationFailure: Failed | null = null;
 
@@ -443,9 +483,26 @@ export function makeProfiles({
           : Effect.void,
       );
 
+    /** Main is Default, active, and admitted by this run; a known household PIN doesn't make it. */
+    const mainOnly = Effect.suspend(() =>
+      isMainProfile(active.id) && !locked ? Effect.void : Effect.fail(notMain()),
+    );
+
+    /** Nothing personal is answered while the active viewer waits for their PIN. */
+    const unlocked = Effect.suspend(() =>
+      locked ? Effect.fail(personalPinRequired()) : Effect.void,
+    );
+
+    const withKids = (row: LocalProfile, policy: StoredPolicy): LocalProfile => ({
+      ...row,
+      kids: policy.profiles.some((kids) => kids.id === row.id),
+    });
+
     const admitFor = (expected?: ActiveProfile) =>
       one.withPermits(1)(
         Effect.gen(function* () {
+          yield* unlocked;
+
           if (configuredFor !== active.id)
             return yield* configurationFailure ??
               refused(
@@ -579,18 +636,22 @@ export function makeProfiles({
 
     const activeRead: Effect.Effect<ActiveProfile, Failed> = Effect.sync(() => ({ ...active }));
 
+    const sessionRead: Effect.Effect<ProfileSession, Failed> = Effect.sync(() => ({
+      owner: { ...active },
+      locked,
+    }));
+
     return {
       // Each acquisition returns one consumer stream, retained until its caller scope closes.
       changes: Effect.map(PubSub.subscribe(events), Stream.fromSubscription),
       list: Effect.gen(function* () {
         const policy = yield* readPolicy;
 
-        return (yield* storage.list).map((row) => ({
-          ...row,
-          kids: policy.profiles.some((kids) => kids.id === row.id),
-        }));
+        return (yield* storage.list).map((row) => withKids(row, policy));
       }),
+      session: sessionRead,
       visibility: Effect.gen(function* () {
+        yield* unlocked;
         const policy = yield* readPolicy;
         const owner = { ...active };
         const kids = policy.profiles.find((row) => row.id === owner.id);
@@ -613,6 +674,7 @@ export function makeProfiles({
         one.withPermits(1)(
           Effect.gen(function* () {
             yield* expectedOwner(expected);
+            yield* mainOnly;
             const policy = yield* readPolicy;
             yield* checkPin(policy, pin);
 
@@ -628,6 +690,7 @@ export function makeProfiles({
         one.withPermits(1)(
           Effect.gen(function* () {
             yield* expectedOwner(input.current);
+            yield* mainOnly;
             const policy = yield* readPolicy;
             yield* checkPin(policy, input.pin);
 
@@ -675,28 +738,114 @@ export function makeProfiles({
           }),
         ),
       active: activeRead,
-      create: (name: string, expected?: ActiveProfile, pin?: string) =>
+      create: (
+        name: string,
+        expected?: ActiveProfile,
+        pin?: string,
+        options: {
+          readonly kids?: boolean;
+          readonly newPin?: string;
+          readonly picture?: ProfilePicture;
+        } = {},
+      ) =>
         one.withPermits(1)(
-          Effect.andThen(
-            Effect.andThen(
-              expectedOwner(expected),
-              Effect.flatMap(readPolicy, (policy) => checkPin(policy, pin)),
-            ),
-            Effect.suspend(() => {
-              const trimmed = name.trim();
+          Effect.gen(function* () {
+            yield* expectedOwner(expected);
+            yield* mainOnly;
+            const policy = yield* readPolicy;
+            yield* checkPin(policy, pin);
+            const trimmed = name.trim();
 
-              return trimmed.length > 0 && trimmed.length <= 80
-                ? storage.create(randomUUID(), trimmed)
-                : Effect.fail(
-                    new Failed({
-                      error: {
-                        kind: "invalid-input",
-                        detail: t("A profile name must contain 1 to 80 characters."),
-                      },
-                    }),
-                  );
-            }),
-          ),
+            if (trimmed.length === 0 || trimmed.length > 80)
+              return yield* new Failed({
+                error: {
+                  kind: "invalid-input",
+                  detail: t("A profile name must contain 1 to 80 characters."),
+                },
+              });
+
+            // A kids profile needs a household PIN: the existing one, or `newPin` as the first.
+            if (options.kids && !policy.pin && !validPin(options.newPin))
+              return yield* pinRequired();
+            const id = randomUUID();
+            const salt = policy.pin ? policy.salt : randomUUID();
+
+            // The profile row and its empty approvals commit together, or neither does: no
+            // unrestricted profile appears for a kids profile whose policy didn't save.
+            const alongside = options.kids
+              ? () =>
+                  writePolicy({
+                    pin: policy.pin || scryptSync(options.newPin ?? "", salt, 32).toString("hex"),
+                    salt,
+                    revision: policy.revision + 1,
+                    profiles: [...policy.profiles, { id, approved: [] }],
+                  })
+              : undefined;
+
+            const created = yield* storage.create(
+              id,
+              trimmed,
+              defined({ picture: options.picture, alongside }),
+            );
+
+            return { ...created, kids: options.kids === true } satisfies LocalProfile;
+          }),
+        ),
+      edit: (input: {
+        readonly id: string;
+        readonly current: ActiveProfile;
+        readonly picture?: ProfilePicture | null;
+        readonly requirePin?: boolean;
+        readonly pin?: string;
+        readonly newPin?: string | null;
+      }) =>
+        one.withPermits(1)(
+          Effect.gen(function* () {
+            yield* expectedOwner(input.current);
+            yield* unlocked;
+            const policy = yield* readPolicy;
+            const target = withKids(yield* existing(input.id), policy);
+            const own = input.id === active.id;
+            const changesPin = input.newPin !== undefined || input.requirePin !== undefined;
+
+            if (!own) {
+              // Main sets a kids profile's PIN settings with the household PIN; nothing else of
+              // another viewer is anyone's to edit.
+              if (!target.kids || input.picture !== undefined)
+                return yield* refused(t("Only this profile can change its own settings."));
+              yield* mainOnly;
+              yield* checkPin(policy, input.pin);
+            } else if (changesPin) {
+              // Kids may pick their own picture, never relax how their profile is opened.
+              if (target.kids)
+                return yield* refused(t("Kids policy: this content or action is not approved."));
+
+              // Changing or removing an existing PIN, or no longer asking for it, needs the PIN.
+              if (target.pin && (input.newPin !== undefined || input.requirePin === false))
+                yield* checkPersonalPin(input.id, input.pin);
+            }
+
+            if (input.newPin !== undefined && input.newPin !== null && !validPin(input.newPin))
+              return yield* personalPinRequired();
+            const hasPin = input.newPin === undefined ? target.pin === true : input.newPin !== null;
+
+            if (input.requirePin && !hasPin) return yield* personalPinRequired();
+
+            // `null` removes a picture or PIN; leaving a field out keeps it.
+            const pin =
+              input.newPin === undefined
+                ? undefined
+                : input.newPin === null
+                  ? null
+                  : hashPin(input.newPin);
+
+            const saved = yield* storage.edit(
+              input.id,
+              defined({ picture: input.picture, pin, requirePin: input.requirePin }),
+            );
+
+            return withKids(saved, policy);
+          }),
         ),
       admit: admitFor(),
       // Old/bootstrap desktop calls can address only the original Default revision. Missing
@@ -711,13 +860,29 @@ export function makeProfiles({
 
             const policy = yield* readPolicy;
 
-            if (
-              policy.profiles.some((row) => row.id === active.id) &&
-              !policy.profiles.some((row) => row.id === id)
-            )
-              yield* checkPin(policy, pin);
+            if (id === active.id) {
+              // The locked active viewer unlocks with their own PIN, keeping this visit.
+              if (locked) yield* checkPersonalPin(id, pin);
+            } else {
+              const target = yield* existing(id);
 
-            if (id === active.id && configuredFor === id) return { ...active };
+              const leavingKids =
+                policy.profiles.some((row) => row.id === active.id) &&
+                !policy.profiles.some((row) => row.id === id);
+
+              // One PIN: the destination's own when it asks for it, or when leaving kids for an
+              // adult who has one; otherwise leaving kids takes the household PIN. The household
+              // PIN never stands in for an adult's personal PIN.
+              if (target.requirePin || (leavingKids && target.pin))
+                yield* checkPersonalPin(id, pin);
+              else if (leavingKids) yield* checkPin(policy, pin);
+            }
+
+            if (id === active.id && configuredFor === id) {
+              locked = false;
+
+              return { ...active };
+            }
 
             if (!stopInteractive)
               return yield* refused(
@@ -737,6 +902,8 @@ export function makeProfiles({
 
             // Publish only after the durable selection commits; a failed save leaves the old owner.
             if (id !== active.id) active = yield* storage.select(id);
+            // The PIN this visit needed was checked above.
+            locked = false;
             configuredFor = null;
             // While the lifecycle lock holds, no new-owner request reaches the shared catalogue
             // before its existing worker has adopted this owner's TMDB configuration.
@@ -758,6 +925,7 @@ export function makeProfiles({
         one.withPermits(1)(
           Effect.gen(function* () {
             yield* expectedOwner(expected);
+            yield* mainOnly;
             const policy = yield* readPolicy;
             yield* checkPin(policy, pin);
             // Persist the tombstone before waiting for pending operations or touching files. A failed
@@ -896,8 +1064,15 @@ export class ProfileSessions extends Context.Service<
             Effect.flatMap(ready, (profiles) => profiles.policy(expected, pin)),
           setPolicy: (input: Parameters<ProfileSessions["Service"]["setPolicy"]>[0]) =>
             Effect.flatMap(ready, (profiles) => profiles.setPolicy(input)),
-          create: (name: string, expected?: ActiveProfile, pin?: string) =>
-            Effect.flatMap(ready, (profiles) => profiles.create(name, expected, pin)),
+          session: Effect.flatMap(ready, (profiles) => profiles.session),
+          create: (
+            name: string,
+            expected?: ActiveProfile,
+            pin?: string,
+            options?: Parameters<ProfileSessions["Service"]["create"]>[3],
+          ) => Effect.flatMap(ready, (profiles) => profiles.create(name, expected, pin, options)),
+          edit: (input: Parameters<ProfileSessions["Service"]["edit"]>[0]) =>
+            Effect.flatMap(ready, (profiles) => profiles.edit(input)),
           switch: (id: string, expected?: ActiveProfile, pin?: string) =>
             Effect.flatMap(ready, (profiles) => profiles.switch(id, expected, pin)),
           remove: (id: string, expected?: ActiveProfile, pin?: string) =>

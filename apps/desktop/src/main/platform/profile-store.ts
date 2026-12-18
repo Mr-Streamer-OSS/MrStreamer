@@ -8,15 +8,20 @@
 // all. One that can't (the database is locked or can't be written) answers no profile, and the
 // next read or start tries again; a database that can't open answers none until a restart. Once
 // read, the active profile is kept in memory for the runtime's life. Rows already there are never
-// replaced. ProfileSessions resolves named active profiles and supplies the runtime owner.
+// replaced. ProfileSessions resolves named active profiles and supplies the runtime owner. Each
+// row may also keep a bundled picture's id and a personal PIN as a salted scrypt hash, which no
+// read here returns: `list` says only whether a PIN is set.
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
   DEFAULT_PROFILE_ID,
+  isProfilePicture,
   type ActiveProfile,
   type LocalProfile,
+  type ProfilePicture,
 } from "@mrstreamer/contracts/profiles";
 import { Failed } from "@mrstreamer/core/failure";
+import { defined } from "@mrstreamer/core/defined";
 import { lazy } from "@mrstreamer/contracts/lazy";
 import { type } from "arktype";
 import * as Context from "effect/Context";
@@ -37,6 +42,10 @@ const SCHEMA = `
 
 const ActiveRow = lazy(() => type({ profile_id: "string", revision: "number.integer >= 1" }));
 
+const PinRow = lazy(() =>
+  type({ pin: "null", pin_salt: "null" }).or({ pin: "string > 0", pin_salt: "string > 0" }),
+);
+
 export class Profiles extends Context.Service<
   Profiles,
   {
@@ -47,6 +56,12 @@ export class Profiles extends Context.Service<
     readonly active: Effect.Effect<ActiveProfile, Failed>;
   }
 >()("mrstreamer/Profiles") {}
+
+/** A personal PIN as stored: its scrypt hash and the salt made for it, both hex. */
+export interface PersonalPin {
+  readonly hash: string;
+  readonly salt: string;
+}
 
 /** Default keeps its legacy paths; other owners never share personal files or SQL receipts. */
 export function profileDirectory(dataDir: string, profileId: string): string {
@@ -74,6 +89,19 @@ export const profileStorage = Effect.gen(function* () {
 
       if (!columns.some((row) => row["name"] === "deleting"))
         db.exec("alter table profiles add column deleting integer not null default 0");
+
+      // Pictures and personal PINs: additive, so every earlier row reads as no picture and no PIN.
+      if (!columns.some((row) => row["name"] === "picture"))
+        db.exec("alter table profiles add column picture text");
+
+      if (!columns.some((row) => row["name"] === "pin"))
+        db.exec("alter table profiles add column pin text");
+
+      if (!columns.some((row) => row["name"] === "pin_salt"))
+        db.exec("alter table profiles add column pin_salt text");
+
+      if (!columns.some((row) => row["name"] === "require_pin"))
+        db.exec("alter table profiles add column require_pin integer not null default 0");
       db.prepare("insert or ignore into profiles (id, created_at) values (?, ?)").run(
         DEFAULT_PROFILE_ID,
         Date.now(),
@@ -84,14 +112,21 @@ export const profileStorage = Effect.gen(function* () {
     }),
   );
 
+  // A PIN or its salt never leaves this module except through `secret`, for the PIN check.
   const rows = (): LocalProfile[] =>
     db
-      .prepare("select id, name, deleting from profiles order by created_at, rowid")
+      .prepare(
+        "select id, name, deleting, picture, pin is not null as pin, require_pin from profiles order by created_at, rowid",
+      )
       .all()
       .map((row) => ({
         id: String(row["id"]),
         name: String(row["name"]) || "Default",
         deleting: row["deleting"] === 1,
+        // A picture this build doesn't ship shows the initial.
+        ...defined({ picture: isProfilePicture(row["picture"]) ? row["picture"] : undefined }),
+        pin: row["pin"] === 1,
+        requirePin: row["pin"] === 1 && row["require_pin"] === 1,
       }));
 
   const active = (): ActiveProfile => {
@@ -130,14 +165,67 @@ export const profileStorage = Effect.gen(function* () {
   return {
     list: attempt(rows),
     active: attempt(active),
-    create: (id: string, name: string) =>
+    /** A profile's personal PIN hash and salt, for comparison only; null without a PIN. */
+    secret: (id: string) =>
+      attempt((): PersonalPin | null => {
+        existing(id);
+
+        // A PIN without its salt can't be checked, so it fails rather than reading as none.
+        const row = PinRow().assert(
+          db.prepare("select pin, pin_salt from profiles where id = ?").get(id),
+        );
+
+        return row.pin === null ? null : { hash: row.pin, salt: row.pin_salt };
+      }),
+    /**
+     * Adds a profile. `alongside` runs in the same transaction, so a kids profile's policy row
+     * commits with it or neither does.
+     */
+    create: (
+      id: string,
+      name: string,
+      options: { readonly picture?: ProfilePicture; readonly alongside?: () => void } = {},
+    ) =>
       attempt(() =>
         transaction(db, () => {
-          db.prepare("insert into profiles (id, name, created_at) values (?, ?, ?)").run(
-            id,
-            name,
-            Date.now(),
-          );
+          db.prepare(
+            "insert into profiles (id, name, created_at, picture) values (?, ?, ?, ?)",
+          ).run(id, name, Date.now(), options.picture ?? null);
+          options.alongside?.();
+
+          return existing(id);
+        }),
+      ),
+    /**
+     * Saves one profile's picture and personal PIN settings together. Absent fields stay as
+     * they are; `pin: null` removes the PIN and with it `requirePin`. Restrictions, ids and
+     * names never change here.
+     */
+    edit: (
+      id: string,
+      change: {
+        readonly picture?: ProfilePicture | null;
+        readonly pin?: PersonalPin | null;
+        readonly requirePin?: boolean;
+      },
+    ) =>
+      attempt(() =>
+        transaction(db, () => {
+          if (existing(id).deleting) throw new Error("This viewing profile is being deleted.");
+
+          if (change.picture !== undefined)
+            db.prepare("update profiles set picture = ? where id = ?").run(change.picture, id);
+
+          if (change.pin !== undefined)
+            db.prepare(
+              "update profiles set pin = ?, pin_salt = ?, require_pin = case when ? is null then 0 else require_pin end where id = ?",
+            ).run(change.pin?.hash ?? null, change.pin?.salt ?? null, change.pin?.hash ?? null, id);
+
+          if (change.requirePin !== undefined)
+            db.prepare("update profiles set require_pin = ? where id = ?").run(
+              change.requirePin ? 1 : 0,
+              id,
+            );
 
           return existing(id);
         }),

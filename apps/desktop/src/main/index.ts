@@ -862,11 +862,20 @@ async function start(): Promise<void> {
     return Exit.isSuccess(current) && sameProfile(owner, current.value);
   };
 
+  /** Personal events reach the window only for the active visit, once its PIN has admitted it. */
+  const unlockedFor = (owner: ActiveProfile) => {
+    const session = runtime.runSyncExit(profileSessions.session);
+
+    return (
+      Exit.isSuccess(session) && !session.value.locked && sameProfile(owner, session.value.owner)
+    );
+  };
+
   const publishPreferences = (
     owner: ActiveProfile | null,
     snapshot: IpcEvents["preferences.changed"],
   ) => {
-    if (!mainWindow || !owner || !activeMatches(owner)) return;
+    if (!mainWindow || !owner || !unlockedFor(owner)) return;
     emit(mainWindow.webContents, "profiles.preferencesChanged", { owner, snapshot });
 
     if (owner.id === DEFAULT_PROFILE_ID)
@@ -874,7 +883,7 @@ async function start(): Promise<void> {
   };
 
   const stalePreferences = (owner: ActiveProfile | null) => {
-    if (!mainWindow || !owner || !activeMatches(owner)) return;
+    if (!mainWindow || !owner || !unlockedFor(owner)) return;
     emit(mainWindow.webContents, "profiles.preferencesStale", { owner });
 
     if (owner.id === DEFAULT_PROFILE_ID) emit(mainWindow.webContents, "preferences.stale", null);
@@ -1084,7 +1093,7 @@ async function start(): Promise<void> {
 
             const { owner } = change;
 
-            if (!owner || !activeMatches(owner)) return;
+            if (!owner || !unlockedFor(owner)) return;
             const legacy = owner.id === DEFAULT_PROFILE_ID;
 
             if (change.kind === "viewing" || change.kind === "erased") {
