@@ -659,8 +659,9 @@ Each responsibility has one owner, a plain module with a store the screens read:
   the screen on show. Deliberate beta On/Off choices survive; undecided beta identities, outbox
   and unfinished work are discarded before capture, recovery or delivery. Settings > Privacy turns sharing off or on. Neither setup nor a launch with restored providers asks.
   Only confirmed absence of both statistics files receives the new default, which is saved before capture.
-  Corrupt or unreadable files keep sharing off without overwriting them. A valid staged Off takes priority
-  over an older On. If the device could not save the choice, **Keep sharing off** retries the save. Events and properties are in `docs/telemetry.md`.
+  Corrupt or unreadable files keep sharing off. A valid staged Off takes priority over an older On.
+  A staged On alone cannot enable sharing. **Keep sharing off** saves Off and can replace a truncated
+  temporary file. It leaves inaccessible or unsupported records untouched. Events and properties are in `docs/telemetry.md`.
 - `src/secrets.ts`: passwords in the Keychain. Keychain items outlive the app, so the first launch
   after installing removes what an earlier install left there, by an index of the ids it wrote;
   writes, removals and clearing run one at a time so none loses another's change to the index.

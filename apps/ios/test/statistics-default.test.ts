@@ -33,6 +33,7 @@ function launch(configured = true) {
           },
         }
       : null,
+    // Saved events must pass the numeric build check on the next launch.
     build: { app_version: "0.1.0", app_build: "1", os: "ios" },
     monotonic: () => performance.now(),
     uuid: () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`,
@@ -194,18 +195,68 @@ it("keeps a saved Off when an interrupted write stages On", () => {
   expect(launch().choice).toBe("off");
 });
 
-it("blocks delivery and leaves both files intact when staged consent cannot be read", () => {
+it("does not opt in after a failed move deletes the previous Off", () => {
+  writeJson("analytics.json", record("off"));
+  const app = launch();
+  native.sync = (operation) => {
+    if (operation === "move-after-delete") throw new Error("interrupted");
+  };
+
+  expect(app.configure(true).transport).toBe("unavailable");
+  native.sync = null;
+  expect(launch().settings.get().enabled).toBe(false);
+});
+
+it.each(["", "{broken"])(
+  "only replaces torn staging data on an explicit Off retry (%j)",
+  (text) => {
+    writeJson("analytics.json", record("on"));
+    const pending = new File(Paths.document, "analytics.json.next");
+    pending.writeSync(text);
+    const app = launch();
+    expect(app.settings.get()).toEqual({ enabled: false, transport: "unavailable" });
+    expect(app.configure(true).transport).toBe("unavailable");
+    expect(pending.textSync()).toBe(text);
+    expect(JSON.parse(new File(Paths.document, "analytics.json").textSync())).toEqual(record("on"));
+    expect(app.configure(false)).toEqual({ enabled: false, transport: "local" });
+    expect(launch().choice).toBe("off");
+  },
+);
+
+it("never overwrites inaccessible staging data, even when retrying Off", () => {
   writeJson("analytics.json", record("on"));
   const pending = new File(Paths.document, "analytics.json.next");
-  pending.writeSync("{broken");
-  const app = launch();
-  expect(app.settings.get()).toEqual({ enabled: false, transport: "unavailable" });
-  expect(app.configure(false).transport).toBe("unavailable");
-  expect(pending.textSync()).toBe("{broken");
-  expect(JSON.parse(new File(Paths.document, "analytics.json").textSync())).toEqual(record("on"));
   pending.writeSync(JSON.stringify(record("off")));
-  expect(app.configure(false)).toEqual({ enabled: false, transport: "local" });
+  native.sync = (op, path) => {
+    if (op === "text" && path.endsWith(".next")) throw new Error("locked");
+  };
+
+  const app = launch();
+  expect(app.settings.get().transport).toBe("unavailable");
+  expect(app.configure(false).transport).toBe("unavailable");
+  native.sync = null;
+  expect(pending.textSync()).toBe(JSON.stringify(record("off")));
+  expect(app.configure(false).transport).toBe("local");
   expect(launch().choice).toBe("off");
+});
+
+it("does not resume a stale queue after an opt-out during a read failure", () => {
+  const before = launch();
+  before.setForeground(true);
+  const queued = readAnalyticsRecord();
+  before.configure(false);
+  before.setForeground(false);
+  writeJson("analytics.json", queued);
+  native.sync = (op) => {
+    if (op === "text") throw new Error("locked");
+  };
+
+  const after = launch();
+  expect(after.configure(false).transport).toBe("unavailable");
+  native.sync = null;
+  expect(after.configure(true).enabled).toBe(true);
+  expect(readAnalyticsRecord()).toMatchObject({ choice: "on", pending: [] });
+  expect(sent).toHaveLength(1);
 });
 
 it("disables collection if the initial default cannot be saved", () => {

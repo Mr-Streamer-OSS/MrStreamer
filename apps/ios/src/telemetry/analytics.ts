@@ -44,7 +44,7 @@ export interface PlaybackView {
 
 export interface AnalyticsPorts {
   /** `analytics.json`: null when there is none. Throws when it can't be written. */
-  readonly store: { load(): Json; save(record: AnalyticsRecord): void };
+  readonly store: { load(intent?: "withdraw"): Json; save(record: AnalyticsRecord): void };
   readonly transport: CaptureTransport | null;
   readonly build: IosBuild;
   readonly monotonic: () => number;
@@ -162,8 +162,10 @@ export class Analytics {
 
     if (!this.record) {
       try {
-        const saved = this.ports.store.load();
-        this.record = saved === null ? fresh() : restoredStatistics(saved);
+        const saved = this.ports.store.load(enabled ? undefined : "withdraw");
+        const prior = saved === null ? fresh() : restoredStatistics(saved);
+        // A new choice after a blocked launch never authorizes delivery of an old queue.
+        this.record = { ...prior, pending: [], unfinished: null };
       } catch {
         return this.settings.get();
       }

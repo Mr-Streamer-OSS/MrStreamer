@@ -256,6 +256,7 @@ export default function Settings() {
       {statistics.transport === "unavailable" && (
         <Opens
           label={t("Keep sharing off")}
+          role="button"
           onPress={() => setStatistics(false)}
           testID="settings-statistics-retry"
         />

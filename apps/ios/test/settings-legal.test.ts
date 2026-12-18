@@ -175,7 +175,9 @@ describe("Settings' legal rows", () => {
     expect(settings.textContent).toContain(
       "Your previous choice may return when you reopen the app.",
     );
-    expect(press(settings, "settings-statistics-retry").textContent).toContain("Keep sharing off");
+    const retry = press(settings, "settings-statistics-retry");
+    expect(retry.getAttribute("data-role")).toBe("button");
+    expect(retry.textContent).toContain("Keep sharing off");
     expect(scenario.setStatistics.mock.calls).toEqual([[false]]);
   });
 
