@@ -80,30 +80,7 @@ export function createInspector() {
   function inspection(): Inspection | null {
     if (!table || pmtPid === null) return null;
 
-    const settled = (track: TableTrack) => ({
-      pid: track.pid,
-      codec: track.pending ? fallback(track.pending) : track.codec,
-    });
-
-    const video = table.tracks.find((track) => track.kind === "video");
-
-    return {
-      signature: table.signature,
-      layout: {
-        programPid: pmtPid,
-        pcrPid: table.pcrPid,
-        video: video ? settled(video) : null,
-        audio: table.tracks
-          .filter((track) => track.kind === "audio")
-          .map((track) => ({
-            ...settled(track),
-            language: track.language,
-            description: track.description,
-          })),
-        subtitles: table.subtitles,
-      },
-      open: table.tracks.flatMap((track) => (track.pending ? [CANDIDATES[track.pending]] : [])),
-    };
+    return buildInspection(pmtPid, table);
   }
 
   function packet(bytes: Uint8Array): void {
@@ -195,6 +172,105 @@ export function createInspector() {
       return !aligned && unaligned > 32 * 1024;
     },
   };
+}
+
+/**
+ * Reads PAT and PMT from aligned 188-byte MPEG-TS packets, returning the declared program table
+ * without waiting for stream alignment or refining codecs from elementary-stream frames.
+ */
+export function createTableInspector() {
+  let pmtPid: number | null = null;
+  let parsed = false;
+  let lastPmtPid: number | null = null;
+  let lastSection: Uint8Array | null = null;
+  let lastInspection: Inspection | null = null;
+
+  return {
+    reset(): void {
+      pmtPid = null;
+      parsed = false;
+    },
+    pushPacket(data: Uint8Array, offset = 0): Inspection | null {
+      if (parsed) return null;
+      const b1 = data[offset + 1]!;
+
+      if ((b1 & 0x40) === 0) return null;
+      const pid = ((b1 & 0x1f) << 8) | data[offset + 2]!;
+
+      if (pid !== 0 && pid !== pmtPid) return null;
+      const adaptation = (data[offset + 3]! >> 4) & 0x03;
+
+      if (adaptation === 0 || adaptation === 2) return null;
+      const payloadOffset = adaptation === 3 ? 5 + data[offset + 4]! : 4;
+
+      if (payloadOffset >= PACKET) return null;
+      const payload = data.subarray(offset + payloadOffset, offset + PACKET);
+
+      if (pid === 0 && pmtPid === null) {
+        pmtPid = parsePat(payload);
+
+        return null;
+      }
+
+      if (pid === pmtPid) {
+        const raw = pmtSection(payload);
+
+        if (!raw) return null;
+
+        if (pmtPid === lastPmtPid && lastSection !== null && bytesEqual(raw, lastSection)) {
+          parsed = true;
+
+          return lastInspection;
+        }
+
+        const inspected = buildInspection(pmtPid, parsePmtSection(raw));
+        parsed = true;
+        lastPmtPid = pmtPid;
+        // A Buffer slice aliases the recording scanner's reusable read buffer.
+        lastSection = new Uint8Array(raw);
+        lastInspection = inspected;
+
+        return inspected;
+      }
+
+      return null;
+    },
+  };
+}
+
+function buildInspection(pmtPid: number, table: ProgramTable): Inspection {
+  const settled = (track: TableTrack) => ({
+    pid: track.pid,
+    codec: track.pending ? fallback(track.pending) : track.codec,
+  });
+
+  const video = table.tracks.find((track) => track.kind === "video");
+
+  return {
+    signature: table.signature,
+    layout: {
+      programPid: pmtPid,
+      pcrPid: table.pcrPid,
+      video: video ? settled(video) : null,
+      audio: table.tracks
+        .filter((track) => track.kind === "audio")
+        .map((track) => ({
+          ...settled(track),
+          language: track.language,
+          description: track.description,
+        })),
+      subtitles: table.subtitles,
+    },
+    open: table.tracks.flatMap((track) => (track.pending ? [CANDIDATES[track.pending]] : [])),
+  };
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+
+  return true;
 }
 
 /** Scan each elementary byte once, retaining only a bounded sequence header and split PES header. */
@@ -312,12 +388,21 @@ interface ProgramTable {
   readonly subtitles: readonly SubtitleStream[];
 }
 
-function parsePmt(payload: Uint8Array): ProgramTable | null {
-  const section = payload.subarray(1 + payload[0]!);
+function pmtSection(payload: Uint8Array): Uint8Array | null {
+  if (payload.length === 0) return null;
+  const startAt = 1 + payload[0]!;
 
-  if (section[0] !== 0x02) return null;
+  if (startAt + 12 > payload.length || payload[startAt] !== 0x02) return null;
+  const length = ((payload[startAt + 1]! & 0x0f) << 8) | payload[startAt + 2]!;
+
+  if (length < 9) return null;
+
+  return payload.subarray(startAt, Math.min(startAt + 3 + length, payload.length));
+}
+
+function parsePmtSection(section: Uint8Array): ProgramTable {
   const length = ((section[1]! & 0x0f) << 8) | section[2]!;
-  const end = Math.min(3 + length - 4, section.length);
+  const end = Math.min(Math.max(12, 3 + length - 4), section.length);
   const programInfo = ((section[10]! & 0x0f) << 8) | section[11]!;
   const tracks: TableTrack[] = [];
   const subtitles: SubtitleStream[] = [];
@@ -326,7 +411,7 @@ function parsePmt(payload: Uint8Array): ProgramTable | null {
     const type = section[offset]!;
     const pid = ((section[offset + 1]! & 0x1f) << 8) | section[offset + 2]!;
     const infoLength = ((section[offset + 3]! & 0x0f) << 8) | section[offset + 4]!;
-    const descriptors = section.subarray(offset + 5, offset + 5 + infoLength);
+    const descriptors = section.subarray(offset + 5, Math.min(offset + 5 + infoLength, end));
     offset += 5 + infoLength;
     const pages = type === 0x06 ? subtitlePages(pid, descriptors) : [];
 
@@ -349,6 +434,12 @@ function parsePmt(payload: Uint8Array): ProgramTable | null {
     // Capture declared types/descriptors before frame headers refine the mutable tracks.
     signature: JSON.stringify({ tracks, subtitles, pcrPid }),
   };
+}
+
+function parsePmt(payload: Uint8Array): ProgramTable | null {
+  const section = pmtSection(payload);
+
+  return section ? parsePmtSection(section) : null;
 }
 
 /** The language and purpose a track's descriptors give it. */

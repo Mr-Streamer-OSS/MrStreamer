@@ -6,7 +6,7 @@ import {
   type RecordingFile,
 } from "../src/main/playback/file-source.ts";
 import { openHlsTsInput } from "../src/main/playback/hls-ts-input.ts";
-import { createInspector } from "../src/main/playback/inspect.ts";
+import { createInspector, createTableInspector } from "../src/main/playback/inspect.ts";
 import { inspectStart } from "../src/main/playback/live-start.ts";
 import { spawnSync } from "node:child_process";
 import {
@@ -2865,6 +2865,175 @@ describe("growing copy readers", () => {
       }
     },
   );
+
+  it("indexes identical recording facts across unaligned appends, multi-chunk scans and unchanged re-reads", async () => {
+    const base = fixture("h264-subtitles.mpegts");
+    // Pad with valid MPEG-TS null packets (PID 0x1fff) after the first half so the stream exceeds
+    // the 256 KiB read chunk size while keeping PTS and continuity counters intact.
+    const split = Math.floor(base.length / 188 / 2) * 188;
+    const nullPacket = Buffer.alloc(188, 0xff);
+    nullPacket.set([0x47, 0x1f, 0xff, 0x10]);
+    const padding = Buffer.concat(Array.from({ length: 1500 }, () => nullPacket));
+    const whole = Buffer.concat([base.subarray(0, split), padding, base.subarray(split)]);
+    const wholeFile = await growing(whole);
+    const splitFile = await growing(whole.subarray(0, 100));
+
+    try {
+      const expected = await indexRecording(
+        wholeFile.path,
+        recordingFile(wholeFile.path, wholeFile.source),
+      ).read();
+
+      expect(whole.length).toBeGreaterThan(256 * 1024);
+      expect(expected.access?.length).toBeGreaterThan(1);
+
+      const incremental = indexRecording(
+        splitFile.path,
+        recordingFile(splitFile.path, splitFile.source),
+      );
+
+      let written = 100;
+      const steps = [73, 189, 1000, 13_337, 262_144 + 77];
+
+      for (let i = 0; written < whole.length; i++) {
+        const size = steps[i % steps.length]!;
+        const next = Math.min(whole.length, written + size);
+        await appendFile(splitFile.path, whole.subarray(written, next));
+        written = next;
+        splitFile.update({ bytes: written });
+        await incremental.read();
+      }
+
+      const actual = await incremental.read();
+      expect(actual.duration).toBe(expected.duration);
+      expect(actual.presentation).toEqual(expected.presentation);
+      expect(actual.access).toEqual(expected.access);
+      expect(actual.tables).toEqual(expected.tables);
+      expect(actual.layout?.signature).toBe(expected.layout?.signature);
+
+      // Call `indexRecording` directly (without `recordingFile`'s own verify wrapper) so an
+      // unchanged re-read exercises `indexRecording`'s own on-disk truncation check.
+      const direct = indexRecording(splitFile.path, splitFile.source);
+      await direct.read();
+      await truncate(splitFile.path, written - 1);
+      await expect(direct.read()).rejects.toThrow("missing, replaced or truncated");
+    } finally {
+      await wholeFile.clean();
+      await splitFile.clean();
+    }
+  });
+
+  it("ignores truncated PMT headers instead of producing bogus layouts or caching short sections", () => {
+    const bytes = fixture("h264-subtitles.mpegts");
+    let patOffset = -1;
+    let pmtOffset = -1;
+
+    for (let offset = 0; offset + 188 <= bytes.length; offset += 188) {
+      const pid = ((bytes[offset + 1]! & 31) << 8) | bytes[offset + 2]!;
+      const start = (bytes[offset + 1]! & 64) !== 0;
+
+      if (patOffset === -1 && pid === 0 && start) patOffset = offset;
+
+      if (pmtOffset === -1 && pid === 0x1000 && start) pmtOffset = offset;
+    }
+
+    expect(patOffset).toBeGreaterThanOrEqual(0);
+    expect(pmtOffset).toBeGreaterThanOrEqual(0);
+
+    const inspector = createTableInspector();
+    expect(inspector.pushPacket(bytes, patOffset)).toBeNull();
+
+    // Pointer field leaves only 6 bytes (< 12-byte PMT fixed header).
+    const shortHeader = Buffer.alloc(188, 0xff);
+    shortHeader.set([0x47, 0x50, 0x00, 0x10, 177]);
+    shortHeader.set([0x02, 0xb0, 0x0d, 0x00, 0x01, 0xc1], 4 + 1 + 177);
+    expect(inspector.pushPacket(shortHeader)).toBeNull();
+
+    // Section length < 9 (3 + length < 12) does not even cover PCR_PID / program_info_length.
+    const shortLength = Buffer.alloc(188, 0xff);
+    shortLength.set([
+      0x47, 0x50, 0x00, 0x10, 0x00, 0x02, 0xb0, 0x04, 0x00, 0x01, 0xc1, 0x00, 0x00, 0xe1, 0x00,
+      0xf0, 0x00,
+    ]);
+    expect(inspector.pushPacket(shortLength)).toBeNull();
+
+    // A valid PMT afterwards still parses cleanly.
+    const valid = inspector.pushPacket(bytes, pmtOffset);
+    expect(valid?.layout.video?.pid).toBe(0x100);
+  });
+
+  it("recognises a changed audio language when the recording scan reuses its buffer", () => {
+    const data = Buffer.from(fixture("h264-subtitles.mpegts"));
+    const inspector = createTableInspector();
+
+    const read = () => {
+      inspector.reset();
+
+      for (let offset = 0; offset + 188 <= data.length; offset += 188) {
+        const parsed = inspector.pushPacket(data, offset);
+
+        if (parsed) return parsed.layout.audio[0]?.language;
+      }
+
+      throw new Error("Missing programme table");
+    };
+
+    expect(read()).toBe("eng");
+    const language = data.indexOf("eng");
+    expect(language).toBeGreaterThan(0);
+    data.write("fra", language, "ascii");
+    expect(read()).toBe("fra");
+  });
+
+  it("still records a changed PMT when a video PES starts between PAT and PMT", async () => {
+    const bytes = Buffer.from(fixture("h264-subtitles.mpegts"));
+    const pmts: number[] = [];
+
+    for (let offset = 0; offset + 188 <= bytes.length; offset += 188) {
+      const pid = ((bytes[offset + 1]! & 31) << 8) | bytes[offset + 2]!;
+      const start = (bytes[offset + 1]! & 64) !== 0;
+
+      if (pid === 0x1000 && start) pmts.push(offset);
+    }
+
+    expect(pmts.length).toBeGreaterThan(1);
+    const secondPmt = pmts[1]!;
+    let nextVideo = -1;
+
+    for (let offset = secondPmt + 188; offset + 188 <= bytes.length; offset += 188) {
+      const pid = ((bytes[offset + 1]! & 31) << 8) | bytes[offset + 2]!;
+      const start = (bytes[offset + 1]! & 64) !== 0;
+
+      if (pid === 0x100 && start) {
+        nextVideo = offset;
+        break;
+      }
+    }
+
+    expect(nextVideo).toBeGreaterThan(secondPmt);
+
+    // Change the first audio track's ISO-639 language descriptor ("eng" -> "fra") in the second
+    // PMT so its signature changes on the same clock, then move it past the next video PES start
+    // so `tables` resets before this PMT arrives.
+    const pmtPacket = Buffer.from(bytes.subarray(secondPmt, secondPmt + 188));
+    const engAt = pmtPacket.indexOf("eng");
+    expect(engAt).toBeGreaterThan(0);
+    pmtPacket.write("fra", engAt, "ascii");
+    bytes.copy(bytes, secondPmt, secondPmt + 188, nextVideo + 188);
+    pmtPacket.copy(bytes, nextVideo);
+
+    const file = await growing(bytes);
+
+    try {
+      const extent = await indexRecording(file.path, recordingFile(file.path, file.source)).read();
+
+      expect(extent.tables?.length).toBeGreaterThanOrEqual(2);
+      expect(extent.tables?.[1]?.from).toBe(nextVideo);
+      expect(extent.tables?.[1]?.layout.layout.audio[0]?.language).toBe("fra");
+    } finally {
+      await file.clean();
+    }
+  });
 });
 
 describe("pane playback", () => {
