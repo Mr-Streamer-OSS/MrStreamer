@@ -16,6 +16,7 @@ import {
   SOUND_ADVANCE_MAX_MS,
   SOUND_DELAY_MAX_MS,
   isAdjusted,
+  soundTimingMs,
   splitSoundTiming,
   type PlaybackAdjustments,
 } from "@mrstreamer/contracts/preferences";
@@ -112,8 +113,8 @@ export function PictureSoundRows({
     );
 
   const adjust = (change: PlaybackAdjustmentsChange) => void adjustPlayback(change);
-  const { soundDelayMs, leveling, aspect, crop, zoom } = adjustments;
-  const savedOffsetMs = soundDelayMs > 0 ? soundDelayMs : -soundAdvanceMs;
+  const { leveling, aspect, crop, zoom } = adjustments;
+  const savedOffsetMs = soundTimingMs({ playbackAdjustments: adjustments, soundAdvanceMs });
   const minOffsetMs = soundAdvance.supported ? -SOUND_ADVANCE_MAX_MS : 0;
   const effectiveOffsetMs = soundAdvance.supported ? savedOffsetMs : Math.max(0, savedOffsetMs);
   const adjusted = isAdjusted(adjustments, soundAdvanceMs);

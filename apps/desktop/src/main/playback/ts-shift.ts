@@ -60,12 +60,14 @@ export function createTimestampShift(advanceMs: number, initial?: InitialShiftPi
       const end = start + whole;
       carry = new Uint8Array(data.subarray(end));
 
-      if (whole === 0) return new Uint8Array(0);
+      // An unknown stream may be raw radio. Preserve bytes before sync so the player can
+      // detect the format and fall back to native playback.
+      const bytes = data.subarray(0, end);
 
       let out: Uint8Array | null = null;
 
       const ensureCopy = () => {
-        out ??= new Uint8Array(data.subarray(start, end));
+        out ??= new Uint8Array(bytes);
 
         return out;
       };
@@ -115,17 +117,15 @@ export function createTimestampShift(advanceMs: number, initial?: InitialShiftPi
 
         if (flags === 2 && headerLen >= 5 && pStart + 14 <= packetEnd) {
           const copy = ensureCopy();
-          const rel = pStart - start;
-          write33(copy, rel + 9, read33(copy, rel + 9) + ticks, 0x2);
+          write33(copy, pStart + 9, read33(copy, pStart + 9) + ticks, 0x2);
         } else if (flags === 3 && headerLen >= 10 && pStart + 19 <= packetEnd) {
           const copy = ensureCopy();
-          const rel = pStart - start;
-          write33(copy, rel + 9, read33(copy, rel + 9) + ticks, 0x3);
-          write33(copy, rel + 14, read33(copy, rel + 14) + ticks, 0x1);
+          write33(copy, pStart + 9, read33(copy, pStart + 9) + ticks, 0x3);
+          write33(copy, pStart + 14, read33(copy, pStart + 14) + ticks, 0x1);
         }
       }
 
-      return out ?? data.subarray(start, end);
+      return out ?? bytes;
     },
   };
 }

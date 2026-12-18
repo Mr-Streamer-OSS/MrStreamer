@@ -150,7 +150,9 @@ it("plays and saves what is stepped and picked, up to the limits, and resets", a
     playbackAdjustments: DEFAULT_PLAYBACK_ADJUSTMENTS,
     soundAdvanceMs: 0,
   });
-  expect(dialog().textContent).toContain("0 ms");
+  expect(dialog().querySelector('[aria-label="Sound delay"] [aria-live]')?.textContent).toBe(
+    "0 ms",
+  );
   expect(button("Reset").getAttribute("aria-disabled")).toBe("true");
 });
 

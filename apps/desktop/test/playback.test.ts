@@ -3836,6 +3836,14 @@ describe("MPEG-TS video timestamp shift for earlier sound", () => {
     return packet;
   };
 
+  it("passes raw AAC through for radio detection when earlier sound is saved", () => {
+    // The player tries MPEG-TS first. It needs the original bytes to recognize a different format.
+    const silence = Buffer.from("fff14c8001bffc211004608c1c", "hex");
+    const radio = Buffer.alloc(188 * silence.length, silence);
+    const shifted = createTimestampShift(1000).push(radio);
+    expect(Buffer.from(shifted).equals(radio)).toBe(true);
+  });
+
   it("shifts video and subtitle/caption private data across wraparound while leaving audio untouched", () => {
     const nearWrap = 2 ** 33 - 45_000; // 0.5 s before 33-bit PTS wrap
     const video = pesPacket(0x100, 0xe0, nearWrap);

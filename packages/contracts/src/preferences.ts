@@ -78,9 +78,9 @@ export function soundTimingMs(
 ): number {
   const delay = preferences?.playbackAdjustments?.soundDelayMs ?? 0;
 
-  if (delay > 0) return delay;
+  if (delay > 0 || !preferences?.soundAdvanceMs) return delay;
 
-  return -(preferences?.soundAdvanceMs ?? 0);
+  return -preferences.soundAdvanceMs;
 }
 
 /** Splits a signed offset into the non-negative delay and earlier-sound fields kept on disk. */
