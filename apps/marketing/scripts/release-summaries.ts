@@ -28,10 +28,10 @@ export const RELEASE_SUMMARIES: ReleaseSummaries = {
   "0.0.24": {
     line: "Multiview, live pause and rewind, profiles, collections and a sleep timer.",
     new: [
-      "Multiview: watch live channels side by side",
+      "Watch live channels side by side with Multiview",
       "Pause and rewind live TV",
       "Watch a recording while it records",
-      "Private profiles and kids profiles",
+      "Separate watchlists and progress for each viewer, plus kids profiles",
       "Personal and smart movie and series collections",
       "Follow series, mark titles watched and see your history",
       "Browse people and film franchises",

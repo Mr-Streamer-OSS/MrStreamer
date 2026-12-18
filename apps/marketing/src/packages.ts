@@ -42,8 +42,7 @@ export const PACKAGE_ROUTES: PackageRoutes = {
     architecture: "x86_64",
     url: "https://snapcraft.io/mr-streamer",
     install: "sudo snap install mr-streamer",
-    updates:
-      "Snapd keeps it up to date. Saving a login needs the Secret Portal and an unlocked desktop keyring.",
+    updates: "Automatic updates. Saved logins use the Secret Portal.",
     publication: {
       state: "published",
       lastVerifiedVersion: "0.0.24",

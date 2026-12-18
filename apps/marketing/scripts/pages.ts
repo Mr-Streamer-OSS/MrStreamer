@@ -591,7 +591,7 @@ function changeList(
 
   const toggle =
     items.length > phone
-      ? `<details class="more-changes"><summary>${more(items.length - phone, "on-phone")}${more(rest, "on-wide")}</summary>${list(items.slice(wide))}</details>`
+      ? `<details class="more-changes"><summary>${more(items.length - phone, "on-phone")}${more(rest, "on-wide")}<span class="less">Show fewer</span></summary>${list(items.slice(wide))}</details>`
       : "";
 
   return `<div class="changes ${title.toLowerCase()}"><h3>${title}</h3>${list(items.slice(0, phone))}${list(

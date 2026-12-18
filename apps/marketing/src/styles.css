@@ -2034,7 +2034,9 @@ footer p {
 /* Held back on a phone until "+ n more" opens. */
 .changes .held,
 .more-changes .on-wide,
-.more-changes[open] > summary {
+.more-changes:not([open]) .less,
+.more-changes[open] .on-phone,
+.more-changes[open] .on-wide {
   display: none;
 }
 
@@ -2042,8 +2044,15 @@ footer p {
   display: grid;
 }
 
+/* Keep the focused disclosure visible below the full list. */
+.more-changes[open] {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 7px;
+}
+
 .more-changes > summary {
-  color: var(--dim);
+  color: var(--soft);
   font-size: 14px;
   line-height: 20px;
 }

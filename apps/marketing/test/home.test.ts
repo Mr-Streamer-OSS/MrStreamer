@@ -233,7 +233,7 @@ describe("the download page", () => {
       ["Mac and Windows", ["Mac", "Windows"]],
     ]);
     expect(route("Snap Store")).toEqual({
-      line: "Snapd keeps it up to date. Saving a login needs the Secret Portal and an unlocked desktop keyring.",
+      line: "Automatic updates. Saved logins use the Secret Portal.",
       command: "sudo snap install mr-streamer",
       links: [["Snap Store ↗", SNAP]],
     });

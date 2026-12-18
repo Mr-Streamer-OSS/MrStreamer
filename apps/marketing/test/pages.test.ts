@@ -273,7 +273,9 @@ describe("public document pages without JavaScript", () => {
     );
     // Six show on a phone and nine from 900 px: the rest open from "+ n more" without scripts.
     expect(added?.querySelectorAll(":scope > ul:not(.held) li")).toHaveLength(6);
-    expect(added?.querySelector("details.more-changes summary")?.textContent).toBe("+ 2 more");
+    const toggle = added?.querySelector("details.more-changes summary");
+    expect(toggle?.querySelector(".on-phone")?.textContent).toBe("+ 2 more");
+    expect(toggle?.querySelector(".less")?.textContent).toBe("Show fewer");
     expect([...(fixed?.querySelectorAll("li") ?? [])].map((item) => item.textContent)).toEqual([
       "Mended",
     ]);
