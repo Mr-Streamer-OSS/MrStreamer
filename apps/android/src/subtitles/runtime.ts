@@ -34,15 +34,13 @@ function fileUri(path: string) {
 function fileBinding(id: string, path: string) {
   const file = new File(fileUri(path));
 
-  if (
-    !file.exists ||
-    file.size <= 0 ||
-    file.modificationTime === null ||
-    file.modificationTime <= 0
-  )
-    throw new Error("read");
+  if (!file.exists) throw new Error("read");
+  const size = file.size;
+  const modified = file.modificationTime;
 
-  return JSON.stringify([id, path, file.size, file.modificationTime]);
+  if (size <= 0 || modified === null || modified <= 0) throw new Error("read");
+
+  return JSON.stringify([id, path, size, modified]);
 }
 
 /** The binding a record of the playing file must carry now, if that file has one. */
