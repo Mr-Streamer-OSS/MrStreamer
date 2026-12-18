@@ -80,30 +80,7 @@ export function createInspector() {
   function inspection(): Inspection | null {
     if (!table || pmtPid === null) return null;
 
-    const settled = (track: TableTrack) => ({
-      pid: track.pid,
-      codec: track.pending ? fallback(track.pending) : track.codec,
-    });
-
-    const video = table.tracks.find((track) => track.kind === "video");
-
-    return {
-      signature: table.signature,
-      layout: {
-        programPid: pmtPid,
-        pcrPid: table.pcrPid,
-        video: video ? settled(video) : null,
-        audio: table.tracks
-          .filter((track) => track.kind === "audio")
-          .map((track) => ({
-            ...settled(track),
-            language: track.language,
-            description: track.description,
-          })),
-        subtitles: table.subtitles,
-      },
-      open: table.tracks.flatMap((track) => (track.pending ? [CANDIDATES[track.pending]] : [])),
-    };
+    return buildInspection(pmtPid, table);
   }
 
   function packet(bytes: Uint8Array): void {
@@ -195,6 +172,109 @@ export function createInspector() {
       return !aligned && unaligned > 32 * 1024;
     },
   };
+}
+
+/**
+ * Reads PAT and PMT from aligned 188-byte MPEG-TS packets, returning the declared program table
+ * without waiting for stream alignment or refining codecs from elementary-stream frames.
+ */
+export function createTableInspector() {
+  let pmtPid: number | null = null;
+  let parsed = false;
+  let lastPmtPid: number | null = null;
+  let lastSection: Uint8Array | null = null;
+  let lastInspection: Inspection | null = null;
+
+  return {
+    reset(): void {
+      pmtPid = null;
+      parsed = false;
+    },
+    pushPacket(data: Uint8Array, offset = 0): Inspection | null {
+      if (parsed) return null;
+      const b1 = data[offset + 1]!;
+
+      if ((b1 & 0x40) === 0) return null;
+      const pid = ((b1 & 0x1f) << 8) | data[offset + 2]!;
+
+      if (pid !== 0 && pid !== pmtPid) return null;
+      const adaptation = (data[offset + 3]! >> 4) & 0x03;
+
+      if (adaptation === 0 || adaptation === 2) return null;
+      const payloadOffset = adaptation === 3 ? 5 + data[offset + 4]! : 4;
+
+      if (payloadOffset >= PACKET) return null;
+      const payload = data.subarray(offset + payloadOffset, offset + PACKET);
+
+      if (pid === 0 && pmtPid === null) {
+        pmtPid = parsePat(payload);
+
+        return null;
+      }
+
+      if (pid === pmtPid) {
+        const startAt = 1 + payload[0]!;
+
+        if (startAt + 3 > payload.length || payload[startAt] !== 0x02) return null;
+        const length = ((payload[startAt + 1]! & 0x0f) << 8) | payload[startAt + 2]!;
+        const raw = payload.subarray(startAt, Math.min(startAt + 3 + length, payload.length));
+
+        if (pmtPid === lastPmtPid && lastSection !== null && bytesEqual(raw, lastSection)) {
+          parsed = true;
+
+          return lastInspection;
+        }
+
+        const table = parsePmt(payload);
+
+        if (!table) return null;
+        const inspected = buildInspection(pmtPid, table);
+        parsed = true;
+        lastPmtPid = pmtPid;
+        lastSection = raw.slice();
+        lastInspection = inspected;
+
+        return inspected;
+      }
+
+      return null;
+    },
+  };
+}
+
+function buildInspection(pmtPid: number, table: ProgramTable): Inspection {
+  const settled = (track: TableTrack) => ({
+    pid: track.pid,
+    codec: track.pending ? fallback(track.pending) : track.codec,
+  });
+
+  const video = table.tracks.find((track) => track.kind === "video");
+
+  return {
+    signature: table.signature,
+    layout: {
+      programPid: pmtPid,
+      pcrPid: table.pcrPid,
+      video: video ? settled(video) : null,
+      audio: table.tracks
+        .filter((track) => track.kind === "audio")
+        .map((track) => ({
+          ...settled(track),
+          language: track.language,
+          description: track.description,
+        })),
+      subtitles: table.subtitles,
+    },
+    open: table.tracks.flatMap((track) => (track.pending ? [CANDIDATES[track.pending]] : [])),
+  };
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+
+  return true;
 }
 
 /** Scan each elementary byte once, retaining only a bounded sequence header and split PES header. */
