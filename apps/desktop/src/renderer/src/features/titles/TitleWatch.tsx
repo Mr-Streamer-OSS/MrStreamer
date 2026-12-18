@@ -120,6 +120,7 @@ export function TitleWatch() {
   const mini = useMiniPlayer((state) => state.on);
   const account = useUi((state) => state.account);
   const countdown = useTitlePlayer((state) => state.countdown);
+  const nextSaveFailed = useTitlePlayer((state) => state.nextSaveFailed);
   const now = useTitlePlayer((state) => state.now);
   const phase = useTitlePlayer((state) => state.phase);
   const next = useTitlePlayer((state) => state.next);
@@ -334,7 +335,7 @@ export function TitleWatch() {
         />
         <MiniControls
           visible={controlsVisible}
-          status={miniStatus(phase, countdown)}
+          status={miniStatus(phase, countdown, nextSaveFailed)}
           failure={failure}
           onClose={leaveTitle}
         >
@@ -394,6 +395,25 @@ export function TitleWatch() {
             <div className="truncate text-2xl font-semibold tracking-tight">{now.name}</div>
             {now.detail && <div className="truncate text-sm text-foreground/85">{now.detail}</div>}
           </div>
+          {hasNext && nextSaveFailed && (
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <span role="alert" className="text-sm text-destructive">
+                {t("Couldn't save. Try again.")}
+              </span>
+              <Button variant="primary" size="sm" onClick={() => titlePlayer.playNext()}>
+                <RotateCw />
+                {t("Retry")}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => titlePlayer.playNext({ skipSave: true })}
+              >
+                <SkipForward />
+                {t("Continue without saving")}
+              </Button>
+            </div>
+          )}
           <Scrubber timeOpen={menu === "time"} onTimeOpen={onTimeOpen} />
           <div className="mt-3 flex items-center gap-2">
             <Skip by={-1} />
@@ -402,7 +422,7 @@ export function TitleWatch() {
             <div className="ml-auto flex items-center gap-2">
               <RecordingActions />
               <Tracks menu={menu} onMenu={setMenu} />
-              {hasNext && (
+              {hasNext && !nextSaveFailed && (
                 <Button variant="media" onClick={() => titlePlayer.playNext()}>
                   <SkipForward />
                   {t("Next episode")}
@@ -764,6 +784,7 @@ function State() {
   const phase = useTitlePlayer((state) => state.phase);
   const now = useTitlePlayer((state) => state.now);
   const hasNext = useTitlePlayer(offersNext);
+  const nextSaveFailed = useTitlePlayer((state) => state.nextSaveFailed);
   const position = useTitlePlayer((state) => state.position);
   const skipping = useTitlePlayer((state) => state.confirmed !== null);
   const remote = useTitlePlayer((state) => state.shows !== null);
@@ -886,7 +907,7 @@ function State() {
             <RotateCw />
             {t("Retry")}
           </Button>
-          {hasNext && (
+          {hasNext && !nextSaveFailed && (
             <Button variant="secondary" onClick={() => titlePlayer.playNext()}>
               <SkipForward />
               {t("Next episode")}
@@ -937,13 +958,19 @@ function Stated({
  * What the mini player says when there's no picture, in a few words, the countdown to the next
  * episode included; null while it plays.
  */
-function miniStatus(phase: TitlePlayerState["phase"], countdown: number | null): string | null {
+function miniStatus(
+  phase: TitlePlayerState["phase"],
+  countdown: number | null,
+  nextSaveFailed: boolean,
+): string | null {
   switch (phase.kind) {
     case "reconnecting":
       return t("Connection lost");
     case "failed":
       return problemTitle(phase.problem);
     case "ended":
+      if (nextSaveFailed) return t("Couldn't save. Try again.");
+
       return countdown === null
         ? t("Finished")
         : countdown === 0
@@ -1005,6 +1032,7 @@ function NextUp({ series }: { series: SeriesDetails }) {
   const phase = useTitlePlayer((state) => state.phase);
   const next = useTitlePlayer((state) => state.next);
   const countdown = useTitlePlayer((state) => state.countdown);
+  const nextSaveFailed = useTitlePlayer((state) => state.nextSaveFailed);
   const remote = useTitlePlayer((state) => state.shows !== null);
   const output = useOutput((state) => state.status.output);
 
@@ -1090,7 +1118,14 @@ function NextUp({ series }: { series: SeriesDetails }) {
       }
       title={`${episodeLabel(next.season, next.number)} · ${next.title}`}
       detail={
-        countdown === null ? (
+        nextSaveFailed ? (
+          <>
+            {length && `${length} · `}
+            <span role="alert" className="text-destructive">
+              {t("Couldn't save. Try again.")}
+            </span>
+          </>
+        ) : countdown === null ? (
           length
         ) : (
           <>
@@ -1106,18 +1141,40 @@ function NextUp({ series }: { series: SeriesDetails }) {
         )
       }
     >
-      <Button variant="primary" size="lg" onClick={() => titlePlayer.playNext()}>
-        <Play className="fill-current" />
-        {countdown === null || countdown === 0 ? t("Next episode") : t("Play now")}
-      </Button>
-      {countdown === null ? (
-        <Button variant="secondary" size="lg" onClick={() => toEpisodes(series)}>
-          {t("Episodes")}
-        </Button>
+      {nextSaveFailed ? (
+        <>
+          <Button variant="primary" size="lg" onClick={() => titlePlayer.playNext()}>
+            <RotateCw />
+            {t("Retry")}
+          </Button>
+          <Button
+            variant="secondary"
+            size="lg"
+            onClick={() => titlePlayer.playNext({ skipSave: true })}
+          >
+            <SkipForward />
+            {t("Continue without saving")}
+          </Button>
+          <Button variant="ghost" size="lg" onClick={() => toEpisodes(series)}>
+            {t("Episodes")}
+          </Button>
+        </>
       ) : (
-        <Button variant="secondary" size="lg" onClick={() => titlePlayer.cancelNext()}>
-          {t("Cancel")}
-        </Button>
+        <>
+          <Button variant="primary" size="lg" onClick={() => titlePlayer.playNext()}>
+            <Play className="fill-current" />
+            {countdown === null || countdown === 0 ? t("Next episode") : t("Play now")}
+          </Button>
+          {countdown === null ? (
+            <Button variant="secondary" size="lg" onClick={() => toEpisodes(series)}>
+              {t("Episodes")}
+            </Button>
+          ) : (
+            <Button variant="secondary" size="lg" onClick={() => titlePlayer.cancelNext()}>
+              {t("Cancel")}
+            </Button>
+          )}
+        </>
       )}
       {receiver && <PlayHere size="lg" />}
     </EndOfEpisode>
@@ -1297,7 +1354,7 @@ function EndOfEpisode({
         <div className="text-[0.9375rem] text-muted-foreground">{line}</div>
         <div className="mt-1 text-4xl font-semibold tracking-tight text-balance">{title}</div>
         {detail && <div className="mt-2 text-[0.9375rem] text-muted-foreground">{detail}</div>}
-        <div className="mt-7 flex gap-3">{children}</div>
+        <div className="mt-7 flex flex-wrap gap-3">{children}</div>
         {failure && <CloseMessage failure={failure} />}
       </div>
     </div>

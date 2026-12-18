@@ -18,6 +18,7 @@ import { defaultPreferences } from "@mrstreamer/contracts/preferences";
 import type { EpisodeMark, SeriesViewing, TitleProgress } from "@mrstreamer/contracts/viewing";
 import { resetForAccount, useUi } from "../../src/renderer/src/app/ui-store.ts";
 import { TitleWatch } from "../../src/renderer/src/features/titles/TitleWatch.tsx";
+import { useFlash } from "../../src/renderer/src/features/watch/flash-state.ts";
 import { movieNow, playTitle } from "../../src/renderer/src/lib/titles.ts";
 import { episodeNow, titlePlayer } from "../../src/renderer/src/player/title-player.ts";
 import { selectProfileOwner } from "../../src/renderer/src/lib/ipc.ts";
@@ -93,8 +94,10 @@ let unmount = () => {};
 beforeEach(async () => {
   vi.useFakeTimers();
   ipc.reset();
+  ipc.always("viewing.recordProgress", stored);
   runs.length = 0;
   useUi.setState(useUi.getInitialState(), true);
+  useFlash.setState({ text: null, at: 0, note: null });
   const mounted = queryView(new QueryClient());
   container = mounted.container;
   await mounted.render(createElement(TitleWatch));
@@ -937,4 +940,274 @@ it("keeps an offline episode independent of autoplay and provider next-episode l
   expect(ipc.argsOf("downloads.recordProgress")).toMatchObject([
     { id: "saved-episode", position: 2700 },
   ]);
+});
+
+describe("when saving progress fails before advancing", () => {
+  const LOCKED = { kind: "unexpected", detail: "database is locked" } as const;
+  const REFUSED = "Couldn't save. Try again.";
+
+  it.each(["instant", "play-now", "countdown"] as const)(
+    "pauses %s advance on a refused save, offers recovery, and Retry saves once with original since",
+    async (mode) => {
+      if (mode === "instant") ipc.prefer({ nextEpisodeDelaySeconds: 0 });
+      const began = Date.now();
+      ipc.refuse("viewing.recordProgress", LOCKED);
+      await playToEnd(pilotHouse, "s1");
+
+      if (mode !== "instant") {
+        expect(text()).toContain("Plays in 10");
+
+        if (mode === "play-now") await press("Play now");
+        else await wait(10_000);
+      }
+
+      expect(opened()).toEqual(["e13"]);
+      expect(text()).toContain(REFUSED);
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain(REFUSED);
+      expect(useFlash.getState().text).toBe(REFUSED);
+      expect(titlePlayer.state()).toMatchObject({
+        now: { kind: "provider", title: { id: "e13" } },
+        phase: { kind: "ended" },
+        countdown: null,
+        nextSaveFailed: true,
+      });
+
+      // Neither time nor opening and closing Settings advances on its own.
+      await act(async () => useUi.setState({ settings: "playback" }));
+      await wait(15_000);
+      await act(async () => useUi.setState({ settings: null }));
+      await wait(15_000);
+      expect(opened()).toEqual(["e13"]);
+
+      // Retrying while still refused stays on the episode and alerts again.
+      await press("Retry");
+      expect(opened()).toEqual(["e13"]);
+      expect(text()).toContain(REFUSED);
+
+      // Once saves work again, Retry (even pressed twice) saves once and opens the next episode once.
+      const retrySave = ipc.hold("viewing.recordProgress");
+      const writesBeforeRetry = ipc.argsOf("viewing.recordProgress").length;
+      await press("Retry");
+      await key("n");
+      expect(ipc.argsOf("viewing.recordProgress")).toHaveLength(writesBeforeRetry + 1);
+      expect(opened()).toEqual(["e13"]);
+
+      await act(async () => retrySave.resolve(stored));
+      await wait(0);
+      expect(opened()).toEqual(["e13", "e21"]);
+      expect(ipc.argsOf("viewing.recordProgress")).toHaveLength(writesBeforeRetry + 1);
+      expect(ipc.argsOf("viewing.recordProgress").at(-1)).toMatchObject({
+        title: { id: "e13", season: 1, episode: 3 },
+        position: 2700,
+        duration: 2700,
+        since: began,
+      });
+      expect(titlePlayer.state().nextSaveFailed).toBe(false);
+    },
+  );
+
+  it("advances without a false warning when the end save already succeeded before a transient lock", async () => {
+    await playToEnd(pilotHouse, "s1");
+    expect(text()).toContain("Plays in 10");
+    const writesAfterEnd = ipc.argsOf("viewing.recordProgress").length;
+
+    ipc.refuse("viewing.recordProgress", LOCKED);
+    await press("Play now");
+    await wait(0);
+
+    expect(opened()).toEqual(["e13", "e21"]);
+    expect(ipc.argsOf("viewing.recordProgress")).toHaveLength(writesAfterEnd);
+    expect(useFlash.getState().text).not.toBe(REFUSED);
+    expect(titlePlayer.state().nextSaveFailed).toBe(false);
+  });
+
+  it("lets the viewer deliberately advance without saving and sends no extra progress write", async () => {
+    ipc.prefer({ nextEpisodeDelaySeconds: 0 });
+    ipc.refuse("viewing.recordProgress", LOCKED);
+    await playToEnd(pilotHouse, "s1");
+
+    expect(opened()).toEqual(["e13"]);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(REFUSED);
+    const writesBeforeContinue = ipc.argsOf("viewing.recordProgress").length;
+
+    await press("Continue without saving");
+    await wait(0);
+
+    expect(opened()).toEqual(["e13", "e21"]);
+    expect(ipc.argsOf("viewing.recordProgress")).toHaveLength(writesBeforeContinue);
+    expect(titlePlayer.state().nextSaveFailed).toBe(false);
+  });
+
+  it("keeps the original play start time and follows a later manual mark on Retry", async () => {
+    ipc.prefer({ nextEpisodeDelaySeconds: 0 });
+    ipc.refuse("viewing.recordProgress", LOCKED);
+    const began = Date.now();
+    await playToEnd(pilotHouse, "s1");
+    expect(opened()).toEqual(["e13"]);
+
+    await wait(5000);
+    marked(watched(2, 1));
+    await act(async () => ipc.emit("viewing.changed", { sequence: 2 }));
+    expect(text()).toContain("S2 E2 · Open Water");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(REFUSED);
+
+    ipc.always("viewing.recordProgress", stored);
+    await press("Retry");
+    await wait(0);
+
+    expect(opened()).toEqual(["e13", "e22"]);
+    expect(ipc.argsOf("viewing.recordProgress").at(-1)).toMatchObject({
+      title: { id: "e13" },
+      since: began,
+    });
+  });
+
+  it.each([
+    ["Cancel is pressed", () => press("Cancel")],
+    ["the viewer leaves", () => key("Escape")],
+  ])("ignores a late in-flight save once %s while advancing", async (_, interrupt) => {
+    ipc.hold("viewing.recordProgress").reject(LOCKED);
+    await playToEnd(pilotHouse, "s1");
+    const pending = ipc.hold("viewing.recordProgress");
+    await press("Play now");
+
+    await interrupt();
+    await act(async () => pending.reject(LOCKED));
+    await wait(15_000);
+
+    expect(opened()).toEqual(["e13"]);
+    expect(useFlash.getState().text).not.toBe(REFUSED);
+    expect(titlePlayer.state().nextSaveFailed).toBe(false);
+  });
+
+  it("ignores a stale save from an earlier viewing session after a newer session starts", async () => {
+    ipc.hold("viewing.recordProgress").reject(LOCKED);
+    await playToEnd(pilotHouse, "s1");
+    const firstBegan = ipc.argsOf("viewing.recordProgress").at(-1)?.since;
+    const stale = ipc.hold("viewing.recordProgress");
+    await press("Play now");
+
+    await wait(5000);
+    // Start a newer viewing session of the same episode before the earlier save settles.
+    const reopened = ipc.hold("playback.openTitle");
+    await act(async () => playTitle(episodeNow(series, pilotHouse), 0));
+    await act(async () =>
+      reopened.resolve({
+        sessionId: "s2",
+        title: episodeNow(series, pilotHouse).title,
+        url: "http://127.0.0.1/title/s2.mp4",
+        duration: 2700,
+        audio: [],
+        subtitles: [],
+      }),
+    );
+    await act(async () => runs.at(-1)?.start());
+
+    await act(async () => stale.reject(LOCKED));
+    await wait(0);
+
+    expect(useFlash.getState().text).not.toBe(REFUSED);
+    expect(titlePlayer.state()).toMatchObject({
+      now: { kind: "provider", title: { id: "e13" } },
+      phase: { kind: "playing" },
+      nextSaveFailed: false,
+    });
+    expect(opened()).toEqual(["e13", "e13"]);
+
+    // Ending the newer session writes with a strictly newer `since` and advances cleanly.
+    await act(async () => runs.at(-1)?.end());
+    await wait(10_000);
+    const newerWrite = ipc.argsOf("viewing.recordProgress").at(-1);
+    expect(newerWrite?.since).toBeGreaterThan(firstBegan ?? 0);
+    expect(opened()).toEqual(["e13", "e13", "e21"]);
+  });
+
+  it("keeps recovery when an earlier slow save resolves out of order, and clears it on end or seek", async () => {
+    const answer = ipc.hold("playback.openTitle");
+    const now = episodeNow(series, pilotHouse);
+    await act(async () => playTitle(now, 600));
+    await act(async () =>
+      answer.resolve({
+        sessionId: "s1",
+        title: now.title,
+        url: "http://127.0.0.1/title/s1.mp4",
+        duration: 2700,
+        audio: [],
+        subtitles: [],
+      }),
+    );
+    await act(async () => runs.at(-1)?.start());
+
+    // Start an earlier slow save (e.g. a periodic checkpoint at 600s), then advance to 900s where
+    // pressing Next fails to save.
+    const earlierSave = ipc.hold("viewing.recordProgress");
+    await wait(60_000);
+    runs.at(-1)!.position = 900;
+    await act(async () => titlePlayer.seek(900));
+    await act(async () => runs.at(-1)?.start());
+
+    ipc.refuse("viewing.recordProgress", LOCKED);
+    await press("Next episode");
+    await wait(0);
+    expect(titlePlayer.state().nextSaveFailed).toBe(true);
+
+    // Earlier slow save settling must not dismiss recovery for the newer refused advance save.
+    await act(async () => earlierSave.resolve(stored));
+    await wait(0);
+    expect(titlePlayer.state().nextSaveFailed).toBe(true);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(REFUSED);
+
+    // Reaching the end resets stale mid-play failure so the countdown and Cancel button show normally.
+    await act(async () => runs.at(-1)?.end());
+    expect(titlePlayer.state()).toMatchObject({
+      phase: { kind: "ended" },
+      countdown: 10,
+      nextSaveFailed: false,
+    });
+    expect(text()).toContain("Plays in 10");
+    expect(text()).toContain("Cancel");
+  });
+
+  it("keeps a mid-play episode playing on refused Next save and lets Retry save and advance", async () => {
+    const answer = ipc.hold("playback.openTitle");
+    const now = episodeNow(series, pilotHouse);
+    const began = Date.now();
+    await act(async () => playTitle(now, 600));
+    await act(async () =>
+      answer.resolve({
+        sessionId: "s1",
+        title: now.title,
+        url: "http://127.0.0.1/title/s1.mp4",
+        duration: 2700,
+        audio: [],
+        subtitles: [],
+      }),
+    );
+    await act(async () => runs.at(-1)?.start());
+
+    ipc.refuse("viewing.recordProgress", LOCKED);
+    await press("Next episode");
+    await wait(0);
+
+    expect(opened()).toEqual(["e13"]);
+    expect(titlePlayer.state()).toMatchObject({
+      now: { kind: "provider", title: { id: "e13" } },
+      phase: { kind: "playing" },
+      nextSaveFailed: true,
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(REFUSED);
+    expect(text()).toContain("Continue without saving");
+
+    ipc.always("viewing.recordProgress", stored);
+    await press("Retry");
+    await wait(0);
+
+    expect(opened()).toEqual(["e13", "e21"]);
+    expect(ipc.argsOf("viewing.recordProgress").at(-1)).toMatchObject({
+      title: { id: "e13" },
+      position: 600,
+      duration: 2700,
+      since: began,
+    });
+  });
 });

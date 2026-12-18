@@ -81,6 +81,13 @@ let unmount = () => {};
 beforeEach(async () => {
   vi.useFakeTimers();
   ipc.reset();
+  ipc.always("viewing.recordProgress", {
+    favourites: [],
+    recent: [],
+    continueWatching: [],
+    marked: [],
+    sequence: 1,
+  });
   runs.length = 0;
   let sessions = 0;
   ipc.answer("playback.openTitle", ({ title }) => {
