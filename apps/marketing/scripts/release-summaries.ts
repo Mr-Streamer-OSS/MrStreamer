@@ -31,7 +31,7 @@ export const RELEASE_SUMMARIES: ReleaseSummaries = {
       "Multiview: watch live channels side by side",
       "Pause and rewind live TV",
       "Watch a recording while it records",
-      "Profiles with their own lists and progress, and kids profiles",
+      "Private profiles and kids profiles",
       "Personal and smart movie and series collections",
       "Follow series, mark titles watched and see your history",
       "Browse people and film franchises",

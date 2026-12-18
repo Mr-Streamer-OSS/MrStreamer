@@ -531,11 +531,10 @@ function guideNav(slug: GuideSlug): string {
   return `<nav class="guide-nav" aria-label="Other guides"><h2>Other guides</h2><a class="previous" href="/docs/${previous.slug}"><span>Previous guide</span><b><span aria-hidden="true">← </span>${previous.title}</b></a><a class="next" href="/docs/${next.slug}"><span>Next guide</span><b>${next.title}<span aria-hidden="true"> →</span></b></a></nav>`;
 }
 
-const dateOf = (published: string, style: "long" | "day" = "long") =>
-  new Intl.DateTimeFormat(
-    "en-GB",
-    style === "long" ? { dateStyle: "long", timeZone: "UTC" } : { day: "numeric", timeZone: "UTC" },
-  ).format(new Date(published));
+const dateOf = (published: string) =>
+  new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" }).format(
+    new Date(published),
+  );
 
 const timeOf = (published: string) =>
   `<time datetime="${escapeHtml(published)}">${dateOf(published)}</time>`;
@@ -655,11 +654,18 @@ function releaseHistory(
   const newestFirst = first[0];
 
   if (oldest && newestFirst) {
-    const from = dateOf(oldest.published);
+    const [fromDay = "", fromMonth = "", fromYear = ""] = dateOf(oldest.published).split(" ");
     const to = dateOf(newestFirst.published);
-    // "7 to 18 October 2026" when both are in the same month and year.
-    const sameMonth = from.slice(from.indexOf(" ")) === to.slice(to.indexOf(" "));
-    const range = `${sameMonth ? dateOf(oldest.published, "day") : from} to ${to}`;
+    // "30 September to 18 October 2026", "7 to 18 October 2026": only what differs is repeated.
+    const [, toMonth = "", toYear = ""] = to.split(" ");
+
+    const range = `${[
+      fromDay,
+      fromMonth === toMonth && fromYear === toYear ? "" : fromMonth,
+      fromYear === toYear ? "" : fromYear,
+    ]
+      .filter(Boolean)
+      .join(" ")} to ${to}`;
 
     rows.push(
       historyRow(

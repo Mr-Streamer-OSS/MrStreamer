@@ -295,6 +295,17 @@ describe("public document pages without JavaScript", () => {
       "v0.0.15",
       "v0.0.9",
     ]);
+    open(
+      renderPage(
+        "releases/index.html",
+        null,
+        [...history.slice(0, -1), release("0.0.9", "2026-09-30T10:00:00Z")],
+        summaries,
+      ),
+    );
+    expect(document.querySelector(".release.first .line")?.textContent).toBe(
+      `30 September to 18 October 2026. ${FIRST_RELEASES.line}`,
+    );
     expect(unsummarized(history, summaries)).toEqual([]);
     expect(unsummarized(history, {})).toEqual(["0.0.17", "0.0.16"]);
   });
