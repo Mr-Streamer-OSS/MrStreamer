@@ -99,7 +99,7 @@ The bar keeps Channels, Favourite, Stop or Watch, CC when available, volume, ful
 
 The languages you pick carry over to other channels, and to movies and series. A channel in another language starts with subtitles in yours when it has them. Subtitles a stream marks as its own default don't come on by themselves.
 
-In desktop 0.0.24 development, the sound and subtitles you pick on a channel are also kept for that channel in your profile, and its options show them with **Forget**. Opening the channel restores its saved sound; saved subtitles and Off apply on this computer, including HLS. Sound matches the saved id only in its saved language, then that language, then your profile's language, then the stream's first sound. HLS on this computer tries its default sound before the first sound. When a saved track is absent, its menu says so and the choice stays for when it returns. HLS can apply a saved track when it arrives later. Restoration leaves your profile's languages unchanged. Receivers restore sound through the same matching rule; live subtitles remain on this computer. A kids profile applies no per-channel choices; its picks set the languages only.
+From 0.0.24, the sound and subtitles you pick on a channel are also kept for that channel in your profile, and its options show them with **Forget**. Opening the channel restores its saved sound; saved subtitles and Off apply on this computer, including HLS. Sound matches the saved id only in its saved language, then that language, then your profile's language, then the stream's first sound. HLS on this computer tries its default sound before the first sound. When a saved track is absent, its menu says so and the choice stays for when it returns. HLS can apply a saved track when it arrives later. Restoration leaves your profile's languages unchanged. Receivers restore sound through the same matching rule; live subtitles remain on this computer. A kids profile applies no per-channel choices; its picks set the languages only.
 
 Live CC appears once subtitle data arrives. A teletext page that sends only filler or an empty DVB page stays hidden. An HLS channel needs at least one subtitle cue before CC appears, then lists all its declared text languages. Some may be empty; a chosen rendition has a short recovery allowance before turning off if it still cannot load. The picture keeps playing. If that channel reconnects, your chosen language is tried again unless you chose Off. C does nothing while CC is hidden. Proven tracks stay available until you change channel. Your saved language or Off choice applies when that language is proven. After more than ten seconds of playback, late availability flashes "Subtitles available · C" once in Watch if subtitles stay off. HLS discovery checks a few subtitle segments at a time while CC is off, without opening another channel connection. Receiver playback keeps the declared tracks and the reminder that live subtitles play on this computer only.
 
@@ -134,7 +134,7 @@ _⌘K or Ctrl K searches channels, programmes, movies and series in every subscr
 
 ### Every guide day
 
-From 0.0.24, which isn't in Stable yet, **Search the guide**, the calendar beside the reminders bell in Live TV, searches programme titles on every day your guide keeps: days that passed as far back as it keeps them, and days to come as far as it reaches. It opens with what the list's field searched for, and the last row of ⌘K's results, **Search every guide day for …**, opens it for what you typed there.
+From 0.0.24, **Search the guide**, the calendar beside the reminders bell in Live TV, searches programme titles on every day your guide keeps: days that passed as far back as it keeps them, and days to come as far as it reaches. It opens with what the list's field searched for, and the last row of ⌘K's results, **Search every guide day for …**, opens it for what you typed there.
 
 Each match shows its day, start time, channel and title, then what the guide says of the episode: S2 E4 when the guide gives valid season and episode numbers, otherwise the number as the guide writes it for the screen, with the episode title, **Shown before** for a repeat and **Premiere** when the guide says so. A guide that gives no episode number, or one that can't be read, still shows the programme, without a number. Mr. Streamer never calls an episode new because the guide marks it as a new show, leaves out a repeat mark or calls it a premiere.
 
@@ -306,7 +306,7 @@ The playback keys described here are defaults. Saved keyboard overrides belong t
 
 ## Multiview
 
-_Desktop 0.0.24 development. Up to four local live channels, where your subscriptions allow several streams._
+_From 0.0.24. Up to four local live channels, where your subscriptions allow several streams._
 
 While a live channel plays on this computer, open **More > Multiview**. The entry appears only when that subscription explicitly allows at least two streams. **Add channel** fills another slot from eligible subscriptions. Unknown limits and one-stream subscriptions do not qualify. Active recordings use the same provider allowance; **No stream free** leaves the other panes playing. The bar shows streams used and the account's limit. When they can't be checked, More and the bar say so and offer **Retry**.
 

@@ -161,7 +161,7 @@ describe("public document pages without JavaScript", () => {
 
     open(renderPage("about/index.html", null, null));
     expect(document.querySelector('main a[href="/docs/live-tv#recordings"]')).not.toBeNull();
-    expect(document.querySelector("main")?.textContent).not.toMatch(/not record/);
+    expect(document.querySelector("main")?.textContent).not.toMatch(/(not|n't) record/);
   });
 
   it("sends non-public documentation to the repository and renders untrusted notes safely", () => {

@@ -55,11 +55,11 @@ The existing observation meanings below remain the input catalogue in 0.0.16; it
 | `download_ended`, `update_check_ended` | `outcome`: `success`, `failed` or `interrupted`; `error_type` if failed                  | One transfer run or shared release-discovery check ended.                                                                                |
 | `renderer_exited`                      | `reason`: `crashed`, `killed` or `other`                                                 | Main observed the primary window's renderer stop unexpectedly.                                                                           |
 
-`error_type` is one of `network`, `credentials`, `unsupported`, `disk`, `unavailable` and `app`. VOD covers provider movies, episodes and downloaded copies; catch-up of a live channel is `live`. There is no provider, source type, title, channel, content or stream identifier.
+`error_type` is one of `network`, `credentials`, `unsupported`, `disk`, `unavailable` and `app`. VOD covers provider movies, episodes, downloaded copies and recordings played back; catch-up of a live channel is `live`. There is no provider, source type, title, channel, content or stream identifier.
 
 ### Not sent
 
-- `recording_started`: recordings send no event of their own. A provider's catch-up archive plays as a `live` run, and Downloads are reported by `download_ended`. Neither is relabelled as recording.
+- `recording_started`: making a recording sends no event; playing one back is a `vod` run. A provider's catch-up archive plays as a `live` run, and Downloads are reported by `download_ended`. Neither is relabelled as recording.
 - A search result count: `search_used` is queued at the first nonempty query of an episode, before any of its result sources has answered. No search text is ever sent.
 - Per-request open outcomes and renderer start counts from the daily summaries. Stream events replace the former; use `app_active_day` as context for `renderer_exited`, which has no per-launch denominator.
 

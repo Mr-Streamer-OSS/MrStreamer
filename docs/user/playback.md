@@ -36,11 +36,11 @@ Converted channels take a moment longer to start, about a second, and use more o
 
 ## Multiview
 
-_Desktop 0.0.24 development. Independent local live pictures, one pane with sound._
+_From 0.0.24. Independent local live pictures, one pane with sound._
 
 [Multiview](live-tv.md#multiview) opens from a live channel's **More** menu when its subscription explicitly allows several streams. Selecting a pane gives it sound and the existing transport and subtitle controls. Pausing or rewinding that pane leaves its peers playing. **Single view** keeps its picture and retained position while closing the others; each pane can also close independently. Explicit mute stays muted when selection changes.
 
-Actual provider connections, including recordings, determine whether another channel can open. A refused pane leaves the existing pictures alone. Saved layouts restore channel choices, not paused positions. Multiview plays on this computer only. Four simultaneous pictures depend on the computer's decoding capacity; native four-pane resource qualification is still pending for this development feature.
+Actual provider connections, including recordings, determine whether another channel can open. A refused pane leaves the existing pictures alone. Saved layouts restore channel choices, not paused positions. Multiview plays on this computer only. Four simultaneous pictures depend on the computer's decoding capacity; native four-pane resource qualification is still pending.
 
 Paused pictures remain visible when returning to **Single view**. Background retained timelines refresh independently, and failed reads keep their last observed bounds.
 
@@ -73,7 +73,7 @@ From 0.0.24 **Sleep timer**, the moon after **Speed**, pauses a movie, episode, 
 
 ## Picture and sound
 
-_Desktop 0.0.24 development. Sound delay, leveling and the picture's shape, on this computer._
+_From 0.0.24. Sound delay, leveling and the picture's shape, on this computer._
 
 **Picture and sound** sets how everything playing on this computer sounds and fits the window: channels, movies, episodes, recordings and downloads alike. Movies and episodes have its button in the player's bar, which stays highlighted while anything differs from the stream; for Live TV, open **More > Picture and sound**, which says **Adjusted** then. A change plays at once and is kept for your viewing profile on this computer. Previews and multiview panes keep their own picture fit.
 
