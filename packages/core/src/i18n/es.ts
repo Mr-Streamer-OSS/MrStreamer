@@ -456,8 +456,8 @@ export const es: Translation = {
     "El llavero de macOS no ha podido guardar tu contraseña. Sal y vuelve a abrir Mr. Streamer e inténtalo de nuevo. Consulta la guía de solución de problemas antes de restablecer Safe Storage.",
   "Your system's keychain would not store your password.":
     "El llavero de tu sistema no quiso guardar tu contraseña.",
-  "Your system's keychain would not store your password. Check that GNOME Keyring or KWallet is running and unlocked, and connect Mr. Streamer to it once in a terminal: {command}":
-    "El llavero de tu sistema no quiso guardar tu contraseña. Comprueba que GNOME Keyring o KWallet está en marcha y desbloqueado, y conecta Mr. Streamer a él una vez en un terminal: {command}",
+  "The Secret Portal is unavailable. Unlock your desktop keyring and reopen Mr. Streamer.":
+    "El portal de secretos no está disponible. Desbloquea el llavero del escritorio y vuelve a abrir Mr. Streamer.",
   "This channel is no longer in the provider's list.":
     "Este canal ya no está en la lista del proveedor.",
   "This channel has no catch-up.": "Este canal no permite ver programas ya emitidos.",

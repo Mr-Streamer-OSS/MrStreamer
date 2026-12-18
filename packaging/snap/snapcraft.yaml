@@ -1,6 +1,5 @@
-# Mr. Streamer as a strict Snap, made from the release deb without changing its app: the same
-# Electron, ffmpeg and ffprobe, confined, with Chromium's own sandbox on. Build it from an empty
-# folder holding this file and the exact deb as mrstreamer.deb; README.md is the runbook.
+# Strict Snap built from the release deb. The launcher applies only to this package.
+# Build in an empty folder with the matching deb as mrstreamer.deb. See README.md.
 name: mr-streamer
 title: Mr. Streamer
 base: core24
@@ -14,8 +13,8 @@ description: |
   you stopped, save copies to watch offline, and record live programmes. Subtitles and audio
   tracks are yours to choose.
 
-  Your subscription's password is kept in your desktop's keyring, never in plain text. If
-  Mr. Streamer cannot reach it, it says how to connect it and saves nothing until then.
+  Saving a login requires a working Secret Portal. Unlock your desktop keyring before
+  connecting. Use the controls in the player for playback.
 grade: stable
 confinement: strict
 license: GPL-3.0-only
@@ -29,7 +28,7 @@ platforms:
 
 apps:
   mr-streamer:
-    command: app/mrstreamer
+    command: app/launch
     desktop: usr/share/applications/mrstreamer.desktop
     extensions: [gnome]
     plugs:
@@ -38,23 +37,8 @@ apps:
       - home
       - network
       - network-bind
-      - password-manager-service
       - removable-media
       - screen-inhibit-control
-    slots:
-      - mpris
-
-plugs:
-  # Chromium's own sandbox needs user namespaces. Without this the app stops at launch; it never
-  # runs unsandboxed. Connecting it needs a Store declaration (README.md).
-  browser-support:
-    allow-sandbox: true
-
-slots:
-  # Chromium asks the session bus for org.mpris.MediaPlayer2.chromium.instance<pid>.
-  mpris:
-    interface: mpris
-    name: chromium
 
 parts:
   mr-streamer:
@@ -74,18 +58,18 @@ parts:
     organize:
       opt/Mr. Streamer: app
     prime:
-      # Snapd confines the app, and Chromium sandboxes with user namespaces: no SUID helper, and
-      # no AppArmor profile of the deb's own. Snapd updates it, so no updater files either.
+      # Snapd supplies confinement and updates. Leave out the deb's sandbox helper and updater.
       - -app/chrome-sandbox
       - -app/resources/apparmor-profile
       - -app/resources/app-update.yml
       - -app/resources/package-type
       - -usr/share/doc
-  # Snapd reads meta/snapshots.yaml, which snapcraft has no key for.
-  snapshots:
+  integration:
     plugin: dump
     source: snap/local
     organize:
+      launch: app/launch
       snapshots.yaml: meta/snapshots.yaml
     prime:
+      - app/launch
       - meta/snapshots.yaml

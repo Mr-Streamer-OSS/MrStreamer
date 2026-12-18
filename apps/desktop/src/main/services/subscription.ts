@@ -349,16 +349,16 @@ function make(deps: SubscriptionDeps) {
     }
 
     /** A login as it was read from disk, with its secret opened if the keychain still gives it. */
-    const loaded = (
+    const loaded = async (
       id: string,
       original: boolean,
       name: string | undefined,
       stored: StoredSubscription,
-    ): Saved => {
+    ): Promise<Saved> => {
       const revision = ++revisions;
 
       try {
-        const provider = connected(stored, deps.secrets.open(sealedOf(stored)));
+        const provider = connected(stored, await deps.secrets.open(sealedOf(stored)));
 
         return { id, original, name: name ?? null, revision, stored, provider };
       } catch {
@@ -414,10 +414,10 @@ function make(deps: SubscriptionDeps) {
           ? registry.original
           : { id: randomUUID(), original: true as const, key: keyOf(stored) };
 
-      const keepOriginal = () => {
+      const keepOriginal = async () => {
         if (!stored || !original) return;
         entries.push(original);
-        roster.push(loaded(original.id, true, original.name, stored));
+        roster.push(await loaded(original.id, true, original.name, stored));
       };
 
       /**
@@ -441,12 +441,12 @@ function make(deps: SubscriptionDeps) {
         accounts.add(key);
         await removeUnfinishedWrites(folderOf(entry.id));
         entries.push(key === entry.key ? entry : { ...entry, key });
-        roster.push(loaded(entry.id, false, entry.name, login));
+        roster.push(await loaded(entry.id, false, entry.name, login));
       };
 
       for (const [at, raw] of registry.entries.entries()) {
         if (at === registry.at) {
-          keepOriginal();
+          await keepOriginal();
           continue;
         }
 
@@ -467,7 +467,7 @@ function make(deps: SubscriptionDeps) {
         else await keepAdded(entry, login, raw);
       }
 
-      if (registry.at === -1) keepOriginal();
+      if (registry.at === -1) await keepOriginal();
 
       for (const id of folders) {
         if (named.has(id)) continue;
@@ -564,7 +564,7 @@ function make(deps: SubscriptionDeps) {
 
     /** A password or a playlist's link, which can hold a token, sealed as the keychain seals it. */
     const seal = (secret: string) =>
-      Effect.try({ try: () => deps.secrets.seal(secret), catch: failedWith });
+      Effect.tryPromise({ try: async () => deps.secrets.seal(secret), catch: failedWith });
 
     const publicOf = (subscription: Saved): SavedSubscription => {
       const playlist = subscription.stored.kind === "m3u" ? subscription.stored : null;

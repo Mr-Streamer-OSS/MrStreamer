@@ -79,7 +79,7 @@ import { applyLanguage, languageFor } from "./language.ts";
 import { fieldMenu } from "./menu.ts";
 import { miniPlayer, miniPlayerAvailable } from "./mini-player.ts";
 import { Profiles } from "./platform/profile-store.ts";
-import { installedDistribution, snapName, snapPasswordStore } from "./platform/installation.ts";
+import { installedDistribution, snapName } from "./platform/installation.ts";
 import { electronInstaller } from "./platform/installer.ts";
 import { installingOnceStopsKept } from "./recordings/restart.ts";
 import trayIcon from "../../build/icon.png?asset";
@@ -150,16 +150,7 @@ if (storeCopy && !app.commandLine.hasSwitch("user-data-dir")) {
   app.setPath("userData", join(app.getPath("appData"), "Mr. Streamer Store"));
 }
 
-/**
- * A Snap, which snapd updates, saves passwords in the keyring it is pinned to or not at all: never
- * under Chromium's fixed key, which `start` doesn't allow it. An explicit --password-store wins,
- * but naming the fixed key ("basic") only gets the same refusal.
- */
 const snap = snapName(process.env, process.resourcesPath);
-
-if (snap && !app.commandLine.hasSwitch("password-store")) {
-  app.commandLine.appendSwitch("password-store", snapPasswordStore(process.env));
-}
 
 // Capture the evidence before application services or their migrations create profile files.
 const initialProfileOrigin = profileOrigin(app.getPath("userData"));

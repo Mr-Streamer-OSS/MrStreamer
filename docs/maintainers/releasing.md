@@ -257,7 +257,7 @@ this tool configures none of them.
 
 ## Snap package
 
-The **Package Snap** job makes a strict Snap from the Linux job's deb for dry runs and stable releases, installs it on the runner with Chromium's sandbox and a keyring connected, and runs the packaged-app smoke against it. Its `snap-<version>` artifact and the SHA-256 in the job summary name the exact file a maintainer may later upload: snapcraft's output differs between builds. Outside a dry run it may fail without failing the release. It uploads and publishes nothing; the [Snap runbook](../../packaging/snap/README.md) has the Store steps, which need their own approval.
+The **Package Snap** job makes a strict Snap from the Linux job's deb for dry runs, stable releases and Snap-only rebuilds, installs it under strict confinement with the Secret Portal available, and runs the packaged-app smoke against it. Its `snap-<version>` artifact and the SHA-256 in the job summary name the exact file a maintainer may later upload: snapcraft's output differs between builds. A failed Snap job blocks dry runs and Snap-only rebuilds. Ordinary stable releases may proceed without the Snap. It uploads and publishes nothing; the [Snap runbook](../../packaging/snap/README.md) has the Store steps, which need their own approval.
 
 ## Microsoft Store package
 

@@ -435,8 +435,8 @@ export const en = {
     "The macOS Keychain would not store your password. Quit and reopen Mr. Streamer, then try again. See Troubleshooting before resetting Safe Storage.",
   "Your system's keychain would not store your password.":
     "Your system's keychain would not store your password.",
-  "Your system's keychain would not store your password. Check that GNOME Keyring or KWallet is running and unlocked, and connect Mr. Streamer to it once in a terminal: {command}":
-    "Your system's keychain would not store your password. Check that GNOME Keyring or KWallet is running and unlocked, and connect Mr. Streamer to it once in a terminal: {command}",
+  "The Secret Portal is unavailable. Unlock your desktop keyring and reopen Mr. Streamer.":
+    "The Secret Portal is unavailable. Unlock your desktop keyring and reopen Mr. Streamer.",
   "This channel is no longer in the provider's list.":
     "This channel is no longer in the provider's list.",
   "This channel has no catch-up.": "This channel has no catch-up.",

@@ -124,10 +124,10 @@ export function holdableFetch() {
 }
 
 /** Reversible stand-in for the Keychain. Sealed values never contain the plain text. */
-export const testSecrets: Secrets = {
+export const testSecrets = {
   seal: (plain) => Buffer.from(plain, "utf8").toString("base64").split("").reverse().join(""),
   open: (sealed) => Buffer.from(sealed.split("").reverse().join(""), "base64").toString("utf8"),
-};
+} satisfies Secrets;
 
 export const userAgent = "MrStreamer/test";
 

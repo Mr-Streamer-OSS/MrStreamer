@@ -271,6 +271,33 @@ describe("subscriptions", () => {
     expect(await only(await create())).toMatchObject({ id, name: "Latest" });
   });
 
+  it("keeps the saved login through a portal outage and reopens it on the next start", async () => {
+    const { dataDir, create } = await subscriptions();
+    const login = demoLogin(await fakeProvider());
+    let locked = false;
+    const secrets = {
+      async seal(plain: string) {
+        if (locked) throw new AppFailure({ kind: "keychain-refused" });
+        return testSecrets.seal(plain);
+      },
+      async open(sealed: string) {
+        if (locked) throw new AppFailure({ kind: "keychain-refused" });
+        return testSecrets.open(sealed);
+      },
+    };
+    const { id } = await (await create(secrets)).add(login);
+    const original = await saved(dataDir, "subscription.json");
+    locked = true;
+    const restart = await create(secrets);
+    expect(await only(restart)).toMatchObject({ id, needsSecret: true });
+    await expect(restart.update(id, { secret: "demo" })).rejects.toMatchObject({
+      error: { kind: "keychain-refused" },
+    });
+    expect(await saved(dataDir, "subscription.json")).toEqual(original);
+    locked = false;
+    expect(await only(await create(secrets))).toMatchObject({ id, needsSecret: false });
+  });
+
   it("asks for the password again when the keychain no longer opens it", async () => {
     const provider = await fakeProvider();
     const { create, service } = await subscriptions();

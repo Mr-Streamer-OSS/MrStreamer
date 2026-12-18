@@ -51,10 +51,9 @@ export function describeError(error: AppError): string {
         ? t(
             "The macOS Keychain would not store your password. Quit and reopen Mr. Streamer, then try again. See Troubleshooting before resetting Safe Storage.",
           )
-        : error.connect
+        : error.portal
           ? t(
-              "Your system's keychain would not store your password. Check that GNOME Keyring or KWallet is running and unlocked, and connect Mr. Streamer to it once in a terminal: {command}",
-              { command: error.connect },
+              "The Secret Portal is unavailable. Unlock your desktop keyring and reopen Mr. Streamer.",
             )
           : t("Your system's keychain would not store your password.");
     case "channel-not-found":

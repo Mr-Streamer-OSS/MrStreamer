@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+# Strict Snap confinement applies to every process. Chromium's namespace sandbox needs
+# privileged browser-support, and its hardware keys claim Chromium's MPRIS bus name.
+exec "$SNAP/app/mrstreamer" \
+  --no-sandbox \
+  --disable-features=HardwareMediaKeyHandling \
+  --enable-features=DbusSecretPortal,SecretPortalKeyProviderUseForEncryption \
+  "$@"

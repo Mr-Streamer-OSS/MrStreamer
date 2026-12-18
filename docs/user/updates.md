@@ -91,23 +91,19 @@ _Not in the Snap Store yet. A Snap installed by hand never updates on its own._
 
 Recording behavior in this section requires 0.0.23. Stable 0.0.22 and earlier cannot record live TV.
 
-The release workflow attempts to build and test a Snap for each stable release and dry run. A failed Snap job does not block a stable release, so its Snap artifact may be absent. The Snap is not in the Snap Store yet: the Store still has to allow the connection Chromium's sandbox needs. Until then, a Snap build installed by hand (`sudo snap install --dangerous`) never updates on its own: install the next build the same way, and connect it as the [Snap runbook](../../packaging/snap/README.md#verify-an-artifact) says.
+If you installed a local Snap file by hand with `--dangerous`, install the next file the same way. Local builds do not update automatically.
 
-Once it's in the Store, snapd updates the Snap, so Mr. Streamer never looks for updates, downloads them or offers a channel. Settings > **Updates** shows your version and how to update it now: quit Mr. Streamer, then run `sudo snap refresh mr-streamer`. Snapd holds its automatic updates back while Mr. Streamer is open, for up to 14 days, then updates it anyway.
+For a Snap Store installation, snapd updates the Snap, so Mr. Streamer never looks for updates, downloads them or offers a channel. Settings > **Updates** shows your version and how to update it now: quit Mr. Streamer, then run `sudo snap refresh mr-streamer`. Snapd holds its automatic updates back while Mr. Streamer is open, for up to 14 days, then updates it anyway.
 
-Logins use the desktop keyring, with no plain-text fallback. GNOME Keyring has been verified; KDE/KWallet has not yet been verified for this Snap. If the keyring can't be reached, adding a subscription fails and names the command that connects Mr. Streamer to it, which you run once:
+Starting with the Store build of 0.0.24, saving a login requires your desktop's Secret Portal. Mr. Streamer can use its own secret without access to the rest of the keyring. If saving fails, unlock your keyring and reopen Mr. Streamer. Check that your desktop provides the Secret Portal. GNOME Keyring works on Ubuntu 24.04. A temporary outage leaves your saved login intact. If you used an earlier local Snap with direct keyring access, enter your login again.
 
-```sh
-sudo snap connect mr-streamer:password-manager-service
-```
-
-Check that your keyring is running and unlocked too: on KDE it has to be KWallet. On a desktop without one, such as a plain Openbox session, start GNOME Keyring first. If a saved subscription says it needs its password again because Mr. Streamer lost that connection, connect it and reopen Mr. Streamer: the saved password comes back.
+Use the playback controls in the player. The Snap does not handle system media keys.
 
 The Snap keeps its own data with each revision, in `~/snap/mr-streamer/`, including downloaded copies and recordings saved in the default profile folder. Recordings in a chosen folder outside the Snap's data directories, such as `~/Videos`, are shared across revisions and are not in its removal snapshot. The following applies to the Snap's own data:
 
 - **Updates** copy everything to the new version, so your login, preferences, favourites, watchlist, progress, copies, recordings and saved subtitles carry over. Snapd keeps the previous version too, so copies take their space twice until it drops that one; `du -sh ~/snap/mr-streamer/*` shows how much.
 - **Going back** with `sudo snap revert mr-streamer` returns the data as it was before the update. What you changed or downloaded after it stays with the newer version while snapd keeps it: `snap list --all mr-streamer` lists the kept versions, and `sudo snap revert mr-streamer --revision=<revision>` returns to one. The next update copies the data you went back to, and the newer version's goes when snapd drops it.
-- **Uninstalling** with `sudo snap remove mr-streamer` keeps a snapshot of the current version's data for 31 days, excluding the listed Chromium cache folders. `snap saved` lists it; after installing again, `sudo snap restore <set>` brings it back, and `sudo snap forget <set>` deletes it. `sudo snap remove --purge mr-streamer` makes no snapshot. Neither touches your login in the desktop keyring.
+- **Uninstalling** with `sudo snap remove mr-streamer` keeps a snapshot of the current version's data for 31 days, excluding the listed Chromium cache folders. `snap saved` lists it; after installing again, `sudo snap restore <set>` brings it back, and `sudo snap forget <set>` deletes it. `sudo snap remove --purge mr-streamer` makes no snapshot. Restoring saved logins also requires the same desktop portal secret.
 
 The Snap is separate from the deb, the AppImage and the AUR copy. It can't read their data, and doesn't import it: add your subscription again, and your favourites, history and copies stay with the other install. Both can be installed and open at the same time. Downloaded copies stay in the Snap's own folder. Recordings can go to a folder you choose: the folder picker gives the Snap the folder you pick, also on a USB drive. On a desktop without that picker's portal, a folder under `/media` or `/mnt` also needs `sudo snap connect mr-streamer:removable-media`.
 
