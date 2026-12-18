@@ -102,6 +102,7 @@ snap connections mr-streamer
    ```
 
    It must report `Updates: snap, for a snap build` and pass every check.
+
 2. Save a fake subscription and restart. Check that the ciphertext starts with `v12` after
    base64 decoding. In a disposable session without the Secret Portal, a fresh login must
    fail with a portal error and leave no saved login. Check that the existing profile keeps
