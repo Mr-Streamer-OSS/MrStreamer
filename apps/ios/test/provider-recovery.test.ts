@@ -31,7 +31,7 @@ const scenario = vi.hoisted(() => ({
 
 vi.mock("expo-constants", () => ({ default: { expoConfig: { version: "0.2.0" } } }));
 
-vi.mock("expo-file-system", async () => {
+async function fileSystem(root: string) {
   const actual = await import("./native-files.ts");
 
   class File extends actual.File {
@@ -44,7 +44,7 @@ vi.mock("expo-file-system", async () => {
 
   class Directory extends actual.Directory {
     override list() {
-      if (scenario.refuseList && this.path === join(scenario.root, "documents")) {
+      if (scenario.refuseList && this.path === join(root, "documents")) {
         throw new Error("Documents inaccessible");
       }
 
@@ -57,18 +57,14 @@ vi.mock("expo-file-system", async () => {
     File,
     Directory,
     Paths: {
-      get document() {
-        return new Directory(scenario.root, "documents");
-      },
-      get cache() {
-        return new Directory(scenario.root, "cache");
-      },
+      document: new Directory(root, "documents"),
+      cache: new Directory(root, "cache"),
       get availableDiskSpace() {
         return actual.Paths.availableDiskSpace;
       },
     },
   };
-});
+}
 
 vi.mock("expo-secure-store", () => ({
   AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 0,
@@ -303,16 +299,17 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  unmountOffline();
+  await unmountOffline();
   unmountOffline = () => {};
 
-  unmountConnect();
+  await unmountConnect();
   unmountConnect = () => {};
 
-  unmountRoot();
+  await unmountRoot();
   unmountRoot = () => {};
 
   await background.forceQuit();
+  vi.doUnmock("expo-file-system");
   native.sync = null;
   scenario.refuseRead = null;
   scenario.refuseList = false;
@@ -441,6 +438,9 @@ function seedSavedState(options: { readonly legacyState: boolean }) {
 /** Boots fresh app modules, mounts RootLayout and optionally Connect. */
 async function launchApp() {
   vi.resetModules();
+  // A late guide refresh can still check reminders after unmount. Keep it in its own folder.
+  const folder = scenario.root;
+  vi.doMock("expo-file-system", () => fileSystem(folder));
   const account = await import("../src/account.ts");
   const startup = await import("../src/startup.ts");
   const downloads = await import("../src/downloads.ts");
@@ -603,7 +603,7 @@ describe("iOS provider registry recovery", () => {
       const offline = await app.mountOffline();
       expect(offline.textContent).toContain("Saved Film");
       expect(offline.textContent).not.toContain("Provider removed, copy kept");
-      unmountOffline();
+      await unmountOffline();
       unmountOffline = () => {};
 
       app.downloads.playDownload(COPY_ID);
