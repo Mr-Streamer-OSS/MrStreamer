@@ -247,7 +247,9 @@ describe("personal subtitle choices over shared exact-file data", () => {
       timing: { offset: 3, speed: 24 / 25 },
     };
 
+    // Only Main, Default while active, adds people.
     const b = await first.profiles.create("B");
+    const c = await first.profiles.create("C");
     await first.profiles.switch(b.id);
     const admittedB = await first.profiles.admit();
     expect(await first.runtime.runPromise(admittedB.run(first.saved.read(file)))).toBeNull();
@@ -260,7 +262,6 @@ describe("personal subtitle choices over shared exact-file data", () => {
     });
 
     // C has never selected or timed a subtitle: its read distinguishes shared from personal timing.
-    const c = await first.profiles.create("C");
     await first.profiles.switch(c.id);
     expect(
       await first.runtime.runPromise((await first.profiles.admit()).run(first.saved.read(file))),
