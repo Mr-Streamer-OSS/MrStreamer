@@ -170,6 +170,7 @@ describe("reading XMLTV as it arrives", () => {
   it("keeps text and the last used attribute when elements are split anywhere", () => {
     for (const [raw, shown] of [
       ["  News\t from\n abroad  ", "News from abroad"],
+      ["News\u00a0\u00a0from  abroad ", "News from abroad"],
       ["  News <b>from</b> &amp; <![CDATA[<abroad>]]>  ", "News from & <abroad>"],
     ] as const) {
       const found: XmltvProgramme[] = [];
@@ -181,8 +182,8 @@ describe("reading XMLTV as it arrives", () => {
       );
 
       const document = tv(
-        '<channel ignored="unused" id="wrong" id="one&amp;only"><display-name>One</display-name></channel>',
-        `<programme stop='20261002140000 +0000' ignored='unused' channel='wrong' start='20261002130000 +0000' channel='one&amp;only'><title>${raw}</title><desc>${raw}</desc></programme>`,
+        '<channel ignored="a=b" id="wrong" id="one&amp;only"><display-name>One</display-name></channel>',
+        `<programme stop='20261002140000 +0000' ignored='x=y' channel='wrong' start='20261002130000 +0000' channel='one&amp;only'><title>${raw}</title><desc>${raw}</desc></programme>`,
       );
 
       for (const piece of slices(document, 7)) reader.push(piece);
@@ -387,6 +388,7 @@ describe("indexing a guide", () => {
     const equivalent = [
       ["offset.test", "20261002230000 +0200", "20261003000000 +0200"],
       ["colon.test", "20261002210000 +00:00", "20261002220000 +00:00"],
+      ["nosec.test", "202610022100 +0000", "202610022200 +0000"],
       ["none.test", "20261002210000", "20261002220000"],
       ["minus.test", "20261002163000 -0430", "20261002173000 -0430"],
     ] as const;
@@ -394,6 +396,9 @@ describe("indexing a guide", () => {
     const { guide } = await index(
       tv(
         ...equivalent.map(([id, start, stop]) => programme(id, start, stop, id)),
+        // Malformed timestamps are skipped without failing the document.
+        programme("bad.test", "20261302210000 +0000", "20261302220000 +0000", "Bad month"),
+        programme("badsec.test", "20261002210061 +0000", "20261002220000 +0000", "Bad second"),
         // Past midnight where it is broadcast, still the day before in UTC.
         programme(
           "midnight.test",
@@ -410,6 +415,8 @@ describe("indexing a guide", () => {
     const nine = Date.UTC(2026, 9, 2, 21);
 
     for (const [id] of equivalent) expect(of(guide, id)).toEqual([[id, nine, nine + HOUR]]);
+    expect(of(guide, "bad.test")).toBeUndefined();
+    expect(of(guide, "badsec.test")).toBeUndefined();
     expect(of(guide, "midnight.test")).toEqual([
       ["After midnight", Date.UTC(2026, 9, 2, 22, 30), Date.UTC(2026, 9, 2, 23, 30)],
     ]);
