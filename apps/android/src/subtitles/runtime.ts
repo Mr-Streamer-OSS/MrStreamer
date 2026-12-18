@@ -23,13 +23,24 @@ const root = () => new Directory(Paths.document, "subtitles");
 const fileOf = (key: string) => new File(root(), `${encodeURIComponent(key)}.json`);
 let model: SubtitleModel | undefined;
 
+/** Native transfer paths are bare POSIX paths, while Expo's File constructor requires a file:// URI. */
+function fileUri(path: string) {
+  if (!path.startsWith("/")) throw new Error("read");
+
+  return `file://${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
 /** The native checked path plus transfer id and intact file metadata identify the retained bytes. */
 function fileBinding(id: string, path: string) {
-  const file = new File(path);
+  const file = new File(fileUri(path));
 
-  if (!file.exists || file.size <= 0 || file.modificationTime === null) throw new Error("read");
+  if (!file.exists) throw new Error("read");
+  const size = file.size;
+  const modified = file.modificationTime;
 
-  return JSON.stringify([id, path, file.size, file.modificationTime]);
+  if (size <= 0 || modified === null || modified <= 0) throw new Error("read");
+
+  return JSON.stringify([id, path, size, modified]);
 }
 
 /** The binding a record of the playing file must carry now, if that file has one. */
