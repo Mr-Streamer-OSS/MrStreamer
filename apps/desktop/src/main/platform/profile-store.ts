@@ -116,18 +116,35 @@ export const profileStorage = Effect.gen(function* () {
   const rows = (): LocalProfile[] =>
     db
       .prepare(
-        "select id, name, deleting, picture, pin is not null as pin, require_pin from profiles order by created_at, rowid",
+        "select id, name, deleting, picture, pin is not null as pin, pin_salt is not null as salted, require_pin from profiles order by created_at, rowid",
       )
       .all()
-      .map((row) => ({
-        id: String(row["id"]),
-        name: String(row["name"]) || "Default",
-        deleting: row["deleting"] === 1,
-        // A picture this build doesn't ship shows the initial.
-        ...defined({ picture: isProfilePicture(row["picture"]) ? row["picture"] : undefined }),
-        pin: row["pin"] === 1,
-        requirePin: row["pin"] === 1 && row["require_pin"] === 1,
-      }));
+      .map((row) => {
+        const required = row["require_pin"];
+
+        // An incomplete PIN must never open the profile or allow a household PIN in its place.
+        if (
+          row["pin"] !== row["salted"] ||
+          (required !== 0 && required !== 1) ||
+          (required === 1 && row["pin"] !== 1)
+        )
+          throw new Failed({
+            error: {
+              kind: "unexpected",
+              detail: "The viewing profile PIN settings could not be read.",
+            },
+          });
+
+        return {
+          id: String(row["id"]),
+          name: String(row["name"]) || "Default",
+          deleting: row["deleting"] === 1,
+          // A picture this build doesn't ship shows the initial.
+          ...defined({ picture: isProfilePicture(row["picture"]) ? row["picture"] : undefined }),
+          pin: row["pin"] === 1,
+          requirePin: required === 1,
+        };
+      });
 
   const active = (): ActiveProfile => {
     const row = ActiveRow().assert(

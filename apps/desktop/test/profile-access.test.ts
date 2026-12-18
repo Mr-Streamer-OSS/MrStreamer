@@ -191,6 +191,41 @@ describe("profile access", { timeout: 60_000 }, () => {
     });
   });
 
+  it.each(["pin = null", "pin = null, pin_salt = null", "require_pin = 2"])(
+    "refuses personal reads until damaged PIN settings are repaired (%s)",
+    async (damage) => {
+      const dataDir = await tempDir();
+      const first = await started(dataDir);
+      const main = await first.active();
+
+      await first.value(main, "profiles.edit", {
+        id: main.id,
+        current: main,
+        newPin: "5678",
+        requirePin: true,
+      });
+      await first.app.dispose();
+      onDisk(dataDir, (db) => {
+        db.exec("create table backup as select * from profiles");
+        db.prepare(`update profiles set ${damage} where id = ?`).run(main.id);
+      });
+
+      const reopened = await started(dataDir);
+
+      expect(await reopened.call(main, "viewing.get", undefined)).toMatchObject({ ok: false });
+      expect(await reopened.call(main, "profiles.session", undefined)).toMatchObject({ ok: false });
+      onDisk(dataDir, (db) =>
+        db.exec(
+          "update profiles set (pin, pin_salt, require_pin) = (select pin, pin_salt, require_pin from backup)",
+        ),
+      );
+      expect(await reopened.session()).toEqual({ owner: main, locked: true });
+      expect(
+        await reopened.value(main, "profiles.switch", { current: main, id: main.id, pin: "5678" }),
+      ).toEqual(main);
+    },
+  );
+
   it("saves a picture without touching restrictions, across a restart, and shows an unknown one as the initial", async () => {
     const dataDir = await tempDir();
     const first = await started(dataDir);

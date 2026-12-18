@@ -22,7 +22,7 @@ Every profile can show one of eight pictures that come with the app, or its init
 
 ## PINs
 
-Each viewer can set their own PIN of 4 to 12 digits in **Edit your profile**, and choose **Ask for their PIN when opening**, off by default. When it is on, opening that profile asks for its PIN: when switching to it, and when the app starts with it selected, before anything of theirs is shown. Once opened, it does not ask again while it stays open; switching away and back asks again. Changing or removing a PIN, or turning that question off, asks for the current PIN first. A kids viewer cannot change PIN settings; Default sets them in **Manage profiles**.
+Adults can set their own PIN of 4 to 12 digits in **Edit your profile** or, for Default, in **Manage profiles**. **Ask for their PIN when opening** is off by default. Turn it on to ask for that PIN before showing the viewer’s content when switching to the profile or starting the app with it selected. The profile stays unlocked until you switch away or quit. Changing or removing a PIN, or turning that question off, asks for the current PIN first. A kids viewer cannot change PIN settings; Default sets them in **Manage profiles**.
 
 The household PIN protects Manage profiles and leaving Kids. The first kids profile sets it, and Default can change it from the top of **Manage profiles**.
 
