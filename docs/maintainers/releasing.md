@@ -257,7 +257,7 @@ this tool configures none of them.
 
 ## Snap package
 
-The **Package Snap** job makes a strict Snap from the Linux job's deb for dry runs, stable releases and Snap-only rebuilds, installs it under strict confinement with the Secret Portal available, and runs the packaged-app smoke against it. Its `snap-<version>` artifact and the SHA-256 in the job summary name the exact file a maintainer may later upload: snapcraft's output differs between builds. A failed Snap job blocks dry runs and Snap-only rebuilds. Ordinary stable releases may proceed without the Snap. It uploads and publishes nothing; the [Snap runbook](../../packaging/snap/README.md) has the Store steps, which need their own approval.
+The **Package Snap** job builds, reviews and tests the strict Snap for dry runs, Stable releases and Snap-only rebuilds. After an approved Stable release on `main` publishes to GitHub, the workflow uploads the tested artifact to Edge, installs it on a fresh runner without Store credentials and checks revision, checksum, confinement, login and playback before promoting the same revision to Stable. Snap failures fail the run while other platforms publish independently. Nightlies, dry runs and Snap-only rebuilds never write to the Store. The [Snap runbook](../../packaging/snap/README.md#store-delivery) covers the credential, read-only `snap-check` operation and recovery.
 
 ## Microsoft Store package
 
@@ -307,6 +307,7 @@ Once a stable release is published and its package passed every check, the run's
 
 ## Permissions
 
+- The Snap Store gate reads the deployment rules for `snap-store`. Only `main` may deploy there. The Edge and Stable steps use its `SNAP_STORE_LOGIN_MAIN` secret. The install check runs separately without that login.
 - The publish job creates releases with the workflow token (`contents: write`) and reads the pull requests behind each commit for the notes (`pull-requests: read`).
 - The finalize job pushes to `main` with the same token (`contents: write`). `main` has no branch protection or rulesets. If one is added, let GitHub Actions bypass it or give finalize a GitHub App token, or the push is refused.
 - Pushes by the workflow token start no workflows, so the version commit doesn't run CI. Release calls **Website** after it instead, whatever the feed and the Store did.

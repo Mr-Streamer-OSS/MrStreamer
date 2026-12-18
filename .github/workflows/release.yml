@@ -10,8 +10,11 @@ on:
       operation:
         description: Release or maintenance on an existing release
         type: choice
-        options: [release, feed, store, upgrade, snap]
+        options: [release, feed, store, upgrade, snap, snap-check]
         default: release
+      snap-sha256:
+        description: Expected Snap SHA-256 for a read-only snap-check
+        type: string
       candidate-sha:
         description: Full source SHA for a Snap rebuild, optional for installed upgrade proof
         type: string
@@ -863,11 +866,8 @@ jobs:
             apps/desktop/dist/*.wack.xml
           retention-days: 14
 
-  # The strict Snap, made from the Linux job's deb and smoke-tested installed, for a maintainer to
-  # upload by hand following packaging/snap/README.md. Snapcraft's
-  # output differs from build to build, so the one this job tests is the one to upload, by the
-  # SHA-256 in its summary. Never uploaded or published here, and not a release-* artifact, so
-  # publish leaves it out.
+  # Produce the tested bytes once. Failures are visible on the run, but other platforms
+  # publish independently. Only the Store jobs below can use this artifact for distribution.
   snap:
     name: Package Snap
     needs: [plan, validation, check, test, package]
@@ -876,7 +876,9 @@ jobs:
       && needs.validation.result == 'success'
       && (needs.validation.outputs.reused == 'true' || (needs.check.result == 'success' && needs.test.result == 'success'))
       && (inputs.operation == 'snap' || needs.plan.outputs.dry-run == 'true' || needs.plan.outputs.channel == 'stable')
-    continue-on-error: ${{ needs.plan.outputs.channel == 'stable' && needs.plan.outputs.dry-run != 'true' }}
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -893,7 +895,9 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           path: .workflow
-          sparse-checkout: .github/actions
+          sparse-checkout: |
+            .github/actions
+            .github/scripts
           persist-credentials: false
       # For the smoke test's dependencies; the Snap takes the app from the deb.
       - uses: ./.workflow/.github/actions/setup
@@ -905,6 +909,7 @@ jobs:
           name: release-linux-x64-${{ needs.plan.outputs.version }}
           path: ${{ runner.temp }}/release
       - name: Build the Snap
+        id: package
         run: |
           sudo snap install snapcraft --classic --channel=9.x/stable
           build="$RUNNER_TEMP/snap"
@@ -914,23 +919,21 @@ jobs:
           (cd "$build" && sudo snapcraft pack --destructive-mode)
           mkdir dist-snap
           cp "$build"/mr-streamer_*_amd64.snap dist-snap/
+          file="dist-snap/mr-streamer_${VERSION}_amd64.snap"
           (cd dist-snap && sha256sum -- *.snap | tee SHA256SUMS.txt)
-      - name: Smoke test the installed Snap
-        # The Secret Portal identifies the caller by its snap scope on the user's session bus.
+          echo "sha256=$(sha256sum "$file" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Run Canonical review on the package
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb gnome-keyring dbus-user-session xdg-desktop-portal xdg-desktop-portal-gtk
-          sudo snap install --dangerous dist-snap/*.snap
-          sudo loginctl enable-linger "$USER"
-          XDG_RUNTIME_DIR="/run/user/$(id -u)"
-          export XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-          for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
-          mkdir -p ~/snap-e2e
-          systemd-run --user --wait --pipe --collect --working-directory="$PWD" \
-            --setenv=PATH="$PATH" --setenv=TMPDIR="$HOME/snap-e2e" \
-            --setenv=MR_STREAMER_FFMPEG=/snap/mr-streamer/current/app/resources/ffmpeg/ffmpeg \
-            xvfb-run -a bash packaging/snap/smoke.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          sudo snap install review-tools
+          mkdir -p ~/snap/review-tools/common
+          cp dist-snap/*.snap ~/snap/review-tools/common/candidate.snap
+          review-tools.snap-review --json ~/snap/review-tools/common/candidate.snap | tee review.json
+          jq -e 'length > 0 and all(.[]; (.error | length) == 0 and (.warn | length) == 0)
+            and ([.. | objects | select(.manual_review == true)] | length == 0)' review.json
+      - name: Smoke test the installed Snap
+        run: bash .workflow/.github/scripts/install-snap.sh local
+      - id: artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: snap-${{ needs.plan.outputs.version }}
           path: dist-snap/
@@ -1206,6 +1209,142 @@ jobs:
           else
             gh release edit "$TAG" --draft=false --latest
           fi
+
+  # Only an approved Stable release on main can write. snap-check reads the existing
+  # channels and exercises the same signed installation without uploading or promoting.
+  snap-gate:
+    name: Check Snap Store environment
+    needs: [plan, publish, snap]
+    if: >-
+      !cancelled() && github.repository == 'Mr-Streamer-OSS/MrStreamer' && github.ref == 'refs/heads/main'
+      && github.event_name == 'workflow_dispatch' && !inputs.dry-run
+      && (inputs.operation == 'snap-check' || (inputs.operation == 'release'
+      && needs.plan.outputs.channel == 'stable' && needs.plan.outputs.dry-run == 'false'
+      && needs.publish.result == 'success' && needs.snap.result == 'success'
+      && needs.snap.outputs.artifact != '' && needs.snap.outputs.sha256 != ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      # Naming a missing environment on a job would create it without any restrictions.
+      - name: Require only the main branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          path="repos/$GITHUB_REPOSITORY/environments/snap-store"
+          gh api "$path" | jq -e '.deployment_branch_policy == {custom_branch_policies:true, protected_branches:false}'
+          gh api "$path/deployment-branch-policies" | jq -e '
+            .total_count == 1 and .branch_policies[0].type == "branch" and .branch_policies[0].name == "main"'
+
+  snap-edge:
+    name: Resolve Snap Store Edge
+    needs: [plan, snap, snap-gate]
+    if: >-
+      !cancelled() && needs.snap-gate.result == 'success' && !inputs.dry-run
+      && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      && github.repository == 'Mr-Streamer-OSS/MrStreamer'
+      && (inputs.operation == 'snap-check' || (inputs.operation == 'release' && needs.plan.outputs.channel == 'stable'))
+    environment: snap-store
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      revision: ${{ steps.edge.outputs.revision }}
+      version: ${{ steps.edge.outputs.version }}
+      sha256: ${{ steps.edge.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - if: inputs.operation == 'release'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.snap.outputs.artifact }}
+          merge-multiple: true
+          path: dist-snap
+      - run: sudo snap install snapcraft --classic --channel=9.x/stable
+      - id: edge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAP_STORE_LOGIN_MAIN }}
+          STAGE: ${{ inputs.operation == 'snap-check' && 'check' || 'edge' }}
+          VERSION: ${{ needs.plan.outputs.version || inputs.version }}
+          SHA256: ${{ needs.snap.outputs.sha256 || inputs.snap-sha256 }}
+          SOURCE: ${{ needs.plan.outputs.sha }}
+        run: |
+          mkdir -p dist-snap
+          cd dist-snap
+          node ../scripts/snap-release.ts "$STAGE"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+  snap-verify:
+    name: Install and test Snap Store Edge
+    needs: [plan, snap-edge]
+    if: >-
+      !cancelled() && needs.snap-edge.result == 'success' && needs.snap-edge.outputs.revision != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha || format('refs/tags/v{0}', needs.snap-edge.outputs.version) }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow
+          sparse-checkout: |
+            .github/actions
+            .github/scripts
+            packaging/snap
+          persist-credentials: false
+      - uses: ./.workflow/.github/actions/setup
+        with:
+          version: ${{ needs.snap-edge.outputs.version }}
+          bundle: "false"
+      - name: Check the signed package and exercise playback
+        env:
+          REVISION: ${{ needs.snap-edge.outputs.revision }}
+          VERSION: ${{ needs.snap-edge.outputs.version }}
+          SHA256: ${{ needs.snap-edge.outputs.sha256 }}
+        run: bash .workflow/.github/scripts/install-snap.sh edge
+
+  snap-stable:
+    name: Promote the verified Snap to Stable
+    needs: [plan, snap-edge, snap-verify]
+    if: >-
+      !cancelled() && github.repository == 'Mr-Streamer-OSS/MrStreamer' && github.ref == 'refs/heads/main'
+      && github.event_name == 'workflow_dispatch' && inputs.operation == 'release' && !inputs.dry-run
+      && needs.plan.outputs.channel == 'stable' && needs.snap-edge.result == 'success'
+      && needs.snap-verify.result == 'success'
+    environment: snap-store
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: sudo snap install snapcraft --classic --channel=9.x/stable
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAP_STORE_LOGIN_MAIN }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          SOURCE: ${{ needs.plan.outputs.sha }}
+          REVISION: ${{ needs.snap-edge.outputs.revision }}
+          SHA256: ${{ needs.snap-edge.outputs.sha256 }}
+        run: node scripts/snap-release.ts stable
 
   # The release's post in #releases or #nightly, sent once the GitHub release is out, whatever the
   # feed, Store and website do. It is optional: a failure here never fails the run.

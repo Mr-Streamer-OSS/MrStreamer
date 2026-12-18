@@ -117,17 +117,35 @@ snap connections mr-streamer
 
 ## Store delivery
 
-Take the tested artifact and its SHA-256 from the stable run. For a Snap-only correction
-to the latest published version, run **Release** on `main` with operation `snap`, the current
-stable version and its reviewed full `main` SHA in `candidate-sha`. This builds the Linux
-packages and checks the Snap without publishing any release. Use the resulting Snap only
-after the run succeeds.
+An approved Stable release on `main` also publishes the Snap. The **Package Snap** job builds
+once, runs Canonical review and tests the installation under strict confinement. Once the
+GitHub release is public, **Resolve Snap Store Edge** checks the latest tag and source, verifies
+the artifact checksum and uploads those bytes to `latest/edge`. A separate Ubuntu runner with
+no Store credentials installs from Edge, checks the revision, SHA-256 and auto-connections,
+and runs the login and playback checks. Only then does **Promote the verified Snap to Stable**
+recheck the tag and Edge revision, release that revision to `latest/stable` and confirm it.
 
-Run `review-tools.snap-review` on that exact file. With maintainer approval, upload it once
-with `snapcraft upload --release=edge <file>`. On a clean machine install from the Store,
-verify the revision and auto-connections and repeat the installed checks. Promote the same
-verified revision with `snapcraft release mr-streamer <revision> stable` and confirm both
-channels with `snapcraft status mr-streamer`.
+Keep `SNAP_STORE_LOGIN_MAIN` in the `snap-store` GitHub environment. Its only deployment
+branch must be `main`, with no permitted tags. Use an exported Snapcraft login
+scoped to `mr-streamer` with package access, push and release permissions for Edge and Stable.
+After rotating it, run **Release** on `main` with operation `snap-check`, the current Stable
+`version` and the SHA-256 from the successful package job in `snap-sha256`. This checks the
+credential and both channels and tests a fresh Edge install without writing to the Store.
+
+A failed Snap job is visible on the run. Other platforms publish independently. Check
+`snapcraft revisions mr-streamer --arch amd64` and the job summary before retrying. Rerun
+failed jobs to reuse the original artifact. An existing Edge revision must pass the same
+installation checks. An interrupted or held upload that has no Edge release needs inspection
+in the [publisher dashboard](https://snapcraft.io/mr-streamer/releases). Never rebuild or
+upload again to resolve an uncertain write. A newer GitHub or Store release stops a stale retry.
+
+For a separately reviewed Snap-only correction, run **Release** on `main` with operation
+`snap`, the current Stable version and the reviewed full `main` SHA in `candidate-sha`.
+This builds and tests the Linux packages without publishing. For that manual path, run
+`review-tools.snap-review` on the tested artifact, obtain maintainer approval, upload once
+with `snapcraft upload --release=edge <file>` and verify the installed revision as above.
+Promote with `snapcraft release mr-streamer <revision> stable` and read back both channels
+with `snapcraft status mr-streamer`.
 
 ## Store listing
 

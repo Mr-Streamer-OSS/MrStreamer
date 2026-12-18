@@ -357,7 +357,18 @@ function simulate(
 }
 
 const release = read("release.yml");
-const PUBLIC = ["publish", "discord", "feed", "store-gate", "store", "finalize", "website-refresh"];
+
+const OTHER_RELEASE_JOBS = [
+  "publish",
+  "discord",
+  "feed",
+  "store-gate",
+  "store",
+  "finalize",
+  "website-refresh",
+];
+
+const PUBLIC = [...OTHER_RELEASE_JOBS, "snap-edge", "snap-verify", "snap-stable"];
 
 /**
  * The publication jobs of one Release run. Every job's own condition decides whether it runs, in
@@ -473,7 +484,8 @@ describe("publication boundaries", () => {
   });
   it("publishes one nightly or the selected stable after all mandatory gates", () => {
     expect(publication(release)).toEqual(["publish", "discord", "feed"]);
-    expect(publication(release, { channel: "stable" })).toEqual(PUBLIC);
+    expect(publication(release, { channel: "stable" })).toEqual(OTHER_RELEASE_JOBS);
+    expect(publication(release, { event: "workflow_dispatch", channel: "stable" })).toEqual(PUBLIC);
     expect(publication(release, { channel: "stable", outcomes: { msix: "failure" } })).toEqual([
       "publish",
       "discord",
@@ -497,6 +509,29 @@ describe("publication boundaries", () => {
       [],
     );
     expect(publication(release, { cancelled: true })).toEqual([]);
+  });
+  it("requires a published Stable release and a successful signed Edge install for Snap promotion", () => {
+    const run = { event: "workflow_dispatch", channel: "stable" };
+
+    for (const job of ["publish", "snap", "snap-gate", "snap-edge", "snap-verify"]) {
+      for (const result of ["skipped", "failure", "cancelled"] as const) {
+        const jobs = publication(release, { ...run, outcomes: { [job]: result } });
+        expect(jobs).not.toContain("snap-stable");
+
+        if (job !== "snap-verify") expect(jobs).not.toContain("snap-verify");
+
+        if (job !== "publish") expect(jobs).toContain("publish");
+      }
+    }
+
+    expect(publication(release, { ...run, outcomes: { "snap-gate": "failure" } })).toEqual(
+      OTHER_RELEASE_JOBS,
+    );
+    expect(publication(release, { ...run, operation: "snap-check" })).toEqual([
+      "snap-edge",
+      "snap-verify",
+    ]);
+    expect(publication(release, { ...run, operation: "snap", channel: "snap" })).toEqual([]);
   });
   it("accepts skipped fallback only with authenticated reuse", () => {
     expect(publication(release, { reused: true })).toEqual(["publish", "discord", "feed"]);
@@ -564,7 +599,7 @@ describe("publication boundaries", () => {
     }
   });
   it("maintenance dry runs publish nothing", () => {
-    for (const operation of ["feed", "store", "upgrade"])
+    for (const operation of ["feed", "store", "upgrade", "snap", "snap-check"])
       expect(publication(release, { event: "workflow_dispatch", operation, dry: "true" })).toEqual(
         [],
       );
