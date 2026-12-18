@@ -2962,6 +2962,29 @@ describe("growing copy readers", () => {
     expect(valid?.layout.video?.pid).toBe(0x100);
   });
 
+  it("recognises a changed audio language when the recording scan reuses its buffer", () => {
+    const data = Buffer.from(fixture("h264-subtitles.mpegts"));
+    const inspector = createTableInspector();
+
+    const read = () => {
+      inspector.reset();
+
+      for (let offset = 0; offset + 188 <= data.length; offset += 188) {
+        const parsed = inspector.pushPacket(data, offset);
+
+        if (parsed) return parsed.layout.audio[0]?.language;
+      }
+
+      throw new Error("Missing programme table");
+    };
+
+    expect(read()).toBe("eng");
+    const language = data.indexOf("eng");
+    expect(language).toBeGreaterThan(0);
+    data.write("fra", language, "ascii");
+    expect(read()).toBe("fra");
+  });
+
   it("still records a changed PMT when a video PES starts between PAT and PMT", async () => {
     const bytes = Buffer.from(fixture("h264-subtitles.mpegts"));
     const pmts: number[] = [];

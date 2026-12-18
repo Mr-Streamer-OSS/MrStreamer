@@ -226,7 +226,8 @@ export function createTableInspector() {
         const inspected = buildInspection(pmtPid, parsePmtSection(raw));
         parsed = true;
         lastPmtPid = pmtPid;
-        lastSection = raw.slice();
+        // A Buffer slice aliases the recording scanner's reusable read buffer.
+        lastSection = new Uint8Array(raw);
         lastInspection = inspected;
 
         return inspected;
