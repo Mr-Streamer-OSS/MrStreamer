@@ -6,7 +6,8 @@
 // that, and that it is retried, until main saves it. Captured time and gaps count as they were,
 // added up before rounding to whole minutes, and gaps under a minute say so.
 import { ipc, SUBSCRIPTION } from "./support.ts";
-import { QueryClient } from "@tanstack/react-query";
+import { onlineManager, QueryClient } from "@tanstack/react-query";
+import { desktopQueryClient } from "../../src/renderer/src/lib/query-client.ts";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -379,7 +380,14 @@ it("says a late schedule's recording isn't saved yet, as well as how late it sta
 async function pageOf(list: Recording[]) {
   ipc.reset();
   ipc.always("recordings.list", list);
-  const client = new QueryClient();
+  ipc.always("recordings.storage", {
+    folder: "/home/viewer/Videos",
+    used: 188_000,
+    free: 312_000_000_000,
+    keepFree: 5 * 1024 ** 3,
+    space: null,
+  });
+  const client = desktopQueryClient();
   const view = queryView(client);
   onTestFinished(syncRecordings(client));
   onTestFinished(() => view.unmount());
@@ -409,6 +417,24 @@ const live: Recording = {
 };
 
 const refused = { kind: "unexpected", detail: "Recordings could not be saved." } as const;
+
+it("sends Stop once while offline and doesn't repeat it on reconnect", async () => {
+  await pageOf([{ ...live, status: { kind: "paused", why: "stream" } }]);
+  const previous = onlineManager.isOnline();
+  onTestFinished(() => onlineManager.setOnline(previous));
+  ipc.always("recordings.stop", null);
+  window.dispatchEvent(new Event("offline"));
+  expect(onlineManager.isOnline()).toBe(false);
+  await click("Stop recording Noon News");
+  expect(ipc.argsOf("recordings.stop")).toEqual([{ id: live.id }]);
+  const reads = ipc.argsOf("recordings.storage").length;
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(onlineManager.isOnline()).toBe(true);
+  expect(ipc.argsOf("recordings.storage")).toHaveLength(reads + 1);
+  expect(ipc.argsOf("recordings.stop")).toHaveLength(1);
+});
 
 it("says a Stop it couldn't write down yet is stopped and retried, until it is saved", async () => {
   await pageOf([live]);

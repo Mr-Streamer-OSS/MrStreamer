@@ -1,4 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { desktopQueryClient } from "./lib/query-client.ts";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App.tsx";
@@ -21,9 +22,7 @@ import { hydratePlaybackAdjustments } from "./player/adjustments.ts";
 import { closeTitleSheets } from "./app/ui-store.ts";
 import "./styles.css";
 
-const client = new QueryClient({
-  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
-});
+const client = desktopQueryClient();
 
 const stopPreferences = syncPreferences(
   client,

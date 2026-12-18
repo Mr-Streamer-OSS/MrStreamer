@@ -4,10 +4,11 @@
 // ended one plays over the page from this computer.
 import { defined } from "@mrstreamer/core/defined";
 import { ipc, SUBSCRIPTION } from "./support.ts";
-import { QueryClient } from "@tanstack/react-query";
+import { onlineManager, QueryClient } from "@tanstack/react-query";
+import { desktopQueryClient } from "../../src/renderer/src/lib/query-client.ts";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import type { Recording, ScheduledRecording } from "@mrstreamer/contracts/recordings";
 import { App } from "../../src/renderer/src/app/App.tsx";
 import { useUi } from "../../src/renderer/src/app/ui-store.ts";
@@ -98,7 +99,7 @@ afterEach(() => {
 });
 
 async function app(): Promise<HTMLElement> {
-  const view = queryView(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  const view = queryView(desktopQueryClient());
   await view.render(createElement(App));
   unmount = view.unmount;
   await until(() => view.container.querySelector("form") !== null);
@@ -106,34 +107,89 @@ async function app(): Promise<HTMLElement> {
   return view.container;
 }
 
-it("opens what was recorded from Connect, plays it, and goes back to Add subscription", async () => {
+it("can retry a failed local list on Connect without waiting for a network", async () => {
+  const previous = onlineManager.isOnline();
+  onTestFinished(() => onlineManager.setOnline(previous));
+  onlineManager.setOnline(false);
+  ipc.refuse("recordings.list", { kind: "unexpected", detail: "Unreadable recording list" });
+  ipc.refuse("downloads.list", { kind: "unexpected", detail: "Unreadable downloads" });
+  const screen = await app();
+  await until(() => screen.textContent?.includes("Unreadable recording list") ?? false);
+  expect(screen.textContent).toContain("Unreadable downloads");
   ipc.always("recordings.list", [recorded]);
-  const window = await app();
-  await until(() => button(window, "Recordings") !== undefined);
-  await click(button(window, "Recordings"));
-  await until(() => window.textContent?.includes("Weather Watch") ?? false);
-  expect(window.querySelector("form")).toBeNull();
-  expect(
-    [...window.querySelectorAll("header button")].map(
-      (each) => each.getAttribute("aria-label") ?? each.textContent?.trim(),
-    ),
-  ).toEqual(["Recordings", "Add subscription", "Profiles"]);
-  expect(window.querySelector("section[aria-label=Recorded]")).not.toBeNull();
-  expect(window.querySelector("section[aria-label=Scheduled]")).toBeNull();
-  expect(button(window, "Storage")).toBeUndefined();
-
-  ipc.hold("playback.openCopy");
-  await click(button(window, "Play Weather Watch"));
-  await until(() => window.querySelector("[data-view=title]") !== null);
-  expect(ipc.argsOf("playback.openCopy")).toMatchObject([{ copy: "r1" }]);
-  await act(async () => {
-    titlePlayer.close();
-    useUi.setState({ playingTitle: false });
-    await settle();
+  await click(button(screen, "Retry"));
+  await until(() => button(screen, "Recordings") !== undefined);
+  expect(screen.textContent).not.toContain("Unreadable recording list");
+  expect(screen.textContent).toContain("Unreadable downloads");
+  expect(screen.querySelector('[role="alert"]')?.textContent).toContain("reopen Mr. Streamer");
+  const reads = ipc.argsOf("recordings.list").length;
+  ipc.always("downloads.list", {
+    items: [
+      {
+        id: "d1",
+        title: { kind: "movie", id: "m1" },
+        subscription: { id: SUBSCRIPTION, name: "Home" },
+        name: "Noon",
+        episodeName: null,
+        year: null,
+        duration: 600,
+        originalLanguage: null,
+        posterUrl: null,
+        wideUrl: null,
+        size: 2_000_000,
+        status: { kind: "complete" },
+        progress: null,
+        series: null,
+      },
+    ],
+    series: {},
+    bytes: 2_000_000,
+    free: null,
+    ended: 0,
   });
-  await click(button(window, "Add subscription"));
-  expect(window.querySelector("form")).not.toBeNull();
+  await click(button(screen, "Retry"));
+  await until(() => button(screen, "Downloads") !== undefined);
+  expect(button(screen, "Retry")).toBeUndefined();
+  expect(screen.querySelector('[role="alert"]')).toBeNull();
+  expect(ipc.argsOf("recordings.list")).toHaveLength(reads);
+  expect(button(screen, "Recordings")).toBeDefined();
+  expect(onlineManager.isOnline()).toBe(false);
 });
+
+it.each([true, false])(
+  "opens a saved recording from Connect, plays it and returns to Add subscription (online %s)",
+  async (online) => {
+    const previous = onlineManager.isOnline();
+    onTestFinished(() => onlineManager.setOnline(previous));
+    onlineManager.setOnline(online);
+    ipc.always("recordings.list", [recorded]);
+    const window = await app();
+    await until(() => button(window, "Recordings") !== undefined);
+    await click(button(window, "Recordings"));
+    await until(() => window.textContent?.includes("Weather Watch") ?? false);
+    expect(window.querySelector("form")).toBeNull();
+    expect(
+      [...window.querySelectorAll("header button")].map(
+        (each) => each.getAttribute("aria-label") ?? each.textContent?.trim(),
+      ),
+    ).toEqual(["Recordings", "Add subscription", "Profiles"]);
+    expect(window.querySelector("section[aria-label=Recorded]")).not.toBeNull();
+    expect(window.querySelector("section[aria-label=Scheduled]")).toBeNull();
+    expect(button(window, "Storage")).toBeUndefined();
+
+    ipc.hold("playback.openCopy");
+    await click(button(window, "Play Weather Watch"));
+    await until(() => window.querySelector("[data-view=title]") !== null);
+    expect(ipc.argsOf("playback.openCopy")).toMatchObject([{ copy: "r1" }]);
+    await act(async () => {
+      titlePlayer.close();
+      useUi.setState({ playingTitle: false });
+      await settle();
+    });
+    await click(button(window, "Add subscription"));
+    expect(window.querySelector("form")).not.toBeNull();
+  },
+);
 
 it("keeps Recordings in Downloads' bar while the list can't be read, to try again from there", async () => {
   ipc.refuse("recordings.list", { kind: "unexpected", detail: "Recordings could not be read." });

@@ -1637,6 +1637,8 @@ export const fr: Translation = {
   "Download it to go on.": "Téléchargez-le pour continuer.",
   "{episode} is still downloading": "{episode} est encore en téléchargement",
   "{episode} didn't download": "{episode} n'a pas été téléchargé",
+  "If Retry fails, quit and reopen Mr. Streamer.":
+    "Si le problème persiste, quittez et rouvrez Mr. Streamer.",
   "Recordings could not be read.": "Impossible de lire les enregistrements.",
   "Recordings could not be saved.": "Impossible d’enregistrer la liste des enregistrements.",
   "A recording you stopped couldn't be saved as stopped. Check its storage, then try again.":

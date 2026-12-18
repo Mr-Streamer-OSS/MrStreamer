@@ -1556,6 +1556,8 @@ export const nl: Translation = {
   "Download it to go on.": "Download deze aflevering om verder te kijken.",
   "{episode} is still downloading": "{episode} wordt nog gedownload",
   "{episode} didn't download": "{episode} is niet gedownload",
+  "If Retry fails, quit and reopen Mr. Streamer.":
+    "Lukt het nog steeds niet? Sluit Mr. Streamer af en open de app opnieuw.",
   "Recordings could not be read.": "Opnames konden niet worden gelezen.",
   "Recordings could not be saved.": "Opnames konden niet worden bewaard.",
   "A recording you stopped couldn't be saved as stopped. Check its storage, then try again.":
