@@ -759,7 +759,10 @@ it("dispatches Retry and Reload channels for the retained provider, adds a provi
   press(shown, "recover.example.invalid");
   press(shown, "Retry");
   expect(scenario.retries).toEqual(["recover-id"]);
-  expect(shown.textContent).toContain("offline");
+  expect(shown.textContent).toContain(
+    "Can't reach this provider. Check your connection and try again.",
+  );
+  expect(shown.textContent).not.toContain("offline");
   expect(sources.state.get()).toMatchObject({ sources: [{ channels: { channels: retained } }] });
   act(() =>
     sources.state.set({
