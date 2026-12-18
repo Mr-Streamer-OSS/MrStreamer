@@ -1,5 +1,6 @@
 import type { Json } from "@mrstreamer/contracts/json";
 import { File, Paths } from "expo-file-system";
+import { restoredStatistics } from "./analytics.ts";
 
 /** Only confirmed absence starts a new installation. Failed reads must never enable statistics. */
 export function readAnalyticsRecord(): Json {
@@ -7,16 +8,21 @@ export function readAnalyticsRecord(): Json {
   // when a file is inaccessible, which is not evidence of a new installation.
   const names = new Set(Paths.document.list().map((entry) => entry.name));
 
-  for (const name of ["analytics.json", "analytics.json.next"]) {
-    if (!names.has(name)) continue;
-    const file = new File(Paths.document, name);
-    const value: Json = JSON.parse(file.textSync());
+  const current = new File(Paths.document, "analytics.json");
+  const pending = new File(Paths.document, "analytics.json.next");
+  const saved = names.has(current.name) ? restoredStatistics(JSON.parse(current.textSync())) : null;
 
-    // A literal null in an existing file is corrupt state, not a missing preference.
-    if (value === null) throw new Error("Analytics state unavailable.");
+  if (!names.has(pending.name)) return saved;
 
-    return value;
+  const staged = restoredStatistics(JSON.parse(pending.textSync()));
+
+  // Expo can stop either side of deleting the old file. Finish a withdrawal before the next
+  // save can reuse its temporary file. A staged On never overrides a saved Off.
+  if (staged.choice === "off" && saved?.choice !== "off") {
+    pending.moveSync(current, { overwrite: true });
+
+    return staged;
   }
 
-  return null;
+  return saved ?? staged;
 }

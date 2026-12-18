@@ -105,13 +105,9 @@ export class Analytics {
       const saved = ports.store.load();
       missing = saved === null;
 
-      const record =
-        saved === null ? { ...fresh(), choice: "on" as const } : AnalyticsRecord()(saved);
-
-      if (record instanceof type.errors) throw new Error("Analytics state unavailable.");
-      this.record = loaded(record);
+      this.record = saved === null ? { ...fresh(), choice: "on" } : restoredStatistics(saved);
     } catch {
-      // Unreadable: nothing is captured until the viewer's next choice writes a new record.
+      // An explicit choice can retry the read, but must never overwrite unreadable state.
       this.available = false;
     }
 
@@ -164,14 +160,25 @@ export class Analytics {
       this.run.reported = false;
     }
 
-    const record = this.record ?? fresh();
+    if (!this.record) {
+      try {
+        const saved = this.ports.store.load();
+        this.record = saved === null ? fresh() : restoredStatistics(saved);
+      } catch {
+        return this.settings.get();
+      }
+    }
+
+    // Withdrawal discards queued work immediately, even when the save fails. An explicit
+    // opt-in after a refusal must never bring back events from before the withdrawal.
+    if (!enabled) this.record = { ...this.record, choice, pending: [], unfinished: null };
+
+    // A second failed change must not overwrite the only staged withdrawal with On.
+    if (enabled && !this.available && this.record.choice === "off" && !this.save(this.record))
+      return this.settings.get();
+
     this.available = true;
-    this.save({
-      ...record,
-      choice,
-      pending: enabled ? record.pending : [],
-      unfinished: null,
-    });
+    this.save({ ...this.record, choice, unfinished: null });
     this.settings.set(this.snapshot());
     this.observe();
     this.pump();
@@ -513,7 +520,11 @@ function fresh(): AnalyticsRecord {
 }
 
 /** Checks a parsed record's identities and consent, quoting nothing when invalid. */
-function loaded(record: AnalyticsRecord): AnalyticsRecord {
+export function restoredStatistics(value: Json): AnalyticsRecord {
+  const record = AnalyticsRecord()(value);
+
+  if (record instanceof type.errors) throw new Error("Analytics state unavailable.");
+
   if (record.choice === null) return fresh();
 
   if (

@@ -20,6 +20,8 @@ const scenario = vi.hoisted(() => ({
   pushed: [] as unknown[],
   opened: [] as string[],
   opens: true,
+  unavailable: false,
+  setStatistics: vi.fn(),
   alerts: [] as { title: string; message: string }[],
   title: "",
 }));
@@ -93,8 +95,11 @@ vi.mock("../src/titles.ts", () => ({
 }));
 
 vi.mock("../src/telemetry/index.ts", () => ({
-  useStatistics: () => ({ enabled: true, transport: "production" }),
-  setStatistics: async () => undefined,
+  useStatistics: () =>
+    scenario.unavailable
+      ? { enabled: false, transport: "unavailable" }
+      : { enabled: true, transport: "production" },
+  setStatistics: scenario.setStatistics,
 }));
 
 vi.mock("../src/account.ts", () => ({
@@ -122,6 +127,8 @@ afterEach(() => {
   scenario.pushed.length = 0;
   scenario.opened.length = 0;
   scenario.alerts.length = 0;
+  scenario.unavailable = false;
+  scenario.setStatistics.mockClear();
 });
 
 /** Shows `screen` and returns what it rendered. */
@@ -160,6 +167,16 @@ describe("Settings' legal rows", () => {
     await settle();
     expect(scenario.opened).toEqual(["https://mrstreamer.app/privacy"]);
     expect(scenario.alerts).toEqual([]);
+  });
+
+  it("explains temporary privacy protection and retries Off without switching sharing on", () => {
+    scenario.unavailable = true;
+    const settings = show(Settings);
+    expect(settings.textContent).toContain(
+      "Your previous choice may return when you reopen the app.",
+    );
+    expect(press(settings, "settings-statistics-retry").textContent).toContain("Keep sharing off");
+    expect(scenario.setStatistics.mock.calls).toEqual([[false]]);
   });
 
   it("say so with the address when iOS won't open the policy", async () => {

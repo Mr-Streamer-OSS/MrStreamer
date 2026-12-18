@@ -33,7 +33,7 @@ function launch(configured = true) {
           },
         }
       : null,
-    build: { app_version: "0.1.0", app_build: "test", os: "ios" },
+    build: { app_version: "0.1.0", app_build: "1", os: "ios" },
     monotonic: () => performance.now(),
     uuid: () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`,
   });
@@ -103,6 +103,109 @@ it("does not fall back from unreadable saved Off to a pending On", () => {
 it("honors a saved Off left by an interrupted write", () => {
   new File(Paths.document, "analytics.json.next").writeSync(JSON.stringify(record("off")));
   expect(launch().settings.get().enabled).toBe(false);
+});
+
+it.each(["move", "move-after-delete"] as const)(
+  "keeps a staged opt-out and discards queued events when %s fails",
+  (failure) => {
+    const before = launch();
+    before.setForeground(true);
+
+    try {
+      expect(sent).toHaveLength(1);
+      expect(readAnalyticsRecord()).toMatchObject({
+        choice: "on",
+        pending: [{ attempts: 1 }, { attempts: 0 }],
+      });
+      native.sync = (operation) => {
+        if (operation === failure) throw new Error("interrupted");
+      };
+
+      expect(before.configure(false)).toEqual({ enabled: false, transport: "unavailable" });
+    } finally {
+      native.sync = null;
+      before.setForeground(false);
+    }
+
+    const after = launch();
+    after.setForeground(true);
+
+    try {
+      expect(after.choice).toBe("off");
+      expect(readAnalyticsRecord()).toMatchObject({ choice: "off", pending: [], unfinished: null });
+      expect(after.configure(true).enabled).toBe(true);
+      expect(sent).toHaveLength(1);
+      after.noteAction("search_used");
+      expect(sent.map((event) => event.event)).toEqual(["installation_observed", "search_used"]);
+    } finally {
+      after.configure(false);
+      after.setForeground(false);
+    }
+  },
+);
+
+it("does not restore withdrawn work when the viewer enables sharing after a failed opt-out", () => {
+  const app = launch();
+  app.setForeground(true);
+
+  try {
+    native.sync = (operation) => {
+      if (operation === "write") throw new Error("unwritable");
+    };
+
+    expect(app.configure(false).enabled).toBe(false);
+    native.sync = null;
+    expect(app.configure(true).enabled).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(readAnalyticsRecord()).toMatchObject({ pending: [], unfinished: null });
+  } finally {
+    app.setForeground(false);
+  }
+});
+
+it("keeps the withdrawal if saving a later opt-in also fails", () => {
+  writeJson("analytics.json", record("on"));
+  new File(Paths.document, "analytics.json.next").writeSync(JSON.stringify(record("off")));
+  const app = launch();
+  native.sync = (operation) => {
+    if (operation === "move") throw new Error("interrupted");
+  };
+
+  expect(app.configure(true).transport).toBe("unavailable");
+  native.sync = null;
+  expect(launch().choice).toBe("off");
+});
+
+it("keeps a staged withdrawal through two failed changes in the same session", () => {
+  const app = launch();
+  native.sync = (operation) => {
+    if (operation === "move") throw new Error("interrupted");
+  };
+
+  expect(app.configure(false).transport).toBe("unavailable");
+  expect(app.configure(true).transport).toBe("unavailable");
+  native.sync = null;
+  expect(launch().choice).toBe("off");
+});
+
+it("keeps a saved Off when an interrupted write stages On", () => {
+  writeJson("analytics.json", record("off"));
+  new File(Paths.document, "analytics.json.next").writeSync(JSON.stringify(record("on")));
+  expect(launch().choice).toBe("off");
+});
+
+it("blocks delivery and leaves both files intact when staged consent cannot be read", () => {
+  writeJson("analytics.json", record("on"));
+  const pending = new File(Paths.document, "analytics.json.next");
+  pending.writeSync("{broken");
+  const app = launch();
+  expect(app.settings.get()).toEqual({ enabled: false, transport: "unavailable" });
+  expect(app.configure(false).transport).toBe("unavailable");
+  expect(pending.textSync()).toBe("{broken");
+  expect(JSON.parse(new File(Paths.document, "analytics.json").textSync())).toEqual(record("on"));
+  pending.writeSync(JSON.stringify(record("off")));
+  expect(app.configure(false)).toEqual({ enabled: false, transport: "local" });
+  expect(launch().choice).toBe("off");
 });
 
 it("disables collection if the initial default cannot be saved", () => {
