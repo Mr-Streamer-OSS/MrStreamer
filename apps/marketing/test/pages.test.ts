@@ -4,7 +4,15 @@ import { type as arkType } from "arktype";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PAGE_ROUTES, PAGES, renderMarkdown, renderPage, SITE } from "../scripts/pages.ts";
+import {
+  PAGE_ROUTES,
+  PAGES,
+  renderMarkdown,
+  renderPage,
+  SITE,
+  unsummarized,
+} from "../scripts/pages.ts";
+import { FIRST_RELEASES } from "../scripts/release-summaries.ts";
 import {
   installers,
   LATEST,
@@ -184,7 +192,7 @@ describe("public document pages without JavaScript", () => {
   });
 
   it.each(["## Fixes", "Fixes\n-----"])(
-    "renders sourced notes with %s and a truthful unavailable fallback",
+    "renders the complete notes of a release without a summary, %s, and a truthful unavailable fallback",
     (heading) => {
       open(
         renderPage("releases/index.html", null, [
@@ -197,17 +205,122 @@ describe("public document pages without JavaScript", () => {
         ]),
       );
       expect(document.querySelector("time")?.textContent).toBe("3 February 2026");
-      expect(document.querySelector(".section li")?.textContent).toBe("A published change");
-      expect(document.querySelector("details.section[open] h2#v1\\.2\\.3")).not.toBeNull();
+      expect(document.querySelector(".latest li")?.textContent).toBe("A published change");
+      expect(document.querySelector(".latest h2#v1\\.2\\.3")).not.toBeNull();
       expect(document.querySelector('h3[id="v1.2.3-fixes"]')).not.toBeNull();
       expect(document.querySelector('a[href="/releases#v1.2.3-fixes"]')).not.toBeNull();
+      expect(document.querySelector(".latest .links a:last-child")?.textContent).toBe(
+        "Complete notes on GitHub ↗",
+      );
       open(renderPage("releases/index.html", null, null));
       expect(document.querySelector("main")?.textContent).toContain(
         "Release history is unavailable here.",
       );
-      expect(document.querySelector(".section")).toBeNull();
+      expect(document.querySelector(".latest, .release")).toBeNull();
     },
   );
+
+  it("shows the newest release's summary, a row for each earlier one and the first releases together", () => {
+    const tag = "https://github.com/Mr-Streamer-OSS/MrStreamer/releases/tag";
+
+    const pull = (number: number) =>
+      `* fix: something by @someone in https://github.com/Mr-Streamer-OSS/MrStreamer/pull/${number}`;
+
+    const release = (version: string, published: string, notes = "## Fixes\n\n- A fix") => ({
+      version,
+      published,
+      notes,
+      assets: [],
+    });
+
+    const history = [
+      release(
+        "0.0.17",
+        "2026-10-20T10:00:00Z",
+        ["## What's Changed", pull(1), pull(2), pull(3)].join("\n"),
+      ),
+      release("0.0.16", "2026-10-19T10:00:00Z"),
+      release("0.0.15", "2026-10-18T10:00:00Z"),
+      release("0.0.9", "2026-10-07T10:00:00Z"),
+    ];
+
+    const summaries = {
+      "0.0.17": {
+        line: "Newest.",
+        new: ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"],
+        fixed: ["Mended"],
+      },
+      "0.0.16": { line: "Ordinary <things>." },
+    };
+
+    open(renderPage("releases/index.html", null, history, summaries));
+
+    const latest = document.querySelector(".latest");
+    expect(latest?.querySelector("h2")?.id).toBe("v0.0.17");
+    expect(
+      [...(latest?.querySelectorAll(".links a") ?? [])].map((link) => [
+        link.textContent,
+        link.getAttribute("href"),
+      ]),
+    ).toEqual([
+      ["Download", "/download"],
+      ["All 3 changes on GitHub ↗", `${tag}/v0.0.17`],
+    ]);
+    const [added, fixed] = [...(latest?.querySelectorAll(".changes") ?? [])];
+    expect(added?.querySelector("h3")?.textContent).toBe("New");
+    expect([...(added?.querySelectorAll("li") ?? [])].map((item) => item.textContent)).toEqual(
+      summaries["0.0.17"].new,
+    );
+    // Six show on a phone and nine from 900 px: the rest open from "+ n more" without scripts.
+    expect(added?.querySelectorAll(":scope > ul:not(.held) li")).toHaveLength(6);
+    const toggle = added?.querySelector("details.more-changes summary");
+    expect(toggle?.querySelector(".on-phone")?.textContent).toBe("+ 2 more");
+    expect(toggle?.querySelector(".less")?.textContent).toBe("Show fewer");
+    expect([...(fixed?.querySelectorAll("li") ?? [])].map((item) => item.textContent)).toEqual([
+      "Mended",
+    ]);
+    expect(fixed?.querySelector("details")).toBeNull();
+    // The summarized release links its complete notes instead of copying them.
+    expect(latest?.textContent).not.toContain("What's Changed");
+
+    const rows = [...document.querySelectorAll(".earlier details.release")];
+    expect(rows.map((row) => row.querySelector("summary")?.textContent)).toEqual([
+      "0.0.1619 October 2026Ordinary <things>.",
+      "0.0.9 to 0.0.157 to 18 October 2026. " + FIRST_RELEASES.line,
+    ]);
+    expect(rows.some((row) => row.hasAttribute("open"))).toBe(false);
+    expect(rows[0]?.querySelector('a[href$="/v0.0.16"]')?.textContent).toBe(
+      "Complete notes on GitHub ↗",
+    );
+    expect(rows[0]?.querySelector('h4[id="v0.0.16-fixes"]')).not.toBeNull();
+    expect([...(rows[1]?.querySelectorAll("h4[id]") ?? [])].map((heading) => heading.id)).toEqual([
+      "v0.0.15",
+      "v0.0.9",
+    ]);
+    open(
+      renderPage(
+        "releases/index.html",
+        null,
+        [...history.slice(0, -1), release("0.0.9", "2026-09-30T10:00:00Z")],
+        summaries,
+      ),
+    );
+    expect(document.querySelector(".release.first .line")?.textContent).toBe(
+      `30 September to 18 October 2026. ${FIRST_RELEASES.line}`,
+    );
+    // A release with fixes alone shows no empty New.
+    open(
+      renderPage("releases/index.html", null, history, {
+        ...summaries,
+        "0.0.17": { line: "Fixes.", fixed: ["Mended"] },
+      }),
+    );
+    expect([...document.querySelectorAll(".latest .changes h3")].map((h) => h.textContent)).toEqual(
+      ["Fixed"],
+    );
+    expect(unsummarized(history, summaries)).toEqual([]);
+    expect(unsummarized(history, {})).toEqual(["0.0.17", "0.0.16"]);
+  });
 });
 
 describe("Vercel page routes", () => {

@@ -49,7 +49,7 @@ function published(name: PackageName): PackageRoutes {
 describe("independently published download routes", () => {
   it("keeps unpublished package links and commands out of the built page", () => {
     open(unpublished);
-    expect(document.querySelector("[data-package], pre")).toBeNull();
+    expect(document.querySelector("[data-package], .command")).toBeNull();
     expect(document.body.textContent).not.toContain("brew install");
     expect(document.body.textContent).not.toContain("makepkg");
     expect(document.body.textContent).not.toContain("snap install");
@@ -65,33 +65,35 @@ describe("independently published download routes", () => {
       open(published(name));
       const links = [...document.querySelectorAll<HTMLAnchorElement>("[data-package]")];
       const system = name === "homebrew" ? "mac" : "linux";
-      const route = `[data-for="${system}"] [data-package="${name}"]`;
+      const route = PACKAGE_ROUTES[name];
 
-      expect(document.querySelector(`.row${route}`)).not.toBeNull();
+      const row = document
+        .querySelector(`.system[data-for="${system}"] [data-package="${name}"]`)
+        ?.closest(".route");
 
+      expect(row?.querySelector("h3")?.textContent).toBe(route.name);
+      expect(row?.querySelector("p")?.textContent).toBe(route.updates);
+      // The AUR's four commands are in its updates guide; the others fit on the row.
+      expect(row?.querySelector(".command")?.textContent).toBe(
+        name === "aur" ? undefined : route.install,
+      );
+
+      // The Mac row for another system gives the Homebrew command too.
       if (name === "homebrew") {
-        expect(document.querySelector('.mine[data-for="mac"] .command code')?.textContent).toBe(
-          PACKAGE_ROUTES.homebrew.install,
+        expect(document.querySelector(`.others [data-for="${system}"] .command`)?.textContent).toBe(
+          route.install,
         );
-      } else {
-        expect(document.querySelector(`.mine${route}`)).not.toBeNull();
       }
 
       if (name === "snap") {
-        expect(PACKAGE_ROUTES.snap.url).toBe("https://snapcraft.io/mr-streamer");
-        expect(PACKAGE_ROUTES.snap.install).toBe("sudo snap install mr-streamer");
-        expect(document.querySelector(".package-route")?.textContent).toContain("Secret Portal");
+        expect(route.url).toBe("https://snapcraft.io/mr-streamer");
+        expect(route.install).toBe("sudo snap install mr-streamer");
+        expect(row?.textContent).toContain("Secret Portal");
       }
 
       expect(links.length).toBeGreaterThan(0);
       expect(links.every((link) => link.dataset["package"] === name)).toBe(true);
-      expect(links.every((link) => link.href === PACKAGE_ROUTES[name].url)).toBe(true);
-      expect(links[0]?.textContent).toContain(PACKAGE_ROUTES[name].architecture);
-      expect(links[0]?.textContent).toContain(PACKAGE_ROUTES[name].platform);
-      expect(document.querySelector(".package-route code")?.textContent).toBe(
-        PACKAGE_ROUTES[name].install,
-      );
-      expect(document.querySelector(".package-route")?.textContent).toContain("Package 0.0.18.");
+      expect(links.every((link) => link.href === route.url)).toBe(true);
       expect(document.querySelector('[data-installer="dmg"]')?.getAttribute("href")).toContain(
         "v0.0.19/",
       );
@@ -123,7 +125,7 @@ describe("independently published download routes", () => {
         },
       },
     });
-    expect(document.querySelector("[data-package], pre")).toBeNull();
+    expect(document.querySelector("[data-package], .command")).toBeNull();
     expect(document.querySelectorAll("[data-installer]").length).toBeGreaterThan(0);
     expect(document.querySelector('a[href^="https://apps.microsoft.com/"]')).not.toBeNull();
   });
@@ -141,7 +143,7 @@ describe("independently published download routes", () => {
         },
       },
     });
-    expect(document.querySelector("[data-package], pre")).toBeNull();
+    expect(document.querySelector("[data-package], .command")).toBeNull();
   });
 
   /**
