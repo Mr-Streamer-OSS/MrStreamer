@@ -204,6 +204,88 @@ it("keeps Recordings in Downloads' bar while the list can't be read, to try agai
   await until(() => button(window, "Retry") !== undefined);
 });
 
+it("keeps Downloads reachable from standalone Recordings when unreadable, retries offline and retains confirmed copies", async () => {
+  const previous = onlineManager.isOnline();
+  onTestFinished(() => onlineManager.setOnline(previous));
+  onlineManager.setOnline(false);
+  ipc.always("recordings.list", [recorded]);
+  ipc.refuse("downloads.list", { kind: "unexpected", detail: "Unreadable downloads" });
+
+  const client = desktopQueryClient();
+  const view = queryView(client);
+  await view.render(createElement(App));
+  unmount = view.unmount;
+  const window = view.container;
+
+  await until(() => button(window, "Recordings") !== undefined);
+  await click(button(window, "Recordings"));
+  await until(() => window.textContent?.includes("Weather Watch") ?? false);
+
+  // OfflineBar keeps Downloads reachable while its read failed, alongside working Recordings.
+  expect(
+    [...window.querySelectorAll("header button")].map(
+      (each) => each.getAttribute("aria-label") ?? each.textContent?.trim(),
+    ),
+  ).toEqual(["Downloads", "Recordings", "Add subscription", "Profiles"]);
+
+  await click(button(window, "Downloads"));
+  await until(
+    () =>
+      window.querySelector('[role="alert"]')?.textContent?.includes("Unreadable downloads") ??
+      false,
+  );
+  expect(window.querySelector('[role="alert"]')?.textContent).toContain("reopen Mr. Streamer");
+  expect(button(window, "Retry")).toBeDefined();
+  expect(window.textContent).not.toContain("Nothing downloaded yet");
+
+  ipc.always("downloads.list", {
+    items: [
+      {
+        id: "d1",
+        title: { kind: "movie", id: "m1" },
+        subscription: null,
+        name: "Past Lives",
+        episodeName: null,
+        year: 2023,
+        duration: 6360,
+        originalLanguage: "ko",
+        posterUrl: null,
+        wideUrl: null,
+        size: 2_300_000_000,
+        status: { kind: "complete" },
+        progress: null,
+        series: null,
+      },
+    ],
+    series: {},
+    bytes: 2_300_000_000,
+    free: 212_000_000_000,
+    ended: 0,
+  });
+
+  // Retry works offline without waiting for a network.
+  await click(button(window, "Retry"));
+  await until(() => window.textContent?.includes("Past Lives") ?? false);
+  expect(window.querySelector('[role="alert"]')).toBeNull();
+  expect(button(window, "Watch offline")).toBeDefined();
+  expect(onlineManager.isOnline()).toBe(false);
+
+  // A later failed refresh keeps the current viewer's confirmed copy playable alongside Retry.
+  ipc.refuse("downloads.list", { kind: "unexpected", detail: "Downloads disk busy" });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["downloads"] });
+    await settle();
+  });
+  await until(
+    () =>
+      window.querySelector('[role="alert"]')?.textContent?.includes("Downloads disk busy") ?? false,
+  );
+  expect(window.querySelector('[role="alert"]')?.textContent).toContain("reopen Mr. Streamer");
+  expect(window.textContent).toContain("Past Lives");
+  expect(button(window, "Watch offline")).toBeDefined();
+  expect(button(window, "Recordings")).toBeDefined();
+});
+
 it.each([
   { name: "watched ended copy", duration: 600, position: 600, from: 0, growing: false },
   {

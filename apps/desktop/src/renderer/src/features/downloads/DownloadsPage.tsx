@@ -43,7 +43,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { BarFrame, Brand, PageButton, WindowBar } from "../../components/WindowBar.tsx";
 import { statusLine, transferred, useDownloads, watchOffline } from "../../lib/downloads.ts";
 import { ProfileMenu } from "../profiles/ProfileMenu.tsx";
-import { useAnyRecording } from "../recordings/recordings.ts";
+import { useAnyRecording, useRecordings } from "../recordings/recordings.ts";
 import { appError, describeError } from "../../lib/errors.ts";
 import { call } from "../../lib/ipc.ts";
 import { runtime, timeLeftOf } from "../../lib/titles.ts";
@@ -305,7 +305,12 @@ export function DownloadsPage({ standalone = false }: { standalone?: boolean }) 
           )}
         </div>
         {list.error ? (
-          <p className="text-sm text-destructive">{describeError(appError(list.error))}</p>
+          <RecoveryAlert
+            className="mb-4"
+            message={describeError(appError(list.error))}
+            busy={list.isFetching}
+            onRetry={() => void list.refetch()}
+          />
         ) : list.data && items.length === 0 ? (
           <p className="text-[0.9375rem] text-muted-foreground">
             {t("Nothing downloaded yet. Download a movie or an episode from its details.")}
@@ -355,14 +360,61 @@ export function DownloadsPage({ standalone = false }: { standalone?: boolean }) 
 }
 
 /**
+ * Accessible Retry alert matching Connect's failed-read advice for persistent storage failures.
+ * Keeps keyboard focus on Retry while a refetch is in flight rather than disabling it.
+ */
+export function RecoveryAlert({
+  message,
+  busy = false,
+  onRetry,
+  className,
+}: {
+  message: string;
+  busy?: boolean;
+  onRetry: () => void;
+  className?: string;
+}) {
+  return (
+    <div role="alert" className={cn("flex flex-wrap items-center gap-3 text-sm", className)}>
+      <div className="min-w-0 flex-1 wrap-anywhere text-destructive select-text">
+        <p>{message}</p>
+        <p className="mt-1 text-muted-foreground">
+          {t("If Retry fails, quit and reopen Mr. Streamer.")}
+        </p>
+      </div>
+      <Button
+        variant="secondary"
+        size="sm"
+        aria-disabled={busy || undefined}
+        aria-busy={busy || undefined}
+        onClick={() => {
+          if (!busy) onRetry();
+        }}
+      >
+        {t("Retry")}
+      </Button>
+    </div>
+  );
+}
+
+/**
  * The bar of Downloads or Recordings standing alone: each while it keeps anything, or is on screen,
  * and the way back to adding a subscription.
  */
 export function OfflineBar() {
   const view = useUi((state) => state.view);
-  const downloads = (useDownloads().data?.items.length ?? 0) > 0 || view === "downloads";
-  // Also while the list is read, or can't be, so Recordings' Retry stays in reach.
-  const recordings = useAnyRecording() || view === "recordings";
+  const downloadsList = useDownloads();
+  const recordingsList = useRecordings();
+  const anyRecording = useAnyRecording();
+
+  // Also while a list is read, or can't be, so its Retry stays in reach.
+  const downloads =
+    downloadsList.isError ||
+    downloadsList.data === undefined ||
+    downloadsList.data.items.length > 0 ||
+    view === "downloads";
+
+  const recordings = recordingsList.isError || anyRecording || view === "recordings";
 
   return (
     <BarFrame className="bg-black">
@@ -377,7 +429,7 @@ export function OfflineBar() {
           {t("Recordings")}
         </PageButton>
       )}
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex shrink-[1000] items-center gap-1.5">
         <Button variant="ghost" size="sm" onClick={() => openView("home")}>
           {t("Add subscription")}
         </Button>

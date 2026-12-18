@@ -1,11 +1,16 @@
-import { syncProfiles, subscribeProfiles, profileStatus } from "../features/profiles/profiles.ts";
+import {
+  describeProfileError,
+  profileStatus,
+  subscribeProfiles,
+  syncProfiles,
+} from "../features/profiles/profiles.ts";
 import { ProfileGate } from "../features/profiles/ProfileGate.tsx";
+import { ProfileMenu } from "../features/profiles/ProfileMenu.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { hasTitles, ownedKey } from "@mrstreamer/contracts/subscription";
-import { t } from "@mrstreamer/core/i18n";
 import { ConnectScreen } from "../features/connect/ConnectScreen.tsx";
-import { DownloadsPage } from "../features/downloads/DownloadsPage.tsx";
+import { DownloadsPage, RecoveryAlert } from "../features/downloads/DownloadsPage.tsx";
 import { RecordingsPage } from "../features/recordings/RecordingsPage.tsx";
 import { syncRecordings } from "../features/recordings/recordings.ts";
 import { QuitDialog } from "../features/recordings/QuitDialog.tsx";
@@ -13,8 +18,7 @@ import { HomeScreen } from "../features/home/HomeScreen.tsx";
 import { GuidePage } from "../features/live/GuidePage.tsx";
 import { ReminderBanners } from "../features/reminders/ReminderBanners.tsx";
 import { SearchPalette } from "../features/search/SearchPalette.tsx";
-import { WindowBar } from "../components/WindowBar.tsx";
-import { Button } from "../components/ui/button.tsx";
+import { BarFrame, Brand, WindowBar } from "../components/WindowBar.tsx";
 import { SettingsPage } from "../features/settings/SettingsPage.tsx";
 import { TitlesPage } from "../features/titles/TitlesPage.tsx";
 import { UpdateReminder } from "../features/updates/UpdateReminder.tsx";
@@ -25,7 +29,6 @@ import { WatchlistPage } from "../features/watchlist/WatchlistPage.tsx";
 import { ReceiverBar, useReceiverBar } from "../features/watch/ReceiverBar.tsx";
 import { WatchScreen } from "../features/watch/WatchScreen.tsx";
 import { downloadsQuery } from "../lib/downloads.ts";
-import { appError, describeError } from "../lib/errors.ts";
 import { queries, useLastChannel } from "../lib/queries.ts";
 import { cn } from "../lib/utils.ts";
 import { PresentationVisible } from "../lib/presentation.ts";
@@ -50,15 +53,10 @@ export function App() {
       {profile.pending ? null : profile.locked && profile.owner ? (
         <ProfileGate key={`${profile.owner.id}:${profile.owner.revision}`} owner={profile.owner} />
       ) : profile.error !== null ? (
-        <>
-          <WindowBar recovery />
-          <div className="flex items-center gap-4 p-10 text-sm" role="alert">
-            <p className="text-destructive">{describeError(appError(profile.error))}</p>
-            <Button size="sm" onClick={() => setAttempt((count) => count + 1)}>
-              {t("Retry")}
-            </Button>
-          </div>
-        </>
+        <RecoveryScreen
+          message={describeProfileError(profile.error)}
+          onRetry={() => setAttempt((count) => count + 1)}
+        />
       ) : (
         <Screen key={profile.owner ? `${profile.owner.id}:${profile.owner.revision}` : "initial"} />
       )}
@@ -70,9 +68,15 @@ export function App() {
 
 function Screen() {
   const subscriptions = useQuery(queries.subscriptions());
-  const preferences = useQuery(queries.preferences());
-  const updateOffer = !!useQuery(queries.updates()).data?.offer;
-  const remembered = useQuery(queries.rememberedLiveBrowse());
+  const confirmed = subscriptions.data;
+  const ready = confirmed !== undefined;
+  const preferences = useQuery({ ...queries.preferences(), enabled: ready });
+  const updateOffer = !!useQuery({ ...queries.updates(), enabled: ready }).data?.offer;
+
+  const remembered = useQuery({
+    ...queries.rememberedLiveBrowse(),
+    enabled: ready && confirmed.length > 0,
+  });
 
   // Main resolves supported remembered discovery and legacy downgrade writes once per startup.
   const [restored, setRestored] = useState(false);
@@ -90,7 +94,7 @@ function Screen() {
 
   // Connect shows only with no subscription saved. One whose password or link can't be read
   // stays in the lists with what it loaded, and Settings is where it is entered again.
-  const connect = subscriptions.isSuccess && subscriptions.data.length === 0;
+  const connect = ready && confirmed.length === 0;
   useFeatureEntries(
     subscriptions.isSuccess && !preferences.isPending,
     connect,
@@ -115,22 +119,91 @@ function Screen() {
   }, [client, subscriptions.data]);
   useEffect(() => syncRecordings(client), [client]);
 
-  if (subscriptions.isPending || preferences.isPending) return null;
+  const retryFailed = () => {
+    if (subscriptions.isError) void subscriptions.refetch();
 
-  if (subscriptions.isError) {
+    if (preferences.isError) void preferences.refetch();
+  };
+
+  if (!ready && subscriptions.isError) {
     return (
-      <p className="p-10 text-sm text-destructive">
-        {describeError(appError(subscriptions.error))}
-      </p>
+      <RecoveryScreen
+        message={describeProfileError(subscriptions.error)}
+        busy={subscriptions.isFetching}
+        onRetry={retryFailed}
+      />
     );
   }
 
-  if (connect) return offline ? <Offline page={offline} /> : <ConnectScreen />;
+  if (!ready || preferences.isPending) return null;
+
+  const refreshFailure = subscriptions.isError
+    ? subscriptions.error
+    : preferences.isError
+      ? preferences.error
+      : null;
+
+  const content = connect ? (
+    offline ? (
+      <Offline page={offline} />
+    ) : (
+      <ConnectScreen />
+    )
+  ) : restored ? (
+    <Shell liveOnly={!confirmed.some(hasTitles)} alerted={refreshFailure !== null} />
+  ) : null;
 
   // The first Home read belongs to restored discovery, not the temporary default All list.
-  if (!restored) return null;
+  if (!content) return null;
 
-  return <Shell liveOnly={!subscriptions.data.some(hasTitles)} />;
+  return (
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1">{content}</div>
+      {refreshFailure !== null && (
+        <div
+          className="max-h-[40%] flex-none overflow-y-auto border-t border-white/10 bg-black px-6 py-3"
+          style={connect ? undefined : { marginBottom: "var(--receiver-bar, 0px)" }}
+        >
+          <RecoveryAlert
+            message={describeProfileError(refreshFailure)}
+            busy={
+              (subscriptions.isError && subscriptions.isFetching) ||
+              (preferences.isError && preferences.isFetching)
+            }
+            onRetry={retryFailed}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Full-window recovery when the current profile or its initial subscription list cannot be read:
+ * keeps the drag bar and profile switcher without mounting pages or personal reads.
+ */
+function RecoveryScreen({
+  message,
+  busy = false,
+  onRetry,
+}: {
+  message: string;
+  busy?: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="flex h-full flex-col">
+      <BarFrame>
+        <Brand />
+        <div className="ml-auto flex shrink-[1000] items-center gap-1.5">
+          <ProfileMenu />
+        </div>
+      </BarFrame>
+      <div className="min-h-0 flex-1 overflow-y-auto p-10">
+        <RecoveryAlert message={message} busy={busy} onRetry={onRetry} />
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -142,7 +215,7 @@ function Screen() {
  * page, and the pages end above. A reminder that told shows its notice over all of them. The
  * launch's update reminder waits for the page with nothing over it.
  */
-function Shell({ liveOnly }: { liveOnly: boolean }) {
+function Shell({ liveOnly, alerted = false }: { liveOnly: boolean; alerted?: boolean }) {
   const view = useUi((state) => (liveOnly && !withoutTitles(state.view) ? "home" : state.view));
   const watching = useUi((state) => state.watching);
   const playingTitle = useUi((state) => state.playingTitle);
@@ -196,7 +269,10 @@ function Shell({ liveOnly }: { liveOnly: boolean }) {
   return (
     <>
       <div
-        className={cn("h-[calc(100%-var(--receiver-bar,0px))]", covered && "invisible")}
+        className={cn(
+          alerted ? "h-full" : "h-[calc(100%-var(--receiver-bar,0px))]",
+          covered && "invisible",
+        )}
         inert={!pageActive || settingsOpen ? true : undefined}
       >
         <PresentationVisible value={!covered}>
