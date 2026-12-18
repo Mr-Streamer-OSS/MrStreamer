@@ -6,6 +6,7 @@ import { openView, resetForAccount } from "../../app/ui-store.ts";
 import { Logo } from "../../components/Logo.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { useDownloads } from "../../lib/downloads.ts";
+import { appError, describeError } from "../../lib/errors.ts";
 import { ProfileMenu } from "../profiles/ProfileMenu.tsx";
 import { WINDOW_BAR } from "../../../../shared/window-bar.ts";
 import { player } from "../../player/player.ts";
@@ -23,12 +24,16 @@ import { defined } from "@mrstreamer/core/defined";
  */
 export function ConnectScreen() {
   const client = useQueryClient();
-  const kept = useDownloads().data?.items.length ?? 0;
-  const recorded = useRecordings().data?.length ?? 0;
+  const downloads = useDownloads();
+  const recordings = useRecordings();
+  const failed = [
+    { name: t("Downloads"), list: downloads },
+    { name: t("Recordings"), list: recordings },
+  ].filter(({ list }) => list.isError);
   const controls = !useWindowFullScreen();
 
   return (
-    <div className="relative flex h-full items-center justify-center overflow-y-auto">
+    <div className="relative flex h-full items-center-safe justify-center overflow-y-auto">
       <div
         className="drag absolute inset-x-0 top-0 flex items-center justify-end px-3"
         style={{
@@ -36,13 +41,13 @@ export function ConnectScreen() {
           ...defined({ paddingRight: controls && !isMac ? WINDOW_BAR.windowsInset : undefined }),
         }}
       >
-        {kept > 0 && (
+        {!!downloads.data?.items.length && (
           <Button variant="ghost" size="sm" onClick={() => openView("downloads")}>
             <ArrowDownToLine />
             {t("Downloads")}
           </Button>
         )}
-        {recorded > 0 && (
+        {!!recordings.data?.length && (
           <Button variant="ghost" size="sm" onClick={() => openView("recordings")}>
             <CircleDot />
             {t("Recordings")}
@@ -51,6 +56,27 @@ export function ConnectScreen() {
         <ProfileMenu />
       </div>
       <div className="w-[26rem] py-12">
+        {failed.length > 0 && (
+          <div role="alert" className="mb-6 flex items-center gap-3 text-sm">
+            <div className="min-w-0 flex-1 wrap-anywhere text-destructive select-text">
+              {failed.map(({ name, list }) => (
+                <p key={name}>
+                  {name} · {describeError(appError(list.error))}
+                </p>
+              ))}
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={failed.some(({ list }) => list.isFetching)}
+              onClick={() => {
+                for (const { list } of failed) void list.refetch();
+              }}
+            >
+              {t("Retry")}
+            </Button>
+          </div>
+        )}
         <Logo className="mb-7 size-14" />
         <h1 className="mb-2 text-4xl font-semibold tracking-tight">
           {t("Connect your subscription")}
