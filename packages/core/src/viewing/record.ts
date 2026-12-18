@@ -198,11 +198,11 @@ export type StoredChannel = {
   readonly id: string;
 };
 
-/** An event, and the account whose record it joins. */
-export interface AccountEvent {
+/** An event and its account, also stored as JSON in a command receipt. */
+export type AccountEvent = {
   readonly account: string;
   readonly event: ViewingEvent;
-}
+};
 
 /** The events a command produces from `state`. Asking for what already holds produces none. */
 export function decide(state: ViewingState, command: ViewingCommand): ViewingEvent[] {
