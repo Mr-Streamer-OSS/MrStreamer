@@ -176,13 +176,20 @@ export function ProfileManager({
     else onClose();
   };
 
+  // Any change to the draft answers the question to close and the last failed save.
+  const changeDraft = (next: Draft) => {
+    setDraft(next);
+    setLeaving(false);
+    save.reset();
+  };
+
   const setKids = (profile: LocalProfile, kids: boolean) => {
     const next = new Map(draft);
 
     // A new kids profile starts with nothing approved: an allowlist, not a filter.
     if (kids) next.set(profile.id, draft.get(profile.id) ?? []);
     else next.delete(profile.id);
-    setDraft(next);
+    changeDraft(next);
   };
 
   // Main saved a new kids profile with its empty approvals: both the policy and the draft have it.
@@ -208,8 +215,11 @@ export function ProfileManager({
     setPane(MAIN_PANE);
   };
 
+  // A person whose deletion stopped partway shows only in the list, with its Retry.
   const selected =
-    pane.kind === "profile" ? profiles.find((each) => each.id === pane.id) : undefined;
+    pane.kind === "profile"
+      ? profiles.find((each) => each.id === pane.id && !each.deleting)
+      : undefined;
 
   return (
     <Sheet onClose={close} overSettings={overSettings} initialFocus={pinField}>
@@ -322,7 +332,9 @@ export function ProfileManager({
                     householdPin={policy.protected ? pin : undefined}
                     approved={draft.get(selected.id) ?? []}
                     onKids={(kids) => setKids(selected, kids)}
-                    onApproved={(approved) => setDraft(new Map(draft).set(selected.id, approved))}
+                    onApproved={(approved) =>
+                      changeDraft(new Map(draft).set(selected.id, approved))
+                    }
                     onDelete={() => setDeleting(selected)}
                   />
                 )}
@@ -338,12 +350,12 @@ export function ProfileManager({
                   className="mr-auto min-w-0 flex-1"
                   role={save.isError || leaving ? "alert" : undefined}
                 >
-                  {save.isError
-                    ? describeProfileError(save.error)
-                    : needsHouseholdPin
-                      ? t("Set a household PIN before saving a kids profile.")
-                      : leaving
-                        ? t("Close without saving {count} changes?", { count: unsaved })
+                  {leaving
+                    ? t("Close without saving {count} changes?", { count: unsaved })
+                    : save.isError
+                      ? describeProfileError(save.error)
+                      : needsHouseholdPin
+                        ? t("Set a household PIN before saving a kids profile.")
                         : t("{count} unsaved changes", { count: unsaved })}
                 </p>
                 {leaving ? (
@@ -361,7 +373,7 @@ export function ProfileManager({
                       size="sm"
                       variant="ghost"
                       onClick={() =>
-                        setDraft(new Map(policy.profiles.map((row) => [row.id, row.approved])))
+                        changeDraft(new Map(policy.profiles.map((row) => [row.id, row.approved])))
                       }
                     >
                       {t("Discard")}
@@ -663,7 +675,7 @@ function NewPerson({
         <div role="alert" className="mt-4 flex gap-3 rounded-xl p-4 ring-1 ring-destructive/60">
           <CircleAlert aria-hidden className="mt-0.5 size-4 flex-none text-destructive" />
           <div className="min-w-0">
-            <p className="font-semibold">{t("{name} wasn't created", { name: trimmed })}</p>
+            <p className="font-semibold">{t("{name} wasn't created", { name: shown })}</p>
             {kids && (
               <p>
                 {t("Nothing was saved, so there is no {name} profile without Kids limits.", {
@@ -672,7 +684,12 @@ function NewPerson({
               </p>
             )}
             <div className="mt-2 flex flex-wrap items-center gap-3">
-              <Button type="submit" size="sm" variant="primary">
+              <Button
+                type="submit"
+                size="sm"
+                variant="primary"
+                aria-busy={create.isPending || undefined}
+              >
                 {t("Retry")}
               </Button>
               <span className="text-muted-foreground">{describeProfileError(create.error)}</span>

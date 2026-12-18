@@ -2196,7 +2196,7 @@ export const de: Translation = {
     "Merkliste, Favoriten, letzte Sender, Fortschritt, Gesehen-Markierungen und Einstellungen",
   Stays: "Bleibt",
   "Downloads, recordings, subscriptions, guides and every other profile":
-    "Downloads, Aufnahmen, Abos, Programmführer und alle anderen Profile",
+    "Downloads, Aufnahmen, Abonnements, Programmführer und alle anderen Profile",
   "{name} has no PIN. Enter the household PIN to leave Kids.":
     "{name} hat keine PIN. Gib die Haushalts-PIN ein, um Kinder zu verlassen.",
   "Enter {name}'s own PIN to leave Kids.":

@@ -2153,7 +2153,7 @@ export const nl: Translation = {
     "Kinderprofiel · opent alleen wat je hier toestaat",
   "Adult profile · opens everything": "Volwassenenprofiel · opent alles",
   "Each approval is one source. Approving a channel's HD stream doesn't approve its SD stream, another provider or a downloaded copy.":
-    "Elke toestemming geldt voor één bron. De HD-stream van een zender toestaan staat de SD-stream, een andere aanbieder of een gedownloade kopie niet toe.",
+    "Elke toestemming geldt voor één bron. De HD-stream van een zender toestaan staat de SD-stream, een andere provider of een gedownloade kopie niet toe.",
   "Make {name} an adult profile": "Maak van {name} een volwassenenprofiel",
   "Make {name} a kids profile": "Maak van {name} een kinderprofiel",
   "Delete {name}…": "{name} verwijderen…",

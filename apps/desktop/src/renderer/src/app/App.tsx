@@ -62,7 +62,8 @@ export function App() {
       ) : (
         <Screen key={profile.owner ? `${profile.owner.id}:${profile.owner.revision}` : "initial"} />
       )}
-      {!profile.pending && <QuitDialog />}
+      {/* Quit's question reads recordings and downloads, which a locked viewer can't. */}
+      {!profile.pending && !profile.locked && <QuitDialog />}
     </>
   );
 }

@@ -7,7 +7,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, X } from "lucide-react";
-import { useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { DEFAULT_PROFILE_ID, type LocalProfile } from "@mrstreamer/contracts/profiles";
 import { defined } from "@mrstreamer/core/defined";
 import { t } from "@mrstreamer/core/i18n";
@@ -35,7 +35,6 @@ export function ProfileEditor({ onClose }: { onClose: () => void }) {
   const owner = useSyncExternalStore(subscribeProfiles, profileStatus).owner;
   const list = useQuery(profileListQuery());
   const profile = list.data?.find((each) => each.id === owner?.id);
-  const close = useRef<HTMLButtonElement>(null);
 
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
@@ -45,7 +44,6 @@ export function ProfileEditor({ onClose }: { onClose: () => void }) {
           <div className="flex items-start justify-between gap-4">
             <Dialog.Title className="text-2xl font-semibold">{t("Your profile")}</Dialog.Title>
             <Dialog.Close
-              ref={close}
               aria-label={t("Close")}
               className="grid size-8 flex-none place-items-center rounded-full outline-none hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -113,22 +111,23 @@ export function ProfileSettings({
   const pinControls = self ? !profile.kids : !!profile.kids;
   const pinAfter = pinChange === "set" || (pinChange === "keep" && !!profile.pin);
   const pinTouched = pinChange !== "keep" || requirePin !== !!profile.requirePin;
-  // Changing an existing personal PIN, or what it guards, takes the current one. Main's change to a
-  // kids profile's PIN goes with the household PIN Manage profiles was opened with.
-  const needsProof = pinTouched && self && !!profile.pin;
+
+  // Changing or removing an existing personal PIN, or no longer asking for it, takes the current
+  // one, as main checks. Main's change to a kids profile's PIN goes with the household PIN Manage
+  // profiles was opened with.
+  const needsProof =
+    self && !!profile.pin && (pinChange !== "keep" || (!!profile.requirePin && !requirePin));
 
   const pinProblem =
-    pinChange === "set"
-      ? newPin.length < PIN_MIN
-        ? t("A PIN has 4 to 12 digits.")
-        : newPin !== confirmPin
-          ? t("The PINs don't match.")
-          : null
-      : requirePin && !pinAfter
-        ? t("Set a PIN first.")
-        : needsProof && !proof
-          ? t("Enter your current PIN.")
-          : null;
+    pinChange === "set" && newPin.length < PIN_MIN
+      ? t("A PIN has 4 to 12 digits.")
+      : pinChange === "set" && newPin !== confirmPin
+        ? t("The PINs don't match.")
+        : requirePin && !pinAfter
+          ? t("Set a PIN first.")
+          : needsProof && !proof
+            ? t("Enter your current PIN.")
+            : null;
 
   const dirty = picture !== saved || pinTouched;
 
@@ -239,7 +238,11 @@ export function ProfileSettings({
                     setPinChange("keep");
                     setNewPin("");
                     setConfirmPin("");
+                    setProof("");
                     setRequirePin(!!profile.requirePin);
+                    setChecked(false);
+                    setWrongProof(false);
+                    save.reset();
                   }}
                 >
                   {t("Keep PIN")}

@@ -111,19 +111,16 @@ export function ProfileMenu() {
     },
   });
 
-  // One switch at a time; main would refuse a second while the first holds the profiles.
+  // One switch at a time; main would refuse a second while the first holds the profiles. Choosing
+  // a profile starts over: digits typed for another never go with it.
   const send = (id: string) => {
     if (change.isPending) return;
     const to = profiles.find((profile) => profile.id === id);
+    forgetPin();
+    change.reset();
 
-    if (!pin && to && pinFor(active, to) !== "none") {
-      setWrongPin(false);
-      setAsking(id);
-
-      return;
-    }
-
-    change.mutate(id);
+    if (to && pinFor(active, to) !== "none") setAsking(id);
+    else change.mutate(id);
   };
 
   const failed = change.isError && !asking ? change.variables : null;
@@ -304,7 +301,7 @@ export function ProfileMenu() {
       </Popover.Portal>
       {managing === true &&
         (main ? (
-          <ProfileManager onClose={() => setManaging(false)} />
+          <ProfileManager overSettings onClose={() => setManaging(false)} />
         ) : (
           <ProfileEditor onClose={() => setManaging(false)} />
         ))}

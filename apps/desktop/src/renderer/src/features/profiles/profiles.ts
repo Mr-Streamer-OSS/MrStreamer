@@ -9,7 +9,8 @@ import {
 } from "@mrstreamer/contracts/profiles";
 import { AppFailure } from "@mrstreamer/contracts/errors";
 import { defined } from "@mrstreamer/core/defined";
-import { t } from "@mrstreamer/core/i18n";
+import { LOCALES } from "@mrstreamer/contracts/language";
+import { t, translate } from "@mrstreamer/core/i18n";
 import { applyLanguage } from "../../app/language.ts";
 import { appError, describeError } from "../../lib/errors.ts";
 import { resetForProfile } from "../../app/ui-store.ts";
@@ -233,7 +234,26 @@ export async function unlockProfile(client: QueryClient, id: string, pin?: strin
   switching = true;
 
   try {
-    const selected = await call("profiles.switch", { id, current: locked, ...defined({ pin }) });
+    let selected: ActiveProfile;
+
+    try {
+      selected = await call("profiles.switch", { id, current: locked, ...defined({ pin }) });
+    } catch (cause) {
+      // Main may have committed another profile before its configuration failed. Show that owner's
+      // recovery with Retry rather than a lock screen whose every request is now stale.
+      if (pinRefused(cause)) throw cause;
+      const session = await call("profiles.session").catch(() => null);
+
+      if (session && !session.locked && !sameProfile(session.owner, locked)) {
+        recoverySelection = session.owner;
+        await acceptOwner(client, session.owner).catch(() => {});
+
+        if (currentProfile(session.owner))
+          publish({ owner: session.owner, pending: false, error: cause });
+      }
+
+      throw cause;
+    }
 
     // The switch's own activeChanged event may already be applying it; this joins that.
     await acceptOwner(client, selected);
@@ -409,24 +429,32 @@ const POLICY_REFUSALS = [
   "Only the Main profile can do this.",
 ] as const;
 
+/**
+ * Whether `detail` is `refusal` in any interface language. Main says it in its own language, which
+ * can differ from the window's: a locked viewer's language applies in main before the window may
+ * read it.
+ */
+const says = (detail: string, refusal: (typeof POLICY_REFUSALS)[number]) =>
+  LOCALES.some((locale) => translate(locale, refusal) === detail);
+
 /** One sentence for a failed profile read or change, showing main's kids policy refusals as said. */
 export function describeProfileError(cause: unknown): string {
   const error = appError(cause);
 
-  return "detail" in error && POLICY_REFUSALS.some((refusal) => t(refusal) === error.detail)
+  return "detail" in error && POLICY_REFUSALS.some((refusal) => says(error.detail, refusal))
     ? error.detail
     : describeError(error);
 }
 
 /**
  * Whether main refused a profile change for a missing or wrong PIN. Main says so only in its
- * message, translated with the same catalogue, so the window compares that sentence.
+ * message, in its own language, so the window compares that sentence in every language.
  */
 export const pinRefused = (cause: unknown) =>
   cause instanceof AppFailure &&
   cause.error.kind === "invalid-input" &&
-  (cause.error.detail === t("Kids policy: enter the correct PIN.") ||
-    cause.error.detail === t("Profile PIN: enter the correct PIN."));
+  (says(cause.error.detail, "Kids policy: enter the correct PIN.") ||
+    says(cause.error.detail, "Profile PIN: enter the correct PIN."));
 
 /**
  * The kids policy as the current adult viewer manages it. Without `pin` it answers only while no

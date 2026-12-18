@@ -4,7 +4,7 @@ import { browseResult } from "./browse-support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
-import { t } from "@mrstreamer/core/i18n";
+import { t, translate } from "@mrstreamer/core/i18n";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defined } from "@mrstreamer/core/defined";
 import type { ActiveProfile, LocalProfile } from "@mrstreamer/contracts/profiles";
@@ -566,11 +566,15 @@ it("asks a kids viewer once for the adult's own PIN, or the household PIN for an
   await vi.waitFor(() => expect(ui.alert()).toBe(t("That isn't {name}'s PIN.", { name: "Sam" })));
   expect(passwords()[0]?.value).toBe("");
 
-  // Default has no PIN of its own: the household PIN, one prompt.
+  // Digits typed for Sam never go with another choice. Default has no PIN of its own: the household
+  // PIN, one prompt, starting empty.
+  await enterPins("12");
   await ui.press("DDefault" + t("Main") + t("Needs a PIN"));
   expect(document.querySelector("[role=dialog]")?.textContent).toContain(
     t("{name} has no PIN. Enter the household PIN to leave Kids.", { name: t("Default") }),
   );
+  expect(passwords()[0]?.value).toBe("");
+  expect(ipc.argsOf("profiles.switch")).toHaveLength(1);
   ipc.always("profiles.switch", AGAIN);
   ipc.always("output.status", local(AGAIN));
   await enterPins("2468");
@@ -603,21 +607,25 @@ it("shows only the lock screen for a locked viewer, and opens them with their PI
     ),
   );
 
-  // Nothing personal is asked for while locked: no language, viewing or subscriptions.
+  // Nothing personal is asked for while locked: no language, viewing, subscriptions or the lists
+  // Quit's question reads.
   for (const method of [
     "language.get",
     "viewing.get",
     "subscription.list",
     "preferences.get",
+    "recordings.list",
+    "downloads.list",
   ] as const)
     expect(ipc.argsOf(method)).toEqual([]);
   expect(document.querySelector("header")?.textContent).toBe("mr. streamer");
   const field = document.querySelector<HTMLInputElement>('main input[type="password"]')!;
   await vi.waitFor(() => expect(document.activeElement).toBe(field));
 
+  // Main refuses in the locked viewer's language, which the window can't read yet.
   ipc.refuse("profiles.switch", {
     kind: "invalid-input",
-    detail: t("Profile PIN: enter the correct PIN."),
+    detail: translate("nl-NL", "Profile PIN: enter the correct PIN."),
   });
 
   const type = (pin: string) =>
@@ -680,6 +688,32 @@ it("opens another unprotected profile from the lock screen without a PIN", async
   await menu().press("DDefault");
   await vi.waitFor(() => expect(profileStatus()).toMatchObject({ owner: NEXT, locked: false }));
   expect(ipc.argsOf("profiles.switch")).toEqual([{ id: A.id, current: LOCKED }]);
+});
+
+it("shows the committed profile's recovery when opening another from the lock screen fails after selection", async () => {
+  useUi.setState(useUi.getInitialState(), true);
+  const LOCKED: ActiveProfile = { id: "sam", revision: 4 };
+  const NEXT: ActiveProfile = { id: A.id, revision: 5 };
+  ipc.always("profiles.session", { owner: LOCKED, locked: true });
+  ipc.always("profiles.list", [
+    { id: A.id, name: "Default", deleting: false },
+    { id: "sam", name: "Sam", deleting: false, pin: true, requirePin: true },
+  ]);
+  const view = queryView(client);
+  unmount = view.unmount;
+  await view.render(createElement(TooltipProvider, null, createElement(App)));
+  await vi.waitFor(() => expect(menu().named("DDefault")).toBeDefined());
+  // Main selected Default, then its configuration failed: the lock is gone, Default isn't ready.
+  const held = ipc.hold("profiles.switch");
+  await menu().press("DDefault");
+  ipc.always("profiles.session", { owner: NEXT, locked: false });
+  ipc.refuse("language.get", { kind: "unexpected", detail: "Configuration unfinished." });
+  held.reject({ kind: "unexpected", detail: "Configuration unfinished." });
+  await vi.waitFor(() =>
+    expect(profileStatus()).toMatchObject({ owner: NEXT, pending: false, locked: false }),
+  );
+  expect(profileStatus().error).not.toBeNull();
+  await vi.waitFor(() => expect(menu().named(t("Retry"))?.closest("[role=alert]")).toBeTruthy());
 });
 
 it("keeps a reopened Manage profiles open when a closed visit's household PIN save succeeds", async () => {
