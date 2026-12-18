@@ -34,7 +34,7 @@ function execute(binary: string, args: string[]): string {
 const required = {
   decoders: ["h264", "hevc", "mpeg2video", "aac", "vp8", "vp9", "libdav1d"],
   parsers: ["h264", "hevc", "mpegvideo", "vp8", "vp9", "av1"],
-  demuxers: ["mpegts", "matroska", "mov"],
+  demuxers: ["mpegts", "matroska", "mov", "aac"],
   muxers: ["mpegts", "mp4", "segment"],
   bsfs: ["h264_mp4toannexb", "hevc_mp4toannexb", "aac_adtstoasc", "vp9_superframe_split"],
   filters: ["yadif", "scale", "pad", "setsar", "format"],

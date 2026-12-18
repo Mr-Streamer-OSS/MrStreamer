@@ -426,11 +426,8 @@ export function titlePlan(
 
   const args = [
     ...["-hide_banner", "-loglevel", "error", "-nostdin"],
-    // Both recording inputs can wait indefinitely at the live edge. Limit per-track
-    // probing as well as total bytes and time so a short capture can start playing.
-    ...(recording
-      ? ["-probesize", "1000000", "-analyzeduration", "1500000", "-max_probe_packets", "8"]
-      : []),
+    // A growing file can reach the live edge before FFmpeg's default five-second probe ends.
+    ...(recording ? ["-probesize", "1000000", "-analyzeduration", "1500000"] : []),
     ...(recording?.pids
       ? [...QUEUE, ...["-f", "mpegts", "-copyts", "-i", "pipe:0"]]
       : [
