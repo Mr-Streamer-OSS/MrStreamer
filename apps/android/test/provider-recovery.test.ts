@@ -1,5 +1,5 @@
 import { setLanguage } from "@mrstreamer/core/i18n";
-import { Window } from "happy-dom";
+import { Window, type HTMLButtonElement } from "happy-dom";
 import { act, createElement as h, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Reminder } from "../src/reminders/rules.ts";
@@ -360,20 +360,32 @@ describe("Android provider recovery integration", () => {
     {
       label: "inaccessible registry",
       reason: "unreadable" as const,
-      corrupt: () => void disk.refuseRead.add("sources.json"),
-      recover: () => void disk.refuseRead.delete("sources.json"),
+      corrupt: () => {
+        disk.refuseRead.add("sources.json");
+      },
+      recover: () => {
+        disk.refuseRead.delete("sources.json");
+      },
     },
     {
       label: "corrupt JSON",
       reason: "unreadable" as const,
-      corrupt: () => void disk.files.set("sources.json", "{ damaged"),
-      recover: () => void disk.files.set("sources.json", TWO_PROVIDERS),
+      corrupt: () => {
+        disk.files.set("sources.json", "{ damaged");
+      },
+      recover: () => {
+        disk.files.set("sources.json", TWO_PROVIDERS);
+      },
     },
     {
       label: "newer version",
       reason: "newer" as const,
-      corrupt: () => void disk.files.set("sources.json", JSON.stringify({ version: 2 })),
-      recover: () => void disk.files.set("sources.json", TWO_PROVIDERS),
+      corrupt: () => {
+        disk.files.set("sources.json", JSON.stringify({ version: 2 }));
+      },
+      recover: () => {
+        disk.files.set("sources.json", TWO_PROVIDERS);
+      },
     },
     {
       label: "stale temporary copy",
