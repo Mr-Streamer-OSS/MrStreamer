@@ -1,9 +1,9 @@
 # Desktop, iOS and website checks on every pull request, push to main and manual dispatch.
 # docs/maintainers/ci.md shows how the workflows fit together.
 #
-# Check always runs and reports. Test and Website run when their inputs changed, and whenever the
-# changed paths are unknown or couldn't be read. A pull request that only adds or edits Markdown and
-# images outside their inputs skips both; its Check checks formatting and documented paths. Test
+# Check always reports. Test, iOS and Website run when their inputs change or paths are unknown.
+# A pull request that only adds or edits Markdown and images outside those inputs skips all three.
+# Its Check verifies formatting and documented paths. Test
 # merges three test shards' reports. A release
 # calls this with the commit it builds (`sha`), which always checks and tests that commit. The
 # validation evidence artifact records what ran on the exact source;
@@ -63,12 +63,13 @@ jobs:
         env:
           VALIDATION_SHA: ${{ inputs.sha }}
         run: node .github/scripts/ci-inputs.ts
-      # Check's format and documentation-path shortcut: a pull request that selects neither Test nor Website and only
-      # adds or edits Markdown and images. Other files, deletions and renames keep the full Check.
+      # Use the docs shortcut only for added or edited Markdown and images outside all build inputs.
+      # Other files, deletions and renames keep the full Check.
       - id: docs
         if: >-
           github.event_name == 'pull_request'
           && steps.paths.outputs.desktop == 'false' && steps.paths.outputs.website == 'false'
+          && steps.paths.outputs.ios == 'false'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
@@ -133,7 +134,7 @@ jobs:
   ios:
     name: iOS types and bundle
     needs: inputs
-    if: needs.inputs.outputs.ios == 'true'
+    if: ${{ !cancelled() && !inputs.sha && (needs.inputs.result != 'success' || needs.inputs.outputs.ios != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
