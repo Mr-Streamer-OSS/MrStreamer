@@ -22,6 +22,7 @@ import {
   ANDROID_PACKAGE_ID,
   AndroidReleaseReceipt,
   evaluateUpdateCompatibility,
+  hasDisposableSigner,
   type GateItem,
   type SigningClass,
 } from "./compatibility.ts";
@@ -577,7 +578,7 @@ function evaluateCandidateArtifacts(
     readonly apksPath: string;
   },
   expect: {
-    readonly expectSigned: boolean;
+    readonly signingClass: SigningClass;
     readonly expectedVersionCode: number;
     readonly expectedVersionName: string;
     readonly configuredAbis: readonly string[];
@@ -587,7 +588,8 @@ function evaluateCandidateArtifacts(
   const directAudit = auditDirectApk(paths.apkPath, tools);
   const aabAlignment = auditArchiveAlignment(paths.aabPath, "aab");
   const aabSignature = inspectAabSignature(paths.aabPath, tools);
-  const splits = inspectApksBundleSplits(paths.apksPath, tools, expect.expectSigned);
+  const signed = expect.signingClass !== "unsigned";
+  const splits = inspectApksBundleSplits(paths.apksPath, tools, signed);
   const directBytesAudit = auditShippedBytes(paths.apkPath, "apk", APP_DIR, REPO_ROOT, tools);
   const aabBytesAudit = auditShippedBytes(paths.aabPath, "aab", APP_DIR, REPO_ROOT, tools);
 
@@ -672,7 +674,14 @@ function evaluateCandidateArtifacts(
     failures.push("Built artifact carries the committed Android debug certificate.");
   }
 
-  if (expect.expectSigned) {
+  if (
+    expect.signingClass === "release" &&
+    hasDisposableSigner(directAudit.signature, aabSignature, splits)
+  ) {
+    failures.push("Release artifacts cannot use a disposable test certificate.");
+  }
+
+  if (signed) {
     if (!directAudit.signature.verified) {
       failures.push("Direct APK signature failed verification.");
     }
@@ -970,12 +979,11 @@ function buildCommand(argv: readonly string[]): void {
       : preflight.versionCode;
 
     const expectedVersionName = versionNameOverride || preflight.versionName;
-    const expectSigned = gradleMode === "release";
 
     const evaluated = evaluateCandidateArtifacts(
       { aabPath: aabSource, apkPath: directApkSource, apksPath: apksSource },
       {
-        expectSigned,
+        signingClass,
         expectedVersionCode,
         expectedVersionName,
         configuredAbis: actualToolchain.configuredAbis,
@@ -1203,16 +1211,10 @@ function verifyCommand(argv: readonly string[]): void {
     failures.push("Bundle splits archive hash disagrees with receipt.json.");
   }
 
-  if (receipt.signing.signingClass === "release" && receipt.source.dirty) {
-    failures.push("Release-signed receipt cannot come from a dirty working tree.");
-  }
-
-  const expectSigned = receipt.signing.gradleMode === "release";
-
   const evaluated = evaluateCandidateArtifacts(
     { aabPath, apkPath, apksPath },
     {
-      expectSigned,
+      signingClass: receipt.signing.signingClass,
       expectedVersionCode: receipt.versionCode,
       expectedVersionName: receipt.versionName,
       configuredAbis: receipt.toolchain.configuredAbis,

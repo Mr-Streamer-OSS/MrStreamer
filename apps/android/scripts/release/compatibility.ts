@@ -108,6 +108,21 @@ export const GateItem = type({
 
 export type GateItem = typeof GateItem.infer;
 
+export function hasDisposableSigner(
+  apk: ApkSignatureSummary,
+  aab: AabSignatureSummary,
+  splits: readonly SplitArtifactSummary[],
+): boolean {
+  const disposable = (cert: CertificateIdentity) =>
+    /\bCN=Mr Streamer Ephemeral Test\b/i.test(cert.subjectDn);
+
+  return (
+    apk.certificates.some(disposable) ||
+    aab.certificates.some(disposable) ||
+    splits.some((split) => split.signature.certificates.some(disposable))
+  );
+}
+
 export const AndroidReleaseReceipt = type({
   schemaVersion: "1",
   generatedAt: "string",
@@ -204,6 +219,37 @@ export const AndroidReleaseReceipt = type({
   },
   ownerGates: GateItem.array(),
   deviceGates: GateItem.array(),
+}).narrow((receipt, ctx) => {
+  const { signing, source } = receipt;
+  const release = signing.signingClass === "release";
+
+  if (
+    receipt.testOnly === release ||
+    (signing.gradleMode === "unsigned") !== (signing.signingClass === "unsigned")
+  )
+    return ctx.mustBe("consistent with the signing mode and test-only flag");
+
+  if (release && (source.dirty || source.versionOverrideApplied))
+    return ctx.mustBe("a release from clean source without a version override");
+
+  if (
+    release &&
+    hasDisposableSigner(
+      signing.directApk,
+      signing.aabUpload,
+      receipt.artifacts.bundleSplitsArchive.splits,
+    )
+  )
+    return ctx.mustBe("a release without a disposable test certificate");
+
+  if (
+    receipt.distributionReady &&
+    (!release ||
+      [...receipt.ownerGates, ...receipt.deviceGates].some((gate) => gate.status !== "satisfied"))
+  )
+    return ctx.mustBe("a release with all distribution steps satisfied");
+
+  return true;
 });
 
 export type AndroidReleaseReceipt = typeof AndroidReleaseReceipt.infer;
@@ -456,6 +502,8 @@ export function evaluateUpdateCompatibility(
 
   const productionDistributionEligible =
     failures.length === 0 &&
+    previous.distributionReady &&
+    next.distributionReady &&
     previous.signing.signingClass === "release" &&
     next.signing.signingClass === "release" &&
     !previous.source.dirty &&

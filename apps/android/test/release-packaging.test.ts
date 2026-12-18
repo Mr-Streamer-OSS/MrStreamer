@@ -660,6 +660,53 @@ describe("manifest, signature and shipped-bytes audits", () => {
 });
 
 describe("certificate lineage and update compatibility", () => {
+  it("refuses conflicting test and production claims in a candidate receipt", () => {
+    const test = makeReceipt({});
+    expect(AndroidReleaseReceipt.allows({ ...test, distributionReady: true })).toBe(false);
+    expect(AndroidReleaseReceipt.allows({ ...test, testOnly: false })).toBe(false);
+    const unsigned = makeReceipt({ signingClass: "unsigned" });
+    expect(
+      AndroidReleaseReceipt.allows({
+        ...unsigned,
+        signing: { ...unsigned.signing, gradleMode: "release" },
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps a release with unconfirmed distribution steps out of the eligible pair", () => {
+    const previous = makeReceipt({ signingClass: "release", distributionReady: true });
+    const next = makeReceipt({ signingClass: "release", versionCode: 2 });
+    expect(evaluateUpdateCompatibility(previous, next)).toMatchObject({
+      compatible: true,
+      productionDistributionEligible: false,
+    });
+    expect(
+      AndroidReleaseReceipt.allows({
+        ...next,
+        distributionReady: true,
+        ownerGates: [
+          { id: "public-release-authority", status: "pending-owner", summary: "Await approval" },
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it("refuses a disposable signing key even when the receipt calls it a release", () => {
+    const release = makeReceipt({ signingClass: "release" });
+    const testName = "CN=Mr Streamer Ephemeral Test (aabbcc), OU=Non-Production Verification";
+
+    for (const cert of [
+      release.signing.directApk.certificates[0]!,
+      release.signing.aabUpload.certificates[0]!,
+      release.artifacts.bundleSplitsArchive.splits[0]!.signature.certificates[0]!,
+    ]) {
+      const original = cert.subjectDn;
+      cert.subjectDn = testName;
+      expect(AndroidReleaseReceipt.allows(release)).toBe(false);
+      cert.subjectDn = original;
+    }
+  });
+
   it("accepts matching signing lineage upgrades and verified v3 key rotation", () => {
     const v1 = makeReceipt({
       versionCode: 1,

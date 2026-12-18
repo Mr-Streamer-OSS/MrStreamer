@@ -132,7 +132,11 @@ Ephemeral test-only runs generate a disposable 30-day PKCS12 keypair with subjec
 delete it on completion (unless `--save-ephemeral-keystore <path>` is paired with
 `--ephemeral-keystore-pass-env <VAR>` for a local upgrade pair), and
 stamp `"signingClass": "ephemeral-test"`, `"testOnly": true`, `"distributionReady": false` in
-`receipt.json`. Never present an ephemeral-test or unsigned artifact as an accepted public candidate.
+`receipt.json`. Build and verification reject a release signed with a disposable Mr. Streamer
+certificate, including the upload key and split APKs. Verification checks the certificates on
+the files even if the receipt labels them as production. An upgrade can pass the compatibility
+check while distribution remains pending. Both receipts must confirm distribution readiness
+before the pair is eligible, and any outstanding device or owner step rules that out.
 
 ## What `receipt.json` and verification prove
 
