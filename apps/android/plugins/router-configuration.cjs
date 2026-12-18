@@ -31,7 +31,7 @@ function applyRouterConfigurationMainActivity(contents) {
     return contents;
   }
 
-  const onDestroyHeader = /override\s+fun\s+onDestroy\(\s*\)\s*\{/.exec(contents);
+  const onDestroyHeader = /override\s+(?:protected\s+)?fun\s+onDestroy\(\s*\)\s*\{/.exec(contents);
 
   if (onDestroyHeader) {
     const openBraceIndex = onDestroyHeader.index + onDestroyHeader[0].length - 1;
