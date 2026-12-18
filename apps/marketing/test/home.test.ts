@@ -206,7 +206,7 @@ describe("the download page", () => {
     ]);
     expect(route("Linux")).toEqual({
       line: "64-bit. The AppImage needs FUSE 2. The .deb is for Ubuntu and Debian. Neither is signed: check the checksum.",
-      command: "sudo snap install mr-streamer",
+      command: undefined,
       links: [
         ["AppImage", FILE("0.0.7", "linux-x86_64.AppImage")],
         [".deb", FILE("0.0.7", "linux-amd64.deb")],

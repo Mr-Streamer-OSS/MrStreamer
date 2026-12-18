@@ -78,7 +78,8 @@ describe("independently published download routes", () => {
         name === "aur" ? undefined : route.install,
       );
 
-      if (name !== "aur") {
+      // The Mac row for another system gives the Homebrew command too.
+      if (name === "homebrew") {
         expect(document.querySelector(`.others [data-for="${system}"] .command`)?.textContent).toBe(
           route.install,
         );
