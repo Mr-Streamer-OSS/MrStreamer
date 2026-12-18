@@ -273,7 +273,7 @@ async function receive(
       asked.identify(identity);
       onDisk = identity;
     } catch {
-      // Written down as of none until the end: a restart takes it from its first byte.
+      // A successful write can retry this. Without a saved mark, a restart begins at byte zero.
     }
   };
 
