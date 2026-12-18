@@ -516,3 +516,16 @@ it("trims DelayNode on ratechange and drops to 0 ms when switching to an unsuppo
   expect(delayTargets.at(-1)).toBe(0);
   detachHls();
 });
+
+it("routes an unrouted shifted element on ratechange when slowing down requires DelayNode trimming", async () => {
+  await menu(DEFAULT_PLAYBACK_ADJUSTMENTS, { soundAdvanceMs: 1000 });
+  const { element } = soundDevice(1000);
+  await act(async () => {});
+  expect(delayTargets).toHaveLength(0);
+
+  element.playbackRate = 0.5;
+  await act(async () => {
+    element.dispatchEvent(new Event("ratechange"));
+  });
+  expect(delayTargets.at(-1)).toBe(1000);
+});

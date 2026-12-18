@@ -170,13 +170,18 @@ interface Attachment {
   packetAdvanceMs: number;
 }
 
+interface AttachedElement {
+  readonly holders: Attachment[];
+  readonly onRateChange: () => void;
+}
+
 /** Each element engines play in, with active holders in attach order: one may start before another stops. */
-const attached = new Map<HTMLMediaElement, Attachment[]>();
+const attached = new Map<HTMLMediaElement, AttachedElement>();
 let reportSound: ((cause: unknown | null) => void) | undefined;
 const resumes = new WeakMap<HTMLMediaElement, object>();
 
 function packetAdvanceOf(element: HTMLMediaElement): number {
-  return attached.get(element)?.at(-1)?.packetAdvanceMs ?? 0;
+  return attached.get(element)?.holders.at(-1)?.packetAdvanceMs ?? 0;
 }
 
 function elementChainAdjustments(element: HTMLMediaElement): ChainAdjustments {
@@ -194,14 +199,14 @@ function needsRoute(element: HTMLMediaElement): boolean {
 
 /** Lifecycle results belong to this attachment, latest resume and adjustment command only. */
 function observeSound(element: HTMLMediaElement, action: () => Promise<void>): void {
-  const holders = attached.get(element);
+  const entry = attached.get(element);
   const report = reportSound;
   const attempt = {};
   resumes.set(element, attempt);
 
   const settled = (cause: unknown | null) => {
     if (
-      holders === attached.get(element) &&
+      entry === attached.get(element) &&
       resumes.get(element) === attempt &&
       report === reportSound
     )
@@ -247,10 +252,6 @@ async function route(element: HTMLMediaElement): Promise<void> {
     element.addEventListener("seeked", () => {
       if (!element.paused) reconnect();
     });
-    element.addEventListener("ratechange", () => {
-      if (!attached.has(element)) return;
-      owned.set(elementChainAdjustments(element));
-    });
   }
 
   chain.set(elementChainAdjustments(element));
@@ -269,10 +270,24 @@ export function attachSound(
   element: HTMLMediaElement,
   options?: SoundAttachmentOptions,
 ): () => void {
-  const holders = attached.get(element) ?? [];
+  let entry = attached.get(element);
+
+  if (!entry) {
+    const onRateChange = () => {
+      if (!attached.has(element)) return;
+      const chain = routes.get(element);
+
+      if (chain) chain.set(elementChainAdjustments(element));
+      else if (needsRoute(element)) observeSound(element, () => route(element));
+    };
+
+    entry = { holders: [], onRateChange };
+    attached.set(element, entry);
+    element.addEventListener("ratechange", onRateChange);
+  }
+
   const holder: Attachment = { packetAdvanceMs: options?.packetAdvanceMs ?? 0 };
-  holders.push(holder);
-  attached.set(element, holders);
+  entry.holders.push(holder);
 
   if (routes.has(element) || needsRoute(element)) observeSound(element, () => route(element));
   let held = true;
@@ -280,16 +295,17 @@ export function attachSound(
   return () => {
     if (!held) return;
     held = false;
-    const index = holders.indexOf(holder);
+    const index = entry.holders.indexOf(holder);
 
-    if (index >= 0) holders.splice(index, 1);
+    if (index >= 0) entry.holders.splice(index, 1);
 
-    if (holders.length > 0) {
+    if (entry.holders.length > 0) {
       if (routes.has(element) || needsRoute(element)) observeSound(element, () => route(element));
 
       return;
     }
 
+    element.removeEventListener("ratechange", entry.onRateChange);
     attached.delete(element);
     resumes.delete(element);
     routes.get(element)?.flush();
@@ -302,7 +318,7 @@ export function attachSound(
  * format is confirmed (for example after reading a title's initialization segment).
  */
 export function setSoundPacketAdvance(element: HTMLMediaElement, packetAdvanceMs: number): void {
-  const holder = attached.get(element)?.at(-1);
+  const holder = attached.get(element)?.holders.at(-1);
 
   if (!holder || holder.packetAdvanceMs === packetAdvanceMs) return;
   holder.packetAdvanceMs = packetAdvanceMs;
