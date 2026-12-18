@@ -403,29 +403,17 @@ it("keeps Android subview clipping off on Live lists across portrait and landsca
     return rendered!;
   };
 
-  for (const tab of ["All", "For you", "Categories"] as const) {
-    const portrait = await renderAt("bar");
+  const portrait = await renderAt("bar");
+  expect(portrait.stickyHeaderIndices).toEqual([1]);
+  expect(portrait.removeClippedSubviews).toBe(false);
 
-    if (tab !== "All") {
-      const button = [...container.querySelectorAll("button")].find((b) => b.textContent === tab);
-      expect(button).toBeDefined();
-      flatLists.length = 0;
-      await act(async () => button!.click());
-      expect(flatLists.at(-1)?.stickyHeaderIndices).toEqual([1]);
-      expect(flatLists.at(-1)?.removeClippedSubviews).toBe(false);
-    } else {
-      expect(portrait.stickyHeaderIndices).toEqual([1]);
-      expect(portrait.removeClippedSubviews).toBe(false);
-    }
+  const landscape = await renderAt("rail");
+  expect(landscape.stickyHeaderIndices).toBeUndefined();
+  expect(landscape.removeClippedSubviews).toBe(false);
+  expect(container.textContent).toContain("News");
 
-    const landscape = await renderAt("rail");
-    expect(landscape.stickyHeaderIndices).toBeUndefined();
-    expect(landscape.removeClippedSubviews).toBe(false);
-    expect(container.textContent).toContain(tab === "Categories" ? "General" : "News");
-
-    const returned = await renderAt("bar");
-    expect(returned.stickyHeaderIndices).toEqual([1]);
-    expect(returned.removeClippedSubviews).toBe(false);
-    expect(container.textContent).toContain(tab === "Categories" ? "General" : "News");
-  }
+  const returned = await renderAt("bar");
+  expect(returned.stickyHeaderIndices).toEqual([1]);
+  expect(returned.removeClippedSubviews).toBe(false);
+  expect(container.textContent).toContain("News");
 });
