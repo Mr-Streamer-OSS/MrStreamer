@@ -25,8 +25,8 @@ const CREDITS = "LICENSES.chromium.html";
 
 /**
  * This app's notices: the manifest next to out/main, in development and inside app.asar, and the
- * credits page from Electron's download. On Linux and Windows electron-builder keeps it next to
- * the executable; on macOS scripts/mac-credits.ts moves it into the app's Resources.
+ * credits page from Electron's download. electron-builder keeps the page beside the executable
+ * on Linux and Windows and in the app's Resources on macOS.
  */
 export function appNotices(): NoticeFiles {
   const executable = process.execPath;

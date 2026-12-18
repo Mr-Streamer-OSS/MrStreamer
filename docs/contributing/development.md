@@ -75,7 +75,7 @@ Settings > About lists what the installers ship and under which licences. `pnpm 
 
 The build fails and lists every problem when a package declares no licence, has no licence file and no override, refers to Apache-2.0, the GPL or the LGPL without including its text, carries a package that is neither installed nor under `embedded`, or uses a licence missing from `COMPATIBLE` in `apps/desktop/scripts/licences.ts`. Read a licence's terms before adding it there. It also fails when Electron or electron-builder isn't the version under `reviewed`, when a notice links a file on the app's release that `sources` doesn't list, and when `sources` lists a file no notice links.
 
-Chromium's credits, which hold Node.js's licence too, are 20 MB of HTML from Electron's download: next to the executable on Linux and Windows, in the app's Resources on macOS, where `apps/desktop/scripts/mac-credits.ts` moves them. The main process turns them into plain text when the UI asks for Chromium or Node.js. `pnpm dev` serves the renderer instead of bundling it, so development shows the notices of the last `pnpm build`.
+electron-builder keeps Chromium's credits and Electron's licence next to the executable on Linux and Windows and in the app's Resources on macOS. The main process reads the credits as plain text when the UI asks for Chromium's or Node.js's licence. `pnpm dev` serves the renderer instead of bundling it, so development shows the notices of the last `pnpm build`.
 
 `pnpm build` also builds in the commit it comes from, `git rev-parse HEAD`, as `__BUILD_COMMIT__`. Settings > About links to that commit as the build's source. Outside a git checkout of this repository, such as an unpacked source archive, it's empty and About links only to the repository.
 

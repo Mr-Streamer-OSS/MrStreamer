@@ -23,8 +23,6 @@ detectUpdateChannel: false
 extraResources:
   - from: vendor/ffmpeg/${os}-${arch}
     to: ffmpeg
-# Keeps Chromium's credits, which hold Node.js's licence too, in Mac builds. See the script.
-afterExtract: ./scripts/mac-credits.ts
 # Seals Mac builds with an ad hoc signature, so they open without a Developer ID. See the script.
 afterPack: ./scripts/mac-ad-hoc-sign.ts
 
