@@ -1,5 +1,11 @@
-import { syncProfiles, subscribeProfiles, profileStatus } from "../features/profiles/profiles.ts";
+import {
+  describeProfileError,
+  profileStatus,
+  subscribeProfiles,
+  syncProfiles,
+} from "../features/profiles/profiles.ts";
 import { ProfileGate } from "../features/profiles/ProfileGate.tsx";
+import { ProfileMenu } from "../features/profiles/ProfileMenu.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { hasTitles, ownedKey } from "@mrstreamer/contracts/subscription";
@@ -13,7 +19,7 @@ import { HomeScreen } from "../features/home/HomeScreen.tsx";
 import { GuidePage } from "../features/live/GuidePage.tsx";
 import { ReminderBanners } from "../features/reminders/ReminderBanners.tsx";
 import { SearchPalette } from "../features/search/SearchPalette.tsx";
-import { WindowBar } from "../components/WindowBar.tsx";
+import { BarFrame, Brand, WindowBar } from "../components/WindowBar.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { SettingsPage } from "../features/settings/SettingsPage.tsx";
 import { TitlesPage } from "../features/titles/TitlesPage.tsx";
@@ -25,7 +31,6 @@ import { WatchlistPage } from "../features/watchlist/WatchlistPage.tsx";
 import { ReceiverBar, useReceiverBar } from "../features/watch/ReceiverBar.tsx";
 import { WatchScreen } from "../features/watch/WatchScreen.tsx";
 import { downloadsQuery } from "../lib/downloads.ts";
-import { appError, describeError } from "../lib/errors.ts";
 import { queries, useLastChannel } from "../lib/queries.ts";
 import { cn } from "../lib/utils.ts";
 import { PresentationVisible } from "../lib/presentation.ts";
@@ -50,15 +55,10 @@ export function App() {
       {profile.pending ? null : profile.locked && profile.owner ? (
         <ProfileGate key={`${profile.owner.id}:${profile.owner.revision}`} owner={profile.owner} />
       ) : profile.error !== null ? (
-        <>
-          <WindowBar recovery />
-          <div className="flex items-center gap-4 p-10 text-sm" role="alert">
-            <p className="text-destructive">{describeError(appError(profile.error))}</p>
-            <Button size="sm" onClick={() => setAttempt((count) => count + 1)}>
-              {t("Retry")}
-            </Button>
-          </div>
-        </>
+        <RecoveryScreen
+          message={describeProfileError(profile.error)}
+          onRetry={() => setAttempt((count) => count + 1)}
+        />
       ) : (
         <Screen key={profile.owner ? `${profile.owner.id}:${profile.owner.revision}` : "initial"} />
       )}
@@ -90,7 +90,8 @@ function Screen() {
 
   // Connect shows only with no subscription saved. One whose password or link can't be read
   // stays in the lists with what it loaded, and Settings is where it is entered again.
-  const connect = subscriptions.isSuccess && subscriptions.data.length === 0;
+  const confirmed = subscriptions.data;
+  const connect = confirmed !== undefined && confirmed.length === 0;
   useFeatureEntries(
     subscriptions.isSuccess && !preferences.isPending,
     connect,
@@ -115,22 +116,104 @@ function Screen() {
   }, [client, subscriptions.data]);
   useEffect(() => syncRecordings(client), [client]);
 
-  if (subscriptions.isPending || preferences.isPending) return null;
+  const retrySubscriptions = () => {
+    void subscriptions.refetch();
 
-  if (subscriptions.isError) {
+    if (preferences.isError) void preferences.refetch();
+  };
+
+  if (confirmed === undefined && subscriptions.isError) {
     return (
-      <p className="p-10 text-sm text-destructive">
-        {describeError(appError(subscriptions.error))}
-      </p>
+      <RecoveryScreen
+        message={describeProfileError(subscriptions.error)}
+        busy={subscriptions.isFetching}
+        onRetry={retrySubscriptions}
+      />
     );
   }
 
-  if (connect) return offline ? <Offline page={offline} /> : <ConnectScreen />;
+  if (confirmed === undefined || preferences.isPending) return null;
+
+  const content = connect ? (
+    offline ? (
+      <Offline page={offline} />
+    ) : (
+      <ConnectScreen />
+    )
+  ) : restored ? (
+    <Shell liveOnly={!confirmed.some(hasTitles)} />
+  ) : null;
 
   // The first Home read belongs to restored discovery, not the temporary default All list.
-  if (!restored) return null;
+  if (!content) return null;
 
-  return <Shell liveOnly={!subscriptions.data.some(hasTitles)} />;
+  return (
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1">{content}</div>
+      {subscriptions.isError && (
+        <div className="max-h-[40%] flex-none overflow-y-auto border-t border-white/10 bg-black px-6 py-3">
+          <RecoveryAlert
+            message={describeProfileError(subscriptions.error)}
+            busy={subscriptions.isFetching}
+            onRetry={retrySubscriptions}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Full-window recovery when the current profile or its initial subscription list cannot be read:
+ * keeps the drag bar and profile switcher without mounting pages or personal reads.
+ */
+function RecoveryScreen({
+  message,
+  busy = false,
+  onRetry,
+}: {
+  message: string;
+  busy?: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="flex h-full flex-col">
+      <BarFrame>
+        <Brand />
+        <div className="ml-auto flex shrink-[1000] items-center gap-1.5">
+          <ProfileMenu />
+        </div>
+      </BarFrame>
+      <div className="min-h-0 flex-1 overflow-y-auto p-10">
+        <RecoveryAlert message={message} busy={busy} onRetry={onRetry} />
+      </div>
+    </div>
+  );
+}
+
+/** Accessible retry alert matching Connect's failed-read advice for persistent storage failures. */
+function RecoveryAlert({
+  message,
+  busy = false,
+  onRetry,
+}: {
+  message: string;
+  busy?: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+      <div className="min-w-0 flex-1 wrap-anywhere text-destructive select-text">
+        <p>{message}</p>
+        <p className="mt-1 text-muted-foreground">
+          {t("If Retry fails, quit and reopen Mr. Streamer.")}
+        </p>
+      </div>
+      <Button variant="secondary" size="sm" disabled={busy} onClick={onRetry}>
+        {t("Retry")}
+      </Button>
+    </div>
+  );
 }
 
 /**

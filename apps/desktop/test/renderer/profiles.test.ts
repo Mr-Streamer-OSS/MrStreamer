@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { ipc, SAVED } from "./support.ts";
 import { browseResult } from "./browse-support.ts";
-import { QueryClient } from "@tanstack/react-query";
+import { onlineManager, QueryClient } from "@tanstack/react-query";
+import { desktopQueryClient } from "../../src/renderer/src/lib/query-client.ts";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
 import { t, translate } from "@mrstreamer/core/i18n";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { defined } from "@mrstreamer/core/defined";
 import type { ActiveProfile, LocalProfile } from "@mrstreamer/contracts/profiles";
 import type { InterfaceLanguage } from "@mrstreamer/contracts/language";
@@ -1024,6 +1025,9 @@ it.each([
       expect(named()).toEqual([t("Profile: {name}", { name: "Sam" }), t("Retry")]),
     );
     expect(bar?.textContent).toBe("mr. streamerSSam");
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      t("If Retry fails, quit and reopen Mr. Streamer."),
+    );
 
     ipc.always("language.get", english);
 
@@ -1188,3 +1192,174 @@ it.each(["downloads.pause", "recordings.stop", "window.quit"] as const)(
     await expect(reply).resolves.toBeNull();
   },
 );
+
+it("recovers a refused subscription read after a viewer switch without showing stale personal items", async () => {
+  const previous = onlineManager.isOnline();
+  onTestFinished(() => onlineManager.setOnline(previous));
+  useUi.setState(useUi.getInitialState(), true);
+
+  const privateChannel = {
+    subscriptionId: SAVED.id,
+    id: "ch-default",
+    name: "Default Private Channel",
+    title: "Default Private Channel",
+    tags: [],
+    number: 1,
+    logoUrl: null,
+    categoryIds: [],
+    catchupDays: null,
+    variants: [{ id: "ch-default", name: "Default Private Channel", tags: [], quality: null }],
+  };
+
+  ipc.always("profiles.active", A);
+  ipc.always("profiles.list", [
+    { id: A.id, name: "Default", deleting: false },
+    { id: B.id, name: "Sam", deleting: false },
+  ]);
+  ipc.always("output.status", local(A));
+  ipc.always("language.get", english);
+  ipc.always("subscription.list", [SAVED]);
+  ipc.always("liveBrowse.get", { kind: "all" });
+  ipc.always("library.categories", []);
+  ipc.always("library.browse", browseResult([privateChannel]));
+  ipc.always("viewing.get", {
+    ...viewing(1),
+    favourites: [{ subscriptionId: SAVED.id, id: "ch-default" }],
+  });
+  ipc.always("ondemand.status", { lists: [], metadata: null });
+
+  const view = queryView(desktopQueryClient());
+  unmount = view.unmount;
+  await view.render(createElement(TooltipProvider, null, createElement(App)));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Default Private Channel"));
+
+  // Switch to Sam offline while Sam's subscription read is refused.
+  onlineManager.setOnline(false);
+  ipc.always("profiles.switch", B);
+  ipc.always("profiles.active", B);
+  ipc.always("output.status", local(B));
+  ipc.refuse("subscription.list", { kind: "unexpected", detail: "Subscriptions unreadable." });
+
+  const ui = menu();
+  await ui.press(t("Profile: {name}", { name: t("Default") }));
+  await ui.press("SSam");
+
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "Subscriptions unreadable.",
+    ),
+  );
+  // Stale personal data from Default is gone; recovery keeps the switcher, Retry and restart advice.
+  expect(document.body.textContent).not.toContain("Default Private Channel");
+  expect(document.querySelector("[role=alert]")?.textContent).toContain(
+    t("If Retry fails, quit and reopen Mr. Streamer."),
+  );
+  expect(document.querySelector("header")?.classList.contains("drag")).toBe(true);
+  expect(ui.named(t("Profile: {name}", { name: "Sam" }))).toBeDefined();
+  expect(ui.named(t("Home"))).toBeUndefined();
+  expect(ui.named(t("Search"))).toBeUndefined();
+  expect(ui.named(t("Settings"))).toBeUndefined();
+
+  const subscriptionReadsBeforeRetry = ipc.argsOf("subscription.list").length;
+  await ui.press(t("Retry"));
+  await vi.waitFor(() =>
+    expect(ipc.argsOf("subscription.list").length).toBeGreaterThan(subscriptionReadsBeforeRetry),
+  );
+  expect(onlineManager.isOnline()).toBe(false);
+
+  // The switcher on the recovery bar can still leave the failing viewer for a working one.
+  ipc.always("profiles.switch", AGAIN);
+  ipc.always("profiles.active", AGAIN);
+  ipc.always("output.status", local(AGAIN));
+  ipc.always("subscription.list", [SAVED]);
+  await ui.press(t("Profile: {name}", { name: "Sam" }));
+  await ui.press("DDefault" + t("Main"));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Default Private Channel"));
+  expect(document.querySelector("[role=alert]")).toBeNull();
+
+  // Switching back to Sam while refused again shows recovery, and reconnect refreshes without reissuing profiles.switch.
+  const B_AGAIN: ActiveProfile = { id: B.id, revision: 4 };
+  ipc.always("profiles.switch", B_AGAIN);
+  ipc.always("profiles.active", B_AGAIN);
+  ipc.always("output.status", local(B_AGAIN));
+  ipc.refuse("subscription.list", { kind: "unexpected", detail: "Subscriptions unreadable." });
+  await ui.press(t("Profile: {name}", { name: t("Default") }));
+  await ui.press("SSam");
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "Subscriptions unreadable.",
+    ),
+  );
+  expect(document.body.textContent).not.toContain("Default Private Channel");
+
+  const switchesBeforeReconnect = ipc.argsOf("profiles.switch").length;
+  ipc.always("subscription.list", []);
+  await act(async () => {
+    onlineManager.setOnline(true);
+  });
+  await vi.waitFor(() => expect(document.querySelector("form")).not.toBeNull());
+  expect(document.querySelector("[role=alert]")).toBeNull();
+  expect(ipc.argsOf("profiles.switch")).toHaveLength(switchesBeforeReconnect);
+  expect(document.body.textContent).not.toContain("Default Private Channel");
+});
+
+it("retains confirmed navigation and data for the current viewer when a subscription refresh fails on reconnect", async () => {
+  const previous = onlineManager.isOnline();
+  onTestFinished(() => onlineManager.setOnline(previous));
+  useUi.setState(useUi.getInitialState(), true);
+
+  const channel = {
+    subscriptionId: SAVED.id,
+    id: "ch-kept",
+    name: "Kept Channel",
+    title: "Kept Channel",
+    tags: [],
+    number: 1,
+    logoUrl: null,
+    categoryIds: [],
+    catchupDays: null,
+    variants: [{ id: "ch-kept", name: "Kept Channel", tags: [], quality: null }],
+  };
+
+  ipc.always("profiles.active", A);
+  ipc.always("profiles.list", [{ id: A.id, name: "Default", deleting: false }]);
+  ipc.always("output.status", local(A));
+  ipc.always("language.get", english);
+  ipc.always("subscription.list", [SAVED]);
+  ipc.always("liveBrowse.get", { kind: "all" });
+  ipc.always("library.categories", []);
+  ipc.always("library.browse", browseResult([channel]));
+  ipc.always("viewing.get", viewing(1));
+  ipc.always("ondemand.status", { lists: [], metadata: null });
+
+  const view = queryView(desktopQueryClient());
+  unmount = view.unmount;
+  await view.render(createElement(TooltipProvider, null, createElement(App)));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Kept Channel"));
+
+  // A reconnect refetch fails: confirmed data and working navigation stay mounted alongside Retry.
+  onlineManager.setOnline(false);
+  ipc.refuse("subscription.list", { kind: "unexpected", detail: "Subscriptions refresh failed." });
+  await act(async () => {
+    onlineManager.setOnline(true);
+  });
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "Subscriptions refresh failed.",
+    ),
+  );
+  expect(document.querySelector("[role=alert]")?.textContent).toContain(
+    t("If Retry fails, quit and reopen Mr. Streamer."),
+  );
+  expect(document.body.textContent).toContain("Kept Channel");
+  expect(menu().named(t("Home"))).toBeDefined();
+  expect(menu().named(t("Live TV"))).toBeDefined();
+
+  // Retrying offline recovers and clears the alert without losing the current viewer's screen.
+  onlineManager.setOnline(false);
+  ipc.always("subscription.list", [SAVED]);
+  await menu().press(t("Retry"));
+  await vi.waitFor(() => expect(document.querySelector("[role=alert]")).toBeNull());
+  expect(document.body.textContent).toContain("Kept Channel");
+  expect(menu().named(t("Home"))).toBeDefined();
+});
