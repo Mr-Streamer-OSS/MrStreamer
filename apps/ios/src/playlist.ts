@@ -74,6 +74,7 @@ export function playlistProvider(
 
   /** `url`'s answer, its network and HTTP failures typed, its redirects held to `from`. */
   async function open(url: string, timeoutMs: number, signal?: AbortSignal, from = url) {
+    signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
 
@@ -89,6 +90,11 @@ export function playlistProvider(
     } catch (cause) {
       if (signal?.aborted) throw cause;
       throw unreachable(cause);
+    }
+
+    if (signal?.aborted) {
+      void response.body?.cancel().catch(() => {});
+      throw signal.reason;
     }
 
     if (!response.ok || !response.body) {
@@ -132,15 +138,8 @@ export function playlistProvider(
         read.stop.abort();
       };
 
-      read.promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", leave));
-
-      if (signal.aborted) {
-        leave();
-
-        return;
-      }
-
       signal.addEventListener("abort", leave, { once: true });
+      read.promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", leave));
     });
   }
 
@@ -158,11 +157,6 @@ export function playlistProvider(
     const promise = (async () => {
       try {
         const { body, size } = await open(account.link, PLAYLIST_TIMEOUT_MS, stop.signal);
-
-        if (stop.signal.aborted) {
-          void body.cancel().catch(() => {});
-          throw stop.signal.reason;
-        }
 
         if (size !== null && size > PLAYLIST_BYTES) {
           void body.cancel().catch(() => {});
@@ -191,9 +185,10 @@ export function playlistProvider(
         try {
           for (;;) {
             const { done, value } = await pieces.read();
+            // A chunk or EOF may already be buffered when the final waiter cancels the request.
+            stop.signal.throwIfAborted();
 
             if (done) break;
-            stop.signal.throwIfAborted();
             bytes += value.byteLength;
 
             if (bytes > PLAYLIST_BYTES) throw tooLarge();
@@ -201,9 +196,6 @@ export function playlistProvider(
 
             if (reader.playlist === false) throw notAPlaylist(origin);
           }
-
-          // EOF may already be buffered when the final waiter cancels the request.
-          stop.signal.throwIfAborted();
         } catch (cause) {
           cancel();
           throw cause;
@@ -247,13 +239,20 @@ export function playlistProvider(
   /** The first line, read alone and afresh: whether the link is a playlist, and its guide. */
   async function firstLine(signal?: AbortSignal) {
     const pieces = (await open(account.link, CHECK_TIMEOUT_MS, signal)).body.getReader();
+
+    const cancel = () => {
+      void pieces.cancel().catch(() => {});
+    };
+
     const decoder = new TextDecoder();
     const reader = m3uReader();
     let characters = 0;
+    signal?.addEventListener("abort", cancel, { once: true });
 
     try {
       while (reader.playlist === null) {
         const { done, value } = await pieces.read();
+        signal?.throwIfAborted();
 
         if (done) {
           reader.push(decoder.decode());
@@ -276,7 +275,8 @@ export function playlistProvider(
       if (signal?.aborted) throw cause;
       throw unreachable(cause);
     } finally {
-      void pieces.cancel().catch(() => {});
+      signal?.removeEventListener("abort", cancel);
+      cancel();
     }
 
     return { playlist: reader.playlist === true, guideUrl: reader.guideUrl };

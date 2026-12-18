@@ -972,8 +972,9 @@ describe("shared playlist reads", () => {
     const leaving = new AbortController();
     const abandoned = provider.liveCatalogue(leaving.signal);
     await vi.waitFor(() => expect(requests).toHaveLength(2));
-    await new Promise<void>((resolve) => setImmediate(resolve));
     requests[1]!.send("#EXTM3U\n" + entries(["abandoned"]));
+    // Let the reader consume the body chunk and park on the next read before EOF arrives.
+    await new Promise<void>((resolve) => setImmediate(resolve));
     requests[1]!.end();
     leaving.abort();
     await expect(abandoned).rejects.toBe(leaving.signal.reason);
@@ -993,6 +994,43 @@ describe("shared playlist reads", () => {
     requests[2]!.send("#EXTM3U\n" + entries(["fresh"]));
     requests[2]!.end();
     expect((await next).channels.map((channel) => channel.name)).toEqual(["fresh"]);
+  });
+
+  it("cancels a header read mid-stream without reporting it as a non-playlist", async () => {
+    const { playlistProvider } = await import("../src/playlist.ts");
+    let reading = false;
+    let cancelled = false;
+    let requestSignal: AbortSignal | undefined;
+
+    const provider = playlistProvider(
+      { link },
+      {
+        userAgent: "test",
+        fetch: async (_url, init = {}) => {
+          requestSignal = init.signal ?? undefined;
+
+          // Intentionally ignore init.signal on the stream to exercise reader cancellation too.
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              pull: () => {
+                reading = true;
+              },
+              cancel: () => {
+                cancelled = true;
+              },
+            }),
+          );
+        },
+      },
+    );
+
+    const leaving = new AbortController();
+    const checking = provider.authenticate(leaving.signal);
+    await vi.waitFor(() => expect(reading).toBe(true));
+    leaving.abort();
+    await expect(checking).rejects.toBe(leaving.signal.reason);
+    expect(requestSignal?.aborted).toBe(true);
+    expect(cancelled).toBe(true);
   });
 });
 
