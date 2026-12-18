@@ -211,6 +211,7 @@ export const en = {
   "titles in their own tab, channels only in Live TV":
     "titles in their own tab, channels only in Live TV",
   "Next episode": "Next episode",
+  "Continue without saving": "Continue without saving",
   "plays automatically": "plays automatically",
   "Next episode delay": "Next episode delay",
   "Seek step": "Seek step",

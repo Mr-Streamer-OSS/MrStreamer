@@ -214,6 +214,7 @@ export const nl: Translation = {
   "titles in their own tab, channels only in Live TV":
     "titels in een eigen tabblad, zenders alleen in Live-tv",
   "Next episode": "Volgende aflevering",
+  "Continue without saving": "Doorgaan zonder op te slaan",
   "plays automatically": "speelt automatisch",
   "Next episode delay": "Wachttijd volgende aflevering",
   "Seek step": "Spoelstap",

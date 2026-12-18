@@ -1030,7 +1030,7 @@ describe("when saving progress fails before advancing", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(REFUSED);
     const writesBeforeContinue = ipc.argsOf("viewing.recordProgress").length;
 
-    await press("Next episode");
+    await press("Continue without saving");
     await wait(0);
 
     expect(opened()).toEqual(["e13", "e21"]);
@@ -1196,6 +1196,7 @@ describe("when saving progress fails before advancing", () => {
       nextSaveFailed: true,
     });
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(REFUSED);
+    expect(text()).toContain("Continue without saving");
 
     ipc.always("viewing.recordProgress", stored);
     await press("Retry");

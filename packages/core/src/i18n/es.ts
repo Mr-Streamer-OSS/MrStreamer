@@ -218,6 +218,7 @@ export const es: Translation = {
   "titles in their own tab, channels only in Live TV":
     "títulos en su propia pestaña, canales solo en TV en directo",
   "Next episode": "Siguiente episodio",
+  "Continue without saving": "Continuar sin guardar",
   "plays automatically": "reproducción automática",
   "Next episode delay": "Espera para el siguiente episodio",
   "Seek step": "Salto",

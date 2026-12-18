@@ -410,7 +410,7 @@ export function TitleWatch() {
                 onClick={() => titlePlayer.playNext({ skipSave: true })}
               >
                 <SkipForward />
-                {t("Next episode")}
+                {t("Continue without saving")}
               </Button>
             </div>
           )}
@@ -1153,7 +1153,7 @@ function NextUp({ series }: { series: SeriesDetails }) {
             onClick={() => titlePlayer.playNext({ skipSave: true })}
           >
             <SkipForward />
-            {t("Next episode")}
+            {t("Continue without saving")}
           </Button>
           <Button variant="ghost" size="lg" onClick={() => toEpisodes(series)}>
             {t("Episodes")}

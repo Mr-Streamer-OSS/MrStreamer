@@ -21,10 +21,9 @@ import {
 // An episode knows the next one in its series: the next the viewer hasn't watched, in the version
 // that plays, since one played or marked watched already is passed over. At its end that one
 // plays after a countdown, unless the viewer turned it off or cancels; Next plays it at once.
-// The next episode opens only once main kept this episode's progress, unless the viewer
-// deliberately chooses to advance without saving: a refused save stops the countdown, warns, and
-// offers Retry or Next episode. Which one it is comes from the viewing record alone: it is asked
-// as the episode opens, as the record changes, as the episode ends and once more before the next
+// If saving progress fails, the countdown stops. The viewer can retry the save or choose
+// Continue without saving. The viewing record determines the next episode. The player reads it
+// when the episode opens, when the record changes, at the end and once more before the next
 // one opens, so a mark made meanwhile counts, and while the record doesn't answer none is offered
 // and none opens. A mark alone never stops, moves or starts anything that plays. Watching an
 // episode into its credits records that the series is finished once no numbered episode is left
@@ -305,7 +304,7 @@ export interface TitlePlayerState {
   readonly countdown: number | null;
   /**
    * Saving this streamed episode's progress failed before advancing: the countdown stopped and
-   * the transition UI offers Retry (save and advance) or Next episode (advance without saving).
+   * the transition UI offers Retry (save and advance) or Continue without saving.
    */
   readonly nextSaveFailed: boolean;
   /**
