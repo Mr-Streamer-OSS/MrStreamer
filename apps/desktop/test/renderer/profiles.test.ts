@@ -1235,12 +1235,17 @@ it("recovers a refused subscription read after a viewer switch without showing s
 
   // Switch to Sam offline while Sam's subscription read is refused.
   onlineManager.setOnline(false);
+  const preferencesReadsBeforeSwitch = ipc.argsOf("preferences.get").length;
+  const liveBrowseReadsBeforeSwitch = ipc.argsOf("liveBrowse.get").length;
   ipc.always("profiles.switch", B);
   ipc.always("profiles.active", B);
   ipc.always("output.status", local(B));
   ipc.refuse("subscription.list", { kind: "unexpected", detail: "Subscriptions unreadable." });
 
   const ui = menu();
+  await vi.waitFor(() =>
+    expect(ui.named(t("Profile: {name}", { name: t("Default") }))).toBeDefined(),
+  );
   await ui.press(t("Profile: {name}", { name: t("Default") }));
   await ui.press("SSam");
 
@@ -1249,13 +1254,15 @@ it("recovers a refused subscription read after a viewer switch without showing s
       "Subscriptions unreadable.",
     ),
   );
-  // Stale personal data from Default is gone; recovery keeps the switcher, Retry and restart advice.
+  // Stale personal data from Default is gone and no personal reads fire while subscriptions fail.
   expect(document.body.textContent).not.toContain("Default Private Channel");
+  expect(ipc.argsOf("preferences.get")).toHaveLength(preferencesReadsBeforeSwitch);
+  expect(ipc.argsOf("liveBrowse.get")).toHaveLength(liveBrowseReadsBeforeSwitch);
   expect(document.querySelector("[role=alert]")?.textContent).toContain(
     t("If Retry fails, quit and reopen Mr. Streamer."),
   );
   expect(document.querySelector("header")?.classList.contains("drag")).toBe(true);
-  expect(ui.named(t("Profile: {name}", { name: "Sam" }))).toBeDefined();
+  await vi.waitFor(() => expect(ui.named(t("Profile: {name}", { name: "Sam" }))).toBeDefined());
   expect(ui.named(t("Home"))).toBeUndefined();
   expect(ui.named(t("Search"))).toBeUndefined();
   expect(ui.named(t("Settings"))).toBeUndefined();
@@ -1283,6 +1290,9 @@ it("recovers a refused subscription read after a viewer switch without showing s
   ipc.always("profiles.active", B_AGAIN);
   ipc.always("output.status", local(B_AGAIN));
   ipc.refuse("subscription.list", { kind: "unexpected", detail: "Subscriptions unreadable." });
+  await vi.waitFor(() =>
+    expect(ui.named(t("Profile: {name}", { name: t("Default") }))).toBeDefined(),
+  );
   await ui.press(t("Profile: {name}", { name: t("Default") }));
   await ui.press("SSam");
   await vi.waitFor(() =>
@@ -1332,7 +1342,8 @@ it("retains confirmed navigation and data for the current viewer when a subscrip
   ipc.always("viewing.get", viewing(1));
   ipc.always("ondemand.status", { lists: [], metadata: null });
 
-  const view = queryView(desktopQueryClient());
+  const queryClient = desktopQueryClient();
+  const view = queryView(queryClient);
   unmount = view.unmount;
   await view.render(createElement(TooltipProvider, null, createElement(App)));
   await vi.waitFor(() => expect(document.body.textContent).toContain("Kept Channel"));
@@ -1357,9 +1368,31 @@ it("retains confirmed navigation and data for the current viewer when a subscrip
 
   // Retrying offline recovers and clears the alert without losing the current viewer's screen.
   onlineManager.setOnline(false);
-  ipc.always("subscription.list", [SAVED]);
+  const alertFooter = document.querySelector("[role=alert]")?.parentElement;
+  expect(alertFooter?.style.marginBottom).toBe("var(--receiver-bar, 0px)");
+  const retryButton = menu().named(t("Retry"))!;
+  await act(async () => retryButton.focus());
+  const heldRetry = ipc.hold("subscription.list");
   await menu().press(t("Retry"));
+  await vi.waitFor(() => expect(retryButton.getAttribute("aria-busy")).toBe("true"));
+  expect(document.activeElement).toBe(retryButton);
+  await act(async () => heldRetry.resolve([SAVED]));
   await vi.waitFor(() => expect(document.querySelector("[role=alert]")).toBeNull());
   expect(document.body.textContent).toContain("Kept Channel");
   expect(menu().named(t("Home"))).toBeDefined();
+
+  // A failed preferences read also surfaces Retry without hiding the current viewer's navigation.
+  ipc.refuse("preferences.get", { kind: "unexpected", detail: "Preferences unreadable." });
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: queries.preferences().queryKey });
+  });
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "Preferences unreadable.",
+    ),
+  );
+  expect(menu().named(t("Home"))).toBeDefined();
+  ipc.always("preferences.get", ipc.snapshot(defaultPreferences));
+  await menu().press(t("Retry"));
+  await vi.waitFor(() => expect(document.querySelector("[role=alert]")).toBeNull());
 });

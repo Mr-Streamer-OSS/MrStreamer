@@ -305,22 +305,12 @@ export function DownloadsPage({ standalone = false }: { standalone?: boolean }) 
           )}
         </div>
         {list.error ? (
-          <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm">
-            <div className="min-w-0 flex-1 wrap-anywhere text-destructive select-text">
-              <p>{describeError(appError(list.error))}</p>
-              <p className="mt-1 text-muted-foreground">
-                {t("If Retry fails, quit and reopen Mr. Streamer.")}
-              </p>
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={list.isFetching}
-              onClick={() => void list.refetch()}
-            >
-              {t("Retry")}
-            </Button>
-          </div>
+          <RecoveryAlert
+            className="mb-4"
+            message={describeError(appError(list.error))}
+            busy={list.isFetching}
+            onRetry={() => void list.refetch()}
+          />
         ) : list.data && items.length === 0 ? (
           <p className="text-[0.9375rem] text-muted-foreground">
             {t("Nothing downloaded yet. Download a movie or an episode from its details.")}
@@ -365,6 +355,44 @@ export function DownloadsPage({ standalone = false }: { standalone?: boolean }) 
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Accessible Retry alert matching Connect's failed-read advice for persistent storage failures.
+ * Keeps keyboard focus on Retry while a refetch is in flight rather than disabling it.
+ */
+export function RecoveryAlert({
+  message,
+  busy = false,
+  onRetry,
+  className,
+}: {
+  message: string;
+  busy?: boolean;
+  onRetry: () => void;
+  className?: string;
+}) {
+  return (
+    <div role="alert" className={cn("flex flex-wrap items-center gap-3 text-sm", className)}>
+      <div className="min-w-0 flex-1 wrap-anywhere text-destructive select-text">
+        <p>{message}</p>
+        <p className="mt-1 text-muted-foreground">
+          {t("If Retry fails, quit and reopen Mr. Streamer.")}
+        </p>
+      </div>
+      <Button
+        variant="secondary"
+        size="sm"
+        aria-disabled={busy || undefined}
+        aria-busy={busy || undefined}
+        onClick={() => {
+          if (!busy) onRetry();
+        }}
+      >
+        {t("Retry")}
+      </Button>
     </div>
   );
 }

@@ -9,9 +9,8 @@ import { ProfileMenu } from "../features/profiles/ProfileMenu.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { hasTitles, ownedKey } from "@mrstreamer/contracts/subscription";
-import { t } from "@mrstreamer/core/i18n";
 import { ConnectScreen } from "../features/connect/ConnectScreen.tsx";
-import { DownloadsPage } from "../features/downloads/DownloadsPage.tsx";
+import { DownloadsPage, RecoveryAlert } from "../features/downloads/DownloadsPage.tsx";
 import { RecordingsPage } from "../features/recordings/RecordingsPage.tsx";
 import { syncRecordings } from "../features/recordings/recordings.ts";
 import { QuitDialog } from "../features/recordings/QuitDialog.tsx";
@@ -20,7 +19,6 @@ import { GuidePage } from "../features/live/GuidePage.tsx";
 import { ReminderBanners } from "../features/reminders/ReminderBanners.tsx";
 import { SearchPalette } from "../features/search/SearchPalette.tsx";
 import { BarFrame, Brand, WindowBar } from "../components/WindowBar.tsx";
-import { Button } from "../components/ui/button.tsx";
 import { SettingsPage } from "../features/settings/SettingsPage.tsx";
 import { TitlesPage } from "../features/titles/TitlesPage.tsx";
 import { UpdateReminder } from "../features/updates/UpdateReminder.tsx";
@@ -70,9 +68,15 @@ export function App() {
 
 function Screen() {
   const subscriptions = useQuery(queries.subscriptions());
-  const preferences = useQuery(queries.preferences());
-  const updateOffer = !!useQuery(queries.updates()).data?.offer;
-  const remembered = useQuery(queries.rememberedLiveBrowse());
+  const confirmed = subscriptions.data;
+  const ready = confirmed !== undefined;
+  const preferences = useQuery({ ...queries.preferences(), enabled: ready });
+  const updateOffer = !!useQuery({ ...queries.updates(), enabled: ready }).data?.offer;
+
+  const remembered = useQuery({
+    ...queries.rememberedLiveBrowse(),
+    enabled: ready && confirmed.length > 0,
+  });
 
   // Main resolves supported remembered discovery and legacy downgrade writes once per startup.
   const [restored, setRestored] = useState(false);
@@ -90,8 +94,7 @@ function Screen() {
 
   // Connect shows only with no subscription saved. One whose password or link can't be read
   // stays in the lists with what it loaded, and Settings is where it is entered again.
-  const confirmed = subscriptions.data;
-  const connect = confirmed !== undefined && confirmed.length === 0;
+  const connect = ready && confirmed.length === 0;
   useFeatureEntries(
     subscriptions.isSuccess && !preferences.isPending,
     connect,
@@ -116,23 +119,29 @@ function Screen() {
   }, [client, subscriptions.data]);
   useEffect(() => syncRecordings(client), [client]);
 
-  const retrySubscriptions = () => {
-    void subscriptions.refetch();
+  const retryFailed = () => {
+    if (subscriptions.isError) void subscriptions.refetch();
 
     if (preferences.isError) void preferences.refetch();
   };
 
-  if (confirmed === undefined && subscriptions.isError) {
+  if (!ready && subscriptions.isError) {
     return (
       <RecoveryScreen
         message={describeProfileError(subscriptions.error)}
         busy={subscriptions.isFetching}
-        onRetry={retrySubscriptions}
+        onRetry={retryFailed}
       />
     );
   }
 
-  if (confirmed === undefined || preferences.isPending) return null;
+  if (!ready || preferences.isPending) return null;
+
+  const refreshFailure = subscriptions.isError
+    ? subscriptions.error
+    : preferences.isError
+      ? preferences.error
+      : null;
 
   const content = connect ? (
     offline ? (
@@ -141,7 +150,7 @@ function Screen() {
       <ConnectScreen />
     )
   ) : restored ? (
-    <Shell liveOnly={!confirmed.some(hasTitles)} />
+    <Shell liveOnly={!confirmed.some(hasTitles)} alerted={refreshFailure !== null} />
   ) : null;
 
   // The first Home read belongs to restored discovery, not the temporary default All list.
@@ -150,12 +159,18 @@ function Screen() {
   return (
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1">{content}</div>
-      {subscriptions.isError && (
-        <div className="max-h-[40%] flex-none overflow-y-auto border-t border-white/10 bg-black px-6 py-3">
+      {refreshFailure !== null && (
+        <div
+          className="max-h-[40%] flex-none overflow-y-auto border-t border-white/10 bg-black px-6 py-3"
+          style={connect ? undefined : { marginBottom: "var(--receiver-bar, 0px)" }}
+        >
           <RecoveryAlert
-            message={describeProfileError(subscriptions.error)}
-            busy={subscriptions.isFetching}
-            onRetry={retrySubscriptions}
+            message={describeProfileError(refreshFailure)}
+            busy={
+              (subscriptions.isError && subscriptions.isFetching) ||
+              (preferences.isError && preferences.isFetching)
+            }
+            onRetry={retryFailed}
           />
         </div>
       )}
@@ -191,31 +206,6 @@ function RecoveryScreen({
   );
 }
 
-/** Accessible retry alert matching Connect's failed-read advice for persistent storage failures. */
-function RecoveryAlert({
-  message,
-  busy = false,
-  onRetry,
-}: {
-  message: string;
-  busy?: boolean;
-  onRetry: () => void;
-}) {
-  return (
-    <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
-      <div className="min-w-0 flex-1 wrap-anywhere text-destructive select-text">
-        <p>{message}</p>
-        <p className="mt-1 text-muted-foreground">
-          {t("If Retry fails, quit and reopen Mr. Streamer.")}
-        </p>
-      </div>
-      <Button variant="secondary" size="sm" disabled={busy} onClick={onRetry}>
-        {t("Retry")}
-      </Button>
-    </div>
-  );
-}
-
 /**
  * The page (Home, Live TV, Movies, Series, Watchlist, Downloads or Recordings), with details, Watch and a playing title
  * opening over it. The page stays laid out underneath, so leaving any of them finds it scrolled
@@ -225,7 +215,7 @@ function RecoveryAlert({
  * page, and the pages end above. A reminder that told shows its notice over all of them. The
  * launch's update reminder waits for the page with nothing over it.
  */
-function Shell({ liveOnly }: { liveOnly: boolean }) {
+function Shell({ liveOnly, alerted = false }: { liveOnly: boolean; alerted?: boolean }) {
   const view = useUi((state) => (liveOnly && !withoutTitles(state.view) ? "home" : state.view));
   const watching = useUi((state) => state.watching);
   const playingTitle = useUi((state) => state.playingTitle);
@@ -279,7 +269,10 @@ function Shell({ liveOnly }: { liveOnly: boolean }) {
   return (
     <>
       <div
-        className={cn("h-[calc(100%-var(--receiver-bar,0px))]", covered && "invisible")}
+        className={cn(
+          alerted ? "h-full" : "h-[calc(100%-var(--receiver-bar,0px))]",
+          covered && "invisible",
+        )}
         inert={!pageActive || settingsOpen ? true : undefined}
       >
         <PresentationVisible value={!covered}>
