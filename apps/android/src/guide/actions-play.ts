@@ -1,6 +1,6 @@
 import { preview, providerRequired, isExample } from "../preview/session.ts";
 import { Fragment, createElement as h, useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { Text, useWindowDimensions, View } from "react-native";
 import type { Programme } from "@mrstreamer/contracts/guide";
 import { t as sharedT } from "@mrstreamer/core/i18n";
 import type { LiveCatalogue, ProviderChannel } from "@mrstreamer/core/provider";
@@ -12,7 +12,7 @@ import { libraryIntents } from "../library/intents.ts";
 import { nativeCredentials } from "../platform/credentials.ts";
 import { useStore } from "../platform/store.ts";
 import { inTasks } from "../platform/tasks.ts";
-import { colors } from "../ui/theme.ts";
+import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
 import { programmeEntry } from "../play-entry/programme.ts";
 import type { ChannelIdentity } from "./routes.ts";
 import { catalogue } from "./catalogue.ts";
@@ -101,6 +101,7 @@ export function ProgrammeActions({
 }) {
   const state = useStore(sources.state);
   const { play } = useStore(libraryIntents.state);
+  const stacked = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
   const [retry, setRetry] = useState(0);
 
   const matches =
@@ -226,19 +227,26 @@ export function ProgrammeActions({
     entry
       ? h(
           View,
-          { style: { flexDirection: "row", gap: 8, paddingTop: 20, paddingHorizontal: inset } },
+          {
+            style: {
+              flexDirection: stacked ? "column" : "row",
+              gap: 8,
+              paddingTop: 20,
+              paddingHorizontal: inset,
+            },
+          },
           h(Button, {
             label: t("Watch live"),
             icon: "play-arrow",
             filled: true,
-            grow: true,
+            grow: !stacked,
             onPress: () => run(false),
           }),
           entry.archive
             ? h(Button, {
                 label: t(programme.stop <= Date.now() ? "Catch-up" : "Play from start"),
                 icon: "replay",
-                grow: true,
+                grow: !stacked,
                 onPress: () => run(true),
               })
             : null,
@@ -249,8 +257,8 @@ export function ProgrammeActions({
           View,
           {
             style: {
-              flexDirection: "row",
-              alignItems: "center",
+              flexDirection: stacked ? "column" : "row",
+              alignItems: stacked ? "flex-start" : "center",
               gap: 8,
               paddingTop: 16,
               paddingHorizontal: inset,
@@ -260,7 +268,12 @@ export function ProgrammeActions({
             Text,
             {
               accessibilityLiveRegion: "polite",
-              style: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 20 },
+              style: {
+                ...(stacked ? null : { flex: 1 }),
+                color: colors.text,
+                fontSize: 14,
+                lineHeight: 20,
+              },
             },
             line,
           ),

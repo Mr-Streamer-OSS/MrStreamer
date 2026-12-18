@@ -1,11 +1,11 @@
 import { useEffect, useRef, type ComponentRef } from "react";
-import { AccessibilityInfo, Text, View } from "react-native";
+import { AccessibilityInfo, Text, useWindowDimensions, View } from "react-native";
 import type { EdgeInsets } from "react-native-safe-area-context";
 import type { NavigationLayout } from "../navigation/destinations.ts";
 import { useOpenShared } from "../navigation/open.ts";
 import { t } from "../navigation/copy.ts";
 import { IconButton } from "./icon-button.tsx";
-import { colors } from "./theme.ts";
+import { colors, LARGE_TEXT_SCALE } from "./theme.ts";
 
 /**
  * A screen's top app bar. A destination's root shows its title, with Search, Downloads and
@@ -38,6 +38,7 @@ export function TopAppBar({
   }, [focusTitle, title]);
   const bar = layout === "bar";
   const margin = bar ? 16 : 24;
+  const large = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
 
   return (
     <View
@@ -48,7 +49,7 @@ export function TopAppBar({
         paddingTop: insets.top,
         // Back's 48dp target pads its 24dp icon by 12dp.
         paddingLeft: insets.left + (onBack ? margin - 12 : margin),
-        paddingRight: insets.right + (bar ? 4 : margin),
+        paddingRight: insets.right + (!onBack && bar ? 4 : margin),
         backgroundColor: colors.background,
       }}
     >
@@ -56,10 +57,12 @@ export function TopAppBar({
       <Text
         ref={heading}
         accessibilityRole="header"
-        numberOfLines={1}
+        numberOfLines={large ? 2 : 1}
         style={{
           flex: 1,
+          minWidth: 0,
           paddingLeft: onBack ? 12 : 0,
+          paddingVertical: large ? 8 : 0,
           color: colors.text,
           fontSize: 22,
           lineHeight: 28,

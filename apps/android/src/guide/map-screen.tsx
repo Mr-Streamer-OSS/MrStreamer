@@ -17,7 +17,7 @@ import { sources } from "../bootstrap/sources.ts";
 import { destinationIn } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
-import { colors } from "../ui/theme.ts";
+import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
 import { useLocale } from "./catalogue.ts";
 import { guides, type GuideRefusal } from "./guide-sources.ts";
 import { useGuideStart, useListingRevision, useMapInput } from "./hooks.ts";
@@ -194,6 +194,7 @@ function MapRow({
   onPress: () => void;
 }) {
   const mapping = row.mapped ?? sharedT("Automatic");
+  const stacked = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
 
   return (
     <Press
@@ -225,6 +226,7 @@ function MapRow({
       >
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={1.25}
           style={{
             color: row.listed ? colors.text : colors.inactive,
             fontSize: row.listed ? 11 : 10,
@@ -238,16 +240,28 @@ function MapRow({
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text style={text.title}>{row.title}</Text>
         {row.line ? <Text style={text.secondary}>{row.line}</Text> : null}
+        {stacked ? (
+          <Text
+            style={[
+              text.secondary,
+              row.mapped !== null && { color: colors.text, fontWeight: "500" },
+            ]}
+          >
+            {mapping}
+          </Text>
+        ) : null}
       </View>
-      <Text
-        style={[
-          text.secondary,
-          { flexShrink: 1, maxWidth: "40%", textAlign: "right" },
-          row.mapped !== null && { color: colors.text, fontWeight: "500" },
-        ]}
-      >
-        {mapping}
-      </Text>
+      {stacked ? null : (
+        <Text
+          style={[
+            text.secondary,
+            { flexShrink: 1, maxWidth: "40%", textAlign: "right" },
+            row.mapped !== null && { color: colors.text, fontWeight: "500" },
+          ]}
+        >
+          {mapping}
+        </Text>
+      )}
     </Press>
   );
 }
@@ -292,6 +306,7 @@ function ChannelMap({
   const links = guides.useLinks();
   const revision = useListingRevision();
   const insets = useSafeAreaInsets();
+  const stacked = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
   const saved = input.mappings.get(channelKey) ?? null;
   const channel = describe(channelKey, input);
   const own = guide.guideIdsOf(channelKey);
@@ -407,18 +422,30 @@ function ChannelMap({
                 const programme = read.listing[at];
 
                 return programme ? (
-                  <View key={at} style={{ flexDirection: "row", alignItems: "baseline", gap: 16 }}>
-                    <Text style={[text.note, { width: 104 }]}>
+                  <View
+                    key={at}
+                    style={{
+                      flexDirection: stacked ? "column" : "row",
+                      alignItems: stacked ? "stretch" : "baseline",
+                      gap: stacked ? 2 : 16,
+                    }}
+                  >
+                    <Text style={[text.note, stacked ? undefined : { width: 104 }]}>
                       {sharedT(at === "now" ? "Now" : "Next")}
                     </Text>
                     <Text
-                      style={{ color: colors.text, fontSize: 15, lineHeight: 20, minWidth: 40 }}
+                      style={{
+                        color: colors.text,
+                        fontSize: 15,
+                        lineHeight: 20,
+                        ...(stacked ? null : { minWidth: 40 }),
+                      }}
                     >
                       {formatDate(programme.start, "time")}
                     </Text>
                     <Text
                       style={{
-                        flex: 1,
+                        ...(stacked ? null : { flex: 1 }),
                         color: colors.text,
                         fontSize: 15,
                         lineHeight: 20,
@@ -456,15 +483,14 @@ function ChannelMap({
       ) : null}
       <View
         style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
+          flexDirection: stacked ? "column" : "row",
           gap: 8,
           paddingTop: 16,
           paddingHorizontal: inset,
         }}
       >
-        <Button label={sharedT("Save")} filled grow onPress={() => change(id)} />
-        {saved ? <Button label={t("Clear")} grow onPress={() => change(null)} /> : null}
+        <Button label={sharedT("Save")} filled grow={!stacked} onPress={() => change(id)} />
+        {saved ? <Button label={t("Clear")} grow={!stacked} onPress={() => change(null)} /> : null}
       </View>
       <Text style={[text.note, { paddingTop: 16, paddingHorizontal: inset }]}>
         {t("Clear goes back to Automatic: its own ids, in its provider's guide first.")}

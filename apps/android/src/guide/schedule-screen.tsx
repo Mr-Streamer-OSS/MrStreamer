@@ -9,7 +9,7 @@ import { destinationIn, useOpenShared } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
 import { IconButton } from "../ui/icon-button.tsx";
-import { colors } from "../ui/theme.ts";
+import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
 import { useLocale } from "./catalogue.ts";
 import { guides } from "./guide-sources.ts";
 import { localDay, type GuideStatus, type ScheduleItem } from "./guide.ts";
@@ -126,6 +126,8 @@ function Schedule({
 }) {
   const key = channelKey(identity);
   const now = Date.now();
+  const { fontScale } = useWindowDimensions();
+  const large = fontScale >= LARGE_TEXT_SCALE;
   const insets = useSafeAreaInsets();
   const openShared = useOpenShared();
   const links = guides.useLinks();
@@ -133,6 +135,8 @@ function Schedule({
   const today = localDay(now).from;
   const schedule = useSchedule(key, day);
   const label = dayLabel(day, now);
+  const date = formatDate(day.from, "weekdayDay");
+  const showDate = label !== date;
   const statuses = [identity.sourceId, ...links.map((link) => link.id)].map(guide.status);
 
   const setDay = (from: number | null) =>
@@ -162,30 +166,49 @@ function Schedule({
           <View
             style={{
               flexDirection: "row",
+              flexWrap: "wrap",
               alignItems: "center",
               minHeight: 48,
               paddingHorizontal: 4,
+              paddingVertical: large ? 4 : 0,
             }}
           >
-            <IconButton
-              icon="chevron-left"
-              label={t("Previous day")}
-              onPress={() => setDay(localDay(day.from, -1).from)}
-            />
-            <Text accessibilityRole="header" style={[text.heading, { flexShrink: 1 }]}>
-              {label}
-            </Text>
-            {label === formatDate(day.from, "weekdayDay") ? null : (
-              <Text style={[text.secondary, { paddingLeft: 8, flexShrink: 1 }]}>
-                {formatDate(day.from, "weekdayDay")}
-              </Text>
-            )}
-            <IconButton
-              icon="chevron-right"
-              label={t("Next day")}
-              onPress={() => setDay(localDay(day.from, 1).from)}
-            />
-            <View style={{ flex: 1 }} />
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                ...(large ? { width: "100%" } : { flexShrink: 1 }),
+              }}
+            >
+              <IconButton
+                icon="chevron-left"
+                label={t("Previous day")}
+                onPress={() => setDay(localDay(day.from, -1).from)}
+              />
+              {large ? (
+                <View style={{ flex: 1, minWidth: 0, gap: 2, paddingVertical: 4 }}>
+                  <Text accessibilityRole="header" style={text.heading}>
+                    {label}
+                  </Text>
+                  {showDate ? <Text style={text.secondary}>{date}</Text> : null}
+                </View>
+              ) : (
+                <>
+                  <Text accessibilityRole="header" style={[text.heading, { flexShrink: 1 }]}>
+                    {label}
+                  </Text>
+                  {showDate ? (
+                    <Text style={[text.secondary, { paddingLeft: 8, flexShrink: 1 }]}>{date}</Text>
+                  ) : null}
+                </>
+              )}
+              <IconButton
+                icon="chevron-right"
+                label={t("Next day")}
+                onPress={() => setDay(localDay(day.from, 1).from)}
+              />
+            </View>
+            {large ? null : <View style={{ flexGrow: 1 }} />}
             {day.from === today ? null : (
               <Press
                 accessibilityLabel={t("Today")}
@@ -255,7 +278,12 @@ function Schedule({
               accessibilityState={{ disabled: schedule.busy }}
               disabled={schedule.busy}
               onPress={schedule.more}
-              style={{ minHeight: 48, justifyContent: "center", paddingLeft: 76, paddingRight: 16 }}
+              style={{
+                minHeight: 48,
+                justifyContent: "center",
+                paddingLeft: large ? 16 : Math.round(76 * Math.max(1, fontScale)),
+                paddingRight: 16,
+              }}
             >
               <Text style={{ color: colors.text, fontSize: 14, lineHeight: 18, fontWeight: "500" }}>
                 {schedule.busy ? sharedT("Loading…") : t("Show more")}
@@ -291,6 +319,9 @@ function ProgrammeRow({
   selected: boolean;
   onPress: () => void;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const stacked = fontScale >= LARGE_TEXT_SCALE;
+  const timeWidth = Math.round(72 * Math.max(1, fontScale));
   const progress = progressOf(item, now);
   const ended = item.stop <= now;
   const time = formatDate(item.start, "time");
@@ -304,9 +335,9 @@ function ProgrammeRow({
         accessibilityState={{ selected }}
         onPress={onPress}
         style={{
-          flexDirection: "row",
-          alignItems: "flex-start",
-          gap: 16,
+          flexDirection: stacked ? "column" : "row",
+          alignItems: stacked ? "stretch" : "flex-start",
+          gap: stacked ? 4 : 16,
           paddingTop: 12,
           paddingBottom: 14,
           paddingHorizontal: 16,
@@ -314,11 +345,17 @@ function ProgrammeRow({
         }}
       >
         <Text
-          style={{ width: 72, color: colors.text, fontSize: 14, lineHeight: 18, fontWeight: "700" }}
+          style={{
+            ...(stacked ? null : { width: timeWidth }),
+            color: colors.text,
+            fontSize: 14,
+            lineHeight: 18,
+            fontWeight: "700",
+          }}
         >
           {time}
         </Text>
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <View style={{ ...(stacked ? null : { flex: 1 }), minWidth: 0, gap: 4 }}>
           <Text style={{ color: colors.text, fontSize: 15, lineHeight: 18, fontWeight: "700" }}>
             {item.title}
           </Text>
@@ -337,19 +374,19 @@ function ProgrammeRow({
       accessibilityState={{ selected }}
       onPress={onPress}
       style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 16,
+        flexDirection: stacked ? "column" : "row",
+        alignItems: stacked ? "stretch" : "center",
+        gap: stacked ? 4 : 16,
         minHeight: 52,
-        paddingVertical: 8,
+        paddingVertical: stacked ? 12 : 8,
         paddingHorizontal: 16,
         backgroundColor: selected ? guideColors.current : undefined,
       }}
     >
-      <Text style={[text.secondary, { width: 72 }]}>{time}</Text>
+      <Text style={[text.secondary, stacked ? undefined : { width: timeWidth }]}>{time}</Text>
       <Text
         style={{
-          flex: 1,
+          ...(stacked ? null : { flex: 1 }),
           color: ended ? colors.secondary : colors.text,
           fontSize: 15,
           lineHeight: 18,

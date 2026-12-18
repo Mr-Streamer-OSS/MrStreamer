@@ -24,7 +24,7 @@ import { footOverlay } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import { IconButton, type IconName } from "../ui/icon-button.tsx";
-import { colors } from "../ui/theme.ts";
+import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
 import { useLocale } from "./catalogue.ts";
 import { t } from "./copy.ts";
 import { discover } from "./discovery.ts";
@@ -43,8 +43,8 @@ export const RAISED_RULE = "#262626";
 /** A disabled icon. */
 export const DISABLED = "#5C5C5C";
 
-/** Paper's 200% text. From 1.5x the edit rows drop their move buttons under the lines. */
-export const useLargeText = () => useWindowDimensions().fontScale >= 1.5;
+/** Paper's 200% text. From 1.5x rows and bars switch to stacked or wrapped layouts. */
+export const useLargeText = () => useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
 
 /** The layout and insets a Live screen frames itself with, as navigation/screen.tsx's `Screen`. */
 export function useFrame() {
@@ -116,6 +116,7 @@ export function Bar({
   rule?: boolean;
 }) {
   const bar = layout === "bar";
+  const large = useLargeText();
 
   return (
     <View
@@ -126,7 +127,7 @@ export function Bar({
         minHeight: framed.top + (height ?? (bar ? 64 : 56)),
         paddingTop: framed.top,
         paddingLeft: framed.left + (bar ? 4 : 12),
-        paddingRight: framed.right + (bar ? 4 : 12),
+        paddingRight: framed.right + (bar ? (trailing ? 4 : 16) : 12),
         backgroundColor: colors.background,
         borderBottomWidth: rule ? 1 : 0,
         borderColor: colors.hairline,
@@ -136,10 +137,12 @@ export function Bar({
       {type.keywords.string.root.allows(title) ? (
         <Text
           accessibilityRole="header"
-          numberOfLines={1}
+          numberOfLines={large ? 2 : 1}
           style={{
             flex: 1,
+            minWidth: 0,
             paddingLeft: 8,
+            paddingVertical: large ? 8 : 0,
             color: colors.text,
             fontSize: 22,
             lineHeight: 28,

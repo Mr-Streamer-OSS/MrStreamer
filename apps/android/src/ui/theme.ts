@@ -21,3 +21,6 @@ export const colors = {
   /** Behind the control the keyboard or D-pad has focused. */
   focus: "rgba(255, 255, 255, 0.24)",
 } as const;
+
+/** Font scale from which Android screens switch to stacked, multi-line large-text layouts. */
+export const LARGE_TEXT_SCALE = 1.5;

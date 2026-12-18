@@ -296,6 +296,8 @@ export function GuideSearchScreen() {
                     }}
                   >
                     <Text
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.25}
                       style={{
                         color: guideColors.text,
                         fontSize: 12,

@@ -20,6 +20,7 @@ type CapturedNavigator = Omit<ComponentProps<typeof NavigatorTabs>, "tabBar" | "
 const scenario = vi.hoisted(() => ({
   redirects: {} as Record<string, string | undefined>,
   width: 412,
+  fontScale: 1,
   android: false,
   preferences: 0,
   segments: ["(tabs)", "(live)"] as string[],
@@ -104,14 +105,43 @@ vi.mock("../src/player/instance.ts", async () => {
 vi.mock("react-native", async () => {
   const { createElement: h } = await import("react");
 
+  type BoxStyle = {
+    display?: string;
+    width?: number;
+    paddingHorizontal?: number;
+    paddingRight?: number;
+  };
+
+  type StyleProp = BoxStyle | false | null | undefined | readonly StyleProp[];
+
   type Props = {
     children?: ReactNode;
     accessibilityLabel?: string;
     accessibilityRole?: string;
     accessibilityState?: { selected?: boolean };
     onPress?: () => void;
-    style?: { display?: string };
+    style?: StyleProp;
+    numberOfLines?: number;
+    maxFontSizeMultiplier?: number;
     ref?: unknown;
+  };
+
+  const flattened = (style: StyleProp): BoxStyle | undefined => {
+    if (!style) return undefined;
+
+    if (Array.isArray(style)) {
+      const merged: BoxStyle = {};
+
+      for (const part of style) {
+        const next = flattened(part);
+
+        if (next) Object.assign(merged, next);
+      }
+
+      return Object.keys(merged).length ? merged : undefined;
+    }
+
+    return style as BoxStyle;
   };
 
   const view =
@@ -123,20 +153,28 @@ vi.mock("react-native", async () => {
       accessibilityState,
       onPress,
       style,
+      numberOfLines,
+      maxFontSizeMultiplier,
       ref,
-    }: Props) =>
-      h(
+    }: Props) => {
+      const resolved = flattened(style);
+
+      return h(
         tag,
         {
           ref,
           "aria-label": accessibilityLabel,
           role: accessibilityRole,
           "aria-selected": accessibilityState?.selected,
-          hidden: style?.display === "none",
+          hidden: resolved?.display === "none",
+          "data-style": resolved ? JSON.stringify(resolved) : undefined,
+          "data-lines": numberOfLines,
+          "data-max-font-scale": maxFontSizeMultiplier,
           onClick: onPress,
         },
         children,
       );
+    };
 
   return {
     Platform: {
@@ -177,7 +215,11 @@ vi.mock("react-native", async () => {
         return { remove: () => scenario.back.splice(scenario.back.indexOf(listener), 1) };
       },
     },
-    useWindowDimensions: () => ({ width: scenario.width, height: 900 }),
+    useWindowDimensions: () => ({
+      width: scenario.width,
+      height: 900,
+      fontScale: scenario.fontScale,
+    }),
   };
 });
 
@@ -357,6 +399,7 @@ beforeEach(() => {
   scenario.redirects = {};
   scenario.sources = { kind: "restoring" };
   scenario.width = 412;
+  scenario.fontScale = 1;
   scenario.segments = ["(tabs)", "(live)"];
   scenario.asked = [];
   scenario.focused = unstable_settings.anchor;
@@ -435,6 +478,56 @@ describe("the destinations", () => {
     press(show(createElement(DestinationsLayout)), "Settings");
     expect(scenario.asked).toEqual(["navigate /search", "navigate /movies/settings"]);
   });
+
+  it("keeps destination labels scaled yet bounded at maximum text on bar and 88dp rail in English and Dutch", async () => {
+    const { setLanguage } = await import("@mrstreamer/core/i18n");
+
+    try {
+      for (const [locale, expected] of [
+        ["en-US", ["Home", "Live", "Movies", "Series"]],
+        ["nl-NL", ["Start", "Live", "Films", "Series"]],
+      ] as const) {
+        setLanguage({ locale, formats: locale });
+
+        for (const width of [360, 412]) {
+          scenario.width = width;
+          scenario.fontScale = 3.2;
+          const shown = show(createElement(DestinationsLayout));
+          expect(labels(shown, '[role="tab"]')).toEqual([...expected]);
+
+          for (const tab of shown.querySelectorAll('[role="tab"]')) {
+            const cap = Number(tab.querySelector("span")?.getAttribute("data-max-font-scale"));
+            expect(cap).toBeGreaterThan(1.3);
+            expect(cap).toBeLessThanOrEqual(1.75);
+          }
+
+          act(() => root?.unmount());
+        }
+
+        scenario.width = 915;
+        scenario.fontScale = 3.2;
+        const rail = show(createElement(DestinationsLayout));
+
+        // Keep Paper A's 88dp rail width so the mini-player's 88dp left offset never overlaps it.
+        const railBox = JSON.parse(rail.firstElementChild?.getAttribute("data-style") ?? "{}") as {
+          width?: number;
+        };
+
+        expect(railBox.width).toBe(88);
+        expect(labels(rail, '[role="tab"]')).toEqual([...expected]);
+
+        for (const tab of rail.querySelectorAll('[role="tab"]')) {
+          const cap = Number(tab.querySelector("span")?.getAttribute("data-max-font-scale"));
+          expect(cap).toBeGreaterThan(1.3);
+          expect(cap).toBeLessThanOrEqual(1.75);
+        }
+
+        act(() => root?.unmount());
+      }
+    } finally {
+      setLanguage({ locale: "en-US", formats: "en-US" });
+    }
+  });
 });
 
 describe("a screen's top app bar", () => {
@@ -458,6 +551,25 @@ describe("a screen's top app bar", () => {
     expect(labels(shown, "button")).toEqual(["Back"]);
     press(shown, "Back");
     expect(scenario.asked).toEqual(["back"]);
+  });
+
+  it("wraps pushed channel titles at large text with full trailing margin while keeping 1 line at normal size", () => {
+    scenario.width = 412;
+    scenario.fontScale = 1;
+    let shown = show(createElement(Screen, { title: "H.264 + AAC", pushed: true }));
+    expect(shown.querySelector('[role="header"]')?.getAttribute("data-lines")).toBe("1");
+    act(() => root?.unmount());
+
+    scenario.fontScale = 3.2;
+    shown = show(createElement(Screen, { title: "H.264 + AAC", pushed: true }));
+    const header = shown.querySelector('[role="header"]');
+
+    const barStyle = JSON.parse(header?.parentElement?.getAttribute("data-style") ?? "{}") as {
+      paddingRight?: number;
+    };
+
+    expect(header?.getAttribute("data-lines")).toBe("2");
+    expect(barStyle.paddingRight).toBe(16);
   });
 });
 

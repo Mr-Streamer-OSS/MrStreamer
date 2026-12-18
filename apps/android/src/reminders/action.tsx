@@ -1,10 +1,10 @@
 import { providerRequired } from "../preview/session.ts";
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { Text, useWindowDimensions, View } from "react-native";
 import type { Programme } from "@mrstreamer/contracts/guide";
 import { currentLanguage } from "@mrstreamer/core/i18n";
 import { useStore } from "../platform/store.ts";
-import { colors } from "../ui/theme.ts";
+import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import { nativeReminders, type Permission } from "./native.ts";
 import { reminderId } from "./rules.ts";
@@ -76,6 +76,7 @@ export function ReminderAction({
   inset: number;
 }) {
   const state = useStore(reminders);
+  const stacked = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
   const id = reminderId(identity, programme.start);
 
   const saved = state.rows.some(
@@ -191,17 +192,22 @@ export function ReminderAction({
       {line ? (
         <View
           style={{
-            flexDirection: "row",
-            alignItems: "center",
+            flexDirection: stacked ? "column" : "row",
+            alignItems: stacked ? "flex-start" : "center",
             gap: 8,
             paddingTop: allow ? 12 : 16,
             paddingLeft: inset,
-            paddingRight: allow ? 4 : inset,
+            paddingRight: !stacked && allow ? 4 : inset,
           }}
         >
           <Text
             accessibilityLiveRegion="polite"
-            style={{ flex: 1, color: colors.text, fontSize: 14, lineHeight: 20 }}
+            style={{
+              ...(stacked ? null : { flex: 1 }),
+              color: colors.text,
+              fontSize: 14,
+              lineHeight: 20,
+            }}
           >
             {line}
           </Text>

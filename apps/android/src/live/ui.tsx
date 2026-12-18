@@ -95,6 +95,8 @@ export function Badge({
       }}
     >
       <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={1.25}
         style={{
           color: look === "absent" ? colors.inactive : colors.text,
           fontSize: 12,

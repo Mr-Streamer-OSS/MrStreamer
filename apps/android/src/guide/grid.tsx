@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sources } from "../bootstrap/sources.ts";
 import { t as liveText } from "../live/copy.ts";
 import { IconButton } from "../ui/icon-button.tsx";
+import { LARGE_TEXT_SCALE } from "../ui/theme.ts";
 import { discover } from "../live/discovery.ts";
 import { destinationIn, useOpenShared } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
@@ -234,7 +235,7 @@ function GuideGridView({
   const country = scope ?? param(params.country);
   const state = useStore(sources.state);
   const destination = destinationIn(useSegments());
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -308,7 +309,7 @@ function GuideGridView({
   useEffect(() => {
     restore();
   }, [country]);
-  const large = fontScale >= 1.8;
+  const large = fontScale >= LARGE_TEXT_SCALE;
   const day = localDay(chosen ?? now);
   const span = (large ? 45 : width >= BESIDE ? 120 : 60) * 60_000;
   const latest = day.until - day.from - span;
@@ -416,7 +417,7 @@ function GuideGridView({
     </>
   );
 
-  const grid = (
+  const controls = (
     <>
       <CatalogueNotice {...catalogueState} />
       <View
@@ -427,28 +428,64 @@ function GuideGridView({
           minHeight: large ? 56 : 48,
           paddingLeft: 4,
           paddingRight: wide ? 8 : 0,
+          paddingVertical: large ? 4 : 0,
         }}
       >
-        <Target icon="chevron-left" label={guideText("Previous day")} onPress={() => moveDay(-1)} />
-        <Text accessibilityRole="header" style={text.heading}>
-          {today}
-        </Text>
-        {wide && !large && today !== date ? (
-          <Text style={[text.secondary, { paddingLeft: 8 }]}>{date}</Text>
-        ) : null}
-        <Target icon="chevron-right" label={guideText("Next day")} onPress={() => moveDay(1)} />
-        <View style={{ flexGrow: 1 }} />
-        {large ? null : moves}
-        <Target
-          icon="search"
-          label={t("Search programmes")}
-          box={large ? 56 : 48}
-          onPress={() => router.push(searchHref(destination))}
-        />
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            ...(large ? { width: "100%" } : { flexShrink: 1 }),
+          }}
+        >
+          <Target
+            icon="chevron-left"
+            label={guideText("Previous day")}
+            onPress={() => moveDay(-1)}
+          />
+          <Text
+            accessibilityRole="header"
+            style={[text.heading, large ? { flex: 1, minWidth: 0 } : { flexShrink: 1 }]}
+          >
+            {today}
+          </Text>
+          {wide && !large && today !== date ? (
+            <Text style={[text.secondary, { paddingLeft: 8, flexShrink: 1 }]}>{date}</Text>
+          ) : null}
+          <Target icon="chevron-right" label={guideText("Next day")} onPress={() => moveDay(1)} />
+        </View>
+        {large ? null : (
+          <>
+            <View style={{ flexGrow: 1 }} />
+            {moves}
+            <Target
+              icon="search"
+              label={t("Search programmes")}
+              box={48}
+              onPress={() => router.push(searchHref(destination))}
+            />
+          </>
+        )}
       </View>
       {large ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", minHeight: 56, paddingLeft: 4 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            minHeight: 56,
+            paddingLeft: 4,
+            paddingRight: wide ? 8 : 0,
+          }}
+        >
           {moves}
+          <View style={{ flexGrow: 1 }} />
+          <Target
+            icon="search"
+            label={t("Search programmes")}
+            box={56}
+            onPress={() => router.push(searchHref(destination))}
+          />
         </View>
       ) : null}
       {outOfDate ? (
@@ -482,8 +519,18 @@ function GuideGridView({
         line={large ? 3 : 2}
         marker={marker}
       />
+    </>
+  );
+
+  // At large text sizes the controls and ruler can fill a landscape phone on their own.
+  const scrollControls = large && height < 600;
+
+  const grid = (
+    <>
+      {scrollControls ? null : controls}
       <FlatList
         ref={list}
+        ListHeaderComponent={scrollControls ? controls : undefined}
         data={channels}
         keyExtractor={(c) => c.key}
         initialNumToRender={12}
@@ -577,8 +624,8 @@ const room = (width: number, scale: number) => (width - 10) / scale;
 const across = (at: number, from: number, until: number, strip: number) =>
   ((at - from) / (until - from)) * strip;
 
-/** A row's height at the reader's text scale: A's 60dp, and 88dp of programmes at 200%. */
-const rowHeight = (scale: number) => Math.max(60, Math.round(20 + 34 * scale));
+/** A row's height at the reader's text scale: A's 60dp, growing with 2 lines of scaled text. */
+const rowHeight = (scale: number) => Math.max(60, Math.round(20 + 38 * scale));
 
 const nameText = {
   color: guideColors.text,
@@ -625,7 +672,7 @@ function Target({
         overflow: "hidden",
       }}
     >
-      <Icon name={icon} size={fontScale >= 1.8 ? 32 : 24} />
+      <Icon name={icon} size={fontScale >= LARGE_TEXT_SCALE ? 32 : 24} />
     </Press>
   );
 }
@@ -698,10 +745,10 @@ function Ruler({
   line: number;
   marker: number | null;
 }) {
-  const height = Math.round(Math.max(28, 8 + 16 * scale));
-  const top = (height - 16 * scale) / 2;
+  const height = Math.round(Math.max(28, 12 + 16 * scale));
+  const top = Math.max(2, (height - 6 - 16 * scale) / 2);
   // A time's width, over-estimated from its characters at 12dp so any locale's times fit.
-  const wide = (label: string) => label.length * 7 * scale;
+  const wide = (label: string) => label.length * 8 * scale;
   const nowLabel = formatDate(now, "time");
 
   const nowAt =
@@ -737,13 +784,16 @@ function Ruler({
     >
       <View style={{ flex: 1, marginLeft: inset }}>
         {labels.map(({ at, left }) => (
-          <Text key={at} style={[mark, { left }]}>
+          <Text key={at} numberOfLines={1} style={[mark, { left }]}>
             {formatDate(at, "time")}
           </Text>
         ))}
         {nowAt === null || marker === null ? null : (
           <>
-            <Text style={[mark, { left: nowAt, color: guideColors.failure, fontWeight: "700" }]}>
+            <Text
+              numberOfLines={1}
+              style={[mark, { left: nowAt, color: guideColors.failure, fontWeight: "700" }]}
+            >
               {nowLabel}
             </Text>
             <View
@@ -816,7 +866,11 @@ export function Beside({
           {!beside ? (
             <View style={{ flexDirection: "row", alignItems: "center" }}>
               <IconButton icon="arrow-back" label={liveText("Back")} onPress={onClose} />
-              <Text ref={heading} accessibilityRole="header" style={text.title}>
+              <Text
+                ref={heading}
+                accessibilityRole="header"
+                style={[text.title, { flex: 1, minWidth: 0, paddingRight: 16 }]}
+              >
                 {t("Programmes")}
               </Text>
             </View>
@@ -912,7 +966,12 @@ const GridRow = memo(function GridRow({
           onPress={() => onSchedule(channel)}
           style={
             large
-              ? { minHeight: 48, justifyContent: "center", paddingHorizontal: 16 }
+              ? {
+                  minHeight: 48,
+                  justifyContent: "center",
+                  paddingHorizontal: 16,
+                  paddingVertical: 8,
+                }
               : {
                   width: names,
                   flexDirection: "row",
@@ -920,6 +979,7 @@ const GridRow = memo(function GridRow({
                   gap: 12,
                   paddingLeft: 16,
                   paddingRight: tile ? 12 : 8,
+                  paddingVertical: 4,
                 }
           }
         >
@@ -935,13 +995,15 @@ const GridRow = memo(function GridRow({
               }}
             >
               <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.25}
                 style={{ color: guideColors.text, fontSize: 11, lineHeight: 14, fontWeight: "700" }}
               >
                 {initials(channel.title)}
               </Text>
             </View>
           ) : null}
-          <Text numberOfLines={large ? 1 : 2} style={[nameText, { flexShrink: 1 }]}>
+          <Text numberOfLines={2} style={[nameText, { flexShrink: 1 }]}>
             {channel.title}
           </Text>
         </Press>
@@ -951,8 +1013,9 @@ const GridRow = memo(function GridRow({
           style={{
             flex: large ? undefined : 1,
             marginLeft: large ? 16 : 0,
-            height: rowHeight(scale),
-            overflow: "hidden",
+            ...(items.length
+              ? { height: rowHeight(scale), overflow: "hidden" as const }
+              : { minHeight: rowHeight(scale) }),
           }}
         >
           {marker === null ? null : (
@@ -980,6 +1043,10 @@ const GridRow = memo(function GridRow({
 
             // A set reminder's bell follows the cell's time.
             const reminded = remindedIds.has(reminderId(channel, item.start));
+            const range = programmeRange(item);
+
+            const showTime =
+              words >= ROOM.time && width - 24 >= range.length * 7.5 * scale + (reminded ? 18 : 0);
 
             const title = {
               alignSelf: words < ROOM.title ? undefined : "flex-start",
@@ -993,7 +1060,7 @@ const GridRow = memo(function GridRow({
             return (
               <Press
                 key={item.start}
-                accessibilityLabel={`${channel.title}, ${programmeRange(item)}, ${item.title}${item.start <= now && item.stop > now ? `, ${t("Now")}` : ""}${reminded ? `, ${reminderText("Reminder set")}` : ""}`}
+                accessibilityLabel={`${channel.title}, ${range}, ${item.title}${item.start <= now && item.stop > now ? `, ${t("Now")}` : ""}${reminded ? `, ${reminderText("Reminder set")}` : ""}`}
                 accessibilityState={{ selected: marked }}
                 onPress={() => onProgramme(channel, item)}
                 style={{
@@ -1005,13 +1072,13 @@ const GridRow = memo(function GridRow({
                   bottom: 0,
                   justifyContent: "center",
                   gap: 2,
-                  paddingHorizontal: words >= ROOM.time ? 12 : words >= ROOM.title ? 10 : 0,
+                  paddingHorizontal: showTime ? 12 : words >= ROOM.title ? 10 : 0,
                   alignItems: words < ROOM.title ? "center" : undefined,
                   backgroundColor: marked ? guideColors.current : undefined,
                 }}
               >
                 {/* Too narrow for words, the cell is still a button with its whole label. */}
-                {words >= ROOM.time ? (
+                {showTime ? (
                   <>
                     <Text numberOfLines={1} style={title}>
                       {item.title}
@@ -1034,7 +1101,7 @@ const GridRow = memo(function GridRow({
                           lineHeight: 16,
                         }}
                       >
-                        {programmeRange(item)}
+                        {range}
                       </Text>
                       {reminded ? <Icon name="notifications" size={14} /> : null}
                     </View>
@@ -1065,16 +1132,22 @@ const GridRow = memo(function GridRow({
                 paddingRight: 4,
               }}
             >
-              <Text style={[nameText, { backgroundColor: guideColors.background }]}>
+              <Text style={[nameText, { flexShrink: 1, backgroundColor: guideColors.background }]}>
                 {t("More in Schedule")}
               </Text>
               <Icon name="chevron-right" color={guideColors.secondary} />
             </Press>
           ) : (
-            <View style={{ ...edge, flex: 1, justifyContent: "center", paddingHorizontal: 12 }}>
-              <Text numberOfLines={1} style={rowNote}>
-                {message}
-              </Text>
+            <View
+              style={{
+                ...edge,
+                flex: 1,
+                justifyContent: "center",
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+              }}
+            >
+              <Text style={rowNote}>{message}</Text>
             </View>
           )}
         </View>
