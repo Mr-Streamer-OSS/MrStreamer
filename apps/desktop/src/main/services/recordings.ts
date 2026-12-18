@@ -1199,7 +1199,7 @@ function make(deps: RecordingsDeps) {
         });
 
         // Stopped since it was asked to go on: it asks the provider nothing.
-        if (stopped()) return yield* stoppedFailure;
+        if (stopped() || controller.signal.aborted) return yield* stoppedFailure;
 
         // A failed start whose mark couldn't be read as the app started, as on a drive away then.
         if (resumes) {
@@ -1227,12 +1227,16 @@ function make(deps: RecordingsDeps) {
         if (mark === null || (resumes && !(yield* Effect.promise(() => isThere(folder, mark)))))
           return yield* notThere;
 
+        if (stopped() || controller.signal.aborted) return yield* stoppedFailure;
+
         // A disk without room records nothing, asks the provider nothing and holds no connection
         // for it.
         if (!(yield* roomIn(folder)))
           return yield* new Failed({
             error: { kind: "unexpected", detail: t("There isn't enough free space to record.") },
           });
+
+        if (stopped() || controller.signal.aborted) return yield* stoppedFailure;
         hooks?.onStage?.("stream");
         const { subscriptionId } = channel;
         const source = yield* subscriptions.sourceOf(subscriptionId);
@@ -1249,13 +1253,17 @@ function make(deps: RecordingsDeps) {
 
         const ask = (id: string) =>
           Effect.tryPromise({
-            try: async (signal) => ({
-              id,
-              stream: await source.provider.liveStream(
+            try: async (signal) => {
+              if (stopped() || controller.signal.aborted) throw stoppedFailure;
+
+              return {
                 id,
-                AbortSignal.any([signal, controller.signal]),
-              ),
-            }),
+                stream: await source.provider.liveStream(
+                  id,
+                  AbortSignal.any([signal, controller.signal]),
+                ),
+              };
+            },
             catch: (cause) =>
               cause instanceof Failed
                 ? cause
@@ -1295,6 +1303,8 @@ function make(deps: RecordingsDeps) {
           options.title || resumes
             ? { title: options.title ?? resumes?.title ?? listed.title }
             : (yield* guide.listings([ownedId(listed)]))[ownedKey(listed)]?.now;
+
+        if (stopped() || controller.signal.aborted) return yield* stoppedFailure;
 
         if (options.stopPlaying) yield* playback.closeOf(subscriptionId);
 
@@ -1373,17 +1383,32 @@ function make(deps: RecordingsDeps) {
           }
         }
 
+        if (stopped() || controller.signal.aborted) {
+          releaseHeld();
+
+          if (!resumes) yield* dropStart(record);
+
+          return yield* stoppedFailure;
+        }
+
         // Its own folder is made, or made again when it went while the recording paused, in the
         // chosen folder as it is now, its drive maybe gone while the provider answered.
         const opening = isThere(folder, record.mark)
           .then((there) => {
             if (!there) throw notThere;
+
+            if (stopped() || controller.signal.aborted) throw stoppedFailure;
           })
           .then(() => mkdir(folderOf(record), { recursive: true }))
-          .then(() =>
-            resumes || folder === root ? undefined : writeFile(join(folderOf(record), OURS), root),
-          )
           .then(() => {
+            if (stopped() || controller.signal.aborted) throw stoppedFailure;
+
+            return resumes || folder === root
+              ? undefined
+              : writeFile(join(folderOf(record), OURS), root);
+          })
+          .then(() => {
+            if (stopped() || controller.signal.aborted) throw stoppedFailure;
             hooks?.onStage?.("stream");
 
             return startCapture(
@@ -1430,11 +1455,15 @@ function make(deps: RecordingsDeps) {
                     },
                   }),
         }).pipe(
-          // No yield separates the deadline check from activation: a missed occurrence
-          // cannot become active between these two decisions.
+          // No yield separates the deadline/cancellation check from activation: a missed or
+          // cancelled occurrence cannot become active between these two decisions.
           Effect.flatMap((capture) =>
             Effect.suspend(() => {
-              if (controller.signal.reason === "deadline") return Effect.fail(stoppedFailure);
+              if (
+                controller.signal.reason === "deadline" ||
+                controller.signal.reason === "cancelled"
+              )
+                return Effect.fail(stoppedFailure);
               const { promise: settled, resolve } = Promise.withResolvers<Failed | null>();
               // Stopped by its subscription going, or its Stop, as it started: it ends as one the
               // viewer stopped.
@@ -1780,6 +1809,7 @@ function make(deps: RecordingsDeps) {
         readonly before: ScheduleMiss | "starting" | undefined;
         readonly started: number;
         stage: "stream" | "disk";
+        activated: boolean;
         readonly by: number;
         readonly controller: AbortController;
         readonly answered: Promise<void>;
@@ -1806,8 +1836,18 @@ function make(deps: RecordingsDeps) {
       absent.delete(key);
     };
 
+    /** Aborts a pending start that has not yet activated capture, leaving active recordings intact. */
+    const abortPendingStart = (id: string) => {
+      const entry = startsOf.get(id);
+
+      if (!entry || entry.activated) return;
+      entry.controller.abort("cancelled");
+      entry.release();
+    };
+
     /** Drops in-memory scheduler state for a removed or settled schedule without a relaunch. */
     const forgetSchedule = (id: string) => {
+      abortPendingStart(id);
       expiredStarts.delete(id);
       holds.delete(id);
 
@@ -1848,22 +1888,27 @@ function make(deps: RecordingsDeps) {
      * Writes schedules.json, after what a check couldn't write of recordings.json: a time it
      * settled is only kept settled once its missed result is kept too.
      */
-    const saveSchedules = Effect.andThen(
-      Effect.suspend(() =>
-        unsaved.recordings
-          ? Effect.tap(save, () => Effect.sync(() => (unsaved.recordings = false)))
-          : Effect.void,
-      ),
-      Effect.tryPromise({
-        try: () =>
-          writeSchedules(
-            schedulesPath,
-            [...schedules.values()].filter((each) => !isRuleSchedule(each.id)),
-          ),
-        catch: () =>
-          new Failed({ error: { kind: "unexpected", detail: t("Schedules could not be saved.") } }),
-      }),
-    );
+    const saveSchedulesFor = (items: Iterable<KeptSchedule>) =>
+      Effect.andThen(
+        Effect.suspend(() =>
+          unsaved.recordings
+            ? Effect.tap(save, () => Effect.sync(() => (unsaved.recordings = false)))
+            : Effect.void,
+        ),
+        Effect.tryPromise({
+          try: () =>
+            writeSchedules(
+              schedulesPath,
+              [...items].filter((each) => !isRuleSchedule(each.id)),
+            ),
+          catch: () =>
+            new Failed({
+              error: { kind: "unexpected", detail: t("Schedules could not be saved.") },
+            }),
+        }),
+      );
+
+    const saveSchedules = Effect.suspend(() => saveSchedulesFor(schedules.values()));
 
     const ruleErrors = new Map<string, string>();
     const blockedRules = new Set<string>();
@@ -2149,25 +2194,23 @@ function make(deps: RecordingsDeps) {
         if (!isDeepStrictEqual(next, rules)) yield* persistRules(next);
       });
 
-    /** Keeps `schedule` as `id`, or takes `id` out for null, putting it back if the write fails. */
+    /** Keeps `schedule` as `id`, or takes `id` out for null, mutating memory only after the write succeeds. */
     const keep = (id: string, schedule: KeptSchedule | null) =>
       Effect.gen(function* () {
         const was = schedules.get(id);
+        const next = new Map(schedules);
 
-        if (schedule) schedules.set(id, schedule);
-        else schedules.delete(id);
-        const written = yield* Effect.result(saveSchedules);
+        if (schedule) next.set(id, schedule);
+        else next.delete(id);
+        yield* saveSchedulesFor(next.values());
 
-        if (written._tag === "Success") {
-          if (!schedule) forgetSchedule(id);
-          else if (was) forgetStaleOccurrences(id, schedule.plan);
-        }
+        if (schedule) {
+          schedules.set(id, schedule);
 
-        if (written._tag === "Failure") {
-          if (was) schedules.set(id, was);
-          else schedules.delete(id);
-
-          return yield* written.failure;
+          if (was) forgetStaleOccurrences(id, schedule.plan);
+        } else {
+          schedules.delete(id);
+          forgetSchedule(id);
         }
       });
 
@@ -2598,6 +2641,7 @@ function make(deps: RecordingsDeps) {
         before,
         started: now,
         stage: "stream" as "stream" | "disk",
+        activated: false,
         by,
         controller,
         answered: answered.promise,
@@ -2618,6 +2662,8 @@ function make(deps: RecordingsDeps) {
       const { plan } = schedule;
       Effect.runFork(
         Effect.gen(function* () {
+          if (controller.signal.aborted || !schedules.has(schedule.id)) return null;
+
           // A programme is named as saved; a repeat by what the guide lists at its unpadded
           // start, else as saved.
           const at = occurrence.start + plan.padding.before * 60_000;
@@ -2630,7 +2676,7 @@ function make(deps: RecordingsDeps) {
                 ))?.find((each) => each.start <= at && at < each.stop)
               : undefined;
 
-          // Taken out meanwhile, as with its subscription, or aborted for sleep/deadline: start nothing.
+          // Taken out meanwhile, as with its subscription, or aborted for sleep/deadline/cancel: start nothing.
           if (controller.signal.aborted || !schedules.has(schedule.id)) return null;
 
           pendingStart.holder = {
@@ -2659,6 +2705,7 @@ function make(deps: RecordingsDeps) {
                 pendingStart.admitted = admitted;
               },
               onActivated: () => {
+                startEntry.activated = true;
                 startingOn.delete(owner);
               },
             },
@@ -2669,7 +2716,7 @@ function make(deps: RecordingsDeps) {
               if (controller.signal.reason === "deadline" || controller.signal.reason === "asleep")
                 return;
 
-              if (!schedules.has(schedule.id)) {
+              if (controller.signal.reason === "cancelled" || !schedules.has(schedule.id)) {
                 forgetOccurrence(key);
 
                 return;
@@ -2684,7 +2731,7 @@ function make(deps: RecordingsDeps) {
               if (controller.signal.reason === "deadline" || controller.signal.reason === "asleep")
                 return;
 
-              if (!schedules.has(schedule.id)) {
+              if (controller.signal.reason === "cancelled" || !schedules.has(schedule.id)) {
                 forgetOccurrence(key);
 
                 return;
@@ -2699,7 +2746,7 @@ function make(deps: RecordingsDeps) {
               if (controller.signal.reason === "deadline" || controller.signal.reason === "asleep")
                 return;
 
-              if (!schedules.has(schedule.id)) {
+              if (controller.signal.reason === "cancelled" || !schedules.has(schedule.id)) {
                 forgetOccurrence(key);
 
                 return;
@@ -4400,9 +4447,13 @@ function make(deps: RecordingsDeps) {
             Effect.gen(function* () {
               yield* schedulesUsable;
 
-              yield* settleRuleSchedule(id);
-
-              if (schedules.has(id)) yield* keep(id, null);
+              if (isRuleSchedule(id)) {
+                yield* settleRuleSchedule(id);
+                schedules.delete(id);
+                forgetSchedule(id);
+              } else if (schedules.has(id)) {
+                yield* keep(id, null);
+              }
             }),
           ),
           wake,
