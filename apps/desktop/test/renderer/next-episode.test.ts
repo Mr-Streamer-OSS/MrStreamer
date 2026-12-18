@@ -951,14 +951,11 @@ describe("when saving progress fails before advancing", () => {
     async (mode) => {
       if (mode === "instant") ipc.prefer({ nextEpisodeDelaySeconds: 0 });
       const began = Date.now();
+      ipc.refuse("viewing.recordProgress", LOCKED);
+      await playToEnd(pilotHouse, "s1");
 
-      if (mode === "instant") {
-        ipc.refuse("viewing.recordProgress", LOCKED);
-        await playToEnd(pilotHouse, "s1");
-      } else {
-        await playToEnd(pilotHouse, "s1");
+      if (mode !== "instant") {
         expect(text()).toContain("Plays in 10");
-        ipc.refuse("viewing.recordProgress", LOCKED);
 
         if (mode === "play-now") await press("Play now");
         else await wait(10_000);
@@ -1009,6 +1006,21 @@ describe("when saving progress fails before advancing", () => {
     },
   );
 
+  it("advances without a false warning when the end save already succeeded before a transient lock", async () => {
+    await playToEnd(pilotHouse, "s1");
+    expect(text()).toContain("Plays in 10");
+    const writesAfterEnd = ipc.argsOf("viewing.recordProgress").length;
+
+    ipc.refuse("viewing.recordProgress", LOCKED);
+    await press("Play now");
+    await wait(0);
+
+    expect(opened()).toEqual(["e13", "e21"]);
+    expect(ipc.argsOf("viewing.recordProgress")).toHaveLength(writesAfterEnd);
+    expect(useFlash.getState().text).not.toBe(REFUSED);
+    expect(titlePlayer.state().nextSaveFailed).toBe(false);
+  });
+
   it("lets the viewer deliberately advance without saving and sends no extra progress write", async () => {
     ipc.prefer({ nextEpisodeDelaySeconds: 0 });
     ipc.refuse("viewing.recordProgress", LOCKED);
@@ -1054,6 +1066,7 @@ describe("when saving progress fails before advancing", () => {
     ["Cancel is pressed", () => press("Cancel")],
     ["the viewer leaves", () => key("Escape")],
   ])("ignores a late in-flight save once %s while advancing", async (_, interrupt) => {
+    ipc.hold("viewing.recordProgress").reject(LOCKED);
     await playToEnd(pilotHouse, "s1");
     const pending = ipc.hold("viewing.recordProgress");
     await press("Play now");
@@ -1068,6 +1081,7 @@ describe("when saving progress fails before advancing", () => {
   });
 
   it("ignores a stale save from an earlier viewing session after a newer session starts", async () => {
+    ipc.hold("viewing.recordProgress").reject(LOCKED);
     await playToEnd(pilotHouse, "s1");
     const firstBegan = ipc.argsOf("viewing.recordProgress").at(-1)?.since;
     const stale = ipc.hold("viewing.recordProgress");
@@ -1106,6 +1120,52 @@ describe("when saving progress fails before advancing", () => {
     const newerWrite = ipc.argsOf("viewing.recordProgress").at(-1);
     expect(newerWrite?.since).toBeGreaterThan(firstBegan ?? 0);
     expect(opened()).toEqual(["e13", "e13", "e21"]);
+  });
+
+  it("keeps recovery when an earlier slow save resolves out of order, and clears it on end or seek", async () => {
+    const answer = ipc.hold("playback.openTitle");
+    const now = episodeNow(series, pilotHouse);
+    await act(async () => playTitle(now, 600));
+    await act(async () =>
+      answer.resolve({
+        sessionId: "s1",
+        title: now.title,
+        url: "http://127.0.0.1/title/s1.mp4",
+        duration: 2700,
+        audio: [],
+        subtitles: [],
+      }),
+    );
+    await act(async () => runs.at(-1)?.start());
+
+    // Start an earlier slow save (e.g. a periodic checkpoint at 600s), then advance to 900s where
+    // pressing Next fails to save.
+    const earlierSave = ipc.hold("viewing.recordProgress");
+    await wait(60_000);
+    runs.at(-1)!.position = 900;
+    await act(async () => titlePlayer.seek(900));
+    await act(async () => runs.at(-1)?.start());
+
+    ipc.refuse("viewing.recordProgress", LOCKED);
+    await press("Next episode");
+    await wait(0);
+    expect(titlePlayer.state().nextSaveFailed).toBe(true);
+
+    // Earlier slow save settling must not dismiss recovery for the newer refused advance save.
+    await act(async () => earlierSave.resolve(stored));
+    await wait(0);
+    expect(titlePlayer.state().nextSaveFailed).toBe(true);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(REFUSED);
+
+    // Reaching the end resets stale mid-play failure so the countdown and Cancel button show normally.
+    await act(async () => runs.at(-1)?.end());
+    expect(titlePlayer.state()).toMatchObject({
+      phase: { kind: "ended" },
+      countdown: 10,
+      nextSaveFailed: false,
+    });
+    expect(text()).toContain("Plays in 10");
+    expect(text()).toContain("Cancel");
   });
 
   it("keeps a mid-play episode playing on refused Next save and lets Retry save and advance", async () => {

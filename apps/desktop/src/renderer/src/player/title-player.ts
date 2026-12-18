@@ -562,15 +562,28 @@ let checkpoint: ReturnType<typeof setInterval> | null = null;
 let saving: Promise<void> = Promise.resolve();
 
 /**
- * An in-flight streamed progress save for the open play, so an immediate advance (such as
- * Instant autoplay or a rapid second Retry press) awaits the save already under way instead of
- * sending a duplicate write for the same position.
+ * Tracks streamed progress saves for the open play:
+ * - `providerSaveSeq`: monotonic id so an older slow save resolving out of order cannot clear
+ *   `nextSaveFailed` or overwrite `lastSavedProvider` after a newer save.
+ * - `activeProviderSave`: an in-flight save for the open play, reused by an immediate advance
+ *   (Instant autoplay or a rapid second Retry press) instead of sending a duplicate write.
+ * - `lastSavedProvider`: the latest kept save for the open play, so advancing from an already
+ *   saved position does not send a redundant write or falsely warn on a transient lock.
  */
+let providerSaveSeq = 0;
+
 let activeProviderSave: {
+  readonly seq: number;
   readonly play: number;
   readonly position: number;
   readonly duration: number;
   readonly kept: Promise<boolean>;
+} | null = null;
+
+let lastSavedProvider: {
+  readonly play: number;
+  readonly position: number;
+  readonly duration: number;
 } | null = null;
 
 /**
@@ -812,6 +825,7 @@ function save(): Promise<boolean> {
   if (now.kind === "copy") return saveCopy(now, position, duration);
   const owner = playOwner;
   const myPlay = play;
+  const mySave = ++providerSaveSeq;
   const clamped = Math.min(position, duration);
 
   let saved: Promise<unknown> = callForProfile(owner, "viewing.recordProgress", {
@@ -833,8 +847,12 @@ function save(): Promise<boolean> {
     () => {
       if (activeProviderSave === pending) activeProviderSave = null;
 
-      if (myPlay === play && store.getState().nextSaveFailed) {
-        store.setState({ nextSaveFailed: false });
+      if (myPlay === play && mySave === providerSaveSeq) {
+        lastSavedProvider = { play: myPlay, position: clamped, duration };
+
+        if (store.getState().nextSaveFailed) {
+          store.setState({ nextSaveFailed: false });
+        }
       }
 
       return true;
@@ -846,7 +864,7 @@ function save(): Promise<boolean> {
     },
   );
 
-  pending = { play: myPlay, position: clamped, duration, kept };
+  pending = { seq: mySave, play: myPlay, position: clamped, duration, kept };
   activeProviderSave = pending;
   saving = kept.then(() => {});
 
@@ -987,7 +1005,7 @@ function stopCountdown(): void {
  * marked and a change made while it played count. Nothing counts down while the record doesn't
  * say what comes next, or for a copy, until main's list says the next one's copy is complete here.
  */
-function countDown(mine: number, endedSave?: Promise<boolean>): Promise<void> {
+function countDown(mine: number): Promise<void> {
   // A sleep timer for the end is spent here: the record is still asked, for the series' end.
   const asleep = store.getState().sleep?.kind === "end";
 
@@ -1014,7 +1032,7 @@ function countDown(mine: number, endedSave?: Promise<boolean>): Promise<void> {
     if (countdownHeld || request !== nextRequest) return;
 
     if (preferences.autoplayNext === false) return stopCountdown();
-    tickCountdown(endedSave);
+    tickCountdown();
   })();
 
   return pending.ready;
@@ -1044,15 +1062,9 @@ async function resumeCountdown(): Promise<void> {
 }
 
 /** Takes a second off the countdown each second, and plays the next episode at zero. */
-function tickCountdown(endedSave?: Promise<boolean>): void {
+function tickCountdown(): void {
   // Instant and an expired countdown have no artificial tick, including after a Settings hold.
-  if (store.getState().countdown === 0) {
-    if (endedSave && store.getState().now?.kind === "provider") {
-      return void playNextProvider({ endedSave });
-    }
-
-    return titlePlayer.playNext();
-  }
+  if (store.getState().countdown === 0) return titlePlayer.playNext();
 
   countdownTimer = setInterval(() => {
     const left = (store.getState().countdown ?? 0) - 1;
@@ -1068,19 +1080,26 @@ function tickCountdown(endedSave?: Promise<boolean>): void {
 }
 
 /**
- * Ensures the open streamed episode's progress is kept before advancing, reusing an in-flight
- * save for the exact same play and position (or `endedSave` for an immediate Instant transition)
- * rather than sending duplicate writes.
+ * Ensures the open streamed episode's progress is kept before advancing, reusing either a save
+ * already kept or an in-flight save for the exact same play and position rather than sending
+ * duplicate writes.
  */
-function saveProviderBeforeNext(endedSave?: Promise<boolean>): Promise<boolean> {
+function saveProviderBeforeNext(): Promise<boolean> {
   if (receiver) return Promise.resolve(true);
-
-  if (endedSave) return endedSave;
   const state = store.getState();
   const duration = savedLength(state);
 
   if (!state.now || duration === null || state.position <= 0) return Promise.resolve(true);
   const clamped = Math.min(state.position, duration);
+
+  if (
+    lastSavedProvider &&
+    lastSavedProvider.play === play &&
+    lastSavedProvider.position === clamped &&
+    lastSavedProvider.duration === duration
+  ) {
+    return Promise.resolve(true);
+  }
 
   if (
     activeProviderSave &&
@@ -1102,10 +1121,8 @@ function saveProviderBeforeNext(endedSave?: Promise<boolean>): Promise<boolean> 
  */
 async function playNextProvider({
   skipSave = false,
-  endedSave,
 }: {
   readonly skipSave?: boolean;
-  readonly endedSave?: Promise<boolean>;
 } = {}): Promise<void> {
   const { now, continued, phase } = store.getState();
 
@@ -1129,7 +1146,7 @@ async function playNextProvider({
       if (!known || !store.getState().next) return stopCountdown();
     }
 
-    const kept = await saveProviderBeforeNext(endedSave);
+    const kept = await saveProviderBeforeNext();
 
     if (mine !== nextRequest) return;
 
@@ -1315,9 +1332,13 @@ async function run(asked: number, attempt = 0, paused = false): Promise<void> {
     if (mine !== generation || store.getState().phase.kind === "ended") return;
     observation.end();
     const { duration: length } = store.getState();
-    store.setState({ phase: { kind: "ended" }, position: length ?? started.position() });
-    const endedSave = save();
-    void countDown(mine, endedSave);
+    store.setState({
+      phase: { kind: "ended" },
+      position: length ?? started.position(),
+      nextSaveFailed: false,
+    });
+    save();
+    void countDown(mine);
   });
   started.onFailure((error) => {
     if (mine !== generation) return;
@@ -1960,6 +1981,8 @@ function closeTitle(keepObservation = false): void {
   }
 
   if (!skipSave) save();
+  activeProviderSave = null;
+  lastSavedProvider = null;
   sought = false;
   generation++;
   stopCountdown();
@@ -2201,6 +2224,8 @@ export const titlePlayer = {
     if ((!session && !receiver?.sessionId) || phase.kind === "opening") return;
     const target = Math.max(0, Math.min(position, (duration ?? Infinity) - 1));
     stopCountdown();
+
+    if (store.getState().nextSaveFailed) store.setState({ nextSaveFailed: false });
 
     if (phase.kind === "ended") {
       observation.begin();

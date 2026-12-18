@@ -395,6 +395,25 @@ export function TitleWatch() {
             <div className="truncate text-2xl font-semibold tracking-tight">{now.name}</div>
             {now.detail && <div className="truncate text-sm text-foreground/85">{now.detail}</div>}
           </div>
+          {hasNext && nextSaveFailed && (
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <span role="alert" className="text-sm text-destructive">
+                {t("Couldn't save. Try again.")}
+              </span>
+              <Button variant="primary" size="sm" onClick={() => titlePlayer.playNext()}>
+                <RotateCw />
+                {t("Retry")}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => titlePlayer.playNext({ skipSave: true })}
+              >
+                <SkipForward />
+                {t("Next episode")}
+              </Button>
+            </div>
+          )}
           <Scrubber timeOpen={menu === "time"} onTimeOpen={onTimeOpen} />
           <div className="mt-3 flex items-center gap-2">
             <Skip by={-1} />
@@ -403,31 +422,12 @@ export function TitleWatch() {
             <div className="ml-auto flex items-center gap-2">
               <RecordingActions />
               <Tracks menu={menu} onMenu={setMenu} />
-              {hasNext &&
-                (nextSaveFailed ? (
-                  <div className="flex items-center gap-2">
-                    <span role="alert" className="text-xs text-destructive">
-                      {t("Couldn't save. Try again.")}
-                    </span>
-                    <Button variant="primary" size="sm" onClick={() => titlePlayer.playNext()}>
-                      <RotateCw />
-                      {t("Retry")}
-                    </Button>
-                    <Button
-                      variant="media"
-                      size="sm"
-                      onClick={() => titlePlayer.playNext({ skipSave: true })}
-                    >
-                      <SkipForward />
-                      {t("Next episode")}
-                    </Button>
-                  </div>
-                ) : (
-                  <Button variant="media" onClick={() => titlePlayer.playNext()}>
-                    <SkipForward />
-                    {t("Next episode")}
-                  </Button>
-                ))}
+              {hasNext && !nextSaveFailed && (
+                <Button variant="media" onClick={() => titlePlayer.playNext()}>
+                  <SkipForward />
+                  {t("Next episode")}
+                </Button>
+              )}
               <VolumeControl />
               {now.kind === "provider" && (
                 <OutputButton
@@ -784,6 +784,7 @@ function State() {
   const phase = useTitlePlayer((state) => state.phase);
   const now = useTitlePlayer((state) => state.now);
   const hasNext = useTitlePlayer(offersNext);
+  const nextSaveFailed = useTitlePlayer((state) => state.nextSaveFailed);
   const position = useTitlePlayer((state) => state.position);
   const skipping = useTitlePlayer((state) => state.confirmed !== null);
   const remote = useTitlePlayer((state) => state.shows !== null);
@@ -906,7 +907,7 @@ function State() {
             <RotateCw />
             {t("Retry")}
           </Button>
-          {hasNext && (
+          {hasNext && !nextSaveFailed && (
             <Button variant="secondary" onClick={() => titlePlayer.playNext()}>
               <SkipForward />
               {t("Next episode")}
