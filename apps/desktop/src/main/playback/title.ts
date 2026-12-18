@@ -382,19 +382,16 @@ const INPUT = [
 ];
 
 /**
- * A recording's run reads the recorded MPEG-TS bytes on standard input, already starting where
- * the picture may start, so ffmpeg does not seek. `pids` names each probed track's transport
- * PID, by its probe id, for the tracks the run may take.
+ * An indexed start reads stdin by transport PID. A null map starts the growing file
+ * over the loopback proxy using the original track indexes.
  */
 export interface RecordingInput {
-  readonly pids: ReadonlyMap<number, number>;
+  readonly pids: ReadonlyMap<number, number> | null;
 }
 
 /**
- * The ffmpeg arguments for a run. `source` is the loopback address of the file; `subtitles` and
- * `start` are where ffmpeg sends the subtitles and the first video packet's report. With
- * `recording`, ffmpeg reads standard input instead of `source`, and takes each track, subtitles
- * too, by its PID.
+ * The ffmpeg arguments for a run. `source` is the loopback address of the file.
+ * `subtitles` and `start` receive the subtitles and the first video packet's report.
  */
 export function titlePlan(
   probe: TitleProbe,
@@ -409,35 +406,33 @@ export function titlePlan(
   const copySound = sound?.codec != null && decoders.has(sound.codec) && run.convertSound !== true;
 
   const pidOf = (id: number) => {
-    const pid = recording?.pids.get(id);
+    const pid = recording?.pids?.get(id);
 
     if (pid === undefined) throw new Error("A recording run's track has no PID.");
 
     return pid;
   };
 
-  // A track as ffmpeg's input knows it: by its place in the file, or a recording's by its PID.
-  const track = (id: number) => (recording ? `0:i:${pidOf(id)}` : `0:${id}`);
+  // An indexed start uses the PIDs at that point in the recording.
+  const track = (id: number) => (recording?.pids ? `0:i:${pidOf(id)}` : `0:${id}`);
 
   const side = subtitleSide(
     probe,
     run.subtitle,
     urls.subtitles,
     undefined,
-    recording && run.subtitle !== null ? pidOf(run.subtitle) : undefined,
+    recording?.pids && run.subtitle !== null ? pidOf(run.subtitle) : undefined,
   );
 
   const args = [
     ...["-hide_banner", "-loglevel", "error", "-nostdin"],
+    // Both recording inputs can wait indefinitely at the live edge. Limit per-track
+    // probing as well as total bytes and time so a short capture can start playing.
     ...(recording
-      ? [
-          ...QUEUE,
-          // A growing recording waits for bytes like a live stream, and ffmpeg's default 5 s of
-          // probing would hold the picture back for tracks it never maps: the same bound as
-          // live MPEG-TS on standard input (convert.ts).
-          ...["-probesize", "1000000", "-analyzeduration", "1500000"],
-          ...["-f", "mpegts", "-copyts", "-i", "pipe:0"],
-        ]
+      ? ["-probesize", "1000000", "-analyzeduration", "1500000", "-max_probe_packets", "8"]
+      : []),
+    ...(recording?.pids
+      ? [...QUEUE, ...["-f", "mpegts", "-copyts", "-i", "pipe:0"]]
       : [
           ...INPUT,
           // Seeking to zero skips the first seconds of some AVI and FLV files, so zero doesn't seek.

@@ -2953,12 +2953,14 @@ function make(deps: PlaybackDeps) {
       const kept = session.kept;
       const generation = session.identity.generation;
 
+      const pids = landing && tracks ? tracks.pids : null;
+
       const plan = titlePlan(
         probe,
         run,
         session.decoders,
         { source: lease.source, subtitles: lease.subtitles, start: lease.start },
-        landing && tracks ? { pids: tracks.pids } : undefined,
+        pids || listing?.extent.final === false ? { pids } : undefined,
       );
 
       const report = (outcome: "ok" | StreamFailure["kind"]) =>

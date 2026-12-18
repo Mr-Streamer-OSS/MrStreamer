@@ -2653,24 +2653,67 @@ describe("growing copy readers", () => {
     }
   });
 
+  function copyRuntime(dataDir: string) {
+    return runtimeFor(
+      Playback.layer({ userAgent, ffmpeg: FFMPEG, ffprobe: FFPROBE }).pipe(
+        Layer.provideMerge(PlaybackCoordination.layer),
+        Layer.provideMerge(
+          Subscriptions.layer({
+            dataDir,
+            secrets: testSecrets,
+            providerOptions: { userAgent },
+          }),
+        ),
+      ),
+    );
+  }
+
+  it.skipIf(!hasFfmpeg)(
+    "starts a recording at zero without waiting for more bytes or a final file",
+    async () => {
+      const file = await growing(fixture("h264-aac.mpegts"));
+      const runtime = copyRuntime(file.root);
+      const local = await promised(runtime, Playback);
+
+      try {
+        const copy = await local.openCopy(
+          {
+            id: "in-progress",
+            kind: "recording",
+            path: file.path,
+            container: "ts",
+            title: { kind: "movie", id: "in-progress" },
+            progress: null,
+            recording: file.source,
+          },
+          LINUX,
+        );
+
+        const response = await fetch(copy.url, { signal: AbortSignal.timeout(4000) });
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toBe("video/mp4");
+        expect((await file.source.read()).final).toBe(false);
+
+        // Only finish the recording once the player has received the start of the response.
+        file.update({ final: true, status: { kind: "complete" } });
+        expect(playerReceivesBytes(Buffer.from(await response.arrayBuffer()))).toEqual({
+          video: "h264",
+          audio: "aac",
+        });
+      } finally {
+        await runtime.dispose();
+        await file.clean();
+      }
+    },
+  );
+
   it.skipIf(!hasFfmpeg)(
     "binds state to the exact session owner and recording identity, retaining unknown media facts",
     async () => {
       const file = await growing(fixture("h264-aac.mpegts"));
 
-      const runtime = runtimeFor(
-        Playback.layer({ userAgent, ffmpeg: FFMPEG, ffprobe: FFPROBE }).pipe(
-          Layer.provideMerge(PlaybackCoordination.layer),
-          Layer.provideMerge(
-            Subscriptions.layer({
-              dataDir: file.root,
-              secrets: testSecrets,
-              providerOptions: { userAgent },
-            }),
-          ),
-        ),
-      );
-
+      const runtime = copyRuntime(file.root);
       const local = await promised(runtime, Playback);
       const changed = await collect(runtime, local.copyChanged);
 
