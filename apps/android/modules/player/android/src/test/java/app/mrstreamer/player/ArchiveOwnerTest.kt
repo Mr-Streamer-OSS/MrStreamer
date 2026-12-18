@@ -128,6 +128,7 @@ class ArchiveOwnerTest {
   /** A real EVENT grows from one segment to two on the next HTTP refresh. No byte-loop fixture. */
   @Test fun advancingEventStaysLiveAndUnknownArchiveNeverInventsDuration() {
     for ((mode, duration) in listOf("live" to 1000L, "archive" to null, "archive" to 6000L, "archive" to 4000L)) {
+      val row = "$mode/$duration"
       var snapshots = 0
       val advance = java.util.concurrent.atomic.AtomicBoolean(false)
       val server = server { request ->
@@ -145,34 +146,34 @@ class ArchiveOwnerTest {
           HoldRef.Source("fixture"), archiveDurationMs = duration))
         owner.pause(mode)
         until { player.duration == 2000L }
-        assertEquals(2000L, player.duration)
-        assertNull(observations.last().durationMs)
+        assertEquals(row, 2000L, player.duration)
+        assertNull(row, observations.last().durationMs)
         advance.set(true)
         until { player.duration == 4000L }
-        assertTrue(snapshots >= 2)
-        assertEquals(mode == "live", observations.last().live)
+        assertTrue(row, snapshots >= 2)
+        assertEquals(row, mode == "live", observations.last().live)
         if (duration == 4000L) {
           until { observations.last().durationMs == 4000L }
-          assertEquals(4000L, observations.last().durationMs)
-        } else assertNull(observations.last().durationMs)
-        assertTrue(observations.none { it.phase == Phase.ENDED || it.failure != null })
-        assertEquals(mode != "live", observations.last().seekable)
+          assertEquals(row, 4000L, observations.last().durationMs)
+        } else assertNull(row, observations.last().durationMs)
+        assertTrue(row, observations.none { it.phase == Phase.ENDED || it.failure != null })
+        assertEquals(row, mode != "live", observations.last().seekable)
         until { player.playbackState == Player.STATE_READY }
         owner.resume(mode)
         if (duration == 4000L) {
           ended()
-          assertEquals(Phase.ENDED, observations.last().phase)
-          assertEquals(4000L, observations.last().positionMs)
+          assertEquals(row, Phase.ENDED, observations.last().phase)
+          assertEquals(row, 4000L, observations.last().positionMs)
         } else {
           until { player.currentPosition >= 3500 || observations.last().phase == Phase.ENDED || observations.last().phase == Phase.FAILED }
-          assertTrue(observations.none { it.phase == Phase.ENDED || it.failure != null })
+          assertTrue(row, observations.none { it.phase == Phase.ENDED || it.failure != null })
           until { observations.last().phase in listOf(Phase.BUFFERING, Phase.FAILED, Phase.ENDED) }
-          assertFalse("Missing archive media cannot establish an end", observations.last().phase == Phase.ENDED)
-          assertNull(observations.last().durationMs)
+          assertFalse("$row: Missing archive media cannot establish an end", observations.last().phase == Phase.ENDED)
+          assertNull(row, observations.last().durationMs)
         }
         owner.stopAll()
         until { releases.size == 1 }
-        assertEquals("connections-closed", releases.single().outcome)
+        assertEquals(row, "connections-closed", releases.single().outcome)
       } finally { owner.stopAll(); player.release(); server.shutdown() }
     }
   }

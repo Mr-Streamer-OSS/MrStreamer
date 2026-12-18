@@ -428,7 +428,7 @@ test("advancing EVENT adds continuous segments without declaring a finite end", 
   expect(
     Buffer.from(await newSegment.arrayBuffer()).equals(Buffer.from(await oldSegment.arrayBuffer())),
   ).toBe(false);
-});
+}, 10000);
 
 test("closing a stalled server settles active and held accounting before the retained log", async () => {
   const abort = new AbortController();

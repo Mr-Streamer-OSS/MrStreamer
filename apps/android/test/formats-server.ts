@@ -179,42 +179,19 @@ export async function startFormats(options: {
 
   // Split the same continuous silent encoder timeline, then publish more of it over time.
   // This is a five-minute EVENT producer, not a loop of segments with reset timestamps.
+  const advancing = maker.make("advancing", ["-i", networkPath, "-map", "0", "-c", "copy"], 2);
   const advancingDirectory = join(options.out, "advancing");
-  mkdirSync(advancingDirectory, { recursive: true });
-  const advancingIndex = join(advancingDirectory, "index.m3u8");
-  execFileSync("ffmpeg", [
-    "-y",
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-i",
-    networkPath,
-    "-map",
-    "0",
-    "-c",
-    "copy",
-    "-f",
-    "hls",
-    "-hls_time",
-    "2",
-    "-hls_list_size",
-    "0",
-    "-hls_segment_filename",
-    join(advancingDirectory, "segment%d.ts"),
-    advancingIndex,
-  ]);
 
-  const advancingSegments = [
-    ...readFileSync(advancingIndex, "utf8").matchAll(/#EXTINF:[^\n]+\n([^\n]+)/g),
-  ];
+  const advancingTargetDuration = Math.max(
+    2,
+    ...advancing.segments.map((segment) => Math.ceil(segment.seconds)),
+  );
 
   const advancingBodies = new Map(
-    advancingSegments.map((segment) => {
-      const path = join(advancingDirectory, segment[1]!);
-      maker.served(`advancing-${segment[1]}`, path);
-
-      return [`/advancing/${segment[1]}`, readFileSync(path)];
-    }),
+    advancing.segments.map((segment) => [
+      `/advancing/${segment.file}`,
+      readFileSync(join(advancing.dir, segment.file)),
+    ]),
   );
 
   let advancingStart: number | null = null;
@@ -224,7 +201,7 @@ export async function startFormats(options: {
     advancingStart ??= performance.now();
 
     const count = Math.min(
-      advancingSegments.length,
+      advancing.segments.length,
       2 + Math.floor((performance.now() - advancingStart) / 2000),
     );
 
@@ -236,16 +213,17 @@ export async function startFormats(options: {
       [
         "#EXTM3U",
         "#EXT-X-VERSION:3",
-        "#EXT-X-TARGETDURATION:2",
+        `#EXT-X-TARGETDURATION:${advancingTargetDuration}`,
         "#EXT-X-MEDIA-SEQUENCE:0",
         "#EXT-X-PLAYLIST-TYPE:EVENT",
-        ...advancingSegments
+        ...advancing.segments
           .slice(0, count)
-          .map((segment) => segment[0].replace(segment[1]!, `/advancing/${segment[1]}`)),
+          .map((segment) => `#EXTINF:${segment.seconds.toFixed(6)},\n/advancing/${segment.file}`),
         "",
       ].join("\n"),
     );
 
+    mkdirSync(advancingDirectory, { recursive: true });
     const path = join(advancingDirectory, `snapshot-${count}.m3u8`);
     writeFileSync(path, body);
     maker.served(`advancing-snapshot-${count}`, path);

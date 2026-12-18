@@ -70,7 +70,7 @@ class PlayerModule : Module() {
           ?: HoldRef.Source(record.sourceId ?: throw IllegalArgumentException("An admission names its source or file"))
       owner().admit(
         Admission(record.attempt, record.url, record.headers, record.format, record.mode, record.startMs.toLong(), hold, record.title, record.preview,
-          record.archiveDurationMs?.takeIf { record.mode == "archive" && it.isFinite() && it > 0 && it <= 9_007_199_254_740_991.0 && it % 1.0 == 0.0 }?.toLong()),
+          record.archiveDurationMs?.takeIf { record.mode == "archive" && it.isFinite() && it > 0 && it <= PlayerOwner.MAX_ARCHIVE_DURATION_MS && it % 1.0 == 0.0 }?.toLong()),
       )
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("remotePosition") { attempt: String, positionMs: Double -> owner().updateRemotePosition(attempt, positionMs.toLong()) }.runOnQueue(Queues.MAIN)

@@ -1,7 +1,11 @@
 import { AppFailure } from "@mrstreamer/contracts/errors";
 import { archiveHolds } from "@mrstreamer/core/catchup";
 import { archiveAddress } from "@mrstreamer/core/playlist/catchup";
-import { playlistCatalogue, type PlaylistStream } from "@mrstreamer/core/playlist/catalogue";
+import {
+  playlistCatalogue,
+  streamFormat,
+  type PlaylistStream,
+} from "@mrstreamer/core/playlist/catalogue";
 import { safeName } from "@mrstreamer/core/playlist/import";
 import { m3uReader, type PlaylistEntry } from "@mrstreamer/core/playlist/m3u";
 import { providerFetch, type LiveStream, type ProviderLogin } from "@mrstreamer/core/provider";
@@ -308,7 +312,11 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
 
     if (!archive) throw new AppFailure({ kind: "catch-up", reason: "none" });
 
-    return recording({ url: archive.url, headers: stream.headers }, stream.format, archive.start);
+    return recording(
+      { url: archive.url, headers: stream.headers },
+      streamFormat(archive.url) ?? stream.format,
+      archive.start,
+    );
   };
 
   return Object.assign(resolve, {

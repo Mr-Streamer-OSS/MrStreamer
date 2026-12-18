@@ -395,7 +395,7 @@ class PlayerOwner(
       http.setUserAgent(it.value)
     }
     val archiveDuration = admission.archiveDurationMs?.takeIf {
-      admission.mode == "archive" && admission.format == "hls" && it > 0 && it <= 9_007_199_254_740_991L
+      admission.mode == "archive" && admission.format == "hls" && it > 0 && it <= MAX_ARCHIVE_DURATION_MS
     }
     val item =
       MediaItem.Builder()
@@ -691,7 +691,7 @@ class PlayerOwner(
     return Observation(
       attempt = admission.attempt,
       phase = phase,
-      positionMs = if (phase == Phase.ENDED && admission.mode == "archive" && duration != null) position.coerceAtMost(duration) else position,
+      positionMs = if ((phase == Phase.ENDED || player.playbackState == Player.STATE_ENDED) && admission.mode == "archive" && duration != null) position.coerceAtMost(duration) else position,
       durationMs = duration,
       bufferedMs = player.totalBufferedDuration,
       // A recording is never live, whatever its playlist says: Live and catch-up stay apart.
@@ -725,6 +725,7 @@ class PlayerOwner(
     const val RELEASE_TIMEOUT_MS = 10_000L
     const val CONNECT_TIMEOUT_MS = 10_000
     const val READ_TIMEOUT_MS = 15_000
+    const val MAX_ARCHIVE_DURATION_MS = 9_007_199_254_740_991L
 
     fun tracksOf(tracks: Tracks): List<Track> =
       tracks.groups.flatMapIndexed { groupIndex, group ->

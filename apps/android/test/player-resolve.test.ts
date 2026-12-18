@@ -64,6 +64,8 @@ const PLAYLIST = [
   "http://backup.example/cartoons.ts",
   '#EXTINF:-1 catchup="append" catchup-days="3" catchup-source="?utc={utc}&lutc={lutc}",Archive',
   "http://cdn.example/archive.ts",
+  '#EXTINF:-1 catchup="default" catchup-days="3" catchup-source="https://cdn.example/archive/{utc}-{duration}.m3u8",Archive HLS',
+  "http://cdn.example/archive-hls.ts",
   ...Array.from({ length: 200 }, (_, index) => [
     `#EXTINF:-1,Filler ${index}`,
     `http://cdn.example/filler/${index}.ts`,
@@ -242,6 +244,27 @@ describe("player addresses", () => {
 
     expect(recording).toMatchObject({
       url: `http://cdn.example/archive.ts?utc=${start / 1000}&lutc=${NOW / 1000}`,
+      format: "mpegts",
+      mode: "archive",
+      startMs: 0,
+      archiveDurationMs: HOUR,
+    });
+
+    const hlsRecording = await resolveWith({ kind: "m3u", link }, serving(PLAYLIST).fetchImpl)(
+      {
+        kind: "catch-up",
+        sourceId: "source",
+        channelId: "Archive HLS",
+        title: "Archive HLS",
+        window: { start, end: start + HOUR },
+        days: 3,
+      },
+      signal,
+    );
+
+    expect(hlsRecording).toMatchObject({
+      url: `https://cdn.example/archive/${start / 1000}-${HOUR / 1000}.m3u8`,
+      format: "hls",
       mode: "archive",
       startMs: 0,
       archiveDurationMs: HOUR,
