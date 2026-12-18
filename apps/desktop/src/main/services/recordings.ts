@@ -1185,6 +1185,8 @@ function make(deps: RecordingsDeps) {
         const stopped = () =>
           resumes && (stopping.has(resumes.id) || !isLive(records.get(resumes.id) ?? resumes));
 
+        const halted = () => Boolean(stopped()) || controller.signal.aborted;
+
         const stoppedFailure = new Failed({
           error: { kind: "stream", failure: { kind: "network", detail: t("Stopped.") } },
         });
@@ -1199,7 +1201,7 @@ function make(deps: RecordingsDeps) {
         });
 
         // Stopped since it was asked to go on: it asks the provider nothing.
-        if (stopped() || controller.signal.aborted) return yield* stoppedFailure;
+        if (halted()) return yield* stoppedFailure;
 
         // A failed start whose mark couldn't be read as the app started, as on a drive away then.
         if (resumes) {
@@ -1227,7 +1229,7 @@ function make(deps: RecordingsDeps) {
         if (mark === null || (resumes && !(yield* Effect.promise(() => isThere(folder, mark)))))
           return yield* notThere;
 
-        if (stopped() || controller.signal.aborted) return yield* stoppedFailure;
+        if (halted()) return yield* stoppedFailure;
 
         // A disk without room records nothing, asks the provider nothing and holds no connection
         // for it.
@@ -1236,7 +1238,7 @@ function make(deps: RecordingsDeps) {
             error: { kind: "unexpected", detail: t("There isn't enough free space to record.") },
           });
 
-        if (stopped() || controller.signal.aborted) return yield* stoppedFailure;
+        if (halted()) return yield* stoppedFailure;
         hooks?.onStage?.("stream");
         const { subscriptionId } = channel;
         const source = yield* subscriptions.sourceOf(subscriptionId);
@@ -1254,7 +1256,7 @@ function make(deps: RecordingsDeps) {
         const ask = (id: string) =>
           Effect.tryPromise({
             try: async (signal) => {
-              if (stopped() || controller.signal.aborted) throw stoppedFailure;
+              if (halted()) throw stoppedFailure;
 
               return {
                 id,
@@ -1304,7 +1306,7 @@ function make(deps: RecordingsDeps) {
             ? { title: options.title ?? resumes?.title ?? listed.title }
             : (yield* guide.listings([ownedId(listed)]))[ownedKey(listed)]?.now;
 
-        if (stopped() || controller.signal.aborted) return yield* stoppedFailure;
+        if (halted()) return yield* stoppedFailure;
 
         if (options.stopPlaying) yield* playback.closeOf(subscriptionId);
 
@@ -1360,7 +1362,7 @@ function make(deps: RecordingsDeps) {
           };
 
         // Stopped while it waited for a connection: it lets it go, keeping no record.
-        if (stopped() || controller.signal.aborted) {
+        if (halted()) {
           releaseHeld();
 
           return yield* stoppedFailure;
@@ -1383,7 +1385,7 @@ function make(deps: RecordingsDeps) {
           }
         }
 
-        if (stopped() || controller.signal.aborted) {
+        if (halted()) {
           releaseHeld();
 
           if (!resumes) yield* dropStart(record);
@@ -1397,18 +1399,18 @@ function make(deps: RecordingsDeps) {
           .then((there) => {
             if (!there) throw notThere;
 
-            if (stopped() || controller.signal.aborted) throw stoppedFailure;
+            if (halted()) throw stoppedFailure;
           })
           .then(() => mkdir(folderOf(record), { recursive: true }))
           .then(() => {
-            if (stopped() || controller.signal.aborted) throw stoppedFailure;
+            if (halted()) throw stoppedFailure;
 
             return resumes || folder === root
               ? undefined
               : writeFile(join(folderOf(record), OURS), root);
           })
           .then(() => {
-            if (stopped() || controller.signal.aborted) throw stoppedFailure;
+            if (halted()) throw stoppedFailure;
             hooks?.onStage?.("stream");
 
             return startCapture(
@@ -2626,6 +2628,7 @@ function make(deps: RecordingsDeps) {
 
       const controller = new AbortController();
 
+      // Idempotent: cancellation, deadline, sleep and ensuring may each call release.
       const release = () => {
         if (startsOf.get(schedule.id)?.controller === controller) {
           startsOf.delete(schedule.id);

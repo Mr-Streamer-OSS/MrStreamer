@@ -7160,13 +7160,16 @@ describe.skipIf(!hasTools)("recording schedules", () => {
         });
       } else {
         const remove = fs.rm;
-        let heldCleanup = false;
+        let holdCleanup = true;
 
         const removing = vi.spyOn(fs, "rm").mockImplementation(async (path, options) => {
           const target = String(path);
 
-          if (!heldCleanup && target.startsWith(join(dataDir, "recordings") + sep)) {
-            heldCleanup = true;
+          if (
+            holdCleanup &&
+            options?.recursive === true &&
+            target.startsWith(join(dataDir, "recordings") + sep)
+          ) {
             cleanupEntered.resolve();
             await cleanupRelease.promise;
           }
@@ -7175,6 +7178,7 @@ describe.skipIf(!hasTools)("recording schedules", () => {
         });
 
         onTestFinished(() => {
+          holdCleanup = false;
           cleanupRelease.resolve();
           removing.mockRestore();
         });
@@ -7220,10 +7224,11 @@ describe.skipIf(!hasTools)("recording schedules", () => {
           expect(provider.streamRequests()).toBe(0);
           phaseRelease.resolve();
         } else {
-          // Provider request aborts, and while dropStart cleanup runs after connection release,
-          // the slot must remain reserved so the next schedule cannot overbook.
+          // Provider request aborts, and while dropStart folder cleanup runs after connection
+          // release, the slot must remain reserved so the next schedule cannot overbook.
           expect(await allClosed(provider)).toBe(true);
           await cleanupEntered.promise;
+          expect((await recordings.connections(channel(GUIDED).subscriptionId)).uses).toEqual([]);
           await recordings.check();
           expect(
             (await recordings.schedules()).find((each) => each.id === second.id)?.status.kind,
