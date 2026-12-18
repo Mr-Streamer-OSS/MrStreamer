@@ -258,8 +258,9 @@ it("keeps the page cursor on an empty refused second page", async () => {
 });
 
 it.each([
-  { width: 900, fontScale: 1 },
-  { width: 400, fontScale: 2 },
+  { width: 900, height: 412, fontScale: 1, scrollHeader: false },
+  { width: 400, height: 900, fontScale: 2, scrollHeader: false },
+  { width: 900, height: 412, fontScale: 3.2, scrollHeader: true },
 ])("mounts accessible cells at $width dp and $fontScale text", async (dimensions) => {
   ui.dimensions = dimensions;
   const now = Date.now();
@@ -270,8 +271,12 @@ it.each([
   const screen = await mount(h(GuideGrid));
 
   try {
+    // On a short screen the day controls must scroll away to make room for the channels.
+    const day = screen.container.querySelector('[aria-label="Next day"]');
+    expect(day).not.toBeNull();
+    expect(day?.closest("section") !== null).toBe(dimensions.scrollHeader);
     expect(screen.container.innerHTML).toContain(
-      dimensions.fontScale === 2
+      dimensions.fontScale >= 2
         ? "&quot;flexDirection&quot;:&quot;column&quot;"
         : "&quot;width&quot;:168",
     );

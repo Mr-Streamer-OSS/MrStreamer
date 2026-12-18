@@ -235,7 +235,7 @@ function GuideGridView({
   const country = scope ?? param(params.country);
   const state = useStore(sources.state);
   const destination = destinationIn(useSegments());
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -417,7 +417,7 @@ function GuideGridView({
     </>
   );
 
-  const grid = (
+  const controls = (
     <>
       <CatalogueNotice {...catalogueState} />
       <View
@@ -519,8 +519,18 @@ function GuideGridView({
         line={large ? 3 : 2}
         marker={marker}
       />
+    </>
+  );
+
+  // At large text sizes the controls and ruler can fill a landscape phone on their own.
+  const scrollControls = large && height < 600;
+
+  const grid = (
+    <>
+      {scrollControls ? null : controls}
       <FlatList
         ref={list}
+        ListHeaderComponent={scrollControls ? controls : undefined}
         data={channels}
         keyExtractor={(c) => c.key}
         initialNumToRender={12}
