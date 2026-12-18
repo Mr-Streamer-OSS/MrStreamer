@@ -66,7 +66,7 @@ export default function RootLayout() {
   }, []);
 
   if (state.kind === "restoring") return null;
-  const signedIn = state.sources.length > 0;
+  const signedIn = state.kind === "ready" && state.sources.length > 0;
 
   return (
     <ThemeProvider value={theme}>
@@ -75,7 +75,10 @@ export default function RootLayout() {
         screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}
       >
         <Stack.Screen name="offline" />
-        <Stack.Protected guard={signedIn || browsing} redirectTo="/connect">
+        <Stack.Protected
+          guard={signedIn || (state.kind === "ready" && browsing)}
+          redirectTo="/connect"
+        >
           <Stack.Screen name="(tabs)" />
         </Stack.Protected>
         <Stack.Protected guard={signedIn || localFile} redirectTo="/connect">

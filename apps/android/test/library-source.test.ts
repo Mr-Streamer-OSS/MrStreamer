@@ -34,7 +34,7 @@ it.each(["removed", "replaced", "read again"])(
         },
         retain: async () => {},
       },
-      readJson: () => null,
+      readJson: () => ({ kind: "missing" }),
       writeJson: () => {},
       userAgent: "test",
       fetch: async (input, init) => {
@@ -93,7 +93,7 @@ it("keeps the on-demand reader across channel updates but replaces it with the l
       },
       retain: async () => {},
     },
-    readJson: () => null,
+    readJson: () => ({ kind: "missing" }),
     writeJson: () => {},
     fetch: fetchImpl,
     userAgent: "test",

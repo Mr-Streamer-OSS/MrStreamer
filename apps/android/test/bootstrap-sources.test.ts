@@ -1,3 +1,4 @@
+import type { Json } from "@mrstreamer/contracts/json";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { startFakePlaylist, type FakePlaylist } from "../../desktop/test/fake-playlist.ts";
 import { startFakeProvider, type FakeProvider } from "../../desktop/test/fake-provider.ts";
@@ -12,6 +13,7 @@ import type { Authority, Credentials } from "../src/platform/credentials.ts";
 interface Phone {
   readonly sealed: Map<string, Authority>;
   readonly files: Map<string, string>;
+  readonly retainCalls: (readonly string[])[];
   /** Set to make the credentials refuse every operation, as an unusable Keystore key does. */
   refuse: boolean;
   /** Set to make reading a credential fail, as a damaged sealed file does. */
@@ -25,6 +27,7 @@ interface Phone {
 const newPhone = (): Phone => ({
   sealed: new Map(),
   files: new Map(),
+  retainCalls: [],
   refuse: false,
   unreadable: false,
   full: false,
@@ -53,6 +56,7 @@ function launch(phone: Phone, fetchImpl: typeof fetch = fetch): SourcesOwner {
     remove: async (id) => void (guard(), phone.sealed.delete(id)),
     retain: async (ids) => {
       guard();
+      phone.retainCalls.push([...ids]);
 
       for (const id of phone.sealed.keys()) if (!ids.includes(id)) phone.sealed.delete(id);
     },
@@ -60,12 +64,21 @@ function launch(phone: Phone, fetchImpl: typeof fetch = fetch): SourcesOwner {
 
   return sourcesOwner({
     credentials,
-    // As storage.ts reads: no file, or one that isn't JSON, is none.
-    readJson: (name) => {
+    // As storage.ts `readJsonResult` reads: committed file only, never falling back to `.next`.
+    readJson: (name, decode, unreadable) => {
       try {
-        return JSON.parse(phone.files.get(name) ?? "null");
-      } catch {
-        return null;
+        if (phone.files.has(name)) {
+          const parsed: Json = JSON.parse(phone.files.get(name)!);
+
+          return decode(parsed);
+        }
+
+        if (phone.files.has(`${name}.next`))
+          return { kind: "unreadable", error: unreadable(new Error("Uncommitted temporary file")) };
+
+        return { kind: "missing" };
+      } catch (cause) {
+        return { kind: "unreadable", error: unreadable(cause) };
       }
     },
     writeJson: (name, value) => {
@@ -288,20 +301,97 @@ describe("Android sources", () => {
     });
   });
 
-  it("erases every saved login no source names at launch, as after a damaged list", async () => {
+  it("erases orphaned logins only after an authoritative read, including genuinely absent first launch", async () => {
     const phone = newPhone();
+    phone.sealed.set("xtream:orphan", {
+      kind: "xtream",
+      server: panel.url,
+      username: "viewer",
+      password: PASSWORD,
+    });
+
     const first = launch(phone);
     await first.restore();
-    await first.connect(xtream());
-    await settled(first);
 
-    phone.files.set("sources.json", "{ damaged");
+    expect(first.state.get()).toEqual({ kind: "ready", sources: [] });
+    expect(phone.sealed.size).toBe(0);
+
+    await first.connect(xtream());
+    const [saved] = await settled(first);
+    phone.sealed.set("m3u:orphan", { kind: "m3u", link: playlist.link });
+    // A stale temporary file beside a valid committed registry must not override it.
+    phone.files.set("sources.json.next", JSON.stringify({ version: 1, sources: [] }));
+
     const relaunched = launch(phone);
     await relaunched.restore();
-
-    expect(listed(relaunched)).toEqual([]);
-    expect(phone.sealed.size).toBe(0);
+    expect((await settled(relaunched)).map((source) => source.id)).toEqual([saved?.id]);
+    expect([...phone.sealed.keys()]).toEqual([saved?.id]);
   });
+
+  it.each([
+    {
+      label: "malformed registry",
+      expectedReason: "unreadable" as const,
+      corrupt: (phone: Phone) => {
+        phone.files.set("sources.json", JSON.stringify({ version: 1, sources: "not-a-list" }));
+      },
+    },
+    {
+      label: "newer registry version",
+      expectedReason: "newer" as const,
+      corrupt: (phone: Phone) => {
+        phone.files.set("sources.json", JSON.stringify({ version: 2, providers: [] }));
+      },
+    },
+  ])(
+    "keeps bytes and credentials untouched on $label, refuses mutations, and recovers both providers on retry",
+    async ({ expectedReason, corrupt }) => {
+      const phone = newPhone();
+      const first = launch(phone);
+      await first.restore();
+      const panelConn = await first.connect(xtream());
+      const playlistConn = await first.connect(m3u());
+
+      if (panelConn.kind !== "connected" || playlistConn.kind !== "connected")
+        throw new Error("fixture did not connect");
+      const before = (await settled(first)).map((source) => [source.id, rowCount(source)]);
+      const originalBytes = phone.files.get("sources.json")!;
+      const originalSealed = new Map(phone.sealed);
+
+      corrupt(phone);
+      const snapshotFiles = new Map(phone.files);
+      phone.retainCalls.length = 0;
+
+      const relaunched = launch(phone);
+      await relaunched.restore();
+
+      expect(relaunched.state.get()).toEqual({ kind: "failed", reason: expectedReason });
+      expect(phone.retainCalls).toEqual([]);
+      expect(phone.sealed).toEqual(originalSealed);
+      expect(phone.files).toEqual(snapshotFiles);
+
+      // Mutations while failed must never overwrite the registry or erase credentials.
+      expect(await relaunched.connect(xtream())).toMatchObject({ kind: "failed", http: null });
+      await expect(relaunched.remove(panelConn.id)).rejects.toThrow();
+      expect(phone.sealed).toEqual(originalSealed);
+      expect(phone.files).toEqual(snapshotFiles);
+
+      // Retrying while storage is still broken stays failed without cleanup.
+      await relaunched.restore();
+      expect(relaunched.state.get()).toEqual({ kind: "failed", reason: expectedReason });
+      expect(phone.retainCalls).toEqual([]);
+      expect(phone.sealed).toEqual(originalSealed);
+
+      // Once storage returns, Retry recovers both saved providers and their channels.
+      phone.files.set("sources.json", originalBytes);
+      await relaunched.restore();
+      expect((await settled(relaunched)).map((source) => [source.id, rowCount(source)])).toEqual(
+        before,
+      );
+      expect(phone.sealed).toEqual(originalSealed);
+      expect(phone.retainCalls).toEqual([[panelConn.id, playlistConn.id]]);
+    },
+  );
 
   it("keeps no login when the list of sources can't be written", async () => {
     const phone = newPhone();

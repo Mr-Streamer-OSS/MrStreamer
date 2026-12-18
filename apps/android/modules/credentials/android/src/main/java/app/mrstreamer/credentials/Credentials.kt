@@ -72,8 +72,9 @@ object Credentials {
   }
 
   /**
-   * Removes every authority whose id isn't in [ids]: those a list of sources no longer names,
-   * as after a launch that found it damaged, or an app killed between saving a login and listing it.
+   * Removes every authority whose id isn't in [ids]: called only after an authoritative registry
+   * read (or genuine first launch), such as after an app is killed between saving a login and
+   * listing it.
    */
   @JvmStatic
   fun retain(context: Context, ids: Collection<String>) = synchronized(this) {

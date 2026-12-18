@@ -1,5 +1,6 @@
 import { type } from "arktype";
 import type { Json } from "@mrstreamer/contracts/json";
+import type { Decode, FileRead } from "@mrstreamer/contracts/persisted-file";
 import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
 import type { LoginInput } from "@mrstreamer/contracts/ipc";
 import { isAdultCategory } from "@mrstreamer/core/adult";
@@ -16,19 +17,22 @@ import { signIns } from "@mrstreamer/mobile/accounts/sign-ins";
 import type { Authority, Credentials } from "../platform/credentials.ts";
 import { store, type Store } from "../platform/store.ts";
 import { inTasks } from "../platform/tasks.ts";
+import { describeRegistryFailure } from "./copy.ts";
 import { playlistReader } from "./playlist.ts";
 
 // The viewer's saved sources (Xtream logins and M3U links) and the channels each lists, all shown
 // together. A source's authority lives only in the protected credentials; the registry file holds
 // its id, kind and host, so nothing written to app storage, state or a failure carries a login.
 //
-// connect() checks a login with its provider before saving anything. restore() signs every saved
-// source in again at launch, from the credentials alone, checking each login before listing its
-// channels; a source whose authority can't be read stays listed as needing its login again, and an
-// authority no listed source names (a damaged list, a connect cut short) is erased. remove() erases
-// the source's authority, then stops its reads and forgets it; a refused erase keeps it listed so
-// nothing claims a deletion that didn't happen. Which reader each source is signed in with, and
-// whether a channel list's answer still counts, is kept as the iOS app keeps it
+// connect() checks a login with its provider before saving anything. restore() reads the committed
+// registry and signs every saved source in again at launch, from the credentials alone, checking
+// each login before listing its channels; a source whose authority can't be read stays listed as
+// needing its login again. Only an authoritative read (the committed registry, or a genuinely
+// absent file on first launch) erases orphaned authorities; an unreadable, malformed, newer or
+// uncommitted temporary file keeps bytes and credentials untouched and stays retryable. remove()
+// erases the source's authority, then stops its reads and forgets it; a refused erase keeps it
+// listed so nothing claims a deletion that didn't happen. Which reader each source is signed in
+// with, and whether a channel list's answer still counts, is kept as the iOS app keeps it
 // (@mrstreamer/mobile/accounts/sign-ins): an answer for a login replaced, removed or read again
 // since is dropped.
 
@@ -72,8 +76,11 @@ export interface ConnectedSource extends SavedSource {
   readonly channels: Channels;
 }
 
+export type RegistryFailure = "unreadable" | "newer";
+
 export type Sources =
   | { readonly kind: "restoring" }
+  | { readonly kind: "failed"; readonly reason: RegistryFailure }
   | { readonly kind: "ready"; readonly sources: readonly ConnectedSource[] };
 
 export type Connected =
@@ -88,17 +95,45 @@ export type Connected =
 
 export interface SourcesPlatform {
   readonly credentials: Credentials;
-  readonly readJson: (name: string) => Json;
+  readonly readJson: <A, E>(
+    name: string,
+    decode: Decode<A, E>,
+    unreadable: (cause: unknown) => E,
+  ) => FileRead<A, E>;
   readonly writeJson: (name: string, value: Json) => void;
   readonly fetch: typeof fetch;
   readonly userAgent: string;
 }
 
 const REGISTRY = "sources.json";
+const REGISTRY_VERSION = 1;
+
+const Version = type({ version: "number.integer" });
 
 const Registry = type({
   version: "1",
   sources: type({ id: "string", kind: "'xtream' | 'm3u'", label: "string" }).array(),
+});
+
+type RegistryFile = typeof Registry.infer;
+
+/** Validates parsed registry JSON, keeping newer-version files distinct from malformed ones. */
+export const decodeRegistry: Decode<RegistryFile, RegistryFailure> = (raw) => {
+  const version = Version(raw);
+
+  if (!(version instanceof type.errors) && version.version > REGISTRY_VERSION)
+    return { kind: "newer", error: "newer" };
+
+  const parsed = Registry(raw);
+
+  if (parsed instanceof type.errors) return { kind: "unreadable", error: "unreadable" };
+
+  return { kind: "read", value: parsed };
+};
+
+const registryError = (reason: RegistryFailure): AppError => ({
+  kind: "unexpected",
+  detail: describeRegistryFailure(reason),
 });
 
 /** "tv.example.net:8080" from "http://tv.example.net:8080/path": the port only when it isn't the default. */
@@ -166,7 +201,7 @@ export interface SourcesOwner {
   readonly state: Store<Sources>;
   /** On-demand reads bound to the current sign-in; obsolete answers reject without publishing. */
   onDemand(id: string): OnDemandReader | null;
-  /** Reads the saved sources and signs each in again. Call once, at launch. */
+  /** Reads the saved sources and signs each in again. Call at launch, or again to retry a failure. */
   restore(): Promise<void>;
   /** Checks and saves `input`, then lists its channels. `replaceId` re-enters a listed source. */
   connect(input: LoginInput, signal?: AbortSignal, replaceId?: string): Promise<Connected>;
@@ -178,9 +213,10 @@ export interface SourcesOwner {
 
 export function sourcesOwner(platform: SourcesPlatform): SourcesOwner {
   const state = store<Sources>({ kind: "restoring" });
-  /** Settles once restore() listed the saved sources: a connection made before waits for it. */
-  let restored!: () => void;
-  const ready = new Promise<void>((resolve) => (restored = resolve));
+  /** Settles once the initial restore() finishes (ready or failed), so connect() waits for it. */
+  let settledInitial!: () => void;
+  const initialRestore = new Promise<void>((resolve) => (settledInitial = resolve));
+  let restoring: Promise<void> | null = null;
 
   /** Each signed-in source's reader, and its channel reads. */
   const readers = signIns<CatalogueReader & Partial<OnDemandReader>>();
@@ -259,6 +295,51 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner {
 
   const onDemandReaders = new WeakMap<CatalogueReader, OnDemandReader>();
 
+  async function runRestore() {
+    let read: FileRead<RegistryFile, RegistryFailure>;
+
+    try {
+      read = platform.readJson(REGISTRY, decodeRegistry, () => "unreadable");
+    } catch {
+      read = { kind: "unreadable", error: "unreadable" };
+    }
+
+    if (read.kind === "unreadable" || read.kind === "newer") {
+      state.set({ kind: "failed", reason: read.kind });
+      settledInitial();
+
+      return;
+    }
+
+    const saved = read.kind === "read" ? read.value.sources : [];
+    // Best effort: only an authoritative read (committed file or genuinely absent) cleans orphans.
+    await platform.credentials.retain(saved.map((source) => source.id)).catch(() => {});
+
+    const restoredSources = await Promise.all(
+      saved.map(async (source): Promise<ConnectedSource> => {
+        // A missing, unknown or unreadable authority all ask for the login again.
+        const authority = await platform.credentials.read(source.id).catch(() => null);
+
+        if (!authority)
+          return {
+            ...source,
+            channels: {
+              kind: "failed",
+              error: { kind: "needs-secret", subscriptionId: source.id },
+            },
+          };
+        readers.set(source.id, readerOf(authority));
+
+        return { ...source, channels: { kind: "loading" } };
+      }),
+    );
+
+    state.set({ kind: "ready", sources: restoredSources });
+    settledInitial();
+
+    for (const source of restoredSources) load(source.id);
+  }
+
   return {
     state,
 
@@ -297,37 +378,23 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner {
     },
 
     async restore() {
-      const parsed = Registry(platform.readJson(REGISTRY) ?? { version: 1, sources: [] });
-      const saved = parsed instanceof type.errors ? [] : parsed.sources;
-      // Best effort: what this misses, the next launch erases.
-      await platform.credentials.retain(saved.map((source) => source.id)).catch(() => {});
+      if (state.get().kind === "ready") return;
 
-      const restoredSources = await Promise.all(
-        saved.map(async (source): Promise<ConnectedSource> => {
-          // A missing, unknown or unreadable authority all ask for the login again.
-          const authority = await platform.credentials.read(source.id).catch(() => null);
+      if (!restoring) {
+        restoring = runRestore().finally(() => {
+          restoring = null;
+        });
+      }
 
-          if (!authority)
-            return {
-              ...source,
-              channels: {
-                kind: "failed",
-                error: { kind: "needs-secret", subscriptionId: source.id },
-              },
-            };
-          readers.set(source.id, readerOf(authority));
-
-          return { ...source, channels: { kind: "loading" } };
-        }),
-      );
-
-      state.set({ kind: "ready", sources: restoredSources });
-      restored();
-
-      for (const source of restoredSources) load(source.id);
+      await restoring;
     },
 
     async connect(input, signal, replaceId) {
+      const initial = state.get();
+
+      if (initial.kind === "failed" && !restoring)
+        return { kind: "failed", error: registryError(initial.reason), http: null };
+
       const replacing = replaceId ? readers.current(replaceId) : undefined;
 
       const replacementStands = () =>
@@ -362,9 +429,19 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner {
 
       const identity = savedOf(authority);
       const saved = replaceId ? { ...identity, id: replaceId } : identity;
-      await ready;
+      await initialRestore;
+
+      while (restoring) await restoring;
 
       if (signal?.aborted || !replacementStands()) return { kind: "cancelled" };
+      const afterRestore = state.get();
+
+      if (afterRestore.kind !== "ready")
+        return {
+          kind: "failed",
+          error: registryError(afterRestore.kind === "failed" ? afterRestore.reason : "unreadable"),
+          http: null,
+        };
       const known = listed().some((source) => source.id === saved.id);
       // What a cancel or a refused list puts back: the login this source had, or none. A new
       // login left behind no list names, and the next launch erases it.
@@ -426,6 +503,13 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner {
     retry: (id) => load(id),
 
     async remove(id) {
+      const current = state.get();
+
+      if (current.kind !== "ready")
+        throw new AppFailure(
+          registryError(current.kind === "failed" ? current.reason : "unreadable"),
+        );
+
       await platform.credentials.remove(id);
       readers.drop(id);
       const others = listed().filter((source) => source.id !== id);
