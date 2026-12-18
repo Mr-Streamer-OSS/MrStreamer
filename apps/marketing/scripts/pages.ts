@@ -190,12 +190,13 @@ function escapeHtml(text: string): string {
 const LANE: Readonly<Record<PackageName, readonly [link: string, after: string]>> = {
   homebrew: ["Homebrew tap", ""],
   aur: ["AUR", " for Arch"],
+  snap: ["Snap Store", ""],
 };
 
 /** Writes only independently verified package routes, never inferred from the release feed. */
 export function writePackages(html: string, routes: PackageRoutes = PACKAGE_ROUTES): string {
   return html.replaceAll(
-    /<!-- package:(homebrew|aur):(link|command|details|availability|lane) -->/g,
+    /<!-- package:(homebrew|aur|snap):(link|command|details|availability|lane) -->/g,
     (_mark, name: PackageName, part: "link" | "command" | "details" | "availability" | "lane") => {
       const route = routes[name];
 

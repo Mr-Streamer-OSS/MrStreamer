@@ -49,7 +49,8 @@ The Windows installer isn't code-signed yet, so SmartScreen shows "Windows prote
 _FUSE 2 for the AppImage, and where logins are kept._
 
 - **The AppImage doesn't open:** it needs FUSE 2. On Ubuntu, run `sudo apt install libfuse2t64`. Without it, starting it from a terminal with `--appimage-extract-and-run` also works.
-- **The login doesn't stay saved:** Linux can use GNOME Keyring or KWallet, or the `basic_text` fixed-key fallback. The fallback lets the login save but does not protect it from other programs running as you.
+- **The [Snap](./updates.md#installed-as-a-snap) cannot save a login.** Unlock your desktop keyring and reopen Mr. Streamer. Check that your desktop provides the Secret Portal. The Snap refuses fixed-key encryption.
+- **Other Linux installations.** The AppImage, deb and AUR package can use GNOME Keyring or KWallet, or the `basic_text` fixed-key fallback. The fallback lets the login save but does not protect it from other programs running as you.
 
 ## Channels or login stop working
 

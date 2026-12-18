@@ -739,7 +739,7 @@ h1 {
 /*
  * Get Mr. Streamer: each system with what it needs and how it installs, then the one button, to
  * /download. A row per system with its name on the left; from 1120 px three columns, the button
- * beside the heading. Homebrew and AUR show only once the build writes them (scripts/pages.ts).
+ * beside the heading. Package links appear only when the build writes them (scripts/pages.ts).
  */
 .downloads {
   display: grid;

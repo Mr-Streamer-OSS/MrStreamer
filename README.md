@@ -4,7 +4,7 @@
 
 <p align="center">Live TV, movies and series.<br>An open source IPTV player for Mac, Windows and Linux.</p>
 
-<p align="center"><strong><a href="https://mrstreamer.app/download">Download</a></strong> · <a href="https://apps.microsoft.com/detail/9N45GG76ZP4T?referrer=appbadge">Microsoft Store</a> · <a href="https://discord.gg/sR4tjEw6bQ">Discord</a></p>
+<p align="center"><strong><a href="https://mrstreamer.app/download">Download</a></strong> · <a href="https://apps.microsoft.com/detail/9N45GG76ZP4T?referrer=appbadge">Microsoft Store</a> · <a href="https://snapcraft.io/mr-streamer">Snap Store</a> · <a href="https://discord.gg/sR4tjEw6bQ">Discord</a></p>
 
 <img src="docs/assets/readme-poster.webp" alt="Mr. Streamer Home on a computer, with the iPhone app's Home screen in front of it" width="100%">
 
@@ -66,7 +66,9 @@ Kodi is compared with its official [IPTV Simple](https://github.com/kodi-pvr/pvr
 
 ## Download and set up
 
-The stable release runs on macOS 13 or later on Apple silicon, Windows 11 on x64 and x86_64 Linux. [Installers and checksums](https://mrstreamer.app/download) · [GitHub Releases](https://github.com/Mr-Streamer-OSS/MrStreamer/releases/latest) · [Homebrew, AUR and updates](docs/user/updates.md)
+The stable release runs on macOS 13 or later on Apple silicon, Windows 11 on x64 and x86_64 Linux. [Installers and checksums](https://mrstreamer.app/download) · [GitHub Releases](https://github.com/Mr-Streamer-OSS/MrStreamer/releases/latest) · [Homebrew, Snap and AUR updates](docs/user/updates.md)
+
+On x86_64 Linux with snapd, get [Mr. Streamer from the Snap Store](https://snapcraft.io/mr-streamer) or run `sudo snap install mr-streamer`. Saving logins requires the [Secret Portal](docs/user/updates.md#installed-as-a-snap).
 
 Open the app and add your Xtream Codes login or M3U link on the Connect screen. [Subscriptions guide](docs/user/subscriptions.md)
 

@@ -205,7 +205,7 @@ _How long each kind of data is kept._
 
 _How logins are stored and protected in requests._
 
-In the desktop app, passwords, playlist links, guide addresses and subtitle-service logins use Electron's system storage encryption: macOS Keychain, your Windows account, or GNOME Keyring or KWallet when selected on Linux. Linux can instead use `basic_text`, a fixed-key fallback that does not protect secrets from other programs running as you. Server addresses, subscription usernames and your own TMDB key aren't encrypted.
+In the desktop app, passwords, playlist links, guide addresses and subtitle-service logins use Electron's system storage encryption. On macOS this uses Keychain and on Windows it uses your Windows account. The Linux AppImage, deb and AUR package can use GNOME Keyring, KWallet or `basic_text`, a fixed-key fallback that does not protect secrets from other programs running as you. Starting with the Snap Store build of 0.0.24, the Snap requires the Secret Portal and refuses that fallback. Server addresses, subscription usernames and your own TMDB key aren't encrypted.
 
 The desktop app refuses HTTP redirects that it recognizes as carrying the known login of an HTTPS source. It also checks playlist addresses and removes recognized login-bearing headers when a request leaves that source's origin. HTTP addresses without a recognized login can still be used. This cannot identify every unknown token or encoding. An explicit `http://` address sends its login unencrypted. If HTTPS fails for an address entered without a scheme, the app asks before trying HTTP. Settings marks those logins "not encrypted". Statistics and website analytics go to PostHog over HTTPS.
 

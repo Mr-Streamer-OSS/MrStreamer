@@ -19,6 +19,10 @@ const unpublished: PackageRoutes = {
     ...PACKAGE_ROUTES.aur,
     publication: { state: "unpublished", lastVerifiedVersion: null },
   },
+  snap: {
+    ...PACKAGE_ROUTES.snap,
+    publication: { state: "unpublished", lastVerifiedVersion: null },
+  },
 };
 
 function open(routes: PackageRoutes = PACKAGE_ROUTES) {
@@ -48,13 +52,14 @@ describe("independently published download routes", () => {
     expect(document.querySelector("[data-package], pre")).toBeNull();
     expect(document.body.textContent).not.toContain("brew install");
     expect(document.body.textContent).not.toContain("makepkg");
+    expect(document.body.textContent).not.toContain("snap install");
     expect(document.querySelector('[data-installer="dmg"]')?.getAttribute("href")).toContain(
       "v0.0.19/",
     );
     expect(document.querySelector('a[href^="https://apps.microsoft.com/"]')).not.toBeNull();
   });
 
-  it.each(["homebrew", "aur"] as const)(
+  it.each(["homebrew", "aur", "snap"] as const)(
     "shows only the checked %s route while direct releases advance",
     (name) => {
       open(published(name));
@@ -73,6 +78,23 @@ describe("independently published download routes", () => {
       );
     },
   );
+
+  it("offers the same Snap Store install for detected Linux and the all-systems list", () => {
+    open(published("snap"));
+
+    for (const where of [".mine", ".row"]) {
+      const link = document.querySelector<HTMLAnchorElement>(
+        `${where}[data-for="linux"] [data-package="snap"]`,
+      );
+
+      expect(link?.href).toBe("https://snapcraft.io/mr-streamer");
+    }
+
+    expect(document.querySelector(".package-route code")?.textContent).toBe(
+      "sudo snap install mr-streamer",
+    );
+    expect(document.querySelector(".package-route")?.textContent).toContain("Secret Portal");
+  });
 
   it("withdraws a package without removing direct installers or the Store", () => {
     const routes = published("homebrew");
@@ -109,8 +131,8 @@ describe("independently published download routes", () => {
   });
 
   /**
-   * `html` as the build writes it with `name` in `state` and the other route unpublished. In every
-   * state the page keeps its /download link and shows nothing of the other route.
+   * `html` as the build writes it with `name` in `state` and the other routes unpublished. In every
+   * state the page keeps its /download link and shows nothing of the other routes.
    */
   function written(
     html: string,
@@ -135,13 +157,13 @@ describe("independently published download routes", () => {
     });
     expect(template.content.querySelector('a[href="/download"]')).not.toBeNull();
     expect(
-      template.content.querySelector(`[data-package="${name === "aur" ? "homebrew" : "aur"}"]`),
+      template.content.querySelector(`[data-package]:not([data-package="${name}"])`),
     ).toBeNull();
 
     return template.content;
   }
 
-  it.each(["homebrew", "aur"] as const)(
+  it.each(["homebrew", "aur", "snap"] as const)(
     "keeps the FAQ's %s availability in sync with publication and withdrawal",
     (name) => {
       for (const state of ["published", "withdrawn", "unpublished"] as const) {
@@ -164,6 +186,7 @@ describe("independently published download routes", () => {
 
   it.each([
     ["homebrew", "DMG", "DMG · Homebrew tap"],
+    ["snap", "AppImage · .deb", "AppImage · .deb · Snap Store"],
     ["aur", "AppImage · .deb", "AppImage · .deb · AUR for Arch"],
   ] as const)(
     "names the home page's %s route after its formats only while published",

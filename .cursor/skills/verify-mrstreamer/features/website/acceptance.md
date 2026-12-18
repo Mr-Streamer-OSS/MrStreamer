@@ -2,7 +2,7 @@
 
 ## Gotchas
 
-The Linux row on `/download` links to `/docs/updates#installed-through-the-aur`. Verify the guide's helper and manual install/update commands, package-managed update explanation and retained-data uninstall guidance at wide and 390px widths, including navigation with scripts disabled. This documentation link does not change the package registry's publication state.
+The package manager section on `/download` links to `/docs/updates#installed-through-the-aur` and `/docs/updates#installed-as-a-snap`. When the Snap is published, verify the Linux links on Home, Download and FAQ lead to https://snapcraft.io/mr-streamer and the guide gives the same install command and Secret Portal requirement as Download. Verify the guide's helper and manual install/update commands, package-managed update explanation and retained-data uninstall guidance at wide and 390px widths, including navigation with scripts disabled. This documentation link does not change the package registry's publication state.
 
 Build-time release history can fall back to truthful GitHub links when unavailable. The isolated baseline browser blocks external requests, so it proves the built fallback/links, not successful live refresh, production analytics or installer downloads. Record what was observed rather than calling all network behavior verified. A 390px desktop-browser viewport is responsive evidence, not a physical-phone or Safari check. Native OS download choices on `/download` require the matching user agent. Prefer the current page registry to guessing route aliases.
 

@@ -26,6 +26,7 @@ const BREW_UPDATES = [
 ];
 
 const AUR = ["AUR · Arch Linux, x86_64", "https://aur.archlinux.org/packages/mrstreamer-bin"];
+const SNAP_UPDATES = ["Install and update the Snap", "/docs/updates#installed-as-a-snap"];
 const AUR_UPDATES = ["Install and update on Arch Linux", "/docs/updates#installed-through-the-aur"];
 const FILES = "https://github.com/Mr-Streamer-OSS/MrStreamer/releases/download";
 const RELEASED: Downloads = { version: "0.0.7", installers };
@@ -200,7 +201,11 @@ describe("the download page", () => {
       [".deb", `${FILES}/v0.0.7/Mr-Streamer-0.0.7-linux-amd64.deb`],
       AUR,
     ]);
-    expect(links(".fine-print a[href^='/docs/']")).toEqual([BREW_UPDATES, AUR_UPDATES]);
+    expect(links(".fine-print a[href^='/docs/']")).toEqual([
+      BREW_UPDATES,
+      SNAP_UPDATES,
+      AUR_UPDATES,
+    ]);
     expect(said(document.querySelector("[data-release-version]") ?? document.body)).toBe(
       "Version 0.0.7.",
     );
