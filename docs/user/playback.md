@@ -88,9 +88,9 @@ Up and Down move between the rows, Left and Right move within each row, and End 
 
 ## Recordings
 
-_From 0.0.23, now in Nightly. The channel's stream as sent, nothing converted._
+_From 0.0.23. The channel's stream as sent, nothing converted._
 
-From 0.0.23, now in Nightly, Mr. Streamer can [record live channels](live-tv.md#recordings). A recording keeps the channel's MPEG-TS stream as your provider sends it, with every picture, sound, subtitle and teletext track, and converts nothing while recording. It plays as a download does, converting only what Mr. Streamer can't play as it is. Recordings play on this computer only, not on a TV.
+From 0.0.23, Mr. Streamer can [record live channels](live-tv.md#recordings). A recording keeps the channel's MPEG-TS stream as your provider sends it, with every picture, sound, subtitle and teletext track, and converts nothing while recording. It plays as a download does, converting only what Mr. Streamer can't play as it is. Recordings play on this computer only, not on a TV.
 
 From 0.0.24, a channel that plays here and its recording share one connection to the provider (see [Record now](live-tv.md#record-now)), when the provider sends it as MPEG-TS, or as HLS with plain MPEG-TS segments; an HLS channel offered in several qualities keeps one quality while they share, and picks again after. While it plays above 1080 lines, or in a quality with subtitles sent separately, its recording needs a connection of its own; HLS that can't be recorded at all is listed below. When Watch or a recording reads an MPEG-TS channel more slowly than it arrives, what it hasn't read yet waits in a temporary folder in Mr. Streamer's data folder: up to 2 GiB for all channels together, never leaving less than 5 GB free on that disk. Watch also keeps up to the last 30 minutes of a channel playing here in that folder, so you can pause and rewind it: see [Live rewind](live-tv.md#live-rewind). The folder is emptied when the stream stops and when Mr. Streamer starts.
 

@@ -59,7 +59,7 @@ The existing observation meanings below remain the input catalogue in 0.0.16; it
 
 ### Not sent
 
-- `recording_started`: the app cannot record. "Recording" in its source means a provider's catch-up archive, which plays as a `live` run, and Downloads are reported by `download_ended`. Neither is relabelled as recording.
+- `recording_started`: recordings send no event of their own. A provider's catch-up archive plays as a `live` run, and Downloads are reported by `download_ended`. Neither is relabelled as recording.
 - A search result count: `search_used` is queued at the first nonempty query of an episode, before any of its result sources has answered. No search text is ever sent.
 - Per-request open outcomes and renderer start counts from the daily summaries. Stream events replace the former; use `app_active_day` as context for `renderer_exited`, which has no per-launch denominator.
 
