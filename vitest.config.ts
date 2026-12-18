@@ -22,7 +22,8 @@ process.env["NODE_COMPILE_CACHE"] ??= join(
 // Other bare specifiers (test tools and native/Expo packages) resolve from the root install only,
 // never from an app's separate node_modules, so installing apps/android or apps/ios for type
 // checking or native builds cannot change Vitest module IDs, invalidate mock matches across
-// cached transforms, or make Vite parse React Native's Flow entrypoints.
+// cached transforms, or make Vite parse React Native's Flow entrypoints for the native modules
+// tests mock.
 // Vite names modules by path with forward slashes, on Windows too (its normalizePath).
 const mobile = ["apps/ios", "apps/android"].map(
   (app) => `${join(import.meta.dirname, app).replaceAll("\\", "/")}/`,
@@ -42,7 +43,7 @@ const mobilePackage = join(import.meta.dirname, "packages/mobile/package.json").
 const bareSpecifier = /^(?![./\\#]|\0|[a-zA-Z][a-zA-Z0-9+.-]*:).+/;
 
 export const mobileResolver = {
-  name: "mobile-tests-from-desktop-install",
+  name: "mobile-tests-from-workspace-install",
   enforce: "pre" as const,
   async resolveId(
     this: {
@@ -56,21 +57,24 @@ export const mobileResolver = {
     importer?: string,
     options?: { ssr?: boolean },
   ) {
-    if (!mobile.some((app) => importer?.startsWith(app))) return null;
+    if (
+      !importer ||
+      importer.includes("/node_modules/") ||
+      !mobile.some((app) => importer.startsWith(app))
+    )
+      return null;
 
-    if (source.startsWith("@mrstreamer/mobile/"))
-      return this.resolve(source, mobilePackage, { ...options, skipSelf: true });
+    const from = source.startsWith("@mrstreamer/mobile/")
+      ? mobilePackage
+      : fromDesktop.test(source)
+        ? desktop
+        : bareSpecifier.test(source) && !isBuiltin(source)
+          ? rootPackage
+          : null;
 
-    if (fromDesktop.test(source))
-      return this.resolve(source, desktop, { ...options, skipSelf: true });
+    if (!from) return null;
 
-    if (!bareSpecifier.test(source) || isBuiltin(source)) return null;
-
-    return (
-      (await this.resolve(source, rootPackage, { ...options, skipSelf: true })) ?? {
-        id: source,
-      }
-    );
+    return (await this.resolve(source, from, { ...options, skipSelf: true })) ?? { id: source };
   },
 };
 
