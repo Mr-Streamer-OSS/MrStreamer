@@ -216,8 +216,8 @@ describe("website analytics", () => {
     expect(events()).toEqual([["$pageview", { route: "/", ...unknown, ...fixed("/") }]]);
     start(download, "/download");
     click('.mine a[data-installer="dmg"]');
-    click('.rows a[data-installer="exe"]');
-    click('.rows a[href^="https://apps.microsoft.com/"]');
+    click('.system a[data-installer="exe"]');
+    click('.system a[href^="https://apps.microsoft.com/"]');
     click('footer a[href="https://github.com/Mr-Streamer-OSS/MrStreamer"]');
     click('footer a[href$="/issues/new/choose"]');
     click('footer a[href="/faq"]');
@@ -469,7 +469,7 @@ describe("website analytics", () => {
     button()?.click();
     expect(localStorage.getItem(CHOICE)).toBe("on");
     expect(footer()).toBe("Site analytics: on. Turn off What's counted");
-    click('.rows a[data-installer="dmg"]');
+    click('.system a[data-installer="dmg"]');
     dispatchEvent(new Event("pagehide"));
     expect(fetchMock).not.toHaveBeenCalled();
     expect(vitals.LCP).toHaveLength(0);
@@ -485,7 +485,7 @@ describe("website analytics", () => {
     expect(signal?.aborted).toBe(true);
     expect(localStorage.getItem(CHOICE)).toBe("off");
     expect(footer()).toBe("Site analytics: off. Turn on What's counted");
-    click('.rows a[data-installer="dmg"]');
+    click('.system a[data-installer="dmg"]');
     dispatchEvent(new Event("pagehide"));
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -655,7 +655,7 @@ describe("where a visit entered the site", () => {
     );
     click(".hero .cta");
     start(download, "/download", "https://mrstreamer.app/");
-    click('.rows a[data-installer="dmg"]');
+    click('.system a[data-installer="dmg"]');
     expect(entries()).toEqual([
       ["$pageview", "github", "readme", "release"],
       ["$pageview", "github", "readme", "release"],
@@ -732,7 +732,7 @@ describe("where a visit entered the site", () => {
     start(home, "/?utm_source=mastodon&utm_campaign=launch", "https://mastodon.social/");
     start(download, "/download", "https://mrstreamer.app/");
     start(download, "/download", "https://news.ycombinator.com/");
-    click('.rows a[data-installer="dmg"]');
+    click('.system a[data-installer="dmg"]');
     expect(entries()).toEqual([
       ["$pageview", "bing", "search", "none"],
       ["$pageview", "bing", "search", "none"],
@@ -825,10 +825,10 @@ describe("where a visit entered the site", () => {
       JSON.stringify({ entry_source: "google", entry_medium: "search", entry_campaign: "none" }),
     );
     dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
-    click('.rows a[data-installer="dmg"]');
+    click('.system a[data-installer="dmg"]');
     sessionStorage.clear();
     dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
-    click('.rows a[data-installer="dmg"]');
+    click('.system a[data-installer="dmg"]');
     expect(entries()).toEqual([
       ["$pageview", "github", "referral", "none"],
       ["download_clicked", "google", "search", "none"],

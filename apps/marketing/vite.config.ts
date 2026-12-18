@@ -8,7 +8,7 @@ import type { SiteCapture } from "./src/analytics.ts";
 import { installers, verifiedDownloads, writeDownloads, type Downloads } from "./src/downloads.ts";
 import { systemOf } from "./src/system.ts";
 import { INDEXNOW_KEY, INDEXNOW_MARKER } from "./scripts/indexnow.ts";
-import { PAGES, SITE, renderPage, writePackages } from "./scripts/pages.ts";
+import { PAGES, SITE, renderPage, unsummarized, writePackages } from "./scripts/pages.ts";
 import { newestStable, stableReleases, type Release } from "./scripts/releases.ts";
 import { siteAnalyticsConfiguration } from "./scripts/site-analytics.ts";
 
@@ -58,6 +58,13 @@ async function resolveReleases(): Promise<Release[] | null> {
   if (!found)
     console.warn(
       "::warning::Release history unavailable. The page links to GitHub Releases instead.",
+    );
+
+  const missing = found ? unsummarized(found) : [];
+
+  if (missing.length)
+    console.warn(
+      `::warning::Releases without a summary in scripts/release-summaries.ts show their complete notes: ${missing.join(", ")}.`,
     );
 
   return found;

@@ -10,7 +10,7 @@
  *   four columns.
  * - From 1600 px the page stops growing and stays centred.
  * Every download action on the home page is a link to /download. There, the visitor's own system
- * comes first (src/system.ts) above the rows for every system.
+ * comes first (src/system.ts), then its other routes and a row for each other system.
  * Nothing moves by itself, and every animation runs once and ends. The home page's motion is at
  * the end of its rules. With reduced motion nothing moves. Without JavaScript the hero still comes
  * in, the tricks are all lit and every screen shows.
@@ -1726,19 +1726,27 @@ footer p {
 }
 
 /*
- * Download: the visitor's own system first, named by the script in the head (src/system.ts). Its
- * block shows, the heading says which system it is for, and its row leaves the list of the others.
- * Without a named system, as on a phone, on a system with no installer or with scripts off, the
- * page says to open it on a computer and every system's row stands.
+ * Download: the visitor's own system first, named by the script in the head (src/system.ts): its
+ * main installer, "Other ways on" that system, then a row for each other system. Without a named
+ * system, as on a phone, on a system with no installer or with scripts off, the page says to open
+ * it on a computer and lists every system with all of its routes.
  */
 .download .mine,
+.download .others,
 .download .other,
+.others h2 span,
 :root[data-os="mac"] .download .anyone,
 :root[data-os="windows"] .download .anyone,
 :root[data-os="linux"] .download .anyone,
-:root[data-os="mac"] .row[data-for="mac"],
-:root[data-os="windows"] .row[data-for="windows"],
-:root[data-os="linux"] .row[data-for="linux"] {
+:root[data-os="mac"] .system:not([data-for="mac"]),
+:root[data-os="windows"] .system:not([data-for="windows"]),
+:root[data-os="linux"] .system:not([data-for="linux"]),
+:root[data-os="mac"] .system .primary,
+:root[data-os="windows"] .system .primary,
+:root[data-os="linux"] .system .primary,
+:root[data-os="mac"] .others .route[data-for="mac"],
+:root[data-os="windows"] .others .route[data-for="windows"],
+:root[data-os="linux"] .others .route[data-for="linux"] {
   display: none;
 }
 
@@ -1746,17 +1754,152 @@ footer p {
 :root[data-os="windows"] .mine[data-for="windows"],
 :root[data-os="linux"] .mine[data-for="linux"] {
   display: grid;
-  gap: 20px;
+  justify-items: start;
+  gap: 24px;
+}
+
+:root[data-os="mac"] .download .others,
+:root[data-os="windows"] .download .others,
+:root[data-os="linux"] .download .others,
+:root .system[data-for="windows"]:has(#windows-warning:target) {
+  display: block;
 }
 
 :root[data-os="mac"] .download .other,
 :root[data-os="windows"] .download .other,
-:root[data-os="linux"] .download .other {
+:root[data-os="linux"] .download .other,
+:root[data-os="mac"] .others h2 [data-for="mac"],
+:root[data-os="windows"] .others h2 [data-for="windows"],
+:root[data-os="linux"] .others h2 [data-for="linux"] {
   display: inline;
 }
 
-/* With every system listed, the list needs no visible label. */
-:root:not([data-os="mac"], [data-os="windows"], [data-os="linux"]) .systems .label {
+:root[data-os="mac"] .download h1::after {
+  content: " for Mac";
+}
+
+:root[data-os="windows"] .download h1::after {
+  content: " for Windows";
+}
+
+:root[data-os="linux"] .download h1::after {
+  content: " for Linux";
+}
+
+.download .opening,
+.releases .opening {
+  gap: 10px;
+  padding: 40px 0 38px;
+}
+
+.doc:is(.download, .releases) h1 {
+  font-size: 44px;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+}
+
+.download .eyebrow,
+.download .eyebrow a {
+  color: var(--soft);
+}
+
+.doc:is(.download, .releases) .answer {
+  margin-top: 6px;
+  font-size: 15px;
+  line-height: 21px;
+}
+
+.mine {
+  margin-top: 24px;
+}
+
+.mine .button {
+  padding: 15px 30px;
+  font-size: 18px;
+  line-height: 22px;
+}
+
+.mine .badge img {
+  height: 52px;
+}
+
+.mine .note {
+  max-width: 640px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.mine .note a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.system,
+.others {
+  margin-bottom: 36px;
+}
+
+.system h2,
+.others h2 {
+  margin-bottom: 11px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 31px;
+  letter-spacing: -0.02em;
+}
+
+/* A route: its name, then what to know, any command, and its link as an arrow at the right. */
+.route {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 16px;
+  padding: 14px 0 16px;
+  border-top: 1px solid var(--line);
+}
+
+.routes .route:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.route h3 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 21px;
+}
+
+.route p {
+  grid-column: 1 / -1;
+  color: var(--soft);
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.download .command {
+  grid-column: 1 / -1;
+  justify-self: start;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: pre-wrap;
+}
+
+.route .get {
+  grid-row: 1;
+  grid-column: 2;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 21px;
+}
+
+/* On a phone the whole row is the link, shown as ↓ for a file and ↗ for a store or package. */
+.route a.get::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.route a.get .words {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1765,178 +1908,231 @@ footer p {
   white-space: nowrap;
 }
 
-:root[data-os="mac"] .download h1::after {
-  content: "\A for Mac";
+.route a.get:not(.away)::after {
+  content: "\2193";
+  content: "\2193" / "";
+  font-weight: 400;
 }
 
-:root[data-os="windows"] .download h1::after {
-  content: "\A for Windows";
+.route a.get .arrow {
+  font-weight: 400;
 }
 
-:root[data-os="linux"] .download h1::after {
-  content: "\A for Linux";
+.route a.get:hover,
+.others .get a:hover {
+  color: var(--soft);
 }
 
-.download h1::after {
-  white-space: pre;
+/* The command stays selectable above the row's link. */
+.route .command {
+  position: relative;
+  z-index: 1;
 }
 
-.download .opening {
-  gap: 16px;
-  padding-bottom: 48px;
-}
-
-.mine .get {
+/* A row for another system lists its links under what to know. */
+.others .get {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 16px 28px;
-}
-
-.mine .button {
-  padding: 15px 26px;
-  font-size: 17px;
-  line-height: 22px;
-}
-
-.mine .get > a:not(.button, .badge) {
-  color: #fff;
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.mine .badge img {
-  height: 52px;
-}
-
-.download .command {
-  color: #fff;
-  font-size: 15px;
-  font-weight: 500;
-}
-
-.download .command span {
-  color: var(--dim);
-}
-
-.mine .note {
-  max-width: 620px;
-  font-size: 17px;
-  line-height: 25px;
-}
-
-.row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 8px 16px;
-  padding: 22px 0;
-  border-top: 1px solid var(--line);
-}
-
-.rows .row:last-child {
-  border-bottom: 1px solid var(--line);
-}
-
-.row dt {
-  font-size: 32px;
-  font-weight: 800;
-  line-height: 36px;
-  letter-spacing: -0.04em;
-}
-
-:root[data-os="mac"] .row dt,
-:root[data-os="windows"] .row dt,
-:root[data-os="linux"] .row dt {
-  color: var(--closed);
-}
-
-.row dd {
+  gap: 4px 20px;
+  grid-row: auto;
   grid-column: 1 / -1;
-  color: var(--soft);
-  font-size: 15px;
-  line-height: 22px;
-}
-
-.row .get {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-content: center;
-  gap: 4px 16px;
-  grid-row: 1;
-  grid-column: 2;
-  font-size: 15px;
-  font-weight: 600;
-  text-align: right;
-}
-
-.row .get a {
-  color: var(--soft);
-}
-
-.row .get a:first-child {
-  color: #fff;
-}
-
-/* A package route names its platform and architecture, on a line of its own. */
-.download .get a[data-package] {
-  flex-basis: 100%;
-  color: var(--soft);
-  font-size: 15px;
-  font-weight: 500;
-  text-align: inherit;
 }
 
 /* Only a link that isn't its file yet says where it goes instead. */
-.rows a[href*="/releases/download/"] .where {
+.download a[href*="/releases/download/"] .where {
   display: none;
 }
 
-.fine-print {
-  padding-top: 64px;
+.more-links {
+  display: grid;
+  justify-items: start;
+  margin-top: 36px;
+  font-size: 15px;
+  line-height: 1.9;
 }
 
-.fine-print h2 {
-  margin-bottom: 16px;
-  font-size: 28px;
-  font-weight: 800;
-  line-height: 32px;
-  letter-spacing: -0.035em;
-}
-
-.doc .fine-print .sections {
-  margin-top: 0;
-}
-
-.fine-print .body {
-  padding-bottom: 22px;
-}
-
-.fine-print .section h3 {
+.more-links a:hover {
   color: var(--soft);
-  font-size: 17px;
-  font-weight: 500;
-  line-height: 22px;
 }
 
-.fine-print .section[open] h3,
-.fine-print .section > summary:hover h3 {
+/*
+ * Releases: the newest release with what is new and fixed, then each earlier release as a row with
+ * its date and one line, opening to its complete notes. The first releases share a row.
+ */
+.latest {
+  display: grid;
+  gap: 30px;
+  padding: 24px 0 56px;
+  border-top: 1px solid var(--line);
+}
+
+.latest .head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 12px 16px;
+}
+
+.latest h2 {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.03em;
+}
+
+.latest .head p {
+  color: var(--soft);
+  font-size: 14px;
+}
+
+.latest .head .links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 15px;
+  grid-column: 1 / -1;
   color: #fff;
+  font-size: 15px;
   font-weight: 600;
 }
 
-.package-route {
-  margin-bottom: 16px;
+.latest .links a {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
 }
 
-.package-route small {
+.changes h3 {
+  margin-bottom: 14px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.changes ul {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.changes ul + :is(ul, details) {
+  margin-top: 7px;
+}
+
+.changes + .changes li {
+  color: var(--soft);
+}
+
+/* Held back on a phone until "+ n more" opens. */
+.changes .held,
+.more-changes .on-wide,
+.more-changes[open] > summary {
+  display: none;
+}
+
+.changes:has(.more-changes[open]) .held {
+  display: grid;
+}
+
+.more-changes > summary {
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.more-changes > summary::after {
+  display: none;
+}
+
+.more-changes > summary:hover {
+  color: #fff;
+}
+
+.earlier h2 {
+  margin-bottom: 18px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.release {
+  border-top: 1px solid var(--line);
+}
+
+.release:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.doc .release > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 6px 16px;
+  padding: 14px 0 16px;
+}
+
+/* An earlier release opens to its notes; on a phone only the shared first row shows the arrow. */
+.doc .release > summary::after {
+  content: "\2192";
+  content: "\2192" / "";
+  display: none;
+  grid-row: 1;
+  grid-column: -2;
+  color: #fff;
+  font-size: 16px;
+  line-height: 21px;
+}
+
+.doc .release.first > summary::after {
   display: block;
-  margin-top: 4px;
 }
 
-.package-route pre {
-  margin-top: 8px;
-  white-space: pre-wrap;
+.doc .release[open] > summary::after {
+  content: "\2193";
+  content: "\2193" / "";
+}
+
+.release h3 {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 21px;
+}
+
+.release .date {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.release.first .date {
+  display: none;
+}
+
+.release .line {
+  grid-column: 1 / -1;
+  color: var(--soft);
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.release > summary:hover h3 {
+  color: var(--soft);
+}
+
+.release .body h4 {
+  margin: 28px 0 6px;
+  color: #fff;
+  font-size: 18px;
+}
+
+.release .body > h4:first-child {
+  margin-top: 0;
+}
+
+.release .body a {
+  color: #fff;
 }
 
 .not-found {
@@ -2287,88 +2483,211 @@ footer p {
     line-height: 25px;
   }
 
+  .doc:is(.download, .releases) .opening {
+    display: grid;
+    gap: 10px;
+    padding: 62px 0 34px;
+  }
+
+  .doc:is(.download, .releases) h1 {
+    font-size: 72px;
+    line-height: 1.05;
+  }
+
+  .doc:is(.download, .releases) .answer {
+    max-width: 700px;
+    margin-top: 4px;
+    padding-bottom: 0;
+    font-size: 16px;
+    line-height: 21px;
+  }
+
   .download .opening {
-    gap: 36px;
-    padding: 120px 0;
-  }
-
-  .download .opening > :is(h1, .answer) {
-    flex-basis: 100%;
-  }
-
-  .download .opening .answer {
-    max-width: 560px;
-  }
-
-  .mine {
-    gap: 36px;
-  }
-
-  .mine .button {
-    padding: 16px 30px;
-    font-size: 18px;
-  }
-
-  .download .command {
-    font-size: 18px;
+    padding-bottom: 57px;
   }
 
   .mine .note {
-    font-size: 18px;
-    line-height: 27px;
-  }
-
-  .row {
-    grid-template-columns: min(360px, 28%) minmax(0, 1fr) min(300px, 26%);
-    align-items: center;
-    gap: 40px;
-    padding: 28px 0;
-  }
-
-  .row dt {
-    font-size: clamp(36px, 3.06vw, 44px);
-    line-height: 1.09;
-  }
-
-  .row dd {
-    grid-column: 2;
-    font-size: 17px;
-    line-height: 25px;
-  }
-
-  .row .get {
-    grid-column: 3;
-    gap: 6px 24px;
-    font-size: 17px;
-  }
-
-  .fine-print {
-    display: grid;
-    grid-template-columns: min(400px, 30%) minmax(0, 1fr);
-    gap: 80px;
-    padding-top: 140px;
-  }
-
-  .fine-print h2 {
-    font-size: 48px;
-    line-height: 50px;
-    letter-spacing: -0.04em;
-  }
-
-  .fine-print .section > summary {
-    grid-template-columns: 1fr 24px;
-    padding: 22px 0;
-  }
-
-  .fine-print .section h3 {
-    font-size: 20px;
-    line-height: 24px;
-  }
-
-  .fine-print .body {
-    padding: 0 0 26px;
     font-size: 16px;
+    line-height: 1.45;
+  }
+
+  .system,
+  .others {
+    margin-bottom: 56px;
+  }
+
+  .system h2,
+  .others h2 {
+    margin-bottom: 18px;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 26px;
+    letter-spacing: -0.01em;
+  }
+
+  /* Name, what to know, any command, then the link at the right, as words. */
+  .route {
+    grid-template-columns: 200px minmax(0, 560px) minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0;
+    padding: 22px 0 16px;
+  }
+
+  .route h3 {
+    font-size: 18px;
     line-height: 24px;
+  }
+
+  .route p {
+    grid-column: 2;
+    padding-right: 60px;
+    font-size: 16px;
+    line-height: 1.4;
+  }
+
+  .download .command {
+    grid-row: 1;
+    grid-column: 3;
+    margin-top: -6px;
+    margin-right: 24px;
+    padding: 8px 12px;
+    border: 1px solid #333;
+    border-radius: 6px;
+    font-size: 14px;
+  }
+
+  .route .get,
+  .others .get {
+    grid-row: 1;
+    grid-column: 4;
+    justify-content: flex-end;
+    gap: 4px 24px;
+    font-size: 16px;
+  }
+
+  .route a.get::before,
+  .route a.get:not(.away)::after {
+    display: none;
+  }
+
+  .route a.get .words {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+
+  .others .get a {
+    font-weight: 600;
+  }
+
+  .more-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 42px;
+    margin-top: 36px;
+    line-height: 1.3;
+  }
+
+  .latest {
+    grid-template-columns: 400px 500px minmax(0, 1fr);
+    gap: 0;
+    padding: 36px 0 56px;
+  }
+
+  .latest .head {
+    display: block;
+  }
+
+  .latest h2 {
+    font-size: 44px;
+  }
+
+  .latest .head p {
+    font-size: 16px;
+  }
+
+  .latest .head .links {
+    margin-top: 15px;
+    font-size: 16px;
+  }
+
+  .changes h3 {
+    margin-top: 4px;
+    font-size: 20px;
+  }
+
+  .changes ul {
+    gap: 9px;
+    font-size: 17px;
+    line-height: 23px;
+  }
+
+  .changes ul + :is(ul, details) {
+    margin-top: 9px;
+  }
+
+  .changes .held,
+  .more-changes .on-wide {
+    display: grid;
+  }
+
+  .changes .held {
+    margin-top: 9px;
+  }
+
+  .more-changes .on-phone,
+  .more-changes:not(:has(.on-wide)) {
+    display: none;
+  }
+
+  .more-changes > summary {
+    margin-top: 4px;
+    font-size: 15px;
+  }
+
+  .earlier h2 {
+    font-size: 20px;
+  }
+
+  .doc .release > summary {
+    grid-template-columns: 100px 300px minmax(0, 1fr) 24px;
+    align-items: center;
+    gap: 0;
+    padding: 20px 0;
+  }
+
+  .doc .release > summary::after {
+    display: block;
+    grid-column: 4;
+    font-size: 18px;
+    text-align: right;
+  }
+
+  .release h3 {
+    font-size: 18px;
+    line-height: 24px;
+  }
+
+  .release .date {
+    font-size: 15px;
+  }
+
+  .release .line {
+    grid-row: 1;
+    grid-column: 3;
+    padding-right: 40px;
+    font-size: 16px;
+  }
+
+  .release.first h3 {
+    grid-column: 1 / 3;
+  }
+
+  .release .body {
+    max-width: 860px;
+    margin-left: 400px;
   }
 
   .not-found h1 {

@@ -43,7 +43,7 @@ export const PACKAGE_ROUTES: PackageRoutes = {
     url: "https://snapcraft.io/mr-streamer",
     install: "sudo snap install mr-streamer",
     updates:
-      "Snapd keeps the app up to date. Saving logins requires the Secret Portal and an unlocked desktop keyring.",
+      "Snapd keeps it up to date. Saving a login needs the Secret Portal and an unlocked desktop keyring.",
     publication: {
       state: "published",
       lastVerifiedVersion: "0.0.24",
@@ -58,7 +58,7 @@ export const PACKAGE_ROUTES: PackageRoutes = {
     install:
       "sudo pacman -Syu --needed base-devel git\ngit clone https://aur.archlinux.org/mrstreamer-bin.git\ncd mrstreamer-bin\nmakepkg -si",
     updates:
-      "Review the recipe before building. Run makepkg as your regular user. Quit the app before updating with makepkg or an AUR helper.",
+      "Arch Linux. Review the recipe and run makepkg as your regular user. Quit the app before updating.",
     publication: {
       state: "published",
       lastVerifiedVersion: "0.0.19",

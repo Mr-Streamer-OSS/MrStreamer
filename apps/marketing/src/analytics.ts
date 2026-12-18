@@ -588,7 +588,7 @@ export function startSiteAnalytics(capture: SiteCapture | null): () => void {
     }
 
   if (route === "/releases")
-    for (const heading of document.querySelectorAll(".section h2[id]")) {
+    for (const heading of document.querySelectorAll("main :is(h2, h3, h4)[id]")) {
       const version = heading.id.slice(1);
 
       if (/^v\d+\.\d+\.\d+$/.test(heading.id))

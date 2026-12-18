@@ -639,7 +639,7 @@ app.on('window-all-closed', () => app.quit());
       "download page",
     );
     await wait(() => captures.some((c) => pageOf(c) === "/download"), "download page view");
-    await click("main .rows a[data-installer]");
+    await click("main .routes a[data-installer]");
     await wait(
       () =>
         captures.some(
@@ -930,7 +930,7 @@ app.on('window-all-closed', () => app.quit());
       if (counted(from, event, value) !== 1) throw new Error(`Reopened ${value} counted again`);
     };
 
-    const second = await evaluate<string>("document.querySelectorAll('.section h2')[1].id");
+    const second = await evaluate<string>("document.querySelector('.earlier .release h3[id]').id");
     await opensOnce(
       releasesFrom,
       "changelog_viewed",

@@ -3,6 +3,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { Marked, type MarkedToken } from "marked";
 import type { Downloads } from "../src/downloads.ts";
 import { PACKAGE_ROUTES, type PackageName, type PackageRoutes } from "../src/packages.ts";
+import { FIRST_RELEASES, RELEASE_SUMMARIES, type ReleaseSummaries } from "./release-summaries.ts";
 import { RELEASES, type Release } from "./releases.ts";
 
 export const SITE = "https://mrstreamer.app";
@@ -193,11 +194,23 @@ const LANE: Readonly<Record<PackageName, readonly [link: string, after: string]>
   snap: ["Snap Store", ""],
 };
 
+/**
+ * A package's row on /download: the link's words, and whether its install command fits on the row.
+ * The AUR's takes four commands, which its updates guide gives.
+ */
+const ROUTE: Readonly<Record<PackageName, { readonly link: string; readonly command: boolean }>> = {
+  homebrew: { link: "Homebrew tap", command: true },
+  snap: { link: "Snap Store", command: true },
+  aur: { link: "mrstreamer-bin", command: false },
+};
+
+const AWAY = '<span class="arrow" aria-hidden="true"> ↗</span>';
+
 /** Writes only independently verified package routes, never inferred from the release feed. */
 export function writePackages(html: string, routes: PackageRoutes = PACKAGE_ROUTES): string {
   return html.replaceAll(
-    /<!-- package:(homebrew|aur|snap):(link|command|details|availability|lane) -->/g,
-    (_mark, name: PackageName, part: "link" | "command" | "details" | "availability" | "lane") => {
+    /<!-- package:(homebrew|aur|snap):(link|command|route|availability|lane) -->/g,
+    (_mark, name: PackageName, part: "link" | "command" | "route" | "availability" | "lane") => {
       const route = routes[name];
 
       if (
@@ -206,20 +219,24 @@ export function writePackages(html: string, routes: PackageRoutes = PACKAGE_ROUT
       )
         return "";
 
-      const anchor = (words: string) =>
-        `<a data-package="${name}" href="${escapeHtml(route.url)}">${escapeHtml(words)}</a>`;
+      const anchor = (words: string, attributes = "") =>
+        `<a data-package="${name}"${attributes} href="${escapeHtml(route.url)}">${words}</a>`;
 
-      if (part === "lane") return ` <span>·</span> ${anchor(LANE[name][0])}${LANE[name][1]}`;
+      const command = `<code class="command">${escapeHtml(route.install)}</code>`;
 
-      if (part === "command")
-        return `<p class="command"><span>or</span> <code>${escapeHtml(route.install)}</code></p>`;
-      const link = anchor(`${route.name} · ${route.platform}, ${route.architecture}`);
+      if (part === "lane")
+        return ` <span>·</span> ${anchor(escapeHtml(LANE[name][0]))}${LANE[name][1]}`;
 
-      if (part === "availability") return `<span>Also on ${link}.</span>`;
+      if (part === "command") return command;
 
-      if (part === "link") return link;
+      if (part === "link") return anchor(escapeHtml(LANE[name][0]) + AWAY);
 
-      return `<div class="package-route">${link}<small>${escapeHtml(route.updates)} Package ${escapeHtml(route.publication.lastVerifiedVersion)}.</small><pre><code>${escapeHtml(route.install)}</code></pre></div>`;
+      if (part === "availability")
+        return `<span>Also on ${anchor(escapeHtml(`${route.name} · ${route.platform}, ${route.architecture}`))}.</span>`;
+
+      return `<div class="route"><h3>${escapeHtml(route.name)}</h3><p>${escapeHtml(route.updates)}</p>${
+        ROUTE[name].command ? command : ""
+      }${anchor(`<span class="words">${escapeHtml(ROUTE[name].link)}</span>${AWAY}`, ' class="get away"')}</div>`;
     },
   );
 }
@@ -514,43 +531,184 @@ function guideNav(slug: GuideSlug): string {
   return `<nav class="guide-nav" aria-label="Other guides"><h2>Other guides</h2><a class="previous" href="/docs/${previous.slug}"><span>Previous guide</span><b><span aria-hidden="true">← </span>${previous.title}</b></a><a class="next" href="/docs/${next.slug}"><span>Next guide</span><b>${next.title}<span aria-hidden="true"> →</span></b></a></nav>`;
 }
 
-function releaseHistory(releases: readonly Release[] | null): string {
+const dateOf = (published: string, style: "long" | "day" = "long") =>
+  new Intl.DateTimeFormat(
+    "en-GB",
+    style === "long" ? { dateStyle: "long", timeZone: "UTC" } : { day: "numeric", timeZone: "UTC" },
+  ).format(new Date(published));
+
+const timeOf = (published: string) =>
+  `<time datetime="${escapeHtml(published)}">${dateOf(published)}</time>`;
+
+/** A release's complete notes, their headings `level` and below, their fragments under its own. */
+function notesOf(release: Release, level: number): string {
+  if (!release.notes) return "<p>No release notes were published.</p>";
+  const headings: number[] = [];
+  const markdown = new Marked();
+  markdown.walkTokens(markdown.lexer(release.notes), (token) => {
+    if (token.type === "heading") headings.push(token.depth);
+  });
+  const offset = level - (headings.length ? Math.min(...headings) : level);
+
+  return renderMarkdown(release.notes, "README.md", offset, `v${release.version}-`);
+}
+
+/** The release's page on GitHub, which lists every merged pull request when GitHub wrote it. */
+function notesLink(release: Release): string {
+  const changes = release.notes
+    .split("\n")
+    .filter((line) =>
+      /^\* .+ in https:\/\/github\.com\/Mr-Streamer-OSS\/MrStreamer\/pull\/\d+\s*$/.test(line),
+    ).length;
+
+  return `<a href="${RELEASES}/tag/v${release.version}">${
+    changes ? `All ${changes} changes on GitHub` : "Complete notes on GitHub"
+  }${AWAY}</a>`;
+}
+
+/** How many of a list show before "+ n more", on a phone and from 900 px. */
+const SHOWN = { new: [6, 9], fixed: [4, 6] } as const;
+
+/**
+ * New or Fixed for the newest release. The first items show; the rest open from "+ n more", also
+ * without scripts. A phone shows fewer, and opening the rest shows the ones it held back too.
+ */
+function changeList(
+  title: string,
+  items: readonly string[],
+  [phone, wide]: readonly [phone: number, wide: number],
+) {
+  const list = (part: readonly string[], kind = "") =>
+    part.length
+      ? `<ul${kind}>${part.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
+      : "";
+
+  const rest = items.length - wide;
+
+  const more = (count: number, kind: string) =>
+    count > 0 ? `<span class="${kind}">+ ${count} more</span>` : "";
+
+  const toggle =
+    items.length > phone
+      ? `<details class="more-changes"><summary>${more(items.length - phone, "on-phone")}${more(rest, "on-wide")}</summary>${list(items.slice(wide))}</details>`
+      : "";
+
+  return `<div class="changes"><h3>${title}</h3>${list(items.slice(0, phone))}${list(
+    items.slice(phone, wide),
+    ' class="held"',
+  )}${toggle}</div>`;
+}
+
+const versionParts = (version: string) => version.split(".").map(Number);
+
+/** Whether `version` is `through` or older. Both are stable versions. */
+function atMost(version: string, through: string): boolean {
+  const [a = 0, b = 0, c = 0] = versionParts(version);
+  const [x = 0, y = 0, z = 0] = versionParts(through);
+
+  return a !== x ? a < x : b !== y ? b < y : c <= z;
+}
+
+/** A row of the history: version, date and its line, opening to the complete notes. */
+function historyRow(heading: string, date: string, line: string, body: string, kind = ""): string {
+  return `<details class="release${kind}"><summary>${heading}<span class="date">${date}</span><span class="line">${line}</span></summary><div class="body">${body}</div></details>`;
+}
+
+function releaseHistory(
+  releases: readonly Release[] | null,
+  summaries: ReleaseSummaries = RELEASE_SUMMARIES,
+): string {
   const title = "<h1>Releases</h1>";
 
-  if (!releases?.length)
+  const [latest, ...earlier] = releases ?? [];
+
+  if (!latest)
     return opening({
       title,
       answer: `<p>Release history is unavailable here. Read the stable releases and notes on <a href="${RELEASES}">GitHub Releases</a>.</p>`,
     });
 
+  const summary = summaries[latest.version];
+
+  const changes =
+    summary?.new?.length || summary?.fixed?.length
+      ? changeList("New", summary.new ?? [], SHOWN.new) +
+        changeList("Fixed", summary.fixed ?? [], SHOWN.fixed)
+      : `<div class="body">${notesOf(latest, 3)}</div>`;
+
+  const newest = `<section class="latest" aria-labelledby="v${latest.version}"><div class="head"><h2 id="v${latest.version}">${latest.version}</h2><p>${timeOf(latest.published)}</p><p class="links"><a href="/download">Download</a> ${notesLink(latest)}</p></div>${changes}</section>`;
+
+  const first = earlier.filter((release) => atMost(release.version, FIRST_RELEASES.through));
+
+  const rows = earlier
+    .filter((release) => !first.includes(release))
+    .map((release) =>
+      historyRow(
+        `<h3 id="v${release.version}">${release.version}</h3>`,
+        timeOf(release.published),
+        escapeHtml(summaries[release.version]?.line ?? ""),
+        `<p>${notesLink(release)}</p>${notesOf(release, 4)}`,
+      ),
+    );
+
+  const oldest = first.at(-1);
+  const newestFirst = first[0];
+
+  if (oldest && newestFirst) {
+    const from = dateOf(oldest.published);
+    const to = dateOf(newestFirst.published);
+    // "7 to 18 October 2026" when both are in the same month and year.
+    const sameMonth = from.slice(from.indexOf(" ")) === to.slice(to.indexOf(" "));
+    const range = `${sameMonth ? dateOf(oldest.published, "day") : from} to ${to}`;
+
+    rows.push(
+      historyRow(
+        `<h3 id="first-releases">${oldest.version} to ${newestFirst.version}</h3>`,
+        "",
+        `${range}. ${escapeHtml(FIRST_RELEASES.line)}`,
+        first
+          .map(
+            (release) =>
+              `<h4 id="v${release.version}">${release.version}</h4><p>${timeOf(release.published)} · ${notesLink(release)}</p>${notesOf(release, 5)}`,
+          )
+          .join(""),
+        " first",
+      ),
+    );
+  }
+
   return (
     opening({
       title,
-      answer: `<p>Every stable release, newest first. Nightly builds are on <a href="${RELEASES}">GitHub</a>.</p>`,
+      answer: `<p>Stable releases for Mac, Windows and Linux, newest first. Nightly builds are on <a href="${RELEASES}">GitHub</a>.</p>`,
     }) +
-    sections(
-      releases.map((release, index) => {
-        const date = new Intl.DateTimeFormat("en-GB", {
-          dateStyle: "long",
-          timeZone: "UTC",
-        }).format(new Date(release.published));
-
-        const headings: number[] = [];
-        const markdown = new Marked();
-        markdown.walkTokens(markdown.lexer(release.notes), (token) => {
-          if (token.type === "heading") headings.push(token.depth);
-        });
-        const offset = 3 - (headings.length ? Math.min(...headings) : 3);
-
-        return {
-          heading: `<h2 id="v${release.version}">${release.version}</h2>`,
-          dek: `<time datetime="${escapeHtml(release.published)}">${date}</time>`,
-          body: `<p><a href="${RELEASES}/tag/v${release.version}">Download and source</a></p>${release.notes ? renderMarkdown(release.notes, "README.md", offset, `v${release.version}-`) : "<p>No release notes were published.</p>"}`,
-          open: index === 0,
-        };
-      }),
-    )
+    newest +
+    (rows.length
+      ? `<section class="earlier" aria-labelledby="earlier"><h2 id="earlier">Earlier</h2>${rows.join("")}</section>`
+      : "")
   );
+}
+
+/** The releases that show their complete notes on the Releases page for lack of a summary. */
+export function unsummarized(
+  releases: readonly Release[],
+  summaries: ReleaseSummaries = RELEASE_SUMMARIES,
+): string[] {
+  const [latest, ...earlier] = releases;
+
+  return [
+    ...(latest &&
+    !summaries[latest.version]?.new?.length &&
+    !summaries[latest.version]?.fixed?.length
+      ? [latest.version]
+      : []),
+    ...earlier
+      .filter(
+        (release) =>
+          !atMost(release.version, FIRST_RELEASES.through) && !summaries[release.version]?.line,
+      )
+      .map((release) => release.version),
+  ];
 }
 
 /** The policy's own website analytics switch, under its heading. analytics.ts brings it to life. */
@@ -575,6 +733,7 @@ export function renderPage(
   file: string,
   downloads: Downloads | null,
   releases: readonly Release[] | null,
+  summaries: ReleaseSummaries = RELEASE_SUMMARIES,
 ): string {
   const page = PAGES.find((page) => page.file === file);
 
@@ -607,7 +766,7 @@ export function renderPage(
   if (page.address === "/download")
     content = writePackages(readFileSync(join(root, "src/download.html"), "utf8"));
 
-  if (page.address === "/releases") content = releaseHistory(releases);
+  if (page.address === "/releases") content = releaseHistory(releases, summaries);
   // The article names its kind for styles.css: "guide" for every guide, else its address.
   const kind = guide ? "guide" : page.address.slice(1);
 
