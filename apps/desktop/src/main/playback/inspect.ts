@@ -213,11 +213,9 @@ export function createTableInspector() {
       }
 
       if (pid === pmtPid) {
-        const startAt = 1 + payload[0]!;
+        const raw = pmtSection(payload);
 
-        if (startAt + 3 > payload.length || payload[startAt] !== 0x02) return null;
-        const length = ((payload[startAt + 1]! & 0x0f) << 8) | payload[startAt + 2]!;
-        const raw = payload.subarray(startAt, Math.min(startAt + 3 + length, payload.length));
+        if (!raw) return null;
 
         if (pmtPid === lastPmtPid && lastSection !== null && bytesEqual(raw, lastSection)) {
           parsed = true;
@@ -225,10 +223,7 @@ export function createTableInspector() {
           return lastInspection;
         }
 
-        const table = parsePmt(payload);
-
-        if (!table) return null;
-        const inspected = buildInspection(pmtPid, table);
+        const inspected = buildInspection(pmtPid, parsePmtSection(raw));
         parsed = true;
         lastPmtPid = pmtPid;
         lastSection = raw.slice();
@@ -392,12 +387,21 @@ interface ProgramTable {
   readonly subtitles: readonly SubtitleStream[];
 }
 
-function parsePmt(payload: Uint8Array): ProgramTable | null {
-  const section = payload.subarray(1 + payload[0]!);
+function pmtSection(payload: Uint8Array): Uint8Array | null {
+  if (payload.length === 0) return null;
+  const startAt = 1 + payload[0]!;
 
-  if (section[0] !== 0x02) return null;
+  if (startAt + 12 > payload.length || payload[startAt] !== 0x02) return null;
+  const length = ((payload[startAt + 1]! & 0x0f) << 8) | payload[startAt + 2]!;
+
+  if (length < 9) return null;
+
+  return payload.subarray(startAt, Math.min(startAt + 3 + length, payload.length));
+}
+
+function parsePmtSection(section: Uint8Array): ProgramTable {
   const length = ((section[1]! & 0x0f) << 8) | section[2]!;
-  const end = Math.min(3 + length - 4, section.length);
+  const end = Math.min(Math.max(12, 3 + length - 4), section.length);
   const programInfo = ((section[10]! & 0x0f) << 8) | section[11]!;
   const tracks: TableTrack[] = [];
   const subtitles: SubtitleStream[] = [];
@@ -406,7 +410,7 @@ function parsePmt(payload: Uint8Array): ProgramTable | null {
     const type = section[offset]!;
     const pid = ((section[offset + 1]! & 0x1f) << 8) | section[offset + 2]!;
     const infoLength = ((section[offset + 3]! & 0x0f) << 8) | section[offset + 4]!;
-    const descriptors = section.subarray(offset + 5, offset + 5 + infoLength);
+    const descriptors = section.subarray(offset + 5, Math.min(offset + 5 + infoLength, end));
     offset += 5 + infoLength;
     const pages = type === 0x06 ? subtitlePages(pid, descriptors) : [];
 
@@ -429,6 +433,12 @@ function parsePmt(payload: Uint8Array): ProgramTable | null {
     // Capture declared types/descriptors before frame headers refine the mutable tracks.
     signature: JSON.stringify({ tracks, subtitles, pcrPid }),
   };
+}
+
+function parsePmt(payload: Uint8Array): ProgramTable | null {
+  const section = pmtSection(payload);
+
+  return section ? parsePmtSection(section) : null;
 }
 
 /** The language and purpose a track's descriptors give it. */

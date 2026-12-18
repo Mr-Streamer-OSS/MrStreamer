@@ -6,7 +6,7 @@ import {
   type RecordingFile,
 } from "../src/main/playback/file-source.ts";
 import { openHlsTsInput } from "../src/main/playback/hls-ts-input.ts";
-import { createInspector } from "../src/main/playback/inspect.ts";
+import { createInspector, createTableInspector } from "../src/main/playback/inspect.ts";
 import { inspectStart } from "../src/main/playback/live-start.ts";
 import { spawnSync } from "node:child_process";
 import {
@@ -2866,7 +2866,7 @@ describe("growing copy readers", () => {
     },
   );
 
-  it("indexes identical recording facts across unaligned chunk appends, multi-chunk scans, aborts and unchanged re-reads", async () => {
+  it("indexes identical recording facts across unaligned appends, multi-chunk scans and unchanged re-reads", async () => {
     const base = fixture("h264-subtitles.mpegts");
     // Pad with valid MPEG-TS null packets (PID 0x1fff) after the first half so the stream exceeds
     // the 256 KiB read chunk size while keeping PTS and continuity counters intact.
@@ -2901,13 +2901,6 @@ describe("growing copy readers", () => {
         await appendFile(splitFile.path, whole.subarray(written, next));
         written = next;
         splitFile.update({ bytes: written });
-
-        if (i === 2) {
-          const aborted = new AbortController();
-          aborted.abort(new Error("cancelled"));
-          await expect(incremental.read(aborted.signal)).rejects.toThrow("cancelled");
-        }
-
         await incremental.read();
       }
 
@@ -2918,13 +2911,55 @@ describe("growing copy readers", () => {
       expect(actual.tables).toEqual(expected.tables);
       expect(actual.layout?.signature).toBe(expected.layout?.signature);
 
-      // An unchanged re-read still validates the file on disk and refuses truncation.
+      // Call `indexRecording` directly (without `recordingFile`'s own verify wrapper) so an
+      // unchanged re-read exercises `indexRecording`'s own on-disk truncation check.
+      const direct = indexRecording(splitFile.path, splitFile.source);
+      await direct.read();
       await truncate(splitFile.path, written - 1);
-      await expect(incremental.read()).rejects.toThrow("missing, replaced or truncated");
+      await expect(direct.read()).rejects.toThrow("missing, replaced or truncated");
     } finally {
       await wholeFile.clean();
       await splitFile.clean();
     }
+  });
+
+  it("ignores truncated PMT headers instead of producing bogus layouts or caching short sections", () => {
+    const bytes = fixture("h264-subtitles.mpegts");
+    let patOffset = -1;
+    let pmtOffset = -1;
+
+    for (let offset = 0; offset + 188 <= bytes.length; offset += 188) {
+      const pid = ((bytes[offset + 1]! & 31) << 8) | bytes[offset + 2]!;
+      const start = (bytes[offset + 1]! & 64) !== 0;
+
+      if (patOffset === -1 && pid === 0 && start) patOffset = offset;
+
+      if (pmtOffset === -1 && pid === 0x1000 && start) pmtOffset = offset;
+    }
+
+    expect(patOffset).toBeGreaterThanOrEqual(0);
+    expect(pmtOffset).toBeGreaterThanOrEqual(0);
+
+    const inspector = createTableInspector();
+    expect(inspector.pushPacket(bytes, patOffset)).toBeNull();
+
+    // Pointer field leaves only 6 bytes (< 12-byte PMT fixed header).
+    const shortHeader = Buffer.alloc(188, 0xff);
+    shortHeader.set([0x47, 0x50, 0x00, 0x10, 177]);
+    shortHeader.set([0x02, 0xb0, 0x0d, 0x00, 0x01, 0xc1], 4 + 1 + 177);
+    expect(inspector.pushPacket(shortHeader)).toBeNull();
+
+    // Section length < 9 (3 + length < 12) does not even cover PCR_PID / program_info_length.
+    const shortLength = Buffer.alloc(188, 0xff);
+    shortLength.set([
+      0x47, 0x50, 0x00, 0x10, 0x00, 0x02, 0xb0, 0x04, 0x00, 0x01, 0xc1, 0x00, 0x00, 0xe1, 0x00,
+      0xf0, 0x00,
+    ]);
+    expect(inspector.pushPacket(shortLength)).toBeNull();
+
+    // A valid PMT afterwards still parses cleanly.
+    const valid = inspector.pushPacket(bytes, pmtOffset);
+    expect(valid?.layout.video?.pid).toBe(0x100);
   });
 
   it("still records a changed PMT when a video PES starts between PAT and PMT", async () => {

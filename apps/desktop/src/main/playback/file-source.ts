@@ -73,7 +73,10 @@ export interface RecordingExtent extends RecordingCopyState {
   readonly bytes: number;
   readonly device: string;
   readonly inode: string;
-  /** Local program/track facts, never copied into public recording state. */
+  /**
+   * Local program/track facts from declared PMT tables (fallback codec variants without
+   * elementary-stream frame refinement), never copied into public recording state.
+   */
   readonly layout?: Inspection;
   /** Recorder interruption history; wall-clock gaps do not describe media intervals. */
   readonly mediaRevision?: number;
