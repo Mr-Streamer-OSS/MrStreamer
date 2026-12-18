@@ -1,10 +1,10 @@
 // Package availability is independent of the app's release feed. Activate a route only after
 // its public package and installation procedure have been verified on the matching project card.
-export type PackageName = "homebrew" | "aur";
+export type PackageName = "homebrew" | "aur" | "snap";
 
 interface PackageRoute {
   readonly name: string;
-  readonly platform: "macOS" | "Arch Linux";
+  readonly platform: "macOS" | "Arch Linux" | "Linux";
   readonly architecture: "Apple silicon" | "x86_64";
   readonly url: `https://${string}`;
   readonly install: string;
@@ -34,6 +34,20 @@ export const PACKAGE_ROUTES: PackageRoutes = {
       lastVerifiedVersion: "0.0.19",
       receipt:
         "https://github.com/Mr-Streamer-OSS/homebrew-tap/blob/main/docs/verification/0.0.19.md",
+    },
+  },
+  snap: {
+    name: "Snap Store",
+    platform: "Linux",
+    architecture: "x86_64",
+    url: "https://snapcraft.io/mr-streamer",
+    install: "sudo snap install mr-streamer",
+    updates:
+      "Snapd keeps the app up to date. Saving logins requires the Secret Portal and an unlocked desktop keyring.",
+    publication: {
+      state: "published",
+      lastVerifiedVersion: "0.0.24",
+      receipt: "https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=347021879",
     },
   },
   aur: {

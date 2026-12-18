@@ -7,7 +7,7 @@ Mr. Streamer has no account and no ads, and doesn't sell data. Your provider's s
 - **The website.** Counted without a cookie or an identifier in your browser, unless your browser asks sites not to track.
 - **Your choices.** Turn statistics off in Settings > Privacy, and write to [privacy@mrstreamer.app](mailto:privacy@mrstreamer.app).
 
-Last updated 6 November 2026. Earlier versions are in the [history on GitHub](https://github.com/Mr-Streamer-OSS/MrStreamer/commits/main/docs/privacy.md).
+Last updated 18 December 2026. Earlier versions are in the [history on GitHub](https://github.com/Mr-Streamer-OSS/MrStreamer/commits/main/docs/privacy.md).
 
 Mr. Streamer is a free, open-source IPTV player for your computer and iPhone. It has no Mr. Streamer account or in-app purchases, shows no ads and doesn't sell data. When you connect your own provider, its streams and requests go directly between your device and the services you connect. We also operate a restricted sample provider for app review, described below.
 
@@ -205,7 +205,7 @@ _How long each kind of data is kept._
 
 _How logins are stored and protected in requests._
 
-In the desktop app, passwords, playlist links, guide addresses and subtitle-service logins use Electron's system storage encryption: macOS Keychain, your Windows account, or GNOME Keyring or KWallet when selected on Linux. Linux can instead use `basic_text`, a fixed-key fallback that does not protect secrets from other programs running as you. Server addresses, subscription usernames and your own TMDB key aren't encrypted.
+In the desktop app, passwords, playlist links, guide addresses and subtitle-service logins use Electron's system storage encryption. On macOS this uses Keychain and on Windows it uses your Windows account. The Linux AppImage, deb and AUR package can use GNOME Keyring, KWallet or `basic_text`, a fixed-key fallback that does not protect secrets from other programs running as you. Starting with the Snap Store build of 0.0.24, the Snap requires the Secret Portal and refuses that fallback. Server addresses, subscription usernames and your own TMDB key aren't encrypted.
 
 The desktop app refuses HTTP redirects that it recognizes as carrying the known login of an HTTPS source. It also checks playlist addresses and removes recognized login-bearing headers when a request leaves that source's origin. HTTP addresses without a recognized login can still be used. This cannot identify every unknown token or encoding. An explicit `http://` address sends its login unencrypted. If HTTPS fails for an address entered without a scheme, the app asks before trying HTTP. Settings marks those logins "not encrypted". Statistics and website analytics go to PostHog over HTTPS.
 

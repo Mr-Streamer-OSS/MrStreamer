@@ -77,7 +77,7 @@ Every document address also accepts a trailing slash and matches only in its exa
 
 ## Downloads
 
-The homepage's Download links lead to `/download`. Its `#downloads` section, Free. That's the whole trick., keeps old `/#downloads` links useful: each system's requirement and install routes, with the formats as plain words, the Homebrew tap and AUR links the build writes only while published (`scripts/pages.ts`), an iPhone row that says it is coming to the App Store and links Discord, and one button. `/download` puts the visitor's own system first, with "Download for Mac", Windows or Linux as its heading, then a row for each other system, then the fine print collapsed: the Windows warning, checksums, Homebrew and AUR, source and older versions. Without a named system the page says to open it on a computer and lists every system.
+The homepage's Download links lead to `/download`. Its `#downloads` section, Free. That's the whole trick., keeps old `/#downloads` links useful: each system's requirement and install routes, with the formats as plain words, the Homebrew tap, Snap Store and AUR links the build writes only while published (`scripts/pages.ts`), an iPhone row that says it is coming to the App Store and links Discord, and one button. `/download` puts the visitor's own system first, with "Download for Mac", Windows or Linux as its heading, then a row for each other system, then the fine print collapsed: the Windows warning, checksums, package managers, source and older versions. Without a named system the page says to open it on a computer and lists every system.
 
 ### The visitor's system first
 
@@ -87,7 +87,7 @@ The homepage's Download links lead to `/download`. Its `#downloads` section, Fre
 | ---------------------------------------- | ------------------------------------------------- | ------------------------------ |
 | Windows                                  | Microsoft's Store badge, and Setup .exe beside it | The Store listing, the .exe    |
 | Mac                                      | Download the DMG                                  | The DMG                        |
-| Linux on a computer                      | Download the AppImage, and .deb beside it         | The AppImage, the .deb         |
+| Linux on a computer                      | AppImage, .deb and published Linux packages       | Installers, Snap Store and AUR |
 | Anyone else, and anyone with scripts off | None                                              | The rows below hold every file |
 
 Anyone else is a phone, a tablet, an iPad asking for the desktop site, ChromeOS, a console, a television, another Unix, or a browser whose reported platform and user agent disagree. A computer's Linux browser writes X11 or Wayland beside Linux in its user agent, and a television's doesn't.
@@ -372,9 +372,9 @@ Never run both. Two publishers on one project overwrite each other.
 
 ## Package availability
 
-`src/packages.ts` owns approved package destinations, exact commands, supported systems/architectures and independent publication receipts. Homebrew and AUR are published, last verified at 0.0.19. AUR's `mrstreamer-bin` package revision is 0.0.19-1, maintained by 4bs3nt; its registry receipt points to the planning card's separate native-package and user-reported public-install evidence. `scripts/pages.ts` omits unpublished or withdrawn package links and commands from built HTML. Withdrawal keeps the last verified version. The direct release feed never activates or changes package metadata.
+`src/packages.ts` owns approved package destinations, exact commands, supported systems/architectures and independent publication receipts. The last verified versions are 0.0.19 for Homebrew and AUR, and 0.0.24 for the Snap Store. AUR's `mrstreamer-bin` package revision is 0.0.19-1, maintained by 4bs3nt; its registry receipt points to the planning card's separate native-package and user-reported public-install evidence. `scripts/pages.ts` omits unpublished or withdrawn package links and commands from built HTML. Withdrawal keeps the last verified version. When the Snap changes availability, update the root README and the Updates guide in the same commit. The tests check their Store links and commands against the Download page. The direct release feed never activates or changes package metadata.
 
-The selected download A layout keeps the visitor's direct installer first and adds checked package alternatives to the matching system rows. OS detection selects neither an architecture nor an Arch distribution. Package links name their actual platform and architecture. Package links add no analytics collection; existing installer and Store events retain their vocabulary. The FAQ names the published route, and the public update guide explains quitting before replacement, version comparisons and reinstall limits. Never activate a route from a candidate recipe or an unpublished tap/AUR entry.
+The selected download A layout keeps the visitor's direct installer first and adds checked package alternatives to the matching system rows. OS detection selects neither an architecture nor an Arch distribution. Package links name their actual platform and architecture. Package links add no analytics collection; existing installer and Store events retain their vocabulary. The FAQ names the published route, and the public update guide explains quitting before replacement, version comparisons and reinstall limits. Enable the Snap Store link only after installing the public Stable revision and checking its listing. A candidate recipe or an unpublished package cannot establish availability.
 
 Home's download section and the FAQ use the same registry and omit withdrawn routes. Homebrew uses the original signed stable Apple silicon DMG, with macOS 13 or later required. This is a maintained tap, with no claim of inclusion in Homebrew's main catalogue.
 

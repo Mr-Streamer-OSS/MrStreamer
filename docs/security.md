@@ -4,9 +4,11 @@ Your passwords and playlist links stay on your computer, encrypted by your syste
 
 ## Your login
 
-_Passwords and links use your system's storage encryption, except under Linux's `basic_text` fallback._
+_How each installation protects your passwords and links._
 
-Your subscriptions are stored on your computer. Passwords, playlist links, guide addresses and subtitle-service logins use Electron's system storage encryption: macOS Keychain, your Windows account, or GNOME Keyring or KWallet when selected on Linux. Linux can instead use `basic_text`, a fixed-key fallback that does not protect secrets from other programs running as you. Server addresses, subscription usernames and your own TMDB key are not encrypted.
+Your subscriptions are stored on your computer. Passwords, playlist links, guide addresses and subtitle-service logins use Electron's system storage encryption. On macOS this uses Keychain and on Windows it uses your Windows account. The Linux AppImage, deb and AUR package can use GNOME Keyring, KWallet or `basic_text`, a fixed-key fallback that does not protect secrets from other programs running as you. Starting with the Snap Store build of 0.0.24, the Snap requires the Secret Portal and refuses that fallback. Server addresses, subscription usernames and your own TMDB key are not encrypted.
+
+The [Snap](user/updates.md#installed-as-a-snap) runs under strict Snap confinement with Chromium's internal sandbox disabled. A compromised renderer could use the Snap's permissions to access non-hidden files in your home folder, the network, the app's own portal secret and any removable media you've connected to the Snap. On X11, the [X11 interface](https://snapcraft.io/docs/reference/interfaces/) also allows it to see other X11 windows and their keyboard and mouse input.
 
 The app refuses HTTP redirects that it recognizes as carrying the known login of an HTTPS source. In 0.0.20, including its Nightly previews, it also checks playlist addresses and removes recognized login-bearing headers when requests leave that source's origin. HTTP addresses without a recognized login can still be used. Unknown tokens and encodings are not all recognizable, so use subscriptions and playlists you trust.
 

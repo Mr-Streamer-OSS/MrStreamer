@@ -131,13 +131,14 @@ channels with `snapcraft status mr-streamer`.
 
 ## Store listing
 
-- **Title** `Mr. Streamer`; **summary** and **description** from `snapcraft.yaml`, which say the
-  app has no content of its own and needs the Secret Portal to save logins.
+- **Listing** [Mr. Streamer](https://snapcraft.io/mr-streamer) uses the title, summary and
+  description in `snapcraft.yaml`. The [Updates guide](../../docs/user/updates.md#installed-as-a-snap)
+  explains how to save logins and recover access.
 - **Icon** `snap/gui/icon.png`, 512 × 512, from `apps/desktop/build/icon.png`.
 - **Category** Entertainment (primary), Photo and video.
 - **Links** website, contact, source code and issues, from `snapcraft.yaml`; licence
   GPL-3.0-only.
-- **Screenshots**: the Linux listing candidates in `docs/assets/linux-listing/`, with their
-  captions and credits (NASA, U.S. National Park Service) from its `manifest.json`. They are
-  unedited Openbox captures of a source build; [their limits](../../docs/contributing/linux-listing-capture.md)
-  apply. Recapture from the Snap itself before a public listing if the Store asks for it.
+- **Screenshots** show Home, the programme guide and series details. Use `home.png`,
+  `tv-guide.png` and `library.png` from `docs/assets/linux-listing/` in that order. Keep the
+  NASA and U.S. National Park Service credits in the description. These are unedited
+  [Linux demo captures](../../docs/contributing/linux-listing-capture.md) from a source build.

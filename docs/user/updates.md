@@ -4,8 +4,8 @@ With a direct or Homebrew copy, Mr. Streamer says when an update is ready. You d
 
 - **Direct and Homebrew.** Checks a little after it starts, then every four hours.
 - **Microsoft Store.** The Store updates it, and Mr. Streamer never looks for updates.
-- **AUR and Snap.** Updated separately, as their sections below describe.
-- **Stable or Nightly.** Choose under **Updates** in Settings. Your login, preferences, favourites and history stay.
+- **Snap and AUR.** Snapd updates the Snap. For the AUR, use makepkg or your AUR helper.
+- **Stable or Nightly.** With a direct or Homebrew copy, choose under **Updates** in Settings. Your login, preferences, favourites and history stay.
 
 With a direct or Homebrew installation, Mr. Streamer looks for updates a little after it starts and then every four hours. It never downloads or restarts without you: you download an update, and then choose when to restart into it. The [AUR](#installed-through-the-aur), [Snap](#installed-as-a-snap) and [Microsoft Store](#installed-from-the-microsoft-store) manage their updates separately. Your login, preferences, favourites and history stay through every update.
 
@@ -86,6 +86,14 @@ Your login, preferences, favourites, watchlist, playback progress, downloaded co
 To uninstall, run `sudo pacman -R mrstreamer-bin`. This removes the app and keeps your profile, downloaded copies and keyring credentials. Installing it again reuses them.
 
 ## Installed as a Snap
+
+_Snapd handles updates and keeps a separate profile for each revision._
+
+On x86_64 Linux with snapd, open [Mr. Streamer in the Snap Store](https://snapcraft.io/mr-streamer) or install it in a terminal.
+
+```sh
+sudo snap install mr-streamer
+```
 
 Recording behavior in this section requires 0.0.23. Stable 0.0.22 and earlier cannot record live TV.
 

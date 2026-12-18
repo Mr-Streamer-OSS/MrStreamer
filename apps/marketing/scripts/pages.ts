@@ -44,8 +44,8 @@ export const GUIDES = [
     slug: "updates",
     title: "Updates and channels",
     description:
-      "Update Mr. Streamer, choose Stable or Nightly, and understand how Microsoft Store updates work.",
-    summary: "Stable or Nightly, Homebrew and the AUR, and how Microsoft Store updates work.",
+      "Update Mr. Streamer, choose Stable or Nightly and check how the Microsoft Store and Snap Store handle updates.",
+    summary: "Stable and Nightly releases, Homebrew, the AUR, Snap Store and Microsoft Store.",
   },
   {
     slug: "playback",
@@ -190,12 +190,13 @@ function escapeHtml(text: string): string {
 const LANE: Readonly<Record<PackageName, readonly [link: string, after: string]>> = {
   homebrew: ["Homebrew tap", ""],
   aur: ["AUR", " for Arch"],
+  snap: ["Snap Store", ""],
 };
 
 /** Writes only independently verified package routes, never inferred from the release feed. */
 export function writePackages(html: string, routes: PackageRoutes = PACKAGE_ROUTES): string {
   return html.replaceAll(
-    /<!-- package:(homebrew|aur):(link|command|details|availability|lane) -->/g,
+    /<!-- package:(homebrew|aur|snap):(link|command|details|availability|lane) -->/g,
     (_mark, name: PackageName, part: "link" | "command" | "details" | "availability" | "lane") => {
       const route = routes[name];
 
