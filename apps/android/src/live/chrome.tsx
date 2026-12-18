@@ -116,6 +116,7 @@ export function Bar({
   rule?: boolean;
 }) {
   const bar = layout === "bar";
+  const large = useLargeText();
 
   return (
     <View
@@ -136,10 +137,12 @@ export function Bar({
       {type.keywords.string.root.allows(title) ? (
         <Text
           accessibilityRole="header"
-          numberOfLines={1}
+          numberOfLines={large ? 2 : 1}
           style={{
             flex: 1,
+            minWidth: 0,
             paddingLeft: 8,
+            paddingVertical: large ? 8 : 0,
             color: colors.text,
             fontSize: 22,
             lineHeight: 28,

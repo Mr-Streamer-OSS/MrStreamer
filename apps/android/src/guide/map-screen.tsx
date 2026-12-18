@@ -225,6 +225,7 @@ function MapRow({
       >
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={1.25}
           style={{
             color: row.listed ? colors.text : colors.inactive,
             fontSize: row.listed ? 11 : 10,
@@ -292,6 +293,7 @@ function ChannelMap({
   const links = guides.useLinks();
   const revision = useListingRevision();
   const insets = useSafeAreaInsets();
+  const stacked = useWindowDimensions().fontScale >= 1.5;
   const saved = input.mappings.get(channelKey) ?? null;
   const channel = describe(channelKey, input);
   const own = guide.guideIdsOf(channelKey);
@@ -407,18 +409,30 @@ function ChannelMap({
                 const programme = read.listing[at];
 
                 return programme ? (
-                  <View key={at} style={{ flexDirection: "row", alignItems: "baseline", gap: 16 }}>
-                    <Text style={[text.note, { width: 104 }]}>
+                  <View
+                    key={at}
+                    style={{
+                      flexDirection: stacked ? "column" : "row",
+                      alignItems: stacked ? "stretch" : "baseline",
+                      gap: stacked ? 2 : 16,
+                    }}
+                  >
+                    <Text style={[text.note, stacked ? undefined : { width: 104 }]}>
                       {sharedT(at === "now" ? "Now" : "Next")}
                     </Text>
                     <Text
-                      style={{ color: colors.text, fontSize: 15, lineHeight: 20, minWidth: 40 }}
+                      style={{
+                        color: colors.text,
+                        fontSize: 15,
+                        lineHeight: 20,
+                        ...(stacked ? null : { minWidth: 40 }),
+                      }}
                     >
                       {formatDate(programme.start, "time")}
                     </Text>
                     <Text
                       style={{
-                        flex: 1,
+                        ...(stacked ? null : { flex: 1 }),
                         color: colors.text,
                         fontSize: 15,
                         lineHeight: 20,

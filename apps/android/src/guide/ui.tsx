@@ -7,6 +7,7 @@ import {
   Pressable,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
   type PressableProps,
   type StyleProp,
@@ -254,22 +255,24 @@ export function Labelled({
   top?: boolean;
   inset: number;
 }) {
+  const stacked = useWindowDimensions().fontScale >= 1.5;
+
   return (
     <View
       style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 16,
+        flexDirection: stacked ? "column" : "row",
+        alignItems: stacked ? "stretch" : "center",
+        gap: stacked ? 4 : 16,
         minHeight: 56,
-        paddingVertical: 8,
+        paddingVertical: stacked ? 12 : 8,
         paddingHorizontal: inset,
         borderBottomWidth: 1,
         borderBottomColor: focused ? colors.text : colors.hairline,
         ...(top && { borderTopWidth: 1, borderTopColor: colors.hairline }),
       }}
     >
-      <Text style={[text.secondary, { width: 104 }]}>{label}</Text>
-      <View style={{ flex: 1, minWidth: 0 }}>{children}</View>
+      <Text style={[text.secondary, stacked ? undefined : { width: 104 }]}>{label}</Text>
+      <View style={{ ...(stacked ? null : { flex: 1 }), minWidth: 0 }}>{children}</View>
     </View>
   );
 }

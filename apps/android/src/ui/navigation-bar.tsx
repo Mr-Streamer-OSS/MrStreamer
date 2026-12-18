@@ -1,11 +1,18 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import type { EdgeInsets } from "react-native-safe-area-context";
 import type { Destination, DestinationRoute, SharedScreen } from "../navigation/destinations.ts";
 import { useKeyboardFocus } from "./focus.ts";
 import { t } from "../navigation/copy.ts";
 import { IconButton } from "./icon-button.tsx";
 import { colors } from "./theme.ts";
+
+/** Largest destination label scale that keeps every 12sp tab label inside its fixed slot width. */
+function labelMaxScale(innerWidth: number, destinations: readonly Destination[]): number {
+  const longest = Math.max(...destinations.map((destination) => destination.label.length), 1);
+
+  return Math.max(1, Math.min(1.75, Math.floor((innerWidth / (longest * 8)) * 20) / 20));
+}
 
 interface Props {
   destinations: readonly Destination[];
@@ -19,6 +26,10 @@ interface Props {
  * with its top hairline, the selected destination marked only by white and bold.
  */
 export function NavigationBar({ destinations, selected, onSelect, insets }: Props) {
+  const { width } = useWindowDimensions();
+  const slotWidth = (width - insets.left - insets.right) / Math.max(destinations.length, 1);
+  const maxScale = labelMaxScale(slotWidth - 8, destinations);
+
   return (
     <View
       accessibilityRole="tablist"
@@ -39,6 +50,7 @@ export function NavigationBar({ destinations, selected, onSelect, insets }: Prop
           selected={destination.route === selected}
           onPress={() => onSelect(destination.route)}
           placement="bar"
+          maxScale={maxScale}
         />
       ))}
     </View>
@@ -47,8 +59,8 @@ export function NavigationBar({ destinations, selected, onSelect, insets }: Prop
 
 /**
  * From 600dp wide: the destinations down the side, with Search above them and Downloads and
- * Settings at the foot. Paper A: 88dp wide with its right hairline, 4dp between slots, the
- * selected destination marked by a 3dp white bar on its leading edge.
+ * Settings at the foot. Paper A: 88dp wide (104dp at large text) with its right hairline, 4dp
+ * between slots, the selected destination marked by a 3dp white bar on its leading edge.
  */
 export function NavigationRail({
   destinations,
@@ -59,6 +71,9 @@ export function NavigationRail({
   insets,
 }: Props & { onOpen: (screen: SharedScreen) => void; downloadsSelected?: boolean }) {
   const downloadsFocus = useKeyboardFocus();
+  const { fontScale } = useWindowDimensions();
+  const railWidth = fontScale >= 1.5 ? 104 : 88;
+  const maxScale = labelMaxScale(railWidth - 14, destinations);
 
   // Scrolls when the window is shorter than the rail, as a phone in landscape is (about 484dp of
   // rail against 360dp), and more so at large text, so Downloads and Settings stay reachable.
@@ -66,7 +81,7 @@ export function NavigationRail({
     <ScrollView
       style={{
         flexGrow: 0,
-        width: 88 + insets.left,
+        width: railWidth + insets.left,
         borderRightWidth: 1,
         borderColor: colors.hairline,
         backgroundColor: colors.background,
@@ -95,6 +110,7 @@ export function NavigationRail({
             selected={destination.route === selected}
             onPress={() => onSelect(destination.route)}
             placement="rail"
+            maxScale={maxScale}
           />
         ))}
       </View>
@@ -144,11 +160,13 @@ function Item({
   selected,
   onPress,
   placement,
+  maxScale,
 }: {
   destination: Destination;
   selected: boolean;
   onPress: () => void;
   placement: "bar" | "rail";
+  maxScale: number;
 }) {
   const { focused, handlers } = useKeyboardFocus();
 
@@ -169,12 +187,13 @@ function Item({
           backgroundColor: focused ? colors.focus : undefined,
         },
         placement === "bar"
-          ? { flex: 1, minHeight: 79 }
+          ? { flex: 1, minHeight: 79, paddingHorizontal: 4 }
           : {
               minHeight: 64,
+              paddingHorizontal: 4,
               // The bar's width is balanced on the trailing side so the icon stays centred.
               ...(selected
-                ? { borderLeftWidth: 3, borderColor: colors.text, paddingRight: 3 }
+                ? { borderLeftWidth: 3, borderColor: colors.text, paddingLeft: 1, paddingRight: 4 }
                 : null),
             },
       ]}
@@ -188,6 +207,7 @@ function Item({
       <Text
         importantForAccessibility="no"
         numberOfLines={1}
+        maxFontSizeMultiplier={maxScale}
         style={{
           color: selected ? colors.text : colors.secondary,
           fontSize: 12,

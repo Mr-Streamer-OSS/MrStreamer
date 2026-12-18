@@ -7,7 +7,13 @@ const ui = vi.hoisted(() => ({
   scrollToOffset: vi.fn(),
   focused: true,
   accessibilityFocus: vi.fn(),
-  params: { query: "news", country: "" },
+  params: {
+    query: "news",
+    country: "",
+    source: "source",
+    channel: "0",
+    day: "" as string | undefined,
+  },
   push: vi.fn(),
   play: vi.fn(),
   openShared: vi.fn(),
@@ -19,6 +25,15 @@ const ui = vi.hoisted(() => ({
   links: [] as { id: string }[],
   retryChannels: vi.fn(),
   schedule: vi.fn(),
+  scheduleView: {
+    programmes: [] as { start: number; stop: number; title: string; detail: string }[],
+    loading: false,
+    failed: false,
+    busy: false,
+    more: null as (() => void) | null,
+    retry: vi.fn(),
+    status: null as { availability: string; stale: boolean; error: string | null } | null,
+  },
   search: vi.fn(),
   swipe: (_dx: number, _dy: number) => {},
 }));
@@ -143,8 +158,32 @@ vi.mock("react-native", () => ({
       };
     },
   },
-  Text: ({ children, ref }: { children: ReactNode; ref?: React.Ref<HTMLSpanElement> }) =>
-    h("span", { ref }, children),
+  Text: ({
+    children,
+    ref,
+    style,
+    numberOfLines,
+    maxFontSizeMultiplier,
+    accessibilityRole,
+  }: {
+    children: ReactNode;
+    ref?: React.Ref<HTMLSpanElement>;
+    style?: unknown;
+    numberOfLines?: number;
+    maxFontSizeMultiplier?: number;
+    accessibilityRole?: string;
+  }) =>
+    h(
+      "span",
+      {
+        ref,
+        role: accessibilityRole,
+        "data-lines": numberOfLines,
+        "data-max-font-scale": maxFontSizeMultiplier,
+        "data-style": style ? JSON.stringify(style) : undefined,
+      },
+      children,
+    ),
   ScrollView: ({ children, style }: { children: ReactNode; style?: unknown }) =>
     h("div", { "data-style": JSON.stringify(style) }, children),
   useWindowDimensions: () => ui.dimensions,
@@ -166,6 +205,7 @@ vi.mock("react-native", () => ({
     renderItem,
     ListEmptyComponent,
     ListHeaderComponent,
+    ListFooterComponent,
     onViewableItemsChanged,
     ref,
     onScroll,
@@ -176,6 +216,7 @@ vi.mock("react-native", () => ({
     renderItem: (p: { item: unknown; index: number }) => ReactNode;
     ListEmptyComponent?: ReactNode;
     ListHeaderComponent?: ReactNode;
+    ListFooterComponent?: ReactNode;
     onViewableItemsChanged?: (p: { viewableItems: { item: unknown }[] }) => void;
   }) => {
     useImperativeHandle(ref, () => ({ scrollToOffset: ui.scrollToOffset }));
@@ -199,6 +240,7 @@ vi.mock("react-native", () => ({
       data.length
         ? data.map((item, index) => h("div", { key: index }, renderItem({ item, index })))
         : ListEmptyComponent,
+      ListFooterComponent,
     );
   },
 }));
@@ -215,6 +257,7 @@ vi.mock("../src/guide/hooks.ts", () => ({
   useGuideStart() {},
   useListingRevision: () => 0,
   useProgramme: () => ({ pending: false, value: null, failed: false }),
+  useSchedule: () => ui.scheduleView,
 }));
 
 vi.mock("../src/guide/runtime.ts", async () => {
@@ -236,7 +279,7 @@ vi.mock("../src/guide/runtime.ts", async () => {
             })),
           ],
         ]),
-      channel: (key: string) => ({ title: `Channel ${key.split(":").at(-1)}` }),
+      channel: (key: string) => ({ key, title: `Channel ${key.split(":").at(-1)}` }),
       withdrawals: { subscribe: () => () => {} },
       withdrawn: () => 0,
       status: () => ui.status,

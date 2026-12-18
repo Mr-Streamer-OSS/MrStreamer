@@ -569,3 +569,190 @@ it.each([
     ui.dimensions = { width: 400, fontScale: 1 };
   }
 });
+
+it("keeps Guide channel names, status notes, More in Schedule and ruler readable at maximum text", async () => {
+  ui.dimensions = { width: 412, fontScale: 3.2 };
+  ui.schedule.mockResolvedValue({ programmes: [], cursor: null });
+  const now = new Date(2026, 11, 18, 20, 10).getTime();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+
+  try {
+    setLanguage({ locale: "nl-NL", formats: "nl-NL" });
+    const screen = await mount(h(GuideGrid));
+
+    try {
+      const channelButton = [...screen.container.querySelectorAll("button")].find(
+        (b) => b.getAttribute("aria-label") === "Zendschema voor Channel 0",
+      );
+
+      expect(channelButton?.querySelector("span")?.getAttribute("data-lines")).toBe("2");
+
+      const note = [...screen.container.querySelectorAll("section span")].find(
+        (s) => s.textContent === "Geen programma-informatie",
+      );
+
+      expect(note?.getAttribute("data-lines")).toBe("2");
+
+      const stripBox = note?.parentElement?.parentElement;
+
+      const stripStyle = JSON.parse(stripBox?.getAttribute("data-style") ?? "{}") as {
+        height?: number;
+      };
+
+      expect(stripStyle.height).toBeGreaterThanOrEqual(140);
+
+      const nowTime = [...screen.container.querySelectorAll("span")].find(
+        (s) => s.textContent === "20:10",
+      );
+
+      expect(nowTime?.getAttribute("data-lines")).toBe("1");
+    } finally {
+      await screen.close();
+    }
+
+    ui.schedule.mockResolvedValue({ programmes: [], cursor: "more" });
+    const moreScreen = await mount(h(GuideGrid));
+
+    try {
+      const moreButton = [...moreScreen.container.querySelectorAll("button")].find(
+        (b) => b.getAttribute("aria-label") === "Meer in het zendschema",
+      );
+
+      const moreLabel = moreButton?.querySelector("span");
+      expect(moreLabel?.getAttribute("data-lines")).toBe("2");
+      expect(moreLabel?.getAttribute("data-style")).toContain('"flexShrink":1');
+    } finally {
+      await moreScreen.close();
+    }
+  } finally {
+    clock.mockRestore();
+    setLanguage({ locale: "en-US", formats: "en-US" });
+    ui.dimensions = { width: 400, fontScale: 1 };
+  }
+});
+
+it("keeps Schedule day headings, programme times and Show more unbroken across medium and maximum text in English and Dutch", async () => {
+  const { ScheduleScreen } = await import("../src/guide/schedule-screen.tsx");
+  const now = new Date(2026, 11, 18, 20, 10).getTime();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+
+  const programmes = [
+    {
+      start: new Date(2026, 11, 18, 14, 0).getTime(),
+      stop: new Date(2026, 11, 18, 14, 15).getTime(),
+      title: "Earth Journal",
+      detail: "d1",
+    },
+    {
+      start: new Date(2026, 11, 18, 20, 0).getTime(),
+      stop: new Date(2026, 11, 18, 20, 15).getTime(),
+      title: "Earth Kids",
+      detail: "d2",
+    },
+  ];
+
+  ui.scheduleView = {
+    programmes,
+    loading: false,
+    failed: false,
+    busy: false,
+    more: vi.fn(),
+    retry: vi.fn(),
+    status: null,
+  };
+
+  try {
+    // Medium text (1.3x) widens the side-by-side time lane past 72dp so "12:00 PM" stays on one line.
+    ui.dimensions = { width: 412, fontScale: 1.3 };
+    ui.params.day = undefined;
+    const medium = await mount(h(ScheduleScreen), false);
+
+    try {
+      const row = [...medium.container.querySelectorAll("button")].find((b) =>
+        b.getAttribute("aria-label")?.includes("Earth Journal"),
+      );
+
+      const timeSpan = row?.querySelector("span");
+      expect(timeSpan?.getAttribute("data-style")).toContain('"width":94');
+    } finally {
+      await medium.close();
+    }
+
+    // Maximum text (3.2x) stacks the day label above the date and stacks programme times above titles.
+    for (const [locale, dayWord, prevLabel, nextLabel, moreLabel] of [
+      ["en-US", "Today", "Previous day", "Next day", "Show more"],
+      ["nl-NL", "Vandaag", "Vorige dag", "Volgende dag", "Meer tonen"],
+    ] as const) {
+      setLanguage({ locale, formats: locale });
+      ui.dimensions = { width: 412, fontScale: 3.2 };
+      ui.params.day = undefined;
+      const large = await mount(h(ScheduleScreen), false);
+
+      try {
+        const header = large.container.querySelector('[role="header"]');
+        expect(header?.textContent).toBe(dayWord);
+        expect(header?.parentElement?.getAttribute("data-style")).toContain('"flex":1');
+        expect(
+          [...large.container.querySelectorAll("button")].some(
+            (b) => b.getAttribute("aria-label") === prevLabel,
+          ),
+        ).toBe(true);
+        expect(
+          [...large.container.querySelectorAll("button")].some(
+            (b) => b.getAttribute("aria-label") === nextLabel,
+          ),
+        ).toBe(true);
+
+        for (const title of ["Earth Journal", "Earth Kids"]) {
+          const row = [...large.container.querySelectorAll("button")].find((b) =>
+            b.getAttribute("aria-label")?.includes(title),
+          );
+
+          const rowStyle = JSON.parse(row?.getAttribute("data-style") ?? "{}") as {
+            flexDirection?: string;
+          };
+
+          expect(rowStyle.flexDirection).toBe("column");
+          expect(row?.querySelector("span")?.getAttribute("data-style")).not.toContain(
+            '"width":72',
+          );
+        }
+
+        const showMore = [...large.container.querySelectorAll("button")].find(
+          (b) => b.getAttribute("aria-label") === moreLabel,
+        );
+
+        expect(showMore?.getAttribute("data-style")).toContain('"paddingLeft":16');
+
+        // Navigating to Tomorrow exposes the Today/Vandaag reset button on a wrapped row and returns cleanly.
+        await large.click(nextLabel);
+        await large.render(h(ScheduleScreen));
+
+        const todayButton = [...large.container.querySelectorAll("button")].find(
+          (b) => b.getAttribute("aria-label") === dayWord,
+        );
+
+        expect(todayButton).toBeDefined();
+        await large.click(dayWord);
+        await large.render(h(ScheduleScreen));
+        expect(large.container.querySelector('[role="header"]')?.textContent).toBe(dayWord);
+      } finally {
+        await large.close();
+      }
+    }
+  } finally {
+    clock.mockRestore();
+    setLanguage({ locale: "en-US", formats: "en-US" });
+    ui.dimensions = { width: 400, fontScale: 1 };
+    ui.params.day = undefined;
+    ui.scheduleView = {
+      programmes: [],
+      loading: false,
+      failed: false,
+      busy: false,
+      more: null,
+      retry: vi.fn(),
+      status: null,
+    };
+  }
+});
