@@ -864,6 +864,11 @@ describe("shared playlist reads", () => {
   const entries = (names: readonly string[]) =>
     names.map((name) => `#EXTINF:-1,${name}\nhttps://example.test/${name}`).join("\n") + "\n";
 
+  // React Native's Response constructor accepts no stream. Supply the body as a fetch would.
+  function streamed(body: ReadableStream<Uint8Array>): Response {
+    return Object.defineProperty(new Response(null), "body", { value: body });
+  }
+
   /**
    * A playlist host whose responses trickle in piece by piece so a test can cancel mid-read and
    * see whether the provider stopped the fetch; aborting its signal fails its body.
@@ -888,7 +893,7 @@ describe("shared playlist reads", () => {
         end: () => body.close(),
       });
 
-      return new Response(stream);
+      return streamed(stream);
     };
 
     return { requests, provider: playlistProvider({ link }, { userAgent: "test", fetch }) };
@@ -896,7 +901,7 @@ describe("shared playlist reads", () => {
 
   it("does not start a read for a caller whose signal already aborted", async () => {
     const { requests, provider } = await slowHost();
-    const signal = AbortSignal.abort();
+    const signal = AbortSignal.abort(new Error("cancelled"));
     await expect(provider.liveCatalogue(signal)).rejects.toBe(signal.reason);
     expect(requests).toHaveLength(0);
   });
@@ -1010,7 +1015,7 @@ describe("shared playlist reads", () => {
           requestSignal = init.signal ?? undefined;
 
           // Intentionally ignore init.signal on the stream to exercise reader cancellation too.
-          return new Response(
+          return streamed(
             new ReadableStream<Uint8Array>({
               pull: () => {
                 reading = true;

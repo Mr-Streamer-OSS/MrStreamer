@@ -122,6 +122,11 @@ export function playlistProvider(
           detail: describeNetworkError(cause),
         });
 
+  // Once every caller leaves, a retry can own the slot before the old read finishes.
+  function releaseRead(stop: AbortController) {
+    if (reading?.stop === stop) reading = null;
+  }
+
   /** Waits for `read` until `signal` aborts, stopping it when no other call is left waiting. */
   function wait(read: Reading, signal: AbortSignal | undefined): Promise<Read> {
     read.waiting++;
@@ -134,7 +139,7 @@ export function playlistProvider(
 
         if (--read.waiting > 0) return;
 
-        if (reading === read) reading = null;
+        releaseRead(read.stop);
         read.stop.abort();
       };
 
@@ -223,8 +228,7 @@ export function playlistProvider(
         if (stop.signal.aborted) throw cause;
         throw unreachable(cause);
       } finally {
-        // A read every caller gave up on has already made way for the next one.
-        if (reading?.stop === stop) reading = null;
+        releaseRead(stop);
       }
     })();
 
