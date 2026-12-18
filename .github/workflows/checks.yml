@@ -149,11 +149,17 @@ jobs:
             pnpm-lock.yaml
             apps/ios/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm --dir apps/ios install --frozen-lockfile --ignore-scripts
+      # Corepack can select a different default inside the standalone iOS workspace.
+      - name: Install iOS dependencies with the root pnpm version
+        run: |
+          pm=$(node --print "require('./package.json').packageManager")
+          corepack "$pm" --dir apps/ios install --frozen-lockfile --ignore-scripts
       - run: pnpm exec tsc --noEmit -p apps/ios
       - run: pnpm exec tsc --noEmit -p apps/ios/scripts
       - name: Export the iOS app with Metro
-        run: pnpm --dir apps/ios exec expo export --platform ios --output-dir "$RUNNER_TEMP/ios-export" --max-workers 2
+        run: |
+          pm=$(node --print "require('./package.json').packageManager")
+          corepack "$pm" --dir apps/ios exec expo export --platform ios --output-dir "$RUNNER_TEMP/ios-export" --max-workers 2
 
   # The suite runs in three shards side by side, each on its own runner as the whole suite ran.
   test-shard:

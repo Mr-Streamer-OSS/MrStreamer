@@ -19,6 +19,9 @@ export function selectChecks(paths: readonly string[] | null) {
     if (websiteInput) {
       desktop = true;
       website = true;
+
+      // The iOS marketing fixture imports this manifest through the desktop demo.
+      if (path === "docs/assets/marketing-demo-sources.json") ios = true;
     } else if (path.startsWith("apps/desktop/")) {
       desktop = true;
 

@@ -133,6 +133,12 @@ test("select expensive work by known inputs; shared, unknown and incomplete chan
 });
 
 test("iOS also checks shared fixtures and the dependencies behind its script imports", () => {
+  assert.deepEqual(selectChecks(["docs/assets/marketing-demo-sources.json"]), {
+    desktop: true,
+    website: true,
+    ios: true,
+  });
+
   for (const path of [
     "apps/desktop/test/fake-provider.ts",
     "apps/desktop/scripts/marketing-demo.ts",
