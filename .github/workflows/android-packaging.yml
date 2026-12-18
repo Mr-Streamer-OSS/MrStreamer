@@ -1,0 +1,120 @@
+# Secretless Android packaging preflight and non-publishing candidate verification.
+# Runs static preflight and unit contracts on Android pull requests, and builds/audits
+# source-bound unsigned or ephemeral-test AAB, direct APK and bundle split candidates on
+# manual dispatch. Never touches real signing keys, Google Play or public releases.
+name: Android packaging
+
+on:
+  pull_request:
+    paths:
+      - apps/android/**
+      - .github/workflows/android-packaging.yml
+  workflow_dispatch:
+    inputs:
+      signing_mode:
+        description: Non-publishing signing mode for the candidate build (unsigned or ephemeral-test)
+        type: choice
+        default: unsigned
+        options:
+          - unsigned
+          - ephemeral-test
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-packaging-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  preflight:
+    name: Android packaging preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/android/pnpm-lock.yaml
+      - name: Install frozen dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir apps/android install --frozen-lockfile --ignore-scripts
+      - name: Static release preflight
+        run: node apps/android/scripts/release/package.ts preflight
+      - name: Licence generator fail-closed check
+        run: python3 apps/android/scripts/test_licenses.py
+      - name: Android typecheck
+        run: pnpm exec tsc --noEmit -p apps/android
+      - name: Android packaging and licence contracts
+        run: pnpm exec vitest run apps/android/test/release-packaging.test.ts apps/android/test/settings.test.ts
+
+  candidate:
+    name: Non-publishing Android candidate
+    needs: preflight
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/android/pnpm-lock.yaml
+      - name: Install frozen dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir apps/android install --frozen-lockfile
+      - name: Prepare Android SDK and JDK 17
+        run: |
+          java_home="${JAVA_HOME_17_X64:-/usr/lib/jvm/temurin-17-jdk-amd64}"
+          if [[ ! -x "$java_home/bin/java" ]]; then
+            echo "JDK 17 not found at $java_home" >&2
+            exit 1
+          fi
+          echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
+          echo "$java_home/bin" >> "$GITHUB_PATH"
+          android_sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdkmanager="$android_sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            echo "Android sdkmanager not found at $sdkmanager" >&2
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$sdkmanager" --licenses >/dev/null
+          sdk_status=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$sdk_status" -eq 0
+          "$sdkmanager" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
+          echo "ANDROID_HOME=$android_sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$android_sdk" >> "$GITHUB_ENV"
+      - name: Build and audit Android candidate
+        env:
+          SIGNING_MODE: ${{ inputs.signing_mode }}
+        run: |
+          case "$SIGNING_MODE" in
+            unsigned|ephemeral-test) ;;
+            *) echo "Unsupported signing mode: $SIGNING_MODE" >&2; exit 1 ;;
+          esac
+          out="$RUNNER_TEMP/android-candidate"
+          node apps/android/scripts/release/package.ts build --mode "$SIGNING_MODE" --out "$out"
+          node apps/android/scripts/release/package.ts verify --dir "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-candidate-${{ inputs.signing_mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/android-candidate/
+          retention-days: 14
+          if-no-files-found: error

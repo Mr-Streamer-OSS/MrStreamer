@@ -1,2 +1,3 @@
 # Expo caches; the native project in android/ is committed (README.md).
 .expo/
+modules/*/android/build/

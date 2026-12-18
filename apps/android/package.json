@@ -7,7 +7,11 @@
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
-    "android": "expo run:android"
+    "android": "expo run:android",
+    "release:preflight": "node scripts/release/package.ts preflight",
+    "release:package": "node scripts/release/package.ts build",
+    "release:verify": "node scripts/release/package.ts verify",
+    "release:check-compatibility": "node scripts/release/package.ts check-compatibility"
   },
   "dependencies": {
     "@expo/log-box": "58.0.14",

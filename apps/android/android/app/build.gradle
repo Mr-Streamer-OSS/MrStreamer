@@ -81,6 +81,43 @@ def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBu
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+// @mrstreamer begin release-packaging
+def mrstreamerReleaseSigningMode = (findProperty('mrstreamer.signing.mode') ?: System.getenv('MR_STREAMER_ANDROID_SIGNING_MODE') ?: '').toString().trim()
+def mrstreamerStoreFile = (findProperty('mrstreamer.signing.storeFile') ?: System.getenv('MR_STREAMER_ANDROID_KEYSTORE_PATH') ?: '').toString().trim()
+def mrstreamerStorePassword = (findProperty('mrstreamer.signing.storePassword') ?: System.getenv('MR_STREAMER_ANDROID_KEYSTORE_PASSWORD') ?: '').toString()
+def mrstreamerKeyAlias = (findProperty('mrstreamer.signing.keyAlias') ?: System.getenv('MR_STREAMER_ANDROID_KEY_ALIAS') ?: '').toString().trim()
+def mrstreamerKeyPassword = (findProperty('mrstreamer.signing.keyPassword') ?: System.getenv('MR_STREAMER_ANDROID_KEY_PASSWORD') ?: '').toString()
+def mrstreamerHasSigningInput = [mrstreamerStoreFile, mrstreamerStorePassword, mrstreamerKeyAlias, mrstreamerKeyPassword].any { it != null && it.length() > 0 }
+def mrstreamerEffectiveSigningMode = mrstreamerReleaseSigningMode ?: (mrstreamerHasSigningInput ? 'release' : 'debug-local')
+if (!(mrstreamerEffectiveSigningMode in ['debug-local', 'unsigned', 'release'])) {
+    throw new GradleException("Unsupported mrstreamer.signing.mode: ${mrstreamerEffectiveSigningMode}. Expected unsigned, release, or debug-local.")
+}
+if (mrstreamerEffectiveSigningMode == 'unsigned' && mrstreamerHasSigningInput) {
+    throw new GradleException("Unsigned release builds refuse signing credentials; unset release signing properties and environment variables.")
+}
+if (mrstreamerEffectiveSigningMode == 'debug-local' && mrstreamerHasSigningInput) {
+    throw new GradleException("debug-local signing mode cannot be combined with release signing inputs.")
+}
+if (mrstreamerEffectiveSigningMode == 'release') {
+    if (!mrstreamerStoreFile || !mrstreamerStorePassword || !mrstreamerKeyAlias || !mrstreamerKeyPassword) {
+        throw new GradleException("Release signing requires keystore path, store password, key alias and key password.")
+    }
+    def mrstreamerResolvedStore = file(mrstreamerStoreFile).canonicalFile
+    def mrstreamerDebugStore = file('debug.keystore').canonicalFile
+    if (!mrstreamerResolvedStore.isFile()) {
+        throw new GradleException("Release keystore file does not exist.")
+    }
+    if (mrstreamerResolvedStore == mrstreamerDebugStore || mrstreamerKeyAlias.equalsIgnoreCase('androiddebugkey')) {
+        throw new GradleException("Release signing refuses the committed debug keystore or androiddebugkey alias.")
+    }
+}
+def mrstreamerVersionCodeOverride = (findProperty('mrstreamer.versionCode') ?: '').toString().trim()
+if (mrstreamerVersionCodeOverride && !(mrstreamerVersionCodeOverride ==~ /^[1-9][0-9]*$/)) {
+    throw new GradleException("mrstreamer.versionCode must be a positive integer.")
+}
+def mrstreamerVersionNameOverride = (findProperty('mrstreamer.versionName') ?: '').toString().trim()
+// @mrstreamer end release-packaging
+
 android {
     ndkVersion rootProject.ext.ndkVersion
 
@@ -92,8 +129,8 @@ android {
         applicationId 'app.mrstreamer.player'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.1.0"
+        versionCode mrstreamerVersionCodeOverride ? mrstreamerVersionCodeOverride.toInteger() : 1
+        versionName mrstreamerVersionNameOverride ?: "0.1.0"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -104,21 +141,48 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (mrstreamerEffectiveSigningMode == 'release') {
+            release {
+                storeFile file(mrstreamerStoreFile)
+                storePassword mrstreamerStorePassword
+                keyAlias mrstreamerKeyAlias
+                keyPassword mrstreamerKeyPassword
+                enableV1Signing false
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // Release candidates require explicit unsigned or private/ephemeral release signing.
+            // debug-local remains for local emulator qualification only.
+            signingConfig mrstreamerEffectiveSigningMode == 'release' ? signingConfigs.release : (mrstreamerEffectiveSigningMode == 'unsigned' ? null : signingConfigs.debug)
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             def enablePngCrunchInRelease = findProperty('android.enablePngCrunchInReleaseBuilds') ?: 'true'
             crunchPngs enablePngCrunchInRelease.toBoolean()
+        }
+    }
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+    bundle {
+        abi {
+            enableSplit = true
+        }
+        density {
+            enableSplit = true
+        }
+        language {
+            // In-app interface language switching requires all app resources to stay in the install.
+            enableSplit = false
         }
     }
     packagingOptions {
