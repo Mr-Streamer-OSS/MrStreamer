@@ -125,7 +125,8 @@ no Store credentials installs from Edge, checks the revision, SHA-256 and auto-c
 and runs the login and playback checks. Only then does **Promote the verified Snap to Stable**
 recheck the tag and Edge revision, release that revision to `latest/stable` and confirm it.
 
-Keep `SNAPCRAFT_STORE_CREDENTIALS` in GitHub Actions secrets. Use an exported Snapcraft login
+Keep `SNAP_STORE_LOGIN_MAIN` in the `snap-store` GitHub environment. Its only deployment
+branch must be `main`, with no permitted tags. Use an exported Snapcraft login
 scoped to `mr-streamer` with package access, push and release permissions for Edge and Stable.
 After rotating it, run **Release** on `main` with operation `snap-check`, the current Stable
 `version` and the SHA-256 from the successful package job in `snap-sha256`. This checks the

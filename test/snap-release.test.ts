@@ -66,6 +66,7 @@ esac
 set -eu
 if [ "$*" = whoami ]; then
   echo "permissions: package_access, package_push, \${PERMISSION:-package_release}"
+  echo "channels: \${CHANNELS:-no restrictions}"
   exit
 fi
 if [ "$*" = "revisions mr-streamer --arch amd64" ]; then cat revisions; exit; fi
@@ -100,6 +101,14 @@ esac
     ]);
   });
 
+  it("opens a closed Edge for a new upload and requires a real Edge revision for promotion", () => {
+    store(previous.replace("latest/edge*,", ""));
+    expect(run("edge").code).toBe(0);
+    store(previous.replace("latest/edge*,", ""), candidate + "latest/edge");
+    expect(run("stable").code).not.toBe(0);
+    expect(writes()).toEqual(["upload --release=edge mr-streamer_0.0.25_amd64.snap"]);
+  });
+
   it("reports an unconfirmed promotion and never retries the write in the same attempt", () => {
     expect(run("edge").code).toBe(0);
     expect(run("stable", { UNCHANGED: "yes" }).message).toContain("Stable does not match");
@@ -110,6 +119,8 @@ esac
     expect(run("check").code).not.toBe(0);
     store(candidate + "latest/edge*,latest/stable*");
     expect(run("check", { PERMISSION: "package_metrics" }).message).toContain("package_release");
+    expect(run("check", { CHANNELS: "latest/edge" }).message).toContain("stable");
+    expect(run("check", { CHANNELS: "latest/edge, latest/stable" }).code).toBe(0);
     expect(run("check").code).toBe(0);
     expect(readFileSync(join(dir, "output"), "utf8")).toContain("revision=2");
     expect(writes()).toEqual([]);

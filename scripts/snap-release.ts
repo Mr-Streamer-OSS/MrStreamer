@@ -49,7 +49,7 @@ function checkRelease() {
 }
 
 // Snapcraft 9 marks current channels with an asterisk. Historical releases remain in this table.
-function revisions() {
+function revisions(allowClosedEdge = false) {
   const text = execFileSync("snapcraft", ["revisions", app, "--arch", "amd64"], {
     encoding: "utf8",
   });
@@ -81,6 +81,8 @@ function revisions() {
     const matches = rows.filter((row) => row.channels.includes("latest/" + channel + "*"));
     const [row] = matches;
 
+    if (allowClosedEdge && channel === "edge" && !row) return undefined;
+
     if (!row || matches.length !== 1)
       throw new Error("Expected one current revision on " + channel);
 
@@ -90,9 +92,13 @@ function revisions() {
     return row;
   }
 
+  const released = current("stable");
+
+  if (!released) throw new Error("Missing Stable revision.");
+
   return {
     edge: current("edge"),
-    stable: current("stable"),
+    stable: released,
     exists: rows.some((row) => row.version === version),
   };
 }
@@ -104,7 +110,7 @@ async function release(channel: "edge" | "stable", ...args: string[]) {
   let state = revisions();
 
   for (const ms of [500, 1000]) {
-    if (state[channel].version === version) break;
+    if (state[channel]?.version === version) break;
     await delay(ms);
     state = revisions();
   }
@@ -118,7 +124,7 @@ if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error("Missing Snap checksum.");
 
 checkRelease();
 
-let state = revisions();
+let state = revisions(stage === "edge");
 
 if (stage === "edge") {
   const file = app + "_" + version + "_amd64.snap";
@@ -140,7 +146,7 @@ if (stage === "edge") {
 
 const { edge } = state;
 
-if (edge.version !== version)
+if (edge?.version !== version)
   throw new Error(`Check Edge before retrying. ${version} may already be uploaded.`);
 
 if (state.stable.version === version && state.stable.revision !== edge.revision) {
@@ -158,10 +164,21 @@ if (stage === "stable") {
 if (stage === "check") {
   // Check capabilities without printing account details or writing a release.
   const identity = execFileSync("snapcraft", ["whoami"], { encoding: "utf8" });
-  const grants = /^permissions:\s*(.+)$/m.exec(identity)?.[1]?.split(/,\s*/);
+  const permissions = /^permissions: *(.+)$/m.exec(identity)?.[1]?.trim();
+  const channels = /^channels: *(.+)$/m.exec(identity)?.[1]?.trim();
 
   for (const grant of ["package_push", "package_release"]) {
-    if (!grants?.includes(grant)) throw new Error("Missing Snapcraft permission " + grant);
+    if (permissions !== "no restrictions" && !permissions?.split(/,\s*/).includes(grant)) {
+      throw new Error("Missing Snapcraft permission " + grant);
+    }
+  }
+
+  const allowed = channels?.split(/,\s*/).map((name) => name.replace(/^latest\//, ""));
+
+  for (const channel of ["edge", "stable"]) {
+    if (channels !== "no restrictions" && !allowed?.includes(channel)) {
+      throw new Error("Missing Snapcraft channel " + channel);
+    }
   }
 }
 

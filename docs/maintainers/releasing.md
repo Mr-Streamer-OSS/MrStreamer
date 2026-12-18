@@ -307,6 +307,7 @@ Once a stable release is published and its package passed every check, the run's
 
 ## Permissions
 
+- The Snap Store gate reads the deployment rules for `snap-store`. Only `main` may deploy there. The Edge and Stable steps use its `SNAP_STORE_LOGIN_MAIN` secret. The install check runs separately without that login.
 - The publish job creates releases with the workflow token (`contents: write`) and reads the pull requests behind each commit for the notes (`pull-requests: read`).
 - The finalize job pushes to `main` with the same token (`contents: write`). `main` has no branch protection or rulesets. If one is added, let GitHub Actions bypass it or give finalize a GitHub App token, or the push is refused.
 - Pushes by the workflow token start no workflows, so the version commit doesn't run CI. Release calls **Website** after it instead, whatever the feed and the Store did.

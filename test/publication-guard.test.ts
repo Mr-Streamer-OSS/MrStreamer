@@ -357,6 +357,7 @@ function simulate(
 }
 
 const release = read("release.yml");
+
 const OTHER_RELEASE_JOBS = [
   "publish",
   "discord",
@@ -366,6 +367,7 @@ const OTHER_RELEASE_JOBS = [
   "finalize",
   "website-refresh",
 ];
+
 const PUBLIC = [...OTHER_RELEASE_JOBS, "snap-edge", "snap-verify", "snap-stable"];
 
 /**
@@ -511,7 +513,7 @@ describe("publication boundaries", () => {
   it("requires a published Stable release and a successful signed Edge install for Snap promotion", () => {
     const run = { event: "workflow_dispatch", channel: "stable" };
 
-    for (const job of ["publish", "snap", "snap-edge", "snap-verify"]) {
+    for (const job of ["publish", "snap", "snap-gate", "snap-edge", "snap-verify"]) {
       for (const result of ["skipped", "failure", "cancelled"] as const) {
         const jobs = publication(release, { ...run, outcomes: { [job]: result } });
         expect(jobs).not.toContain("snap-stable");
@@ -522,6 +524,9 @@ describe("publication boundaries", () => {
       }
     }
 
+    expect(publication(release, { ...run, outcomes: { "snap-gate": "failure" } })).toEqual(
+      OTHER_RELEASE_JOBS,
+    );
     expect(publication(release, { ...run, operation: "snap-check" })).toEqual([
       "snap-edge",
       "snap-verify",

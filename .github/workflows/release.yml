@@ -1212,8 +1212,8 @@ jobs:
 
   # Only an approved Stable release on main can write. snap-check reads the existing
   # channels and exercises the same signed installation without uploading or promoting.
-  snap-edge:
-    name: Resolve Snap Store Edge
+  snap-gate:
+    name: Check Snap Store environment
     needs: [plan, publish, snap]
     if: >-
       !cancelled() && github.repository == 'Mr-Streamer-OSS/MrStreamer' && github.ref == 'refs/heads/main'
@@ -1222,6 +1222,31 @@ jobs:
       && needs.plan.outputs.channel == 'stable' && needs.plan.outputs.dry-run == 'false'
       && needs.publish.result == 'success' && needs.snap.result == 'success'
       && needs.snap.outputs.artifact != '' && needs.snap.outputs.sha256 != ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      # Naming a missing environment on a job would create it without any restrictions.
+      - name: Require only the main branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          path="repos/$GITHUB_REPOSITORY/environments/snap-store"
+          gh api "$path" | jq -e '.deployment_branch_policy == {custom_branch_policies:true, protected_branches:false}'
+          gh api "$path/deployment-branch-policies" | jq -e '
+            .total_count == 1 and .branch_policies[0].type == "branch" and .branch_policies[0].name == "main"'
+
+  snap-edge:
+    name: Resolve Snap Store Edge
+    needs: [plan, snap, snap-gate]
+    if: >-
+      !cancelled() && needs.snap-gate.result == 'success' && !inputs.dry-run
+      && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      && github.repository == 'Mr-Streamer-OSS/MrStreamer'
+      && (inputs.operation == 'snap-check' || (inputs.operation == 'release' && needs.plan.outputs.channel == 'stable'))
+    environment: snap-store
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -1247,7 +1272,7 @@ jobs:
       - id: edge
         env:
           GH_TOKEN: ${{ github.token }}
-          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAP_STORE_LOGIN_MAIN }}
           STAGE: ${{ inputs.operation == 'snap-check' && 'check' || 'edge' }}
           VERSION: ${{ needs.plan.outputs.version || inputs.version }}
           SHA256: ${{ needs.snap.outputs.sha256 || inputs.snap-sha256 }}
@@ -1299,6 +1324,7 @@ jobs:
       && github.event_name == 'workflow_dispatch' && inputs.operation == 'release' && !inputs.dry-run
       && needs.plan.outputs.channel == 'stable' && needs.snap-edge.result == 'success'
       && needs.snap-verify.result == 'success'
+    environment: snap-store
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -1313,7 +1339,7 @@ jobs:
       - run: sudo snap install snapcraft --classic --channel=9.x/stable
       - env:
           GH_TOKEN: ${{ github.token }}
-          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAP_STORE_LOGIN_MAIN }}
           VERSION: ${{ needs.plan.outputs.version }}
           SOURCE: ${{ needs.plan.outputs.sha }}
           REVISION: ${{ needs.snap-edge.outputs.revision }}
