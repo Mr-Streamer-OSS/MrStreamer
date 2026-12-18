@@ -782,6 +782,10 @@ h1 {
   line-height: 1.4;
 }
 
+.downloads dd:last-child {
+  text-wrap: balance;
+}
+
 .downloads dd span {
   color: var(--dim);
 }

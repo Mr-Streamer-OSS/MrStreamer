@@ -7,7 +7,7 @@ Mr. Streamer has no account and no ads, and doesn't sell data. Your provider's s
 - **The website.** Counted without a cookie or an identifier in your browser, unless your browser asks sites not to track.
 - **Your choices.** Turn statistics off in Settings > Privacy, and write to [privacy@mrstreamer.app](mailto:privacy@mrstreamer.app).
 
-Last updated 6 November 2026. Earlier versions are in the [history on GitHub](https://github.com/Mr-Streamer-OSS/MrStreamer/commits/main/docs/privacy.md).
+Last updated 18 December 2026. Earlier versions are in the [history on GitHub](https://github.com/Mr-Streamer-OSS/MrStreamer/commits/main/docs/privacy.md).
 
 Mr. Streamer is a free, open-source IPTV player for your computer and iPhone. It has no Mr. Streamer account or in-app purchases, shows no ads and doesn't sell data. When you connect your own provider, its streams and requests go directly between your device and the services you connect. We also operate a restricted sample provider for app review, described below.
 

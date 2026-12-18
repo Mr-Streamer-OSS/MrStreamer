@@ -25,8 +25,9 @@ const BREW_UPDATES = [
   "/docs/updates#installed-through-homebrew",
 ];
 
+const SNAP = ["Snap Store · Linux, x86_64", "https://snapcraft.io/mr-streamer"];
 const AUR = ["AUR · Arch Linux, x86_64", "https://aur.archlinux.org/packages/mrstreamer-bin"];
-const SNAP_UPDATES = ["Install and update the Snap", "/docs/updates#installed-as-a-snap"];
+const SNAP_UPDATES = ["Snap updates and saved logins", "/docs/updates#installed-as-a-snap"];
 const AUR_UPDATES = ["Install and update on Arch Linux", "/docs/updates#installed-through-the-aur"];
 const FILES = "https://github.com/Mr-Streamer-OSS/MrStreamer/releases/download";
 const RELEASED: Downloads = { version: "0.0.7", installers };
@@ -88,6 +89,7 @@ describe("the home page", () => {
     ]);
     expect(links("#downloads a")).toEqual([
       ["Homebrew tap", HOMEBREW[1]],
+      ["Snap Store", SNAP[1]],
       ["AUR", AUR[1]],
       ["Hear first on Discord", "https://discord.gg/sR4tjEw6bQ"],
       ["Download", "/download"],
@@ -103,7 +105,11 @@ describe("the home page", () => {
     expect(shown("#downloads dl > div").map((lane) => [...lane.children].map(said))).toEqual([
       ["Mac", "macOS 13 or later, Apple silicon", "DMG · Homebrew tap"],
       ["Windows", "Windows 11, 64-bit", "Microsoft Store · Setup .exe"],
-      ["Linux", "64-bit. The AppImage needs FUSE 2.", "AppImage · .deb · AUR for Arch"],
+      [
+        "Linux",
+        "64-bit. The AppImage needs FUSE 2.",
+        "AppImage · .deb · Snap Store · AUR for Arch",
+      ],
       ["iPhone", "Coming to the App Store", "Hear first on Discord"],
     ]);
   });
@@ -169,6 +175,7 @@ describe("the download page", () => {
         links: [
           ["Download the AppImage", `${FILES}/v0.0.7/Mr-Streamer-0.0.7-linux-x86_64.AppImage`],
           [".deb", `${FILES}/v0.0.7/Mr-Streamer-0.0.7-linux-amd64.deb`],
+          SNAP,
           AUR,
         ],
       },
@@ -185,6 +192,7 @@ describe("the download page", () => {
     expect(mine()[0]?.links).toEqual([
       ["Download the AppImage", LATEST],
       [".deb", `${FILES}/v0.0.8/Mr-Streamer-0.0.8-linux-amd64.deb`],
+      SNAP,
       AUR,
     ]);
   });
@@ -199,6 +207,7 @@ describe("the download page", () => {
       ["Setup .exe", `${FILES}/v0.0.7/Mr-Streamer-0.0.7-win-x64-setup.exe`],
       ["AppImage", `${FILES}/v0.0.7/Mr-Streamer-0.0.7-linux-x86_64.AppImage`],
       [".deb", `${FILES}/v0.0.7/Mr-Streamer-0.0.7-linux-amd64.deb`],
+      SNAP,
       AUR,
     ]);
     expect(links(".fine-print a[href^='/docs/']")).toEqual([
@@ -221,6 +230,7 @@ describe("the download page", () => {
       ["Setup .exe on GitHub Releases", LATEST],
       ["AppImage on GitHub Releases", LATEST],
       [".deb on GitHub Releases", LATEST],
+      SNAP,
       AUR,
     ]);
     expect(said(document.querySelector("[data-release-version]") ?? document.body)).toBe(
@@ -238,6 +248,7 @@ describe("the download page", () => {
       ["Setup .exe", `${FILES}/v0.0.8/Mr-Streamer-0.0.8-win-x64-setup.exe`],
       ["AppImage", `${FILES}/v0.0.8/Mr-Streamer-0.0.8-linux-x86_64.AppImage`],
       [".deb on GitHub Releases", LATEST],
+      SNAP,
       AUR,
     ]);
   });

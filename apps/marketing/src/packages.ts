@@ -44,7 +44,11 @@ export const PACKAGE_ROUTES: PackageRoutes = {
     install: "sudo snap install mr-streamer",
     updates:
       "Snapd keeps the app up to date. Saving logins requires the Secret Portal and an unlocked desktop keyring.",
-    publication: { state: "unpublished", lastVerifiedVersion: null },
+    publication: {
+      state: "published",
+      lastVerifiedVersion: "0.0.24",
+      receipt: "https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=347021879",
+    },
   },
   aur: {
     name: "AUR",

@@ -64,6 +64,25 @@ describe("independently published download routes", () => {
     (name) => {
       open(published(name));
       const links = [...document.querySelectorAll<HTMLAnchorElement>("[data-package]")];
+      const system = name === "homebrew" ? "mac" : "linux";
+      const route = `[data-for="${system}"] [data-package="${name}"]`;
+
+      expect(document.querySelector(`.row${route}`)).not.toBeNull();
+
+      if (name === "homebrew") {
+        expect(document.querySelector('.mine[data-for="mac"] .command code')?.textContent).toBe(
+          PACKAGE_ROUTES.homebrew.install,
+        );
+      } else {
+        expect(document.querySelector(`.mine${route}`)).not.toBeNull();
+      }
+
+      if (name === "snap") {
+        expect(PACKAGE_ROUTES.snap.url).toBe("https://snapcraft.io/mr-streamer");
+        expect(PACKAGE_ROUTES.snap.install).toBe("sudo snap install mr-streamer");
+        expect(document.querySelector(".package-route")?.textContent).toContain("Secret Portal");
+      }
+
       expect(links.length).toBeGreaterThan(0);
       expect(links.every((link) => link.dataset["package"] === name)).toBe(true);
       expect(links.every((link) => link.href === PACKAGE_ROUTES[name].url)).toBe(true);
@@ -79,22 +98,17 @@ describe("independently published download routes", () => {
     },
   );
 
-  it("offers the same Snap Store install for detected Linux and the all-systems list", () => {
-    open(published("snap"));
+  it.each(["README.md", "docs/user/updates.md"])(
+    "keeps the Snap listing and install command in %s in sync with the download page",
+    (file) => {
+      open();
+      const offered = document.querySelector('[data-package="snap"]') !== null;
+      const guide = readFileSync(join(import.meta.dirname, "../../..", file), "utf8");
 
-    for (const where of [".mine", ".row"]) {
-      const link = document.querySelector<HTMLAnchorElement>(
-        `${where}[data-for="linux"] [data-package="snap"]`,
-      );
-
-      expect(link?.href).toBe("https://snapcraft.io/mr-streamer");
-    }
-
-    expect(document.querySelector(".package-route code")?.textContent).toBe(
-      "sudo snap install mr-streamer",
-    );
-    expect(document.querySelector(".package-route")?.textContent).toContain("Secret Portal");
-  });
+      expect(guide.includes(PACKAGE_ROUTES.snap.url)).toBe(offered);
+      expect(guide.includes(PACKAGE_ROUTES.snap.install)).toBe(offered);
+    },
+  );
 
   it("withdraws a package without removing direct installers or the Store", () => {
     const routes = published("homebrew");
