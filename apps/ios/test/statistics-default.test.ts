@@ -179,13 +179,17 @@ it("keeps the withdrawal if saving a later opt-in also fails", () => {
 
 it("keeps a staged withdrawal through two failed changes in the same session", () => {
   const app = launch();
+  let writes = 0;
   native.sync = (operation) => {
+    if (operation === "write") writes++;
+
     if (operation === "move") throw new Error("interrupted");
   };
 
   expect(app.configure(false).transport).toBe("unavailable");
   expect(app.configure(true).transport).toBe("unavailable");
   native.sync = null;
+  expect(writes).toBe(1);
   expect(launch().choice).toBe("off");
 });
 

@@ -160,9 +160,12 @@ export class Analytics {
       this.run.reported = false;
     }
 
-    if (!this.record) {
+    const retryOff = !this.available && this.record?.choice === "off";
+
+    if (!this.record || retryOff) {
       try {
-        const saved = this.ports.store.load(enabled ? undefined : "withdraw");
+        // Finish a staged withdrawal by moving it. Rewriting it could tear the only copy.
+        const saved = this.ports.store.load(!enabled || retryOff ? "withdraw" : undefined);
         const prior = saved === null ? fresh() : restoredStatistics(saved);
         // A new choice after a blocked launch never authorizes delivery of an old queue.
         this.record = { ...prior, pending: [], unfinished: null };
@@ -173,11 +176,12 @@ export class Analytics {
 
     // Withdrawal discards queued work immediately, even when the save fails. An explicit
     // opt-in after a refusal must never bring back events from before the withdrawal.
-    if (!enabled) this.record = { ...this.record, choice, pending: [], unfinished: null };
+    if (!enabled || (retryOff && this.record.choice !== "off")) {
+      this.record = { ...this.record, choice: "off", pending: [], unfinished: null };
 
-    // A second failed change must not overwrite the only staged withdrawal with On.
-    if (enabled && !this.available && this.record.choice === "off" && !this.save(this.record))
-      return this.settings.get();
+      // If no withdrawal reached disk, commit Off before allowing a new opt-in.
+      if (enabled && !this.save(this.record)) return this.settings.get();
+    }
 
     this.available = true;
     this.save({ ...this.record, choice, unfinished: null });
