@@ -209,7 +209,7 @@ A Linux machine without such a network can make one that touches nothing else, i
 (
   set -eu
   ns=$(mktemp -u mrstreamer-tv-XXXXXX)
-  sudo ip netns add "$ns"
+  sudo ip netns add "$ns" || exit 1
   cleanup() { sudo ip netns delete "$ns"; }
   trap cleanup EXIT
   trap 'exit 130' INT
@@ -219,7 +219,7 @@ A Linux machine without such a network can make one that touches nothing else, i
   sudo ip netns exec "$ns" ip addr add 192.168.77.1/24 dev eth0
   sudo ip netns exec "$ns" ip link set eth0 multicast on up
   sudo ip netns exec "$ns" ip route add 224.0.0.0/4 dev eth0
-  sudo ip netns exec "$ns" sudo -u "$USER" env PATH="$PATH" HOME="$HOME" \
+  sudo ip netns exec "$ns" sudo -u "${USER:-$(id -un)}" env PATH="$PATH" HOME="$HOME" \
     xvfb-run -a node test/e2e/cast-tv.ts node_modules/electron/dist/electron -- . --no-sandbox
 )
 ```
@@ -516,7 +516,7 @@ node scripts/ci-test-results.ts .local/test-results.json
 
 Run it from the repository's root. Without ffmpeg the media files fail it, and on Windows so do the files that skip there: the rule is CI's, on Linux.
 
-The Test job uploads the report as the artifact `test-results-<run id>-<attempt>`, kept seven days, whether or not the tests passed. Release fallback names it `test-results-<version>-<attempt>`, identifying the one candidate. When Release reuses validation, no new Test report is uploaded; the run summary names the producer Checks run, attempt and immutable validation artifact. When T3's PR and CI tools are available, use `pull_request_read` (with `include: ["checks", "artifacts"]`), `ci_logs` and `ci_rerun` to inspect PR checks, failing logs and artifacts; otherwise, or for runs outside a PR, use `gh run view <run id> --log-failed -R Mr-Streamer-OSS/MrStreamer` or download the report and read it with `jq` (its paths are the runner's, so don't pass a downloaded report to `scripts/ci-test-results.ts`):
+The Test job uploads the report as the artifact `test-results-<run id>-<attempt>`, kept seven days, whether or not the tests passed. Release fallback names it `test-results-<version>-<attempt>`, identifying the one candidate. When Release reuses validation, no new Test report is uploaded; the run summary names the producer Checks run, attempt and immutable validation artifact. When T3's PR and CI tools are available, use `pull_request_read` (with `include: ["checks"]`) and `ci_logs` to inspect PR check status and failing logs (and `ci_rerun` only when retrying a failed check); otherwise, or for runs outside a PR, use `gh run view <run id> --log-failed -R Mr-Streamer-OSS/MrStreamer`. To download the Actions test report artifact itself, use `gh run download` and read it with `jq` (its paths are the runner's, so don't pass a downloaded report to `scripts/ci-test-results.ts`):
 
 ```sh
 gh run download <run id> -n test-results-<run id>-<attempt> -D .local/ci-report
