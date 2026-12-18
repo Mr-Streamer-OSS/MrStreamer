@@ -857,6 +857,188 @@ describe("a playlist's guide", () => {
   });
 });
 
+describe("shared playlist reads", () => {
+  const encoder = new TextEncoder();
+  const link = `https://tv.example/list.m3u?token=${TOKEN}`;
+
+  const entries = (names: readonly string[]) =>
+    names.map((name) => `#EXTINF:-1,${name}\nhttps://example.test/${name}`).join("\n") + "\n";
+
+  // React Native's Response constructor accepts no stream. Supply the body as a fetch would.
+  function streamed(body: ReadableStream<Uint8Array>): Response {
+    return Object.defineProperty(new Response(null), "body", { value: body });
+  }
+
+  /**
+   * A playlist host whose responses trickle in piece by piece so a test can cancel mid-read and
+   * see whether the provider stopped the fetch; aborting its signal fails its body.
+   */
+  async function slowHost() {
+    const { playlistProvider } = await import("../src/playlist.ts");
+    const requests: { signal: AbortSignal; send(text: string): void; end(): void }[] = [];
+
+    const fetch: typeof globalThis.fetch = async (_url, init = {}) => {
+      const signal = init.signal ?? new AbortController().signal;
+      let body!: ReadableStreamDefaultController<Uint8Array>;
+
+      const stream = new ReadableStream<Uint8Array>({
+        start: (controller) => void (body = controller),
+      });
+
+      signal.addEventListener("abort", () => body.error(signal.reason), { once: true });
+
+      requests.push({
+        signal,
+        send: (text) => body.enqueue(encoder.encode(text)),
+        end: () => body.close(),
+      });
+
+      return streamed(stream);
+    };
+
+    return { requests, provider: playlistProvider({ link }, { userAgent: "test", fetch }) };
+  }
+
+  it("does not start a read for a caller whose signal already aborted", async () => {
+    const { requests, provider } = await slowHost();
+    const signal = AbortSignal.abort(new Error("cancelled"));
+    await expect(provider.liveCatalogue(signal)).rejects.toBe(signal.reason);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("stops a read once every caller has given up, and reads afresh for the next caller", async () => {
+    const { requests, provider } = await slowHost();
+    const first = new AbortController();
+    const second = new AbortController();
+    const abandonedFirst = provider.liveCatalogue(first.signal);
+    const abandonedSecond = provider.onDemandCatalogue(second.signal);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    requests[0]!.send("#EXTM3U\n" + entries(["early"]));
+
+    // Leaving while another caller still waits keeps the shared download running.
+    first.abort();
+    await expect(abandonedFirst).rejects.toBe(first.signal.reason);
+    expect(requests[0]!.signal.aborted).toBe(false);
+
+    // Once the last caller leaves, the download stops and a retry starts fresh while it unwinds.
+    second.abort();
+    const next = provider.liveCatalogue();
+    await expect(abandonedSecond).rejects.toBe(second.signal.reason);
+    await vi.waitFor(() => expect(requests[0]!.signal.aborted).toBe(true));
+
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    requests[1]!.send("#EXTM3U\n" + entries(["early", "late"]));
+    // While the fresh read runs, another caller still shares it instead of starting a third.
+    const joining = provider.onDemandCatalogue();
+    requests[1]!.end();
+    const loaded = await next;
+    expect(loaded.channels.map((channel) => channel.name)).toEqual(["early", "late"]);
+    expect(requests).toHaveLength(2);
+    await joining;
+    const late = loaded.channels.find((channel) => channel.name === "late")!;
+    await expect(provider.liveStream(late.id)).resolves.toMatchObject({
+      url: "https://example.test/late",
+    });
+    expect(requests).toHaveLength(2);
+  });
+
+  it.each([undefined, new AbortController().signal])(
+    "keeps a read going for the caller still waiting with signal %s when another gives up",
+    async (signal) => {
+      const { requests, provider } = await slowHost();
+      const leaving = new AbortController();
+      const abandoned = provider.liveCatalogue(leaving.signal);
+      const staying = provider.onDemandCatalogue(signal);
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+
+      leaving.abort();
+      await expect(abandoned).rejects.toBe(leaving.signal.reason);
+      expect(requests[0]!.signal.aborted).toBe(false);
+      requests[0]!.send("#EXTM3U\n" + entries(["only"]));
+      requests[0]!.end();
+      await staying;
+
+      expect(requests).toHaveLength(1);
+      expect(
+        (await provider.playlistImport!()).live.channels.map((channel) => channel.name),
+      ).toEqual(["only"]);
+      expect(requests).toHaveLength(1);
+    },
+  );
+
+  it("retains the previous cache when the last caller leaves after response EOF", async () => {
+    const { requests, provider } = await slowHost();
+    const initial = provider.liveCatalogue();
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    requests[0]!.send("#EXTM3U\n" + entries(["kept"]));
+    requests[0]!.end();
+    const kept = (await initial).channels[0]!;
+
+    const leaving = new AbortController();
+    const abandoned = provider.liveCatalogue(leaving.signal);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    requests[1]!.send("#EXTM3U\n" + entries(["abandoned"]));
+    // Let the reader consume the body chunk and park on the next read before EOF arrives.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    requests[1]!.end();
+    leaving.abort();
+    await expect(abandoned).rejects.toBe(leaving.signal.reason);
+    // Let buffered bytes and EOF finish processing before observing the cache.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect((await provider.playlistImport!()).live.channels.map((channel) => channel.name)).toEqual(
+      ["kept"],
+    );
+    await expect(provider.liveStream(kept.id)).resolves.toMatchObject({
+      url: "https://example.test/kept",
+    });
+    expect(requests).toHaveLength(2);
+
+    const next = provider.liveCatalogue();
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    requests[2]!.send("#EXTM3U\n" + entries(["fresh"]));
+    requests[2]!.end();
+    expect((await next).channels.map((channel) => channel.name)).toEqual(["fresh"]);
+  });
+
+  it("cancels a header read mid-stream without reporting it as a non-playlist", async () => {
+    const { playlistProvider } = await import("../src/playlist.ts");
+    let reading = false;
+    let cancelled = false;
+    let requestSignal: AbortSignal | undefined;
+
+    const provider = playlistProvider(
+      { link },
+      {
+        userAgent: "test",
+        fetch: async (_url, init = {}) => {
+          requestSignal = init.signal ?? undefined;
+
+          // Intentionally ignore init.signal on the stream to exercise reader cancellation too.
+          return streamed(
+            new ReadableStream<Uint8Array>({
+              pull: () => {
+                reading = true;
+              },
+              cancel: () => {
+                cancelled = true;
+              },
+            }),
+          );
+        },
+      },
+    );
+
+    const leaving = new AbortController();
+    const checking = provider.authenticate(leaving.signal);
+    await vi.waitFor(() => expect(reading).toBe(true));
+    leaving.abort();
+    await expect(checking).rejects.toBe(leaving.signal.reason);
+    expect(requestSignal?.aborted).toBe(true);
+    expect(cancelled).toBe(true);
+  });
+});
+
 function groupId(report: Awaited<ReturnType<App["playlistReport"]>>, name: string): string {
   const found = report.groups.find((group) => group.name === name);
 

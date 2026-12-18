@@ -47,6 +47,13 @@ const REFUSED: ReadonlySet<number> = new Set([401, 403, 404, 410]);
 /** Each line with its ending, and what is left of the last. */
 const LINES = /[^\r\n]*(?:\r\n|\r|\n|$)/g;
 
+/** A playlist download shared by every call waiting on it; `stop` ends it once none are left. */
+interface Reading {
+  readonly stop: AbortController;
+  readonly promise: Promise<Read>;
+  waiting: number;
+}
+
 /** The last read: its import, and its entries until Settings inspects an unmapped one. */
 interface Read {
   readonly snapshot: ImportedPlaylist;
@@ -63,10 +70,11 @@ export function playlistProvider(
   let last: Read | null = null;
   let titleAddresses = new Set<string>();
   /** The read under way, shared by every call that needs one. */
-  let reading: Promise<Read> | null = null;
+  let reading: Reading | null = null;
 
   /** `url`'s answer, its network and HTTP failures typed, its redirects held to `from`. */
   async function open(url: string, timeoutMs: number, signal?: AbortSignal, from = url) {
+    signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
 
@@ -82,6 +90,11 @@ export function playlistProvider(
     } catch (cause) {
       if (signal?.aborted) throw cause;
       throw unreachable(cause);
+    }
+
+    if (signal?.aborted) {
+      void response.body?.cancel().catch(() => {});
+      throw signal.reason;
     }
 
     if (!response.ok || !response.body) {
@@ -109,11 +122,46 @@ export function playlistProvider(
           detail: describeNetworkError(cause),
         });
 
-  /** The playlist, read again. Calls while a read runs share it; none of them can stop it. */
-  function fresh(): Promise<Read> {
-    reading ??= (async () => {
+  // Once every caller leaves, a retry can own the slot before the old read finishes.
+  function releaseRead(stop: AbortController) {
+    if (reading?.stop === stop) reading = null;
+  }
+
+  /** Waits for `read` until `signal` aborts, stopping it when no other call is left waiting. */
+  function wait(read: Reading, signal: AbortSignal | undefined): Promise<Read> {
+    read.waiting++;
+
+    if (!signal) return read.promise;
+
+    return new Promise((resolve, reject) => {
+      const leave = () => {
+        reject(signal.reason);
+
+        if (--read.waiting > 0) return;
+
+        releaseRead(read.stop);
+        read.stop.abort();
+      };
+
+      signal.addEventListener("abort", leave, { once: true });
+      read.promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", leave));
+    });
+  }
+
+  /**
+   * The playlist, read again, until `signal` gives up waiting. Calls while a read runs share it,
+   * and it stops once every one of them has given up, so the next call reads afresh.
+   */
+  function fresh(signal?: AbortSignal): Promise<Read> {
+    signal?.throwIfAborted();
+
+    if (reading) return wait(reading, signal);
+
+    const stop = new AbortController();
+
+    const promise = (async () => {
       try {
-        const { body, size } = await open(account.link, PLAYLIST_TIMEOUT_MS);
+        const { body, size } = await open(account.link, PLAYLIST_TIMEOUT_MS, stop.signal);
 
         if (size !== null && size > PLAYLIST_BYTES) {
           void body.cancel().catch(() => {});
@@ -121,6 +169,11 @@ export function playlistProvider(
         }
 
         const pieces = body.getReader();
+
+        const cancel = () => {
+          void pieces.cancel().catch(() => {});
+        };
+
         const decoder = new TextDecoder();
         const reader = m3uReader();
         const entries: PlaylistEntry[] = [];
@@ -132,10 +185,13 @@ export function playlistProvider(
         };
 
         let bytes = 0;
+        stop.signal.addEventListener("abort", cancel, { once: true });
 
         try {
           for (;;) {
             const { done, value } = await pieces.read();
+            // A chunk or EOF may already be buffered when the final waiter cancels the request.
+            stop.signal.throwIfAborted();
 
             if (done) break;
             bytes += value.byteLength;
@@ -146,8 +202,10 @@ export function playlistProvider(
             if (reader.playlist === false) throw notAPlaylist(origin);
           }
         } catch (cause) {
-          void pieces.cancel().catch(() => {});
+          cancel();
           throw cause;
+        } finally {
+          stop.signal.removeEventListener("abort", cancel);
         }
 
         take([...reader.push(decoder.decode()), ...reader.end()]);
@@ -167,28 +225,38 @@ export function playlistProvider(
 
         return last;
       } catch (cause) {
+        if (stop.signal.aborted) throw cause;
         throw unreachable(cause);
       } finally {
-        reading = null;
+        releaseRead(stop);
       }
     })();
 
-    return reading;
+    reading = { stop, promise, waiting: 0 };
+
+    return wait(reading, signal);
   }
 
   /** The last read, or a fresh one when there is none yet. */
-  const lastRead = async (signal?: AbortSignal) => last ?? (await abortable(fresh(), signal));
+  const lastRead = async (signal?: AbortSignal) => last ?? (await fresh(signal));
 
   /** The first line, read alone and afresh: whether the link is a playlist, and its guide. */
   async function firstLine(signal?: AbortSignal) {
     const pieces = (await open(account.link, CHECK_TIMEOUT_MS, signal)).body.getReader();
+
+    const cancel = () => {
+      void pieces.cancel().catch(() => {});
+    };
+
     const decoder = new TextDecoder();
     const reader = m3uReader();
     let characters = 0;
+    signal?.addEventListener("abort", cancel, { once: true });
 
     try {
       while (reader.playlist === null) {
         const { done, value } = await pieces.read();
+        signal?.throwIfAborted();
 
         if (done) {
           reader.push(decoder.decode());
@@ -211,7 +279,8 @@ export function playlistProvider(
       if (signal?.aborted) throw cause;
       throw unreachable(cause);
     } finally {
-      void pieces.cancel().catch(() => {});
+      signal?.removeEventListener("abort", cancel);
+      cancel();
     }
 
     return { playlist: reader.playlist === true, guideUrl: reader.guideUrl };
@@ -222,7 +291,7 @@ export function playlistProvider(
 
     if (known) return known;
     // Channels shown from the copy saved at launch, before this adapter read the playlist.
-    const stream = (await abortable(fresh(), signal)).snapshot.live.streams.get(channelId);
+    const stream = (await fresh(signal)).snapshot.live.streams.get(channelId);
 
     if (!stream) throw new AppFailure({ kind: "channel-not-found", channelId });
 
@@ -279,7 +348,7 @@ export function playlistProvider(
     },
 
     async liveCatalogue(signal) {
-      const { categories, channels } = (await abortable(fresh(), signal)).snapshot.live;
+      const { categories, channels } = (await fresh(signal)).snapshot.live;
 
       return { categories, channels };
     },
@@ -321,12 +390,12 @@ export function playlistProvider(
     },
 
     async onDemandCatalogue(signal) {
-      return (await abortable(fresh(), signal)).snapshot.catalogue;
+      return (await fresh(signal)).snapshot.catalogue;
     },
 
     /** The last read inspected for Settings, or with `refresh` a fresh one. */
     async playlistImport(signal, refresh) {
-      const read = refresh ? await abortable(fresh(), signal) : await lastRead(signal);
+      const read = refresh ? await fresh(signal) : await lastRead(signal);
       signal?.throwIfAborted();
 
       if (!read.inspected) {
@@ -504,15 +573,3 @@ const tooMany = () =>
     kind: "unexpected",
     detail: "This playlist has more than 100,000 entries, more than iPhone reads.",
   });
-
-/** Waits for `promise` until `signal` aborts. */
-function abortable<A>(promise: Promise<A>, signal: AbortSignal | undefined): Promise<A> {
-  if (!signal) return promise;
-  signal.throwIfAborted();
-
-  return new Promise((resolve, reject) => {
-    const stop = () => reject(signal.reason);
-    signal.addEventListener("abort", stop, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
-  });
-}
