@@ -17,7 +17,7 @@ import {
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import type { IconName } from "../ui/icon-button.tsx";
-import { colors } from "../ui/theme.ts";
+import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
 
 // The guide screens' pieces, as Paper A's guide page draws them: rows and fields on one lane (a
 // 24dp icon at 16dp, text at 56dp), a content-high action sheet, Material's confirm dialog, A's
@@ -255,7 +255,7 @@ export function Labelled({
   top?: boolean;
   inset: number;
 }) {
-  const stacked = useWindowDimensions().fontScale >= 1.5;
+  const stacked = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
 
   return (
     <View

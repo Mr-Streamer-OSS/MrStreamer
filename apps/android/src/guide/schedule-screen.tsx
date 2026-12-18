@@ -9,7 +9,7 @@ import { destinationIn, useOpenShared } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
 import { IconButton } from "../ui/icon-button.tsx";
-import { colors } from "../ui/theme.ts";
+import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
 import { useLocale } from "./catalogue.ts";
 import { guides } from "./guide-sources.ts";
 import { localDay, type GuideStatus, type ScheduleItem } from "./guide.ts";
@@ -127,7 +127,7 @@ function Schedule({
   const key = channelKey(identity);
   const now = Date.now();
   const { fontScale } = useWindowDimensions();
-  const large = fontScale >= 1.5;
+  const large = fontScale >= LARGE_TEXT_SCALE;
   const insets = useSafeAreaInsets();
   const openShared = useOpenShared();
   const links = guides.useLinks();
@@ -320,7 +320,7 @@ function ProgrammeRow({
   onPress: () => void;
 }) {
   const { fontScale } = useWindowDimensions();
-  const stacked = fontScale >= 1.5;
+  const stacked = fontScale >= LARGE_TEXT_SCALE;
   const timeWidth = Math.round(72 * Math.max(1, fontScale));
   const progress = progressOf(item, now);
   const ended = item.stop <= now;

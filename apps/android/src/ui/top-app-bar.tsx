@@ -5,7 +5,7 @@ import type { NavigationLayout } from "../navigation/destinations.ts";
 import { useOpenShared } from "../navigation/open.ts";
 import { t } from "../navigation/copy.ts";
 import { IconButton } from "./icon-button.tsx";
-import { colors } from "./theme.ts";
+import { colors, LARGE_TEXT_SCALE } from "./theme.ts";
 
 /**
  * A screen's top app bar. A destination's root shows its title, with Search, Downloads and
@@ -38,7 +38,7 @@ export function TopAppBar({
   }, [focusTitle, title]);
   const bar = layout === "bar";
   const margin = bar ? 16 : 24;
-  const large = useWindowDimensions().fontScale >= 1.5;
+  const large = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
 
   return (
     <View

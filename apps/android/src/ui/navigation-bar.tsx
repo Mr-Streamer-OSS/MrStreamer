@@ -59,8 +59,8 @@ export function NavigationBar({ destinations, selected, onSelect, insets }: Prop
 
 /**
  * From 600dp wide: the destinations down the side, with Search above them and Downloads and
- * Settings at the foot. Paper A: 88dp wide (104dp at large text) with its right hairline, 4dp
- * between slots, the selected destination marked by a 3dp white bar on its leading edge.
+ * Settings at the foot. Paper A: 88dp wide with its right hairline, 4dp between slots, the
+ * selected destination marked by a 3dp white bar on its leading edge.
  */
 export function NavigationRail({
   destinations,
@@ -71,9 +71,7 @@ export function NavigationRail({
   insets,
 }: Props & { onOpen: (screen: SharedScreen) => void; downloadsSelected?: boolean }) {
   const downloadsFocus = useKeyboardFocus();
-  const { fontScale } = useWindowDimensions();
-  const railWidth = fontScale >= 1.5 ? 104 : 88;
-  const maxScale = labelMaxScale(railWidth - 14, destinations);
+  const maxScale = labelMaxScale(80, destinations);
 
   // Scrolls when the window is shorter than the rail, as a phone in landscape is (about 484dp of
   // rail against 360dp), and more so at large text, so Downloads and Settings stay reachable.
@@ -81,7 +79,7 @@ export function NavigationRail({
     <ScrollView
       style={{
         flexGrow: 0,
-        width: railWidth + insets.left,
+        width: 88 + insets.left,
         borderRightWidth: 1,
         borderColor: colors.hairline,
         backgroundColor: colors.background,

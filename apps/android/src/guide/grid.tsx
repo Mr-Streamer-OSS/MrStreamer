@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sources } from "../bootstrap/sources.ts";
 import { t as liveText } from "../live/copy.ts";
 import { IconButton } from "../ui/icon-button.tsx";
+import { LARGE_TEXT_SCALE } from "../ui/theme.ts";
 import { discover } from "../live/discovery.ts";
 import { destinationIn, useOpenShared } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
@@ -308,7 +309,7 @@ function GuideGridView({
   useEffect(() => {
     restore();
   }, [country]);
-  const large = fontScale >= 1.8;
+  const large = fontScale >= LARGE_TEXT_SCALE;
   const day = localDay(chosen ?? now);
   const span = (large ? 45 : width >= BESIDE ? 120 : 60) * 60_000;
   const latest = day.until - day.from - span;
@@ -430,26 +431,61 @@ function GuideGridView({
           paddingVertical: large ? 4 : 0,
         }}
       >
-        <Target icon="chevron-left" label={guideText("Previous day")} onPress={() => moveDay(-1)} />
-        <Text accessibilityRole="header" style={[text.heading, { flexShrink: 1 }]}>
-          {today}
-        </Text>
-        {wide && !large && today !== date ? (
-          <Text style={[text.secondary, { paddingLeft: 8 }]}>{date}</Text>
-        ) : null}
-        <Target icon="chevron-right" label={guideText("Next day")} onPress={() => moveDay(1)} />
-        <View style={{ flexGrow: 1 }} />
-        {large ? null : moves}
-        <Target
-          icon="search"
-          label={t("Search programmes")}
-          box={large ? 56 : 48}
-          onPress={() => router.push(searchHref(destination))}
-        />
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            ...(large ? { width: "100%" } : { flexShrink: 1 }),
+          }}
+        >
+          <Target
+            icon="chevron-left"
+            label={guideText("Previous day")}
+            onPress={() => moveDay(-1)}
+          />
+          <Text
+            accessibilityRole="header"
+            style={[text.heading, large ? { flex: 1, minWidth: 0 } : { flexShrink: 1 }]}
+          >
+            {today}
+          </Text>
+          {wide && !large && today !== date ? (
+            <Text style={[text.secondary, { paddingLeft: 8, flexShrink: 1 }]}>{date}</Text>
+          ) : null}
+          <Target icon="chevron-right" label={guideText("Next day")} onPress={() => moveDay(1)} />
+        </View>
+        {large ? null : (
+          <>
+            <View style={{ flexGrow: 1 }} />
+            {moves}
+            <Target
+              icon="search"
+              label={t("Search programmes")}
+              box={48}
+              onPress={() => router.push(searchHref(destination))}
+            />
+          </>
+        )}
       </View>
       {large ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", minHeight: 56, paddingLeft: 4 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            minHeight: 56,
+            paddingLeft: 4,
+            paddingRight: wide ? 8 : 0,
+          }}
+        >
           {moves}
+          <View style={{ flexGrow: 1 }} />
+          <Target
+            icon="search"
+            label={t("Search programmes")}
+            box={56}
+            onPress={() => router.push(searchHref(destination))}
+          />
         </View>
       ) : null}
       {outOfDate ? (
@@ -626,7 +662,7 @@ function Target({
         overflow: "hidden",
       }}
     >
-      <Icon name={icon} size={fontScale >= 1.8 ? 32 : 24} />
+      <Icon name={icon} size={fontScale >= LARGE_TEXT_SCALE ? 32 : 24} />
     </Press>
   );
 }
@@ -820,7 +856,11 @@ export function Beside({
           {!beside ? (
             <View style={{ flexDirection: "row", alignItems: "center" }}>
               <IconButton icon="arrow-back" label={liveText("Back")} onPress={onClose} />
-              <Text ref={heading} accessibilityRole="header" style={text.title}>
+              <Text
+                ref={heading}
+                accessibilityRole="header"
+                style={[text.title, { flex: 1, minWidth: 0, paddingRight: 16 }]}
+              >
                 {t("Programmes")}
               </Text>
             </View>
@@ -963,8 +1003,9 @@ const GridRow = memo(function GridRow({
           style={{
             flex: large ? undefined : 1,
             marginLeft: large ? 16 : 0,
-            height: rowHeight(scale),
-            overflow: "hidden",
+            ...(items.length
+              ? { height: rowHeight(scale), overflow: "hidden" as const }
+              : { minHeight: rowHeight(scale) }),
           }}
         >
           {marker === null ? null : (
@@ -1081,10 +1122,7 @@ const GridRow = memo(function GridRow({
                 paddingRight: 4,
               }}
             >
-              <Text
-                numberOfLines={2}
-                style={[nameText, { flexShrink: 1, backgroundColor: guideColors.background }]}
-              >
+              <Text style={[nameText, { flexShrink: 1, backgroundColor: guideColors.background }]}>
                 {t("More in Schedule")}
               </Text>
               <Icon name="chevron-right" color={guideColors.secondary} />
@@ -1096,12 +1134,10 @@ const GridRow = memo(function GridRow({
                 flex: 1,
                 justifyContent: "center",
                 paddingHorizontal: 12,
-                paddingVertical: 4,
+                paddingVertical: 8,
               }}
             >
-              <Text numberOfLines={2} style={rowNote}>
-                {message}
-              </Text>
+              <Text style={rowNote}>{message}</Text>
             </View>
           )}
         </View>

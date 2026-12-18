@@ -12,7 +12,7 @@ import { libraryIntents } from "../library/intents.ts";
 import { nativeCredentials } from "../platform/credentials.ts";
 import { useStore } from "../platform/store.ts";
 import { inTasks } from "../platform/tasks.ts";
-import { colors } from "../ui/theme.ts";
+import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
 import { programmeEntry } from "../play-entry/programme.ts";
 import type { ChannelIdentity } from "./routes.ts";
 import { catalogue } from "./catalogue.ts";
@@ -101,7 +101,7 @@ export function ProgrammeActions({
 }) {
   const state = useStore(sources.state);
   const { play } = useStore(libraryIntents.state);
-  const stacked = useWindowDimensions().fontScale >= 1.5;
+  const stacked = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
   const [retry, setRetry] = useState(0);
 
   const matches =
@@ -257,9 +257,8 @@ export function ProgrammeActions({
           View,
           {
             style: {
-              flexDirection: "row",
-              flexWrap: "wrap",
-              alignItems: "center",
+              flexDirection: stacked ? "column" : "row",
+              alignItems: stacked ? "flex-start" : "center",
               gap: 8,
               paddingTop: 16,
               paddingHorizontal: inset,
@@ -269,7 +268,12 @@ export function ProgrammeActions({
             Text,
             {
               accessibilityLiveRegion: "polite",
-              style: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 20 },
+              style: {
+                ...(stacked ? null : { flex: 1 }),
+                color: colors.text,
+                fontSize: 14,
+                lineHeight: 20,
+              },
             },
             line,
           ),

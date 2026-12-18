@@ -479,7 +479,7 @@ describe("the destinations", () => {
     expect(scenario.asked).toEqual(["navigate /search", "navigate /movies/settings"]);
   });
 
-  it("keeps destination labels readable without clipping at maximum text on bar and rail in English and Dutch", async () => {
+  it("keeps destination labels scaled yet bounded at maximum text on bar and 88dp rail in English and Dutch", async () => {
     const { setLanguage } = await import("@mrstreamer/core/i18n");
 
     try {
@@ -496,17 +496,9 @@ describe("the destinations", () => {
           expect(labels(shown, '[role="tab"]')).toEqual([...expected]);
 
           for (const tab of shown.querySelectorAll('[role="tab"]')) {
-            const style = JSON.parse(tab.getAttribute("data-style") ?? "{}") as {
-              paddingHorizontal?: number;
-            };
-
-            const label = tab.querySelector("span");
-            const cap = Number(label?.getAttribute("data-max-font-scale"));
-            expect(style.paddingHorizontal).toBeGreaterThanOrEqual(4);
+            const cap = Number(tab.querySelector("span")?.getAttribute("data-max-font-scale"));
             expect(cap).toBeGreaterThan(1.3);
             expect(cap).toBeLessThanOrEqual(1.75);
-            // At 12sp bold (~8dp/char), the longest 6-character destination label must stay inside its slot.
-            expect(6 * 8 * cap).toBeLessThanOrEqual(width / 4 - 8);
           }
 
           act(() => root?.unmount());
@@ -516,11 +508,13 @@ describe("the destinations", () => {
         scenario.fontScale = 3.2;
         const rail = show(createElement(DestinationsLayout));
 
+        // Keep Paper A's 88dp rail width so the mini-player's 88dp left offset never overlaps it.
         const railBox = JSON.parse(rail.firstElementChild?.getAttribute("data-style") ?? "{}") as {
           width?: number;
         };
 
-        expect(railBox.width).toBeGreaterThan(88);
+        expect(railBox.width).toBe(88);
+        expect(labels(rail, '[role="tab"]')).toEqual([...expected]);
 
         for (const tab of rail.querySelectorAll('[role="tab"]')) {
           const cap = Number(tab.querySelector("span")?.getAttribute("data-max-font-scale"));

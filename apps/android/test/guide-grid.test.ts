@@ -570,7 +570,7 @@ it.each([
   }
 });
 
-it("keeps Guide channel names, status notes, More in Schedule and ruler readable at maximum text", async () => {
+it("keeps Guide day controls, channel names, status notes and ruler unclipped at large text", async () => {
   ui.dimensions = { width: 412, fontScale: 3.2 };
   ui.schedule.mockResolvedValue({ programmes: [], cursor: null });
   const now = new Date(2026, 11, 18, 20, 10).getTime();
@@ -581,25 +581,38 @@ it("keeps Guide channel names, status notes, More in Schedule and ruler readable
     const screen = await mount(h(GuideGrid));
 
     try {
+      // Previous day, heading and Next day stay grouped inside one header row even on weekday dates.
+      await screen.click("Volgende dag");
+      await screen.click("Volgende dag");
+      const heading = screen.container.querySelector('[role="header"]');
+
+      const dayControls = [...(heading?.parentElement?.querySelectorAll("button") ?? [])].map((b) =>
+        b.getAttribute("aria-label"),
+      );
+
+      expect(dayControls).toEqual(["Vorige dag", "Volgende dag"]);
+
       const channelButton = [...screen.container.querySelectorAll("button")].find(
         (b) => b.getAttribute("aria-label") === "Zendschema voor Channel 0",
       );
 
       expect(channelButton?.querySelector("span")?.getAttribute("data-lines")).toBe("2");
 
+      // Empty/failed rows drop fixed height and line limits so long Dutch notes never clip.
       const note = [...screen.container.querySelectorAll("section span")].find(
         (s) => s.textContent === "Geen programma-informatie",
       );
 
-      expect(note?.getAttribute("data-lines")).toBe("2");
+      expect(note?.getAttribute("data-lines")).toBeNull();
 
-      const stripBox = note?.parentElement?.parentElement;
+      const stripStyle = JSON.parse(
+        note?.parentElement?.parentElement?.getAttribute("data-style") ?? "{}",
+      ) as { height?: number; minHeight?: number };
 
-      const stripStyle = JSON.parse(stripBox?.getAttribute("data-style") ?? "{}") as {
-        height?: number;
-      };
+      expect(stripStyle.height).toBeUndefined();
+      expect(stripStyle.minHeight).toBeGreaterThanOrEqual(140);
 
-      expect(stripStyle.height).toBeGreaterThanOrEqual(140);
+      await screen.click("Nu");
 
       const nowTime = [...screen.container.querySelectorAll("span")].find(
         (s) => s.textContent === "20:10",
@@ -610,17 +623,21 @@ it("keeps Guide channel names, status notes, More in Schedule and ruler readable
       await screen.close();
     }
 
+    // Aligns Guide's large-text switch at 1.5x with Schedule and the rest of the app.
+    ui.dimensions = { width: 412, fontScale: 1.5 };
     ui.schedule.mockResolvedValue({ programmes: [], cursor: "more" });
     const moreScreen = await mount(h(GuideGrid));
 
     try {
+      expect(moreScreen.container.innerHTML).toContain(
+        "&quot;flexDirection&quot;:&quot;column&quot;",
+      );
+
       const moreButton = [...moreScreen.container.querySelectorAll("button")].find(
         (b) => b.getAttribute("aria-label") === "Meer in het zendschema",
       );
 
-      const moreLabel = moreButton?.querySelector("span");
-      expect(moreLabel?.getAttribute("data-lines")).toBe("2");
-      expect(moreLabel?.getAttribute("data-style")).toContain('"flexShrink":1');
+      expect(moreButton?.querySelector("span")?.getAttribute("data-lines")).toBeNull();
     } finally {
       await moreScreen.close();
     }
@@ -631,7 +648,7 @@ it("keeps Guide channel names, status notes, More in Schedule and ruler readable
   }
 });
 
-it("keeps Schedule day headings, programme times and Show more unbroken across medium and maximum text in English and Dutch", async () => {
+it("keeps Schedule day navigation and programme rows readable across medium and maximum text in English and Dutch", async () => {
   const { ScheduleScreen } = await import("../src/guide/schedule-screen.tsx");
   const now = new Date(2026, 11, 18, 20, 10).getTime();
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
@@ -662,7 +679,7 @@ it("keeps Schedule day headings, programme times and Show more unbroken across m
   };
 
   try {
-    // Medium text (1.3x) widens the side-by-side time lane past 72dp so "12:00 PM" stays on one line.
+    // Medium text (1.3x) widens the side-by-side time lane past 72dp so "12:00 PM" stays unbroken.
     ui.dimensions = { width: 412, fontScale: 1.3 };
     ui.params.day = undefined;
     const medium = await mount(h(ScheduleScreen), false);
@@ -672,13 +689,19 @@ it("keeps Schedule day headings, programme times and Show more unbroken across m
         b.getAttribute("aria-label")?.includes("Earth Journal"),
       );
 
-      const timeSpan = row?.querySelector("span");
-      expect(timeSpan?.getAttribute("data-style")).toContain('"width":94');
+      const timeStyles = JSON.parse(
+        row?.querySelector("span")?.getAttribute("data-style") ?? "[]",
+      ) as {
+        width?: number;
+      }[];
+
+      const laneWidth = timeStyles.find((part) => part?.width !== undefined)?.width;
+      expect(laneWidth).toBeGreaterThan(72);
     } finally {
       await medium.close();
     }
 
-    // Maximum text (3.2x) stacks the day label above the date and stacks programme times above titles.
+    // Maximum text (3.2x) stacks programme times above titles and keeps day controls reachable.
     for (const [locale, dayWord, prevLabel, nextLabel, moreLabel] of [
       ["en-US", "Today", "Previous day", "Next day", "Show more"],
       ["nl-NL", "Vandaag", "Vorige dag", "Volgende dag", "Meer tonen"],
@@ -691,17 +714,12 @@ it("keeps Schedule day headings, programme times and Show more unbroken across m
       try {
         const header = large.container.querySelector('[role="header"]');
         expect(header?.textContent).toBe(dayWord);
-        expect(header?.parentElement?.getAttribute("data-style")).toContain('"flex":1');
-        expect(
-          [...large.container.querySelectorAll("button")].some(
-            (b) => b.getAttribute("aria-label") === prevLabel,
-          ),
-        ).toBe(true);
-        expect(
-          [...large.container.querySelectorAll("button")].some(
-            (b) => b.getAttribute("aria-label") === nextLabel,
-          ),
-        ).toBe(true);
+
+        const dayControls = [
+          ...(header?.parentElement?.parentElement?.querySelectorAll("button") ?? []),
+        ].map((b) => b.getAttribute("aria-label"));
+
+        expect(dayControls).toEqual([prevLabel, nextLabel]);
 
         for (const title of ["Earth Journal", "Earth Kids"]) {
           const row = [...large.container.querySelectorAll("button")].find((b) =>
@@ -718,13 +736,13 @@ it("keeps Schedule day headings, programme times and Show more unbroken across m
           );
         }
 
-        const showMore = [...large.container.querySelectorAll("button")].find(
-          (b) => b.getAttribute("aria-label") === moreLabel,
-        );
+        expect(
+          [...large.container.querySelectorAll("button")].some(
+            (b) => b.getAttribute("aria-label") === moreLabel,
+          ),
+        ).toBe(true);
 
-        expect(showMore?.getAttribute("data-style")).toContain('"paddingLeft":16');
-
-        // Navigating to Tomorrow exposes the Today/Vandaag reset button on a wrapped row and returns cleanly.
+        // Navigating to Tomorrow exposes Today/Vandaag and returns cleanly.
         await large.click(nextLabel);
         await large.render(h(ScheduleScreen));
 
