@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function list() {
+async function list(from: number | null = 700) {
   let ready = false;
   ipc.reset();
   let saved = -1;
@@ -28,7 +28,7 @@ async function list() {
     useKeptScroll(
       ref,
       {
-        from: 700,
+        from,
         keep: (top) => {
           saved = top;
         },
@@ -187,4 +187,46 @@ it("waits for the poster grid width before restoring a deep offset", async () =>
     for (const update of notify) update();
   });
   expect(position).toBe(700);
+});
+
+it("defers scrollTop reads out of scroll events while preserving the latest offset on unmount", async () => {
+  const page = await list(null);
+  page.grow(1000);
+  await page.complete();
+  expect(page.position()).toBe(0);
+
+  let reads = 0;
+  let current = 0;
+  const scheduled: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    scheduled.push(callback);
+
+    return scheduled.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+
+  Object.defineProperty(HTMLElement.prototype, "scrollTop", {
+    configurable: true,
+    get: () => {
+      reads++;
+
+      return current;
+    },
+    set: (value: number) => {
+      current = value;
+    },
+  });
+
+  await act(async () => {
+    for (const next of [200, 400, 700, 940]) {
+      current = next;
+      page.element.dispatchEvent(new Event("scroll"));
+    }
+  });
+
+  expect(reads).toBe(0);
+  expect(scheduled).toHaveLength(1);
+
+  await page.leave();
+  expect(page.saved()).toBe(940);
 });

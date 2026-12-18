@@ -689,6 +689,8 @@ export function useListPicker(selected: ChannelList, { create = false } = {}) {
 
 export type ListPickerState = ReturnType<typeof useListPicker>;
 
+const EMPTY_LISTINGS: ReadonlyMap<string, Listing> = new Map();
+
 /**
  * Now and next for the channels at `visible` positions in a long list, by each channel's
  * `ownedKey`. Asks in pages of 40, so scrolling a list of thousands asks only for what comes into
@@ -699,22 +701,48 @@ export function useVisibleListings(
   visible: readonly number[],
 ): ReadonlyMap<string, Listing> {
   const visiblePage = usePresentationVisible();
-  const pages = [...new Set(visible.map((index) => Math.floor(index / LISTINGS_PAGE)))];
+  const pages: number[] = [];
 
-  return useQueries({
-    queries: pages.map((page) => ({
-      ...queries.listings(channels.slice(page * LISTINGS_PAGE, (page + 1) * LISTINGS_PAGE)),
-      enabled: visiblePage,
-    })),
-    combine: (results) => {
+  for (const index of visible) {
+    const page = Math.floor(index / LISTINGS_PAGE);
+
+    if (!pages.includes(page)) pages.push(page);
+  }
+
+  const pageKey = pages.join(",");
+
+  const queryList = useMemo(() => {
+    if (!pageKey) return [];
+
+    return pageKey.split(",").map((part) => {
+      const page = Number(part);
+
+      return {
+        ...queries.listings(channels.slice(page * LISTINGS_PAGE, (page + 1) * LISTINGS_PAGE)),
+        enabled: visiblePage,
+      };
+    });
+  }, [channels, pageKey, visiblePage]);
+
+  const combine = useCallback(
+    (results: readonly { readonly data: Readonly<Record<string, Listing>> | undefined }[]) => {
+      if (results.length === 0) return EMPTY_LISTINGS;
       const merged = new Map<string, Listing>();
 
       for (const result of results) {
-        for (const [key, listing] of Object.entries(result.data ?? {})) merged.set(key, listing);
+        if (!result.data) continue;
+
+        for (const [key, listing] of Object.entries(result.data)) merged.set(key, listing);
       }
 
       return merged;
     },
+    [],
+  );
+
+  return useQueries({
+    queries: queryList,
+    combine,
   });
 }
 

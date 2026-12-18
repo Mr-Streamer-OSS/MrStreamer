@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import type { Spot } from "../app/ui-store.ts";
 
 /** Where a surface stood last, and where to keep it as it goes. */
@@ -82,19 +82,38 @@ export function useKeptScroll(
     if (ready) complete.current?.();
   }, [ready, reset]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = ref.current;
 
     if (!element) return;
+    let frame = 0;
+    let dirty = false;
+
+    const read = () => {
+      frame = 0;
+      dirty = false;
+
+      if (!restoring.current) top.current = element.scrollTop;
+    };
 
     const onScroll = () => {
-      if (!restoring.current) top.current = element.scrollTop;
+      if (restoring.current) return;
+      dirty = true;
+
+      if (frame === 0) frame = requestAnimationFrame(read);
     };
 
     element.addEventListener("scroll", onScroll, { passive: true });
 
     return () => {
       element.removeEventListener("scroll", onScroll);
+
+      if (frame !== 0) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+
+      if (dirty && !restoring.current && element.isConnected) top.current = element.scrollTop;
       latest.current?.keep(top.current);
     };
   }, [ref]);
