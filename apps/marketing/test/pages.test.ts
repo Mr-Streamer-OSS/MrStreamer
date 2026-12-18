@@ -306,6 +306,16 @@ describe("public document pages without JavaScript", () => {
     expect(document.querySelector(".release.first .line")?.textContent).toBe(
       `30 September to 18 October 2026. ${FIRST_RELEASES.line}`,
     );
+    // A release with fixes alone shows no empty New.
+    open(
+      renderPage("releases/index.html", null, history, {
+        ...summaries,
+        "0.0.17": { line: "Fixes.", fixed: ["Mended"] },
+      }),
+    );
+    expect([...document.querySelectorAll(".latest .changes h3")].map((h) => h.textContent)).toEqual(
+      ["Fixed"],
+    );
     expect(unsummarized(history, summaries)).toEqual([]);
     expect(unsummarized(history, {})).toEqual(["0.0.17", "0.0.16"]);
   });

@@ -19,6 +19,7 @@ Static pages for `https://mrstreamer.app`, built with Vite from HTML, CSS, TypeS
 | `src/downloads.ts`                                                           | Verified installer links, version metadata and the release's auxiliary links                            |
 | `scripts/pages.ts`                                                           | Page registry, metadata and answer-first Markdown rendering with public links                           |
 | `scripts/releases.ts`                                                        | Paginated stable release history from GitHub, with a bounded fallback                                   |
+| `scripts/release-summaries.ts`                                               | Hand-written New and Fixed for the newest release and a line for each earlier one                       |
 | `vite.config.ts`                                                             | Build inputs, HTML expansion and local routing                                                          |
 | `scripts/prepare-assets.ts`                                                  | Pictures, cuts, icons and the social picture; with `--readme`, the README's                             |
 | `scripts/package-vercel.ts`                                                  | Vercel's static package, routes and public page/link checks                                             |
@@ -83,12 +84,14 @@ The homepage's Download links lead to `/download`. Its `#downloads` section, Fre
 
 `src/system.ts` names the visitor's system from the browser's user agent, its touch points and, in Chromium, the platform it reports. The build writes that function's own text into the head of every page, where it runs before the page paints and sets `data-os` on `<html>`. On `/download`, `styles.css` shows the block that matches, so it never swaps after it shows.
 
-| Visitor                                  | First block                                       | Goes to                        |
-| ---------------------------------------- | ------------------------------------------------- | ------------------------------ |
-| Windows                                  | Microsoft's Store badge, and Setup .exe beside it | The Store listing, the .exe    |
-| Mac                                      | Download the DMG                                  | The DMG                        |
-| Linux on a computer                      | AppImage, .deb and published Linux packages       | Installers, Snap Store and AUR |
-| Anyone else, and anyone with scripts off | None                                              | The rows below hold every file |
+| Visitor                                  | First block             | Other ways on that system                          |
+| ---------------------------------------- | ----------------------- | -------------------------------------------------- |
+| Windows                                  | Microsoft's Store badge | Setup .exe, with the SmartScreen advice            |
+| Mac                                      | Download the DMG        | Homebrew, while published                          |
+| Linux on a computer                      | Download the AppImage   | Snap Store, .deb and AUR, packages while published |
+| Anyone else, and anyone with scripts off | None                    | Every system with all of its routes                |
+
+A named system's page then has a row for each other system. A system whose other ways are all unpublished packages shows no "Other ways on" heading.
 
 Anyone else is a phone, a tablet, an iPad asking for the desktop site, ChromeOS, a console, a television, another Unix, or a browser whose reported platform and user agent disagree. A computer's Linux browser writes X11 or Wayland beside Linux in its user agent, and a television's doesn't.
 
@@ -128,15 +131,13 @@ The entire history request has a 20-second deadline and a 100-page limit. An HTT
 
 ### The badge and the marks
 
-`public/icons/` holds three files, served from the site so the page asks no one else for them. Each loads lazily, so only the visitor whose block shows it fetches it. With scripts off a browser fetches all three.
+`public/icons/` holds the site's icons, served from the site so pages ask no one else for them. The Store badge is Microsoft's own:
 
-| File                  | From                                                                                                           |
-| --------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `microsoft-store.svg` | Microsoft's light Store badge, `https://get.microsoft.com/images/en-us%20light.svg`, byte for byte, 161 by 44  |
-| `apple.svg`           | The Apple logo as [Simple Icons](https://simpleicons.org) 15.22.0 draws it, CC0 1.0. A trademark of Apple Inc. |
-| `linux.svg`           | Tux as Simple Icons 15.22.0 draws it, CC0 1.0. Larry Ewing drew Tux. Linux is a trademark of Linus Torvalds    |
+| File                  | From                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `microsoft-store.svg` | Microsoft's light Store badge, `https://get.microsoft.com/images/en-us%20light.svg`, byte for byte, 161 by 44 |
 
-Keep the badge as Microsoft publishes it: no new colour, crop or redrawing, and its own proportions. There is no Mac App Store listing, so the Mac and Linux buttons are plain buttons with the system's mark and never a store badge.
+Keep the badge as Microsoft publishes it: no new colour, crop or redrawing, and its own proportions. There is no Mac App Store listing, so the Mac and Linux buttons are plain buttons and never a store badge.
 
 ## Website analytics
 

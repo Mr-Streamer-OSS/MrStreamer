@@ -1742,6 +1742,9 @@ footer p {
 :root[data-os="windows"] .system:not([data-for="windows"]),
 :root[data-os="linux"] .system:not([data-for="linux"]),
 :root[data-os="mac"] .system .primary,
+:root[data-os="mac"] .system[data-for="mac"]:not(:has(.route:not(.primary))),
+:root[data-os="windows"] .system[data-for="windows"]:not(:has(.route:not(.primary))),
+:root[data-os="linux"] .system[data-for="linux"]:not(:has(.route:not(.primary))),
 :root[data-os="windows"] .system .primary,
 :root[data-os="linux"] .system .primary,
 :root[data-os="mac"] .others .route[data-for="mac"],
@@ -2024,7 +2027,7 @@ footer p {
   margin-top: 7px;
 }
 
-.changes + .changes li {
+.changes.fixed li {
   color: var(--soft);
 }
 
@@ -2528,10 +2531,11 @@ footer p {
   }
 
   /* Name, what to know, any command, then the link at the right, as words. */
+  /* Under 1200 px a command sits under what to know; from 1200 px it has its own column. */
   .route {
-    grid-template-columns: 200px minmax(0, 560px) minmax(max-content, 1fr) auto;
+    grid-template-columns: 200px minmax(0, 1fr) auto;
     align-items: start;
-    gap: 0;
+    gap: 12px 0;
     padding: 22px 0 16px;
   }
 
@@ -2542,16 +2546,14 @@ footer p {
 
   .route p {
     grid-column: 2;
-    padding-right: 60px;
+    padding-right: 40px;
     font-size: 16px;
     line-height: 1.4;
   }
 
   .download .command {
-    grid-row: 1;
-    grid-column: 3;
-    margin-top: -6px;
-    margin-right: 24px;
+    grid-row: 2;
+    grid-column: 2;
     padding: 8px 12px;
     border: 1px solid #333;
     border-radius: 6px;
@@ -2561,7 +2563,7 @@ footer p {
   .route .get,
   .others .get {
     grid-row: 1;
-    grid-column: 4;
+    grid-column: 3;
     justify-content: flex-end;
     gap: 4px 24px;
     font-size: 16px;
@@ -2593,9 +2595,15 @@ footer p {
   }
 
   .latest {
-    grid-template-columns: 400px 500px minmax(0, 1fr);
-    gap: 0;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) minmax(0, 5fr);
+    gap: 0 36px;
     padding: 36px 0 56px;
+  }
+
+  /* A newest release without a summary shows its complete notes across both columns. */
+  .latest > .body {
+    grid-column: 2 / -1;
+    max-width: 860px;
   }
 
   .latest .head {
@@ -2694,5 +2702,28 @@ footer p {
 
   .not-found h1 {
     font-size: 3.4em;
+  }
+}
+
+@media (min-width: 75em) {
+  .route {
+    grid-template-columns: 200px minmax(0, 560px) minmax(max-content, 1fr) auto;
+    row-gap: 0;
+  }
+
+  .route p {
+    padding-right: 60px;
+  }
+
+  .download .command {
+    grid-row: 1;
+    grid-column: 3;
+    margin-top: -6px;
+    margin-right: 24px;
+  }
+
+  .route .get,
+  .others .get {
+    grid-column: 4;
   }
 }

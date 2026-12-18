@@ -43,7 +43,6 @@ export const RELEASE_SUMMARIES: ReleaseSummaries = {
       "Downloads keep going after the window closes, in folders you choose",
       "Search every guide day, in three guide sizes",
       "Watch and Record share one provider connection",
-      "Arabic subtitles saved in Windows-1256 load",
     ],
     fixed: [
       "Ordinary SubDL subtitles are included",
@@ -51,11 +50,11 @@ export const RELEASE_SUMMARIES: ReleaseSummaries = {
       "Season labels in the app's language",
       "The volume control stays clear of AirPlay",
       "Scheduled recordings that can't start say missed or busy",
-      "The recording channel limit is explained",
-      "Posters and focused credits stay fully in view",
+      "Poster outlines stay fully in view",
       "Series show related titles after their episodes",
       "A copy keeps its place after you close a receiver",
       "A failed download recovery stays visible and retryable",
+      "Arabic subtitles saved in Windows-1256 load instead of failing",
     ],
   },
   "0.0.23": {

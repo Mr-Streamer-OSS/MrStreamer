@@ -49,7 +49,7 @@ function published(name: PackageName): PackageRoutes {
 describe("independently published download routes", () => {
   it("keeps unpublished package links and commands out of the built page", () => {
     open(unpublished);
-    expect(document.querySelector("[data-package], pre")).toBeNull();
+    expect(document.querySelector("[data-package], .command")).toBeNull();
     expect(document.body.textContent).not.toContain("brew install");
     expect(document.body.textContent).not.toContain("makepkg");
     expect(document.body.textContent).not.toContain("snap install");
@@ -125,7 +125,7 @@ describe("independently published download routes", () => {
         },
       },
     });
-    expect(document.querySelector("[data-package], pre")).toBeNull();
+    expect(document.querySelector("[data-package], .command")).toBeNull();
     expect(document.querySelectorAll("[data-installer]").length).toBeGreaterThan(0);
     expect(document.querySelector('a[href^="https://apps.microsoft.com/"]')).not.toBeNull();
   });
@@ -143,7 +143,7 @@ describe("independently published download routes", () => {
         },
       },
     });
-    expect(document.querySelector("[data-package], pre")).toBeNull();
+    expect(document.querySelector("[data-package], .command")).toBeNull();
   });
 
   /**

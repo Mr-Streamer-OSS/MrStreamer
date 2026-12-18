@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { renderPage, writePackages } from "../scripts/pages.ts";
+import { PACKAGE_ROUTES } from "../src/packages.ts";
 import { LATEST, installers, writeDownloads, type Downloads } from "../src/downloads.ts";
 import type { System } from "../src/system.ts";
 
@@ -243,6 +244,10 @@ describe("the download page", () => {
       links: [["mrstreamer-bin ↗", AUR]],
     });
     expect(route("Mac")?.command).toBe("brew install --cask mr-streamer-oss/tap/mr-streamer");
+    expect(route("Mac")?.links).toEqual([
+      ["Download the DMG", FILE("0.0.7", "mac-arm64.dmg")],
+      ["Homebrew tap ↗", HOMEBREW],
+    ]);
   });
 
   it("names no version, and sends the block's link to the Releases page, without a known installer", () => {
@@ -264,7 +269,7 @@ describe("the download page", () => {
     expect(links(".system a")).toEqual([
       ["Download the DMG", FILE("0.0.7", "mac-arm64.dmg")],
       ["Homebrew tap ↗", HOMEBREW],
-      ["Microsoft Store", STORE],
+      ["Microsoft Store ↗", STORE],
       ["Download the .exe", FILE("0.0.7", "win-x64-setup.exe")],
       ["Download the AppImage", FILE("0.0.7", "linux-x86_64.AppImage")],
       ["Snap Store ↗", SNAP],
@@ -288,7 +293,7 @@ describe("the download page", () => {
     expect(links(".system a")).toEqual([
       ["Download the DMG on GitHub Releases", LATEST],
       ["Homebrew tap ↗", HOMEBREW],
-      ["Microsoft Store", STORE],
+      ["Microsoft Store ↗", STORE],
       ["Download the .exe on GitHub Releases", LATEST],
       ["Download the AppImage on GitHub Releases", LATEST],
       ["Snap Store ↗", SNAP],
@@ -306,5 +311,19 @@ describe("the download page", () => {
       ["Snap Store ↗", SNAP],
       ["AUR ↗", AUR],
     ]);
+  });
+
+  it("leaves out Other ways on Mac while Homebrew isn't published", () => {
+    const template = readFileSync(join(root, "src/download.html"), "utf8");
+
+    const homebrew = {
+      ...PACKAGE_ROUTES.homebrew,
+      publication: { state: "unpublished", lastVerifiedVersion: null },
+    } as const;
+
+    const page = writePackages(template, { ...PACKAGE_ROUTES, homebrew });
+    open(`<link rel="stylesheet"><article class="doc download">${page}</article>`, "mac", RELEASED);
+    expect(sections()).toEqual([["Windows and Linux", ["Windows", "Linux"]]]);
+    expect(mine()).toHaveLength(1);
   });
 });

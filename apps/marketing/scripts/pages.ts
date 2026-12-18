@@ -573,10 +573,12 @@ const SHOWN = { new: [6, 9], fixed: [4, 6] } as const;
  * without scripts. A phone shows fewer, and opening the rest shows the ones it held back too.
  */
 function changeList(
-  title: string,
+  title: "New" | "Fixed",
   items: readonly string[],
   [phone, wide]: readonly [phone: number, wide: number],
 ) {
+  if (!items.length) return "";
+
   const list = (part: readonly string[], kind = "") =>
     part.length
       ? `<ul${kind}>${part.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
@@ -592,7 +594,7 @@ function changeList(
       ? `<details class="more-changes"><summary>${more(items.length - phone, "on-phone")}${more(rest, "on-wide")}</summary>${list(items.slice(wide))}</details>`
       : "";
 
-  return `<div class="changes"><h3>${title}</h3>${list(items.slice(0, phone))}${list(
+  return `<div class="changes ${title.toLowerCase()}"><h3>${title}</h3>${list(items.slice(0, phone))}${list(
     items.slice(phone, wide),
     ' class="held"',
   )}${toggle}</div>`;
@@ -667,11 +669,13 @@ function releaseHistory(
       .filter(Boolean)
       .join(" ")} to ${to}`;
 
+    const one = oldest === newestFirst;
+
     rows.push(
       historyRow(
-        `<h3 id="first-releases">${oldest.version} to ${newestFirst.version}</h3>`,
+        `<h3 id="first-releases">${one ? oldest.version : `${oldest.version} to ${newestFirst.version}`}</h3>`,
         "",
-        `${range}. ${escapeHtml(FIRST_RELEASES.line)}`,
+        `${one ? to : range}. ${escapeHtml(FIRST_RELEASES.line)}`,
         first
           .map(
             (release) =>
