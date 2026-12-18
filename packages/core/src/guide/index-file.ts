@@ -143,7 +143,11 @@ export async function buildGuideIndex(
       ) without rowid;
       create table meta (programmes integer not null, until integer);
     `);
-    const channels = new Map<string, { key: number; name: string | null }>();
+
+    const channels = new Map<
+      string,
+      { key: number; name: string | null; lastStart: number; lastStop: number | null }
+    >();
 
     const listed = (id: string, name: string | null) => {
       const known = channels.get(id);
@@ -152,7 +156,7 @@ export async function buildGuideIndex(
         // A name given later, or again, stands; programmes alone name a channel by its id.
         if (name !== null) known.name = copied(kept(name, GUIDE_KEPT.nameChars));
 
-        return known.key;
+        return known;
       }
 
       if (channels.size === limits.channels)
@@ -161,11 +165,13 @@ export async function buildGuideIndex(
       const entry = {
         key: channels.size + 1,
         name: name && copied(kept(name, GUIDE_KEPT.nameChars)),
+        lastStart: Number.NEGATIVE_INFINITY,
+        lastStop: null as number | null,
       };
 
       channels.set(copied(id), entry);
 
-      return entry.key;
+      return entry;
     };
 
     const insertTitle = db.prepare("insert into title (text, folded) values (?, ?)");
@@ -208,6 +214,8 @@ export async function buildGuideIndex(
     let pending = { programmes: 0, bytes: 0 };
     let read = 0;
     let told = performance.now();
+    let needsTimelineUpdate = false;
+    let needsTimelineDelete = false;
 
     const commit = () => {
       db.exec("commit");
@@ -238,11 +246,25 @@ export async function buildGuideIndex(
             entry.description && kept(entry.description, GUIDE_KEPT.descriptionChars);
 
           // Counted as it comes, so a guide past the limit stops here rather than at its end.
-          const channel = listed(entry.channel, null);
+          const channelEntry = listed(entry.channel, null);
+
+          if (
+            entry.stop === null ||
+            entry.start <= channelEntry.lastStart ||
+            (channelEntry.lastStop !== null && entry.start < channelEntry.lastStop)
+          ) {
+            needsTimelineUpdate = true;
+            needsTimelineDelete = true;
+          } else {
+            if (entry.stop - entry.start < GUIDE_KEPT.shortestMs) needsTimelineDelete = true;
+            channelEntry.lastStart = entry.start;
+            channelEntry.lastStop = entry.stop;
+          }
+
           const metadata = entry.metadata ? JSON.stringify(entry.metadata) : null;
 
           insertProgramme.run(
-            channel,
+            channelEntry.key,
             entry.start,
             entry.stop,
             titleKey(title),
@@ -271,7 +293,9 @@ export async function buildGuideIndex(
 
     if (read === 0) throw failure({ kind: "empty" });
 
-    timeline(db, cutoff);
+    if (needsTimelineUpdate || needsTimelineDelete) {
+      timeline(db, cutoff, needsTimelineUpdate, needsTimelineDelete);
+    }
 
     if (strict) {
       const last = db.prepare("select max(stop) as until from programme").get()?.["until"];
@@ -319,23 +343,30 @@ export async function buildGuideIndex(
  * short, and one without an end and nothing after it is dropped. Then drops what ended before
  * `cutoff`, and what is shorter than `GUIDE_KEPT.shortestMs`.
  */
-function timeline(db: DatabaseSync, cutoff: number) {
+function timeline(db: DatabaseSync, cutoff: number, update: boolean, remove: boolean) {
   db.exec("begin");
-  db.prepare(
-    `
-    update programme set stop = later.next
-    from (
-      select channel, start, lead(start) over (partition by channel order by start) as next
-      from programme
-    ) as later
-    where programme.channel = later.channel and programme.start = later.start
-      and later.next is not null and (programme.stop is null or programme.stop > later.next)
-  `,
-  ).run();
-  db.prepare("delete from programme where stop is null or stop <= ? or stop - start < ?").run(
-    cutoff,
-    GUIDE_KEPT.shortestMs,
-  );
+
+  if (update) {
+    db.prepare(
+      `
+      update programme set stop = later.next
+      from (
+        select channel, start, stop, lead(start) over (partition by channel order by start) as next
+        from programme
+      ) as later
+      where later.next is not null and (later.stop is null or later.stop > later.next)
+        and programme.channel = later.channel and programme.start = later.start
+    `,
+    ).run();
+  }
+
+  if (remove) {
+    db.prepare("delete from programme where stop is null or stop <= ? or stop - start < ?").run(
+      cutoff,
+      GUIDE_KEPT.shortestMs,
+    );
+  }
+
   db.exec("commit");
 }
 
@@ -390,9 +421,13 @@ function carry(db: DatabaseSync, previous: string, cutoff: number) {
 
 /** Notes when each channel's last programme ends, orders the channels by name, and indexes. */
 function finish(db: DatabaseSync) {
+  // Programmes per channel are non-overlapping and strictly ascending in stop, so the last start
+  // has the maximum stop via a single B-tree probe per channel.
   db.exec(`
     begin;
-    update channel set until = (select max(stop) from programme where programme.channel = channel.key);
+    update channel set until = (
+      select stop from programme where programme.channel = channel.key order by start desc limit 1
+    );
     commit;
   `);
 
@@ -412,7 +447,7 @@ function finish(db: DatabaseSync) {
     create index programme_title on programme (title, start);
     create index programme_long on programme (stop) where stop - start > ${LONG_MS};
     create index channel_position on channel (position);
-    insert into meta select count(*), max(stop) from programme;
+    insert into meta select (select count(*) from programme), (select max(until) from channel);
     pragma user_version = ${VERSION};
   `);
 }
@@ -433,7 +468,7 @@ function isHighSurrogate(code: number): boolean {
  * hands on, and a cut of it, may be part of a whole element's text, which it would keep too.
  */
 function copied(text: string): string {
-  return structuredClone(text);
+  return Buffer.from(text, "utf16le").toString("utf16le");
 }
 
 function failure(failure: GuideFailure): AppFailure {
@@ -941,9 +976,32 @@ function matching(
       : STRETCHES.map((each) => at + each);
 
   const edges = [at - LONG_MS, ...ahead];
+  // When every matching title key fits in one page, reuse it across later time stretches so
+  // rare or zero-hit searches scan the title table once instead of once per stretch.
+  let cachedPageJson: string | null = null;
+  let noMatchingTitles = false;
 
   for (const [step, from] of edges.entries()) {
-    if (from >= Math.min(edges[step + 1] ?? Number.MAX_SAFE_INTEGER, before())) break;
+    const edgeTo = edges[step + 1] ?? Number.MAX_SAFE_INTEGER;
+    const to = Math.min(edgeTo, before());
+
+    if (from >= to) break;
+
+    if (cachedPageJson !== null) {
+      const args = [cachedPageJson, from, to, at, ...(only === null ? [] : [only])];
+
+      for (const row of rows.iterate(...args)) {
+        const programme = found(row);
+
+        if (channels.has(programme.channel)) visit(programme);
+      }
+
+      continue;
+    }
+
+    const collect = step === 0 && edges.length > 1;
+    let collected: number[] | null = collect ? [] : null;
+    let completed = true;
 
     for (let after = 0; after < last; after += TITLES_PER_PAGE) {
       const page: number[] = [];
@@ -952,11 +1010,23 @@ function matching(
         page.push(Number(row["key"]));
       }
 
+      if (collected !== null) {
+        if (collected.length + page.length <= TITLES_PER_PAGE) {
+          for (const key of page) collected.push(key);
+        } else {
+          collected = null;
+        }
+      }
+
       if (page.length === 0) continue;
       // Asked again for each page: what was found meanwhile narrows the stretch.
-      const to = Math.min(edges[step + 1] ?? Number.MAX_SAFE_INTEGER, before());
+      const to = Math.min(edgeTo, before());
 
-      if (from >= to) break;
+      if (from >= to) {
+        completed = false;
+        break;
+      }
+
       const args = [JSON.stringify(page), from, to, at, ...(only === null ? [] : [only])];
 
       for (const row of rows.iterate(...args)) {
@@ -965,7 +1035,18 @@ function matching(
         if (channels.has(programme.channel)) visit(programme);
       }
     }
+
+    if (completed && collected !== null) {
+      if (collected.length === 0) {
+        noMatchingTitles = true;
+        break;
+      }
+
+      cachedPageJson = JSON.stringify(collected);
+    }
   }
+
+  if (noMatchingTitles) return;
 
   // Then the long ones, which may have begun long before what is on now: few, so read whole,
   // their titles compared in the same statement.

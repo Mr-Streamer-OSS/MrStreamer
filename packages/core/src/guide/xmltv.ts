@@ -84,7 +84,6 @@ export function xmltvReader(
   push(chunk: Uint8Array): void;
   end(): XmltvEnding;
 } {
-  const decoder = new TextDecoder("utf-8");
   let buffer: Buffer = Buffer.alloc(0);
   /** How many `<tv>` are open, and whether one ever was. */
   let depth = 0;
@@ -115,11 +114,15 @@ export function xmltvReader(
 
   /** Whether the bytes at `at` are `tag`; null while too few of them have arrived to tell. */
   const startsWith = (at: number, tag: Buffer): boolean | null => {
-    const have = Math.min(tag.length, buffer.length - at);
+    const tagLen = tag.length;
+    const avail = buffer.length - at;
+    const have = tagLen < avail ? tagLen : avail;
 
-    if (buffer.compare(tag, 0, have, at, at + have) !== 0) return false;
+    for (let i = 0; i < have; i++) {
+      if (buffer[at + i] !== tag[i]) return false;
+    }
 
-    return have === tag.length ? true : null;
+    return have === tagLen ? true : null;
   };
 
   /**
@@ -155,6 +158,9 @@ export function xmltvReader(
     return last === GT && end + 1;
   };
 
+  /** Position of the next `<!` in `buffer` at or after the current scan cursor, or -1 if none. */
+  let nextDecl = -1;
+
   /**
    * Where `close` ends the element whose text begins at `from`: at its first that isn't text in a
    * comment or a CDATA section. -1 while it hasn't arrived.
@@ -164,10 +170,11 @@ export function xmltvReader(
       const closeAt = buffer.indexOf(close, from);
 
       if (closeAt === -1) return -1;
-      const declared = buffer.subarray(from, closeAt).indexOf(DECLARATION);
 
-      if (declared === -1) return closeAt;
-      const at = from + declared;
+      if (nextDecl !== -1 && nextDecl < from) nextDecl = buffer.indexOf(DECLARATION, from);
+
+      if (nextDecl === -1 || nextDecl >= closeAt) return closeAt;
+      const at = nextDecl;
       const quoted = QUOTED.find(({ open }) => startsWith(at, open));
 
       if (!quoted) {
@@ -199,8 +206,8 @@ export function xmltvReader(
 
     if (end - at > maxElementBytes) throw tooLarge();
     read(
-      decoder.decode(buffer.subarray(at + open.length, empty ? tagEnd - 1 : tagEnd)),
-      empty ? null : decoder.decode(buffer.subarray(tagEnd + 1, closeAt)),
+      decodeUtf8(buffer, at + open.length, empty ? tagEnd - 1 : tagEnd),
+      empty ? null : decodeUtf8(buffer, tagEnd + 1, closeAt),
     );
 
     return end;
@@ -275,6 +282,7 @@ export function xmltvReader(
     push(chunk) {
       const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
       buffer = buffer.length > 0 ? Buffer.concat([buffer, bytes]) : bytes;
+      nextDecl = buffer.indexOf(DECLARATION, 0);
       let from = 0;
 
       for (;;) {
@@ -312,27 +320,170 @@ export function xmltvReader(
   };
 }
 
+function decodeUtf8(buffer: Buffer, start: number, end: number): string {
+  // Match TextDecoder("utf-8") default BOM stripping at the start of a decoded slice.
+  if (
+    end - start >= 3 &&
+    buffer[start] === 0xef &&
+    buffer[start + 1] === 0xbb &&
+    buffer[start + 2] === 0xbf
+  ) {
+    start += 3;
+  }
+
+  return buffer.toString("utf8", start, end);
+}
+
 function tooLarge(): AppFailure {
   return new AppFailure({ kind: "guide", failure: { kind: "too-large", limit: "element" } });
 }
 
 const ATTRIBUTE = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-const TITLE = /<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/;
-const DESCRIPTION = /<desc(?:\s[^>]*)?>([\s\S]*?)<\/desc>/;
-const DISPLAY_NAME = /<display-name(?:\s[^>]*)?>([\s\S]*?)<\/display-name>/;
 
-/** Decode only attributes the reader uses, without a temporary Map for every programme. */
+function isWhitespace(c: number): boolean {
+  if (c === 0x20 || (c >= 0x09 && c <= 0x0d)) return true;
+
+  if (c < 0xa0) return false;
+
+  return (
+    c === 0xa0 ||
+    c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) ||
+    c === 0x2028 ||
+    c === 0x2029 ||
+    c === 0x202f ||
+    c === 0x205f ||
+    c === 0x3000 ||
+    c === 0xfeff
+  );
+}
+
+function isAttrNameChar(c: number): boolean {
+  return (
+    (c >= 0x61 && c <= 0x7a) ||
+    (c >= 0x41 && c <= 0x5a) ||
+    (c >= 0x30 && c <= 0x39) ||
+    c === 0x5f || // _
+    c === 0x2d || // -
+    c === 0x3a || // :
+    c === 0x2e // .
+  );
+}
+
+function isTagNameChar(c: number): boolean {
+  return (
+    (c >= 0x61 && c <= 0x7a) ||
+    (c >= 0x41 && c <= 0x5a) ||
+    (c >= 0x30 && c <= 0x39) ||
+    c === 0x5f || // _
+    c === 0x2d // -
+  );
+}
+
+/**
+ * Scans `key="value"` / `key='value'` pairs without allocating a RegExp iterator.
+ * Returns false if an unclosed quote forces a regex fallback.
+ */
+function scanAttributes(
+  text: string,
+  visit: (nameStart: number, nameEnd: number, valStart: number, valEnd: number) => boolean | void,
+): boolean {
+  const len = text.length;
+  let i = 0;
+
+  while (i < len) {
+    while (i < len && !isAttrNameChar(text.charCodeAt(i))) i++;
+
+    if (i >= len) break;
+    const nameStart = i;
+
+    while (i < len && isAttrNameChar(text.charCodeAt(i))) i++;
+    const nameEnd = i;
+
+    while (i < len && isWhitespace(text.charCodeAt(i))) i++;
+
+    if (i >= len || text.charCodeAt(i) !== 0x3d) continue; // '='
+    i++;
+
+    while (i < len && isWhitespace(text.charCodeAt(i))) i++;
+
+    if (i >= len) break;
+    const quote = text.charCodeAt(i);
+
+    if (quote !== 0x22 && quote !== 0x27) continue; // '"' or "'"
+    const close = text.indexOf(quote === 0x22 ? '"' : "'", i + 1);
+
+    if (close === -1) return false;
+
+    if (visit(nameStart, nameEnd, i + 1, close) === false) return true;
+    i = close + 1;
+  }
+
+  return true;
+}
+
+/** Decode only attributes the reader uses, without a temporary Map or RegExp iterator per element. */
 function attributesOf(text: string) {
   const values: { channel?: string; start?: string; stop?: string; id?: string } = {};
+
+  const ok = scanAttributes(text, (nameStart, nameEnd, valStart, valEnd) => {
+    const nameLen = nameEnd - nameStart;
+
+    if (nameLen === 7 && text.startsWith("channel", nameStart)) {
+      values.channel = decode(text.slice(valStart, valEnd));
+    } else if (nameLen === 5 && text.startsWith("start", nameStart)) {
+      values.start = decode(text.slice(valStart, valEnd));
+    } else if (nameLen === 4 && text.startsWith("stop", nameStart)) {
+      values.stop = decode(text.slice(valStart, valEnd));
+    } else if (nameLen === 2 && text.startsWith("id", nameStart)) {
+      values.id = decode(text.slice(valStart, valEnd));
+    }
+  });
+
+  if (ok) return values;
+
+  const fallback: { channel?: string; start?: string; stop?: string; id?: string } = {};
 
   for (const match of text.matchAll(ATTRIBUTE)) {
     const name = match[1];
 
     if (name === "channel" || name === "start" || name === "stop" || name === "id")
-      values[name] = decode(match[2] ?? match[3] ?? "");
+      fallback[name] = decode(match[2] ?? match[3] ?? "");
   }
 
-  return values;
+  return fallback;
+}
+
+/** First element's inner text matching `/<tag(?:\s[^>]*)?>([\s\S]*?)<\/tag>/`. */
+function elementContent(body: string, openTag: string, closeTag: string): string | undefined {
+  let pos = 0;
+
+  for (;;) {
+    const start = body.indexOf(openTag, pos);
+
+    if (start === -1) return undefined;
+    const after = start + openTag.length;
+
+    if (after >= body.length) return undefined;
+    const next = body.charCodeAt(after);
+
+    if (next === 0x3e) {
+      const close = body.indexOf(closeTag, after + 1);
+
+      return close === -1 ? undefined : body.slice(after + 1, close);
+    }
+
+    if (isWhitespace(next)) {
+      const gt = body.indexOf(">", after + 1);
+
+      if (gt === -1) return undefined;
+      const close = body.indexOf(closeTag, gt + 1);
+
+      return close === -1 ? undefined : body.slice(gt + 1, close);
+    }
+
+    pos = after;
+  }
 }
 
 function programmeOf(attributes: string, body: string): XmltvProgramme | null {
@@ -340,7 +491,7 @@ function programmeOf(attributes: string, body: string): XmltvProgramme | null {
   const channel = values.channel?.trim();
   const start = time(values.start);
   const stop = time(values.stop);
-  const title = text(TITLE.exec(body)?.[1]);
+  const title = text(elementContent(body, "<title", "</title>"));
 
   if (!channel || start === null || !title || (stop !== null && stop <= start)) return null;
 
@@ -351,7 +502,7 @@ function programmeOf(attributes: string, body: string): XmltvProgramme | null {
     start,
     stop,
     title,
-    description: text(DESCRIPTION.exec(body)?.[1]),
+    description: text(elementContent(body, "<desc", "</desc>")),
     ...defined({ metadata }),
   };
 }
@@ -361,17 +512,32 @@ function channelOf(attributes: string, body: string | null): XmltvChannel | null
 
   if (!id) return null;
 
-  return { id, name: body === null ? null : text(DISPLAY_NAME.exec(body)?.[1]) };
+  return {
+    id,
+    name: body === null ? null : text(elementContent(body, "<display-name", "</display-name>")),
+  };
 }
 
 const CDATA = /<!\[CDATA\[([\s\S]*?)\]\]>/g;
+
+const UNCOLLAPSED_SPACE =
+  / {2}|[\t\n\r\v\f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+
+/** Collapses runs of whitespace and trims, skipping replacement when already single-spaced. */
+function collapseWhitespace(raw: string): string | null {
+  const trimmed = raw.trim();
+
+  if (!trimmed) return null;
+
+  return UNCOLLAPSED_SPACE.test(trimmed) ? trimmed.replace(/\s+/g, " ") : trimmed;
+}
 
 /** Element text: CDATA as written, everything else with references decoded and tags dropped. */
 function text(raw: string | undefined): string | null {
   if (raw === undefined) return null;
 
   // Most guides send plain text. Keep its whitespace rules without scanning for absent markup.
-  if (!raw.includes("<") && !raw.includes("&")) return raw.replace(/\s+/g, " ").trim() || null;
+  if (!raw.includes("<") && !raw.includes("&")) return collapseWhitespace(raw);
   let result = "";
   let last = 0;
 
@@ -382,7 +548,7 @@ function text(raw: string | undefined): string | null {
 
   result += decode(raw.slice(last).replace(/<[^>]*>/g, ""));
 
-  return result.replace(/\s+/g, " ").trim() || null;
+  return collapseWhitespace(result);
 }
 
 const REFERENCE = /&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi;
@@ -395,13 +561,15 @@ const NAMED: Readonly<Record<string, string>> = {
   apos: "'",
 };
 
-function decode(value: string): string {
-  return value.replace(REFERENCE, (whole, decimal?: string, hex?: string, name?: string) => {
-    if (name) return NAMED[name.toLowerCase()] ?? whole;
-    const code = decimal ? Number(decimal) : Number.parseInt(hex ?? "", 16);
+function replaceReference(whole: string, decimal?: string, hex?: string, name?: string): string {
+  if (name) return NAMED[name.toLowerCase()] ?? whole;
+  const code = decimal ? Number(decimal) : Number.parseInt(hex ?? "", 16);
 
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-  });
+  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+}
+
+function decode(value: string): string {
+  return value.includes("&") ? value.replace(REFERENCE, replaceReference) : value;
 }
 
 /**
@@ -409,147 +577,406 @@ function decode(value: string): string {
  * written time is ahead of UTC, so each time stands on its own: a guide that changes from +0200
  * to +0100 as summer time ends reads right on both sides. No offset means UTC.
  */
-const TIME = /^\s*(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*(?:([+-])(\d{2}):?(\d{2}))?/;
+const dayEpochs = new Map<number, number>();
 
-function time(value: string | undefined): number | null {
-  const match = value ? TIME.exec(value) : null;
+function dayEpoch(y: number, mo: number, d: number): number {
+  const key = (y << 9) | (mo << 5) | d;
+  let epoch = dayEpochs.get(key);
 
-  if (!match) return null;
-  const [, year, month, day, hour, minute, second, sign, offsetHours, offsetMinutes] = match;
-  const parts = [year, month, day, hour, minute, second ?? "0"].map(Number);
-  const [y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0] = parts;
+  if (epoch === undefined) {
+    if (dayEpochs.size >= 512) dayEpochs.clear();
+    epoch = Date.UTC(y, mo - 1, d);
+    dayEpochs.set(key, epoch);
+  }
 
-  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 60) return null;
-
-  const offset = sign
-    ? (sign === "-" ? -1 : 1) * (Number(offsetHours) * 60 + Number(offsetMinutes))
-    : 0;
-
-  return Date.UTC(y, mo - 1, d, h, mi, s) - offset * 60_000;
+  return epoch;
 }
 
-/** Direct programme children only: comments, processing instructions and CDATA never supply markup. */
-function metadataChildren(body: string): { name: string; attrs: string; value: string }[] {
-  const children: { name: string; attrs: string; value: string }[] = [];
+function digit(text: string, at: number): number {
+  const d = text.charCodeAt(at) - 0x30;
 
-  const tokens =
-    /<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\/?([\w-]+)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/g;
+  return d >= 0 && d <= 9 ? d : -1;
+}
 
+function twoDigits(text: string, at: number): number {
+  const a = digit(text, at);
+  const b = digit(text, at + 1);
+
+  return a >= 0 && b >= 0 ? a * 10 + b : -1;
+}
+
+function time(value: string | undefined): number | null {
+  if (!value) return null;
+  const len = value.length;
+  let i = 0;
+
+  while (i < len && isWhitespace(value.charCodeAt(i))) i++;
+
+  if (i + 12 > len) return null;
+  const yHi = twoDigits(value, i);
+  const yLo = twoDigits(value, i + 2);
+  const mo = twoDigits(value, i + 4);
+  const d = twoDigits(value, i + 6);
+  const h = twoDigits(value, i + 8);
+  const mi = twoDigits(value, i + 10);
+
+  if (
+    yHi < 0 ||
+    yLo < 0 ||
+    mo < 1 ||
+    mo > 12 ||
+    d < 1 ||
+    d > 31 ||
+    h < 0 ||
+    h > 23 ||
+    mi < 0 ||
+    mi > 59
+  )
+    return null;
+  i += 12;
+
+  let s = 0;
+
+  if (i + 2 <= len) {
+    const sec = twoDigits(value, i);
+
+    if (sec >= 0) {
+      if (sec > 60) return null;
+      s = sec;
+      i += 2;
+    }
+  }
+
+  while (i < len && isWhitespace(value.charCodeAt(i))) i++;
+
+  let offset = 0;
+
+  if (i < len) {
+    const sign = value.charCodeAt(i);
+
+    if (sign === 0x2b || sign === 0x2d) {
+      const oh = i + 3 <= len ? twoDigits(value, i + 1) : -1;
+
+      if (oh >= 0) {
+        const next = i + 3;
+        const colon = next < len && value.charCodeAt(next) === 0x3a ? 1 : 0;
+        const om = next + colon + 2 <= len ? twoDigits(value, next + colon) : -1;
+
+        if (om >= 0) {
+          offset = (sign === 0x2d ? -1 : 1) * (oh * 60 + om);
+        }
+      }
+    }
+  }
+
+  return dayEpoch(yHi * 100 + yLo, mo, d) + (h * 3600 + mi * 60 + s) * 1000 - offset * 60_000;
+}
+
+/** Reads a single named attribute from `attrs` (first match, matching `.find()` on `matchAll`). */
+function firstAttribute(attrs: string, wanted: string): string | undefined {
+  let found: string | undefined;
+
+  const ok = scanAttributes(attrs, (nameStart, nameEnd, valStart, valEnd) => {
+    if (nameEnd - nameStart === wanted.length && attrs.startsWith(wanted, nameStart)) {
+      found = attrs.slice(valStart, valEnd);
+
+      return false;
+    }
+  });
+
+  if (ok) return found;
+  const match = [...attrs.matchAll(ATTRIBUTE)].find((m) => m[1] === wanted);
+
+  return match ? (match[2] ?? match[3] ?? "") : undefined;
+}
+
+interface MetadataChild {
+  readonly name: "sub-title" | "premiere" | "episode-num" | "previously-shown";
+  readonly attrs: string;
+  readonly value: string;
+}
+
+function metadataTagName(body: string, start: number, end: number): MetadataChild["name"] | null {
+  const len = end - start;
+
+  if (len === 9 && body.startsWith("sub-title", start)) return "sub-title";
+
+  if (len === 8 && body.startsWith("premiere", start)) return "premiere";
+
+  if (len === 11 && body.startsWith("episode-num", start)) return "episode-num";
+
+  if (len === 16 && body.startsWith("previously-shown", start)) return "previously-shown";
+
+  return null;
+}
+
+/** Direct metadata children only: comments, processing instructions and CDATA never supply markup. */
+function metadataChildren(body: string): MetadataChild[] {
+  const children: MetadataChild[] = [];
+  const len = body.length;
+  let pos = 0;
   let depth = 0;
-  let child: { name: string; attrs: string; from: number } | undefined;
+  let child: { name: MetadataChild["name"] | null; attrs: string; from: number } | undefined;
 
-  for (const token of body.matchAll(tokens)) {
-    if (!token[1]) continue;
-    const closing = token[0].startsWith("</");
-    const empty = token[0].endsWith("/>");
+  while (pos < len) {
+    const lt = body.indexOf("<", pos);
+
+    if (lt === -1) break;
+    const c1 = body.charCodeAt(lt + 1);
+
+    if (c1 === 0x3f) {
+      // Processing instruction: <? ... ?>
+      const end = body.indexOf("?>", lt + 2);
+
+      if (end === -1) {
+        pos = lt + 1;
+        continue;
+      }
+
+      pos = end + 2;
+      continue;
+    }
+
+    if (c1 === 0x21) {
+      // Comment <!-- ... --> or CDATA <![CDATA[ ... ]]>
+      if (body.startsWith("<!--", lt)) {
+        const end = body.indexOf("-->", lt + 4);
+
+        if (end === -1) {
+          pos = lt + 1;
+          continue;
+        }
+
+        pos = end + 3;
+        continue;
+      }
+
+      if (body.startsWith("<![CDATA[", lt)) {
+        const end = body.indexOf("]]>", lt + 9);
+
+        if (end === -1) {
+          pos = lt + 1;
+          continue;
+        }
+
+        pos = end + 3;
+        continue;
+      }
+
+      pos = lt + 1;
+      continue;
+    }
+
+    const closing = c1 === 0x2f; // '/'
+    const nameStart = closing ? lt + 2 : lt + 1;
+
+    if (nameStart >= len || !isTagNameChar(body.charCodeAt(nameStart))) {
+      pos = lt + 1;
+      continue;
+    }
+
+    let nameEnd = nameStart + 1;
+
+    while (nameEnd < len && isTagNameChar(body.charCodeAt(nameEnd))) nameEnd++;
+
+    // Scan tag attributes up to closing '>', skipping quoted strings identically to (?:"[^"]*"|'[^']*'|[^'">])*
+    let tagEnd = nameEnd;
+
+    while (tagEnd < len) {
+      const ch = body.charCodeAt(tagEnd);
+
+      if (ch === 0x3e) break; // '>'
+
+      if (ch === 0x22 || ch === 0x27) {
+        const closeQuote = body.indexOf(ch === 0x22 ? '"' : "'", tagEnd + 1);
+
+        if (closeQuote === -1) {
+          tagEnd = -1;
+          break;
+        }
+
+        tagEnd = closeQuote + 1;
+      } else {
+        tagEnd++;
+      }
+    }
+
+    if (tagEnd === -1 || tagEnd >= len) {
+      pos = lt + 1;
+      continue;
+    }
+
+    const empty = !closing && tagEnd > nameEnd && body.charCodeAt(tagEnd - 1) === 0x2f;
 
     if (closing) {
       depth--;
 
       if (depth === 0 && child) {
-        children.push({
-          name: child.name,
-          attrs: child.attrs,
-          value: body.slice(child.from, token.index),
-        });
+        if (child.name !== null) {
+          children.push({
+            name: child.name,
+            attrs: child.attrs,
+            value: body.slice(child.from, lt),
+          });
+        }
+
         child = undefined;
       }
     } else if (depth === 0 && empty) {
-      children.push({ name: token[1], attrs: token[2] ?? "", value: "" });
+      const wanted = metadataTagName(body, nameStart, nameEnd);
+
+      if (wanted !== null) {
+        children.push({
+          name: wanted,
+          attrs: body.slice(nameEnd, tagEnd),
+          value: "",
+        });
+      }
     } else {
-      if (depth === 0)
-        child = { name: token[1], attrs: token[2] ?? "", from: token.index + token[0].length };
+      if (depth === 0) {
+        const wanted = metadataTagName(body, nameStart, nameEnd);
+        child = {
+          name: wanted,
+          attrs: wanted !== null ? body.slice(nameEnd, tagEnd) : "",
+          from: tagEnd + 1,
+        };
+      }
 
       if (!empty) depth++;
     }
+
+    pos = tagEnd + 1;
   }
 
   return children;
 }
 
+const EPISODE_TUPLE =
+  /^(\d+)(?:\s*\/\s*(\d+))?\s*\.\s*(\d+)(?:\s*\/\s*(\d+))?\s*\.\s*(?:(\d+)(?:\s*\/\s*(\d+))?)?$/;
+
 /** Optional fields never make an otherwise readable programme fail. */
 function metadataOf(body: string): ProgrammeMetadata | undefined {
+  if (
+    !body.includes("<sub-title") &&
+    !body.includes("<premiere") &&
+    !body.includes("<episode-num") &&
+    !body.includes("<previously-shown")
+  ) {
+    return undefined;
+  }
+
   const children = metadataChildren(body);
 
-  const bounded = (tag: string, max: number) => {
-    const child = children.find((each) => each.name === tag);
+  if (children.length === 0) return undefined;
 
-    if (!child) return undefined;
-    const value = text(child.value) ?? "";
-
-    return value.length <= max ? value : undefined;
-  };
-
-  const subtitle = bounded("sub-title", 512);
-  const premiere = bounded("premiere", 512);
+  let subtitle: string | undefined;
+  let premiere: string | undefined;
+  let sawSubtitle = false;
+  let sawPremiere = false;
+  let repeatTag: MetadataChild | undefined;
   const episodes: { system: string; value: string }[] = [];
   let episode: ProgrammeMetadata["episode"];
   let invalid = false;
 
-  for (const child of children.filter((each) => each.name === "episode-num")) {
-    const system = [...child.attrs.matchAll(ATTRIBUTE)].find((m) => m[1] === "system");
-    const scheme = decode(system?.[2] ?? system?.[3] ?? "onscreen").trim();
-    const value = text(child.value);
+  for (const child of children) {
+    if (child.name === "sub-title") {
+      if (!sawSubtitle) {
+        sawSubtitle = true;
+        const value = text(child.value) ?? "";
 
-    if (!scheme || scheme.length > 64 || !value || value.length > 256) {
-      if (scheme === "xmltv_ns") invalid = true;
-      continue;
+        if (value.length <= 512) subtitle = value;
+      }
+    } else if (child.name === "premiere") {
+      if (!sawPremiere) {
+        sawPremiere = true;
+        const value = text(child.value) ?? "";
+
+        if (value.length <= 512) premiere = value;
+      }
+    } else if (child.name === "previously-shown") {
+      repeatTag ??= child;
+    } else if (child.name === "episode-num") {
+      const rawSystem = firstAttribute(child.attrs, "system");
+      const scheme = decode(rawSystem ?? "onscreen").trim();
+      const value = text(child.value);
+
+      if (!scheme || scheme.length > 64 || !value || value.length > 256) {
+        if (scheme === "xmltv_ns") invalid = true;
+        continue;
+      }
+
+      if (episodes.length < 8) episodes.push({ system: scheme, value });
+
+      if (scheme !== "xmltv_ns") continue;
+
+      // Whitespace around separators is permitted; whitespace inside a number is not.
+      const tuple = EPISODE_TUPLE.exec(value.trim());
+
+      if (!tuple) {
+        invalid = true;
+        continue;
+      }
+
+      const season = Number(tuple[1]);
+      const epNum = Number(tuple[3]);
+      const part = tuple[5] === undefined ? undefined : Number(tuple[5]);
+
+      const seasonDenom = tuple[2] === undefined ? undefined : Number(tuple[2]);
+      const epDenom = tuple[4] === undefined ? undefined : Number(tuple[4]);
+      const partDenom = tuple[6] === undefined ? undefined : Number(tuple[6]);
+
+      if (
+        !Number.isSafeInteger(season) ||
+        (seasonDenom !== undefined &&
+          (!Number.isSafeInteger(seasonDenom) || season >= seasonDenom)) ||
+        !Number.isSafeInteger(epNum) ||
+        (epDenom !== undefined && (!Number.isSafeInteger(epDenom) || epNum >= epDenom)) ||
+        (part !== undefined &&
+          (!Number.isSafeInteger(part) ||
+            (partDenom !== undefined && (!Number.isSafeInteger(partDenom) || part >= partDenom))))
+      ) {
+        invalid = true;
+        continue;
+      }
+
+      const parsed = { season, episode: epNum, ...defined({ part }) };
+
+      if (
+        episode &&
+        (episode.season !== parsed.season ||
+          episode.episode !== parsed.episode ||
+          episode.part !== parsed.part)
+      ) {
+        invalid = true;
+      }
+
+      episode = parsed;
     }
-
-    if (episodes.length < 8) episodes.push({ system: scheme, value });
-
-    if (scheme !== "xmltv_ns") continue;
-
-    // Whitespace around separators is permitted; whitespace inside a number is not.
-    const tuple =
-      /^(\d+)(?:\s*\/\s*(\d+))?\s*\.\s*(\d+)(?:\s*\/\s*(\d+))?\s*\.\s*(?:(\d+)(?:\s*\/\s*(\d+))?)?$/.exec(
-        value.trim(),
-      );
-
-    if (!tuple) {
-      invalid = true;
-      continue;
-    }
-
-    const parts = [1, 3, 5].map((i) => (tuple[i] === undefined ? undefined : Number(tuple[i])));
-
-    if (
-      parts.some(
-        (n, i) =>
-          n !== undefined &&
-          (!Number.isSafeInteger(n) ||
-            (tuple[2 * i + 2] !== undefined &&
-              (!Number.isSafeInteger(Number(tuple[2 * i + 2])) || n >= Number(tuple[2 * i + 2])))),
-      )
-    ) {
-      invalid = true;
-      continue;
-    }
-
-    const parsed = { season: parts[0]!, episode: parts[1]!, ...defined({ part: parts[2] }) };
-
-    if (episode && JSON.stringify(episode) !== JSON.stringify(parsed)) invalid = true;
-    episode = parsed;
   }
 
-  const repeatTag = children.find((each) => each.name === "previously-shown");
-  const repeat: { start?: string; channel?: string } = {};
+  let repeat: { start?: string; channel?: string } | undefined;
 
-  if (repeatTag)
-    for (const m of repeatTag.attrs.matchAll(ATTRIBUTE)) {
-      const value = decode(m[2] ?? m[3] ?? "");
+  if (repeatTag) {
+    repeat = {};
+    const attrs = repeatTag.attrs;
 
-      if (m[1] === "start" && value.length <= 64) repeat.start = value;
+    if (attrs.includes("=")) {
+      for (const m of attrs.matchAll(ATTRIBUTE)) {
+        const value = decode(m[2] ?? m[3] ?? "");
 
-      if (m[1] === "channel" && value.length <= 256) repeat.channel = value;
+        if (m[1] === "start" && value.length <= 64) repeat.start = value;
+
+        if (m[1] === "channel" && value.length <= 256) repeat.channel = value;
+      }
     }
+  }
 
   const result = defined({
     subtitle,
     premiere,
     episodes: episodes.length ? episodes : undefined,
     episode: invalid ? undefined : episode,
-    repeat: repeatTag ? repeat : undefined,
+    repeat,
   });
 
   return Object.keys(result).length ? result : undefined;
