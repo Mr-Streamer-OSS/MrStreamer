@@ -141,7 +141,9 @@ export interface Inventory {
   readonly unreadable: ReadonlySet<string>;
 }
 
-const Cleanup = type({ path: "string", "token?": "string", "device?": "string" });
+const FolderPath = type("string > 0");
+const StoredText = type("string");
+const Cleanup = type({ path: "string > 0", "token?": "string", "device?": "string" });
 
 export type PendingCleanup = typeof Cleanup.infer;
 
@@ -199,6 +201,8 @@ export const downloadStoreLayer = Layer.effect(
         on conflict (id) do update set record = excluded.record`);
 
       const remove = db.prepare("delete from downloads where id = ?");
+      const allCleanups = db.prepare("select path, record from download_cleanup");
+      const readFolder = db.prepare("select path from download_folder where id = 1");
 
       // Restore the connection's actual policy, including on a failed durable write.
       const durable = (run: () => void) => {
@@ -217,11 +221,22 @@ export const downloadStoreLayer = Layer.effect(
       };
 
       return {
-        cleanups: attempt(() =>
-          db
-            .prepare("select record from download_cleanup")
-            .all()
-            .map((row) => Cleanup.assert(JSON.parse(String(row.record)))),
+        cleanups: attempt(() => allCleanups.all()).pipe(
+          Effect.flatMap((rows) => {
+            const pending: PendingCleanup[] = [];
+
+            for (const row of rows) {
+              const parsed = readCleanup(row.record);
+
+              if (parsed === null || parsed.path !== row.path) {
+                return unavailable(t("Downloads can't be opened."));
+              }
+
+              pending.push(parsed);
+            }
+
+            return Effect.succeed(pending);
+          }),
         ),
         deferCleanup: (download: StoredDownload, pending: readonly PendingCleanup[]) =>
           attempt(() =>
@@ -242,11 +257,16 @@ export const downloadStoreLayer = Layer.effect(
               db.prepare("delete from download_cleanup where path = ?").run(path);
             }),
           ),
-        folder: attempt(() => {
-          const row = db.prepare("select path from download_folder where id = 1").get();
+        folder: attempt(() => readFolder.get()).pipe(
+          Effect.flatMap((row) => {
+            if (!row) return Effect.succeed(null);
+            const path = FolderPath(row.path);
 
-          return row ? String(row.path) : null;
-        }),
+            return path instanceof type.errors
+              ? unavailable(t("Downloads can't be opened."))
+              : Effect.succeed(path);
+          }),
+        ),
         setFolder: (path: string) =>
           attempt(() => {
             db.prepare(
@@ -287,6 +307,23 @@ export const downloadStoreLayer = Layer.effect(
     }).pipe(Effect.catch(() => Effect.succeed(closed(() => t("Downloads can't be opened.")))));
   }),
 );
+
+/** A pending cleanup row as this build knows them, or null. */
+function readCleanup(
+  record: import("node:sqlite").SQLOutputValue | undefined,
+): PendingCleanup | null {
+  const text = StoredText(record);
+
+  if (text instanceof type.errors) return null;
+
+  try {
+    const parsed = Cleanup(JSON.parse(text));
+
+    return parsed instanceof type.errors ? null : parsed;
+  } catch {
+    return null;
+  }
+}
 
 /** A row's record as this build knows them, or null. */
 function readRecord(
