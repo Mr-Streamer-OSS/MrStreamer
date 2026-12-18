@@ -152,9 +152,11 @@ describe("public document pages without JavaScript", () => {
     expect(document.querySelector("#recordings")).not.toBeNull();
 
     open(home);
+
     const row = [...document.querySelectorAll("#what-you-need tr")].find(
       (tr) => tr.querySelector("th")?.textContent === "Record live TV",
     );
+
     expect(row?.querySelector("td")?.textContent).toMatch(/^Yes\./);
 
     open(renderPage("about/index.html", null, null));
