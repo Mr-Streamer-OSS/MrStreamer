@@ -48,8 +48,17 @@ const KNOWN_UNREACHABLE = new Map<string, UnreachableCategory>(
   ),
 );
 
-const PLAYLIST_ENTRY_LIMIT = 100_000;
-const PLAYLIST_GROUP_LIMIT = 10_000;
+const CORE_INCOMPLETE_LOGIN_KEYS: readonly PlainKey[] = [
+  "The server address is not a valid URL.",
+  "The server address must start with http or https.",
+  "Enter a username and password, or paste an M3U link.",
+];
+
+const KNOWN_INCOMPLETE_LOGIN = new Map<string, PlainKey>(
+  CORE_INCOMPLETE_LOGIN_KEYS.flatMap((key) =>
+    LOCALES.map((locale) => [translate(locale, key), key] as const),
+  ),
+);
 
 /**
  * Extracts only the provider's host (and non-default port) from an HTTP(S) server address,
@@ -63,6 +72,12 @@ function serverHost(server: string): string {
 
   if (/^https?:\/\//i.test(trimmed)) return URL.parse(trimmed)?.host ?? "";
 
+  if (trimmed.startsWith("/")) return "";
+
+  const authority = trimmed.split(/[/?#]/, 1)[0] ?? "";
+
+  if (!authority || /[=\s]/.test(authority)) return "";
+
   const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(trimmed);
 
   // Reject non-http(s) schemes (file:, ftp://, mailto:) while allowing schemeless host:port.
@@ -75,7 +90,9 @@ function serverHost(server: string): string {
 
 /**
  * Maps an unreachable detail (either an already-localized core/playlist reason or a raw Android
- * Java/OkHttp/fetch networking exception) into a closed set of safe diagnostic categories.
+ * OkHttp/fetch Java networking exception) into a closed set of safe diagnostic categories.
+ * Unrecognized or generic native messages (such as `Network request failed`) fall back to
+ * `"unreachable"` so raw exception text never reaches the UI.
  */
 function classifyUnreachable(detail: string): UnreachableCategory {
   const trimmed = detail.trim();
@@ -89,18 +106,19 @@ function classifyUnreachable(detail: string): UnreachableCategory {
   if (playlistCopyKey(trimmed) === "The address answered, but not with a playlist.")
     return "not-playlist";
 
-  // Check timeouts before connection refusal: Android's SocketTimeoutException also includes
-  // "failed to connect to ... after <ms>".
+  // Check explicit timeout markers before connection refusal: Android's SocketTimeoutException
+  // (and OkHttp connect timeouts) also include "failed to connect to ... after <ms>".
   if (
-    /\b(?:SocketTimeoutException|ConnectTimeoutException|TimeoutError|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|ERR_TIMED_OUT|timeout)\b|timed out/i.test(
+    /\b(?:SocketTimeoutException|ConnectTimeoutException|TimeoutError|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|ERR_TIMED_OUT)\b|timed out|\bafter\s+\d+\s*ms\b/i.test(
       trimmed,
     )
   )
     return "timeout";
 
-  // Check offline/no-route before ConnectException so ENETUNREACH doesn't blame the server.
+  // Check offline/no-route/down-interface before ConnectException so local network failures
+  // don't blame the server for refusing the connection.
   if (
-    /\b(?:NoRouteToHostException|ENETUNREACH|EHOSTUNREACH|ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED)\b|network is unreachable|no route to host|host unreachable/i.test(
+    /\b(?:NoRouteToHostException|ENETUNREACH|EHOSTUNREACH|ENETDOWN|ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED)\b|network is unreachable|network is down|no route to host|host unreachable/i.test(
       trimmed,
     )
   )
@@ -140,6 +158,9 @@ function classifyUnreachable(detail: string): UnreachableCategory {
     )
   )
     return "refused";
+
+  // Checked after exception classes so hostnames like "timeout.example.invalid" don't match.
+  if (/(?<![.-])\btimeout\b(?![.-])/i.test(trimmed)) return "timeout";
 
   return "unreachable";
 }
@@ -193,36 +214,6 @@ function describeUnexpected(detail: string): string {
 
   if (playlist) return playlistText(playlist);
 
-  const entryLimit = coreText("Playlist exceeds the {count} entry mapping limit.", {
-    count: PLAYLIST_ENTRY_LIMIT,
-  });
-
-  if (
-    trimmed === entryLimit ||
-    LOCALES.some(
-      (locale) =>
-        translate(locale, "Playlist exceeds the {count} entry mapping limit.", {
-          count: PLAYLIST_ENTRY_LIMIT,
-        }) === trimmed,
-    )
-  )
-    return entryLimit;
-
-  const groupLimit = coreText("Playlist mapping supports at most {count} groups.", {
-    count: PLAYLIST_GROUP_LIMIT,
-  });
-
-  if (
-    trimmed === groupLimit ||
-    LOCALES.some(
-      (locale) =>
-        translate(locale, "Playlist mapping supports at most {count} groups.", {
-          count: PLAYLIST_GROUP_LIMIT,
-        }) === trimmed,
-    )
-  )
-    return groupLimit;
-
   return t("Something went wrong. Try again.");
 }
 
@@ -234,9 +225,14 @@ function describeUnexpected(detail: string): string {
 export function describeFailure(error: AppError): string {
   switch (error.kind) {
     case "incomplete-login": {
-      const playlist = playlistCopyKey(error.detail.trim());
+      const trimmed = error.detail.trim();
+      const playlist = playlistCopyKey(trimmed);
 
-      return playlist ? playlistText(playlist) : error.detail;
+      if (playlist) return playlistText(playlist);
+
+      const core = KNOWN_INCOMPLETE_LOGIN.get(trimmed);
+
+      return core ? coreText(core) : error.detail;
     }
 
     case "invalid-input":

@@ -749,7 +749,11 @@ it("dispatches Retry and Reload channels for the retained provider, adds a provi
         label: "recover.example.invalid",
         channels: {
           kind: "failed",
-          error: { kind: "unreachable", server: "", detail: "offline" },
+          error: {
+            kind: "unreachable",
+            server: "http://recover.example.invalid:8080/portal?token=secret-token",
+            detail: "fetch failed: java.net.ConnectException: Failed to connect to /10.0.2.2:8080",
+          },
           channels: retained,
         },
       },
@@ -760,9 +764,10 @@ it("dispatches Retry and Reload channels for the retained provider, adds a provi
   press(shown, "Retry");
   expect(scenario.retries).toEqual(["recover-id"]);
   expect(shown.textContent).toContain(
-    "Can't reach this provider. Check your connection and try again.",
+    "Can't reach recover.example.invalid:8080. The server refused the connection. Check the address and try again.",
   );
-  expect(shown.textContent).not.toContain("offline");
+  expect(shown.textContent).not.toContain("java.net");
+  expect(shown.textContent).not.toContain("secret-token");
   expect(sources.state.get()).toMatchObject({ sources: [{ channels: { channels: retained } }] });
   act(() =>
     sources.state.set({
