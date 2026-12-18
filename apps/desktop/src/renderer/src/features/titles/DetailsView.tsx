@@ -91,6 +91,7 @@ import { SeriesDownload } from "../downloads/SeriesDownload.tsx";
 import { transferred, useDownloadOf } from "../../lib/downloads.ts";
 import { SaveButton, SaveError } from "../watchlist/SaveButton.tsx";
 import { TitleCollections } from "../collections/TitleCollections.tsx";
+import { ChoiceStrip } from "./ChoiceStrip.tsx";
 import { FollowSeries } from "./FollowSeries.tsx";
 import {
   EpisodeMenu,
@@ -1195,7 +1196,7 @@ function Episodes({
 
   // Offered once how the episodes stand was read, as each row's own marks are.
   const bulkMarks = stateOf && (
-    <span className="flex flex-none items-center gap-1 pb-1.5">
+    <span className="flex flex-none items-center gap-1">
       <MarkButton
         busy={marks.busy}
         watched={seasonWatched}
@@ -1218,26 +1219,18 @@ function Episodes({
   return (
     <section className="mt-10">
       {(details.seasons.length > 1 || bulkMarks) && (
-        <div className="mb-2 flex flex-wrap items-baseline gap-x-6 gap-y-2 border-b border-border">
-          {details.seasons.length > 1 &&
-            details.seasons.map((each) => (
-              <button
-                key={each.number}
-                aria-pressed={each.number === shown.number}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setSeason(each.number)}
-                className={cn(
-                  "-mb-px border-b-2 pb-2 text-[0.9375rem]",
-                  each.number === shown.number
-                    ? "border-white font-semibold text-white"
-                    : "border-transparent text-muted-foreground hover:text-white",
-                )}
-              >
-                {each.name}
-              </button>
-            ))}
-          <span className="ml-auto flex items-baseline gap-3">
-            {source && <span className="pb-2 text-xs text-muted-foreground">{source}</span>}
+        <div className="mb-2 flex items-center gap-4">
+          {details.seasons.length > 1 && (
+            <ChoiceStrip
+              choices={details.seasons.map((each) => ({ value: each.number, label: each.name }))}
+              picked={shown.number}
+              onPick={setSeason}
+            />
+          )}
+          <span className="ml-auto flex flex-none items-center gap-3">
+            {source && (
+              <span className="max-w-[12rem] truncate text-xs text-muted-foreground">{source}</span>
+            )}
             {bulkMarks}
           </span>
         </div>

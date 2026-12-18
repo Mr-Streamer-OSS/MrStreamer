@@ -53,9 +53,9 @@ import {
 import { useDebounced } from "../../lib/use-debounced.ts";
 import { useFit } from "../../lib/use-fit.ts";
 import { useKeptScroll, type KeptSpot } from "../../lib/use-kept-scroll.ts";
-import { cn } from "../../lib/utils.ts";
 import { CollectionsPage } from "../collections/CollectionsPage.tsx";
 import { SaveAsCollection } from "../collections/SmartRules.tsx";
+import { ChoiceStrip } from "./ChoiceStrip.tsx";
 import { CollectionGrid, TitleGrid, useCollection } from "./CollectionGrid.tsx";
 import {
   FilterEmpty,
@@ -209,27 +209,12 @@ export function TitlesPage({ kind, active }: { kind: TitleKind; active: boolean 
         />
       ) : (
         <>
-          <nav className="flex flex-none items-center gap-6 px-10 pt-2 pb-4 text-[0.9375rem]">
-            {tabs.map((each) => {
-              const shown = !searching && each.value === tab;
-
-              return (
-                <button
-                  key={each.value}
-                  aria-pressed={shown}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => go({ tab: each.value, query: "" })}
-                  className={cn(
-                    "border-b-2 pb-1",
-                    shown
-                      ? "border-white font-semibold text-white"
-                      : "border-transparent text-muted-foreground hover:text-white",
-                  )}
-                >
-                  {each.label}
-                </button>
-              );
-            })}
+          <nav className="flex flex-none items-center gap-4 px-10 pt-2 pb-4">
+            <ChoiceStrip
+              choices={tabs}
+              picked={searching ? null : tab}
+              onPick={(value) => go({ tab: value, query: "" })}
+            />
             <TitleSearch
               kind={kind}
               value={place.query}
@@ -335,7 +320,7 @@ function TitleSearch({
       }}
       placeholder={kind === "movie" ? t("Search movies") : t("Search series")}
       aria-label={kind === "movie" ? t("Search movies") : t("Search series")}
-      className="ml-auto w-[17rem]"
+      className="ml-auto w-[17rem] flex-none"
     />
   );
 }

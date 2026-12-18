@@ -373,6 +373,7 @@ async function run(
       titles: scenario === "poster-grid" ? 400 : 30,
       live: true,
       ...scenarioProvider(scenario),
+      ...journey?.provider,
     });
 
     if (scenario === "guide-search") {
