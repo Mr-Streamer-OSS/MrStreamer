@@ -1149,8 +1149,8 @@ describe("the guide store", () => {
 describe("a source across starts", () => {
   /** A keychain that no longer opens the guide's address, and still opens the login. */
   const withoutGuide: Secrets = {
-    seal: testSecrets.seal,
-    open(sealed) {
+    seal: async (plain) => testSecrets.seal(plain),
+    async open(sealed) {
       const plain = testSecrets.open(sealed);
 
       if (plain.includes(GUIDE_KEY)) throw new AppFailure({ kind: "keychain-refused" });

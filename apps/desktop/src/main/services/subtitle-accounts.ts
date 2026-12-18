@@ -94,8 +94,8 @@ function make(dataDir: string, secrets: Secrets) {
           Effect.gen(function* () {
             const previous = yield* stored;
 
-            const next = yield* Effect.try({
-              try: () => ({
+            const next = yield* Effect.tryPromise({
+              try: async () => ({
                 ...previous,
                 ...OnlineSubtitlePreferences().assert(preferences),
                 ...defined({
@@ -103,13 +103,13 @@ function make(dataDir: string, secrets: Secrets) {
                     credentials.subdl !== undefined
                       ? credentials.subdl === null
                         ? null
-                        : secrets.seal(JSON.stringify(SubDL().assert(credentials.subdl)))
+                        : await secrets.seal(JSON.stringify(SubDL().assert(credentials.subdl)))
                       : undefined,
                   opensubtitles:
                     credentials.opensubtitles !== undefined
                       ? credentials.opensubtitles === null
                         ? null
-                        : secrets.seal(
+                        : await secrets.seal(
                             JSON.stringify(OpenSubtitles().assert(credentials.opensubtitles)),
                           )
                       : undefined,
@@ -131,9 +131,9 @@ function make(dataDir: string, secrets: Secrets) {
 
             if (saved === null) return null;
 
-            return yield* Effect.try({
-              try: () => {
-                const plain: unknown = JSON.parse(secrets.open(saved));
+            return yield* Effect.tryPromise({
+              try: async () => {
+                const plain: unknown = JSON.parse(await secrets.open(saved));
 
                 return service === "subdl" ? SubDL().assert(plain) : OpenSubtitles().assert(plain);
               },

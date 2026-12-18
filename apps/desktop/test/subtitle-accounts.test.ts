@@ -36,7 +36,12 @@ describe("online subtitle account settings", () => {
   });
   it("starts disabled, seals both services and reads settings after restart without opening secrets", async () => {
     const dir = await tempDir();
-    const secrets = { seal: vi.fn(testSecrets.seal), open: vi.fn(testSecrets.open) };
+
+    const secrets = {
+      seal: vi.fn(async (value: string) => testSecrets.seal(value)),
+      open: vi.fn(async (value: string) => testSecrets.open(value)),
+    };
+
     const start = () => runtimeFor(SubtitleAccounts.layer(dir, secrets));
     const first = start();
     const accounts = await promised(first, SubtitleAccounts);

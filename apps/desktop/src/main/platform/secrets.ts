@@ -1,39 +1,66 @@
 import { safeStorage } from "electron";
-import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
+import { AppFailure } from "@mrstreamer/contracts/errors";
 
-/** Encrypts subscription and subtitle-service secrets before they are written to disk. */
+/** Seal provider, guide and subtitle credentials before they reach disk. */
 export interface Secrets {
-  seal(plain: string): string;
-  open(sealed: string): string;
+  seal(plain: string): string | Promise<string>;
+  open(sealed: string): string | Promise<string>;
 }
 
 /**
- * Secrets backed by Electron's safeStorage: the key lives in the macOS Keychain, Windows DPAPI,
- * or the Linux keyring. Only usable after the app's `ready` event. A Snap, named by `snap`, reaches
- * the keyring through a connection the viewer may still have to make, so its refusal says how.
+ * Chromium 156's SecretPortalKeyProvider uses v12. The async API can report availability
+ * and encrypt with the fixed v10 key when the portal is unavailable. Accept only the
+ * portal provider, including on read. Recheck this tag when upgrading Electron.
  */
-export function keychainSecrets(snap: string | null): Secrets {
-  const error: AppError = snap
-    ? { kind: "keychain-refused", connect: `sudo snap connect ${snap}:password-manager-service` }
-    : { kind: "keychain-refused" };
+function portalCiphertext(bytes: Buffer) {
+  return bytes.subarray(0, 3).toString() === "v12";
+}
 
-  const refused = () => new AppFailure(error);
+const portalSecrets: Secrets = {
+  async seal(plain) {
+    try {
+      const bytes = await safeStorage.encryptStringAsync(plain);
+
+      if (portalCiphertext(bytes)) return bytes.toString("base64");
+    } catch {
+      // Discard provider details, which may contain secrets.
+    }
+
+    throw new AppFailure({ kind: "keychain-refused", portal: "save" });
+  },
+  async open(sealed) {
+    try {
+      const bytes = Buffer.from(sealed, "base64");
+
+      // Reading a login never rewrites it, even if Chromium recommends re-encryption.
+      if (portalCiphertext(bytes)) return (await safeStorage.decryptStringAsync(bytes)).result;
+    } catch {
+      // An unavailable key and an obsolete ciphertext both leave the stored login intact.
+    }
+
+    throw new AppFailure({ kind: "keychain-refused", portal: "open" });
+  },
+};
+
+/** The Snap uses the Secret Portal. Other installs keep their existing safeStorage format. */
+export function keychainSecrets(snap: string | null): Secrets {
+  if (snap) return portalSecrets;
 
   return {
     seal(plain) {
-      if (!safeStorage.isEncryptionAvailable()) throw refused();
+      if (!safeStorage.isEncryptionAvailable()) throw new AppFailure({ kind: "keychain-refused" });
 
       try {
         return safeStorage.encryptString(plain).toString("base64");
       } catch {
-        throw refused();
+        throw new AppFailure({ kind: "keychain-refused" });
       }
     },
     open(sealed) {
       try {
         return safeStorage.decryptString(Buffer.from(sealed, "base64"));
       } catch {
-        throw refused();
+        throw new AppFailure({ kind: "keychain-refused" });
       }
     },
   };

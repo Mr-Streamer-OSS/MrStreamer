@@ -280,11 +280,11 @@ export function mainLayer(config: MainConfig): Layer.Layer<MainServices> {
         // as the app, never as a provider's login.
         Layer.succeed(GuideAddresses, {
           seal: (address) =>
-            Effect.try({ try: () => config.secrets.seal(address), catch: failedWith }),
+            Effect.tryPromise({ try: async () => config.secrets.seal(address), catch: failedWith }),
           open: (sealed) =>
-            Effect.sync(() => {
+            Effect.promise(async () => {
               try {
-                return config.secrets.open(sealed);
+                return await config.secrets.open(sealed);
               } catch {
                 // A new signature, a reset keychain or a denied prompt all end here.
                 return null;

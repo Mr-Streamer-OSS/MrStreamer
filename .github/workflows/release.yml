@@ -1,4 +1,4 @@
-# One candidate per Release run. Maintenance operations use existing releases and never package.
+# One candidate per Release run. A Snap rebuild packages only Linux and publishes nothing.
 name: Release
 
 on:
@@ -10,10 +10,10 @@ on:
       operation:
         description: Release or maintenance on an existing release
         type: choice
-        options: [release, feed, store, upgrade]
+        options: [release, feed, store, upgrade, snap]
         default: release
       candidate-sha:
-        description: Optional full source SHA for installed upgrade proof
+        description: Full source SHA for a Snap rebuild, optional for installed upgrade proof
         type: string
       native_case:
         description: Installed telemetry coverage
@@ -44,7 +44,7 @@ on:
         options: [nightly, stable]
         default: nightly
       version:
-        description: Stable release version override, or existing version for Store maintenance
+        description: Stable release version override, or existing version for Store maintenance or a Snap rebuild
         type: string
         required: false
       nightly:
@@ -81,6 +81,8 @@ jobs:
     # Dry runs of pull requests only for branches of this repository: forks get no signing
     # secrets.
     if: >-
+      (inputs.operation == 'snap' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      && github.repository == 'Mr-Streamer-OSS/MrStreamer' && !inputs.dry-run) ||
       (inputs.operation == '' || inputs.operation == 'release') && (github.event_name != 'pull_request' || (github.event.label.name == 'release dry run'
       && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-24.04
@@ -89,12 +91,12 @@ jobs:
       contents: read
       pull-requests: write
     outputs:
-      skip: ${{ steps.plan.outputs.skip }}
+      skip: ${{ steps.snap.outputs.version && 'false' || steps.plan.outputs.skip }}
       dry-run: ${{ steps.plan.outputs.dry-run }}
-      channel: ${{ steps.plan.outputs.channel }}
-      version: ${{ steps.plan.outputs.version }}
+      channel: ${{ steps.snap.outputs.version && 'snap' || steps.plan.outputs.channel }}
+      version: ${{ steps.snap.outputs.version || steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
-      sha: ${{ steps.plan.outputs.sha }}
+      sha: ${{ steps.snap.outputs.version && github.sha || steps.plan.outputs.sha }}
       previous-tag: ${{ steps.plan.outputs.previous-tag }}
       # The tested nightly a stable release promotes, which the upgrade check installs.
       promoted: ${{ steps.plan.outputs.promoted }}
@@ -113,8 +115,28 @@ jobs:
       - name: Take the label off
         if: github.event_name == 'pull_request'
         run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/${{ github.event.pull_request.number }}/labels/release%20dry%20run" --silent || echo "The label was already off."
+      # Rebuild the current stable version from a reviewed main commit for the Snap Store.
+      # Require the caller to pin both. This path has no publish step or Store credentials.
+      - id: snap
+        if: inputs.operation == 'snap'
+        env:
+          EXPECTED: ${{ inputs.candidate-sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          test "$EXPECTED" = "$GITHUB_SHA"
+          test "$VERSION" = "$(node -p "require('./apps/desktop/package.json').version")"
+          test "v$VERSION" = "$(gh release view --json tagName --jq .tagName)"
+          git merge-base --is-ancestor "v$VERSION" HEAD
+          {
+            echo "### Snap rebuild of v$VERSION from $GITHUB_SHA"
+            echo '```'
+            git log --oneline "v$VERSION..HEAD"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       # A pull request event is always a dry run, whatever else it says.
       - id: plan
+        if: inputs.operation != 'snap'
         env:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           RUN: ${{ github.run_number }}
@@ -290,10 +312,8 @@ jobs:
       # Every platform reports its own result; the release still needs all of them.
       fail-fast: false
       matrix:
-        include:
-          - { target: mac-arm64, runner: macos-15, builder: --mac --arm64 }
-          - { target: linux-x64, runner: ubuntu-24.04, builder: --linux --x64 }
-    runs-on: ${{ matrix.runner }}
+        target: ${{ fromJSON(inputs.operation == 'snap' && '["linux-x64"]' || '["mac-arm64","linux-x64"]') }}
+    runs-on: ${{ matrix.target == 'mac-arm64' && 'macos-15' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     env:
       KEEP_DAYS: ${{ needs.plan.outputs.dry-run == 'true' && 14 || 3 }}
@@ -402,7 +422,7 @@ jobs:
           export APPLE_API_KEY="$RUNNER_TEMP/AuthKey.p8"
           printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY"
           {
-            pnpm exec electron-builder ${{ matrix.builder }} --publish never
+            pnpm exec electron-builder --mac --arm64 --publish never
             node scripts/notarize-dmg.ts dist/*.dmg
           } 2>&1 | node scripts/mac-release-phases.ts "Mac release phases, $VERSION from ${SHA::12}"
           rm -f "$APPLE_API_KEY"
@@ -431,7 +451,7 @@ jobs:
 
       - name: Build for Linux
         if: runner.os == 'Linux'
-        run: pnpm exec electron-builder ${{ matrix.builder }} --publish never
+        run: pnpm exec electron-builder --linux --x64 --publish never
 
       - name: Check the update metadata
         run: |
@@ -505,6 +525,7 @@ jobs:
   # and waits for it and for no other platform.
   package-windows:
     name: Package win-x64
+    if: inputs.operation != 'snap'
     needs: [plan, bundle]
     runs-on: windows-2025
     timeout-minutes: 60
@@ -843,15 +864,19 @@ jobs:
           retention-days: 14
 
   # The strict Snap, made from the Linux job's deb and smoke-tested installed, for a maintainer to
-  # upload by hand once the Store grants its connections: packaging/snap/README.md. Snapcraft's
+  # upload by hand following packaging/snap/README.md. Snapcraft's
   # output differs from build to build, so the one this job tests is the one to upload, by the
   # SHA-256 in its summary. Never uploaded or published here, and not a release-* artifact, so
   # publish leaves it out.
   snap:
     name: Package Snap
-    needs: [plan, package]
-    if: needs.plan.outputs.dry-run == 'true' || needs.plan.outputs.channel == 'stable'
-    continue-on-error: ${{ needs.plan.outputs.dry-run != 'true' }}
+    needs: [plan, validation, check, test, package]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.package.result == 'success'
+      && needs.validation.result == 'success'
+      && (needs.validation.outputs.reused == 'true' || (needs.check.result == 'success' && needs.test.result == 'success'))
+      && (inputs.operation == 'snap' || needs.plan.outputs.dry-run == 'true' || needs.plan.outputs.channel == 'stable')
+    continue-on-error: ${{ needs.plan.outputs.channel == 'stable' && needs.plan.outputs.dry-run != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -891,15 +916,11 @@ jobs:
           cp "$build"/mr-streamer_*_amd64.snap dist-snap/
           (cd dist-snap && sha256sum -- *.snap | tee SHA256SUMS.txt)
       - name: Smoke test the installed Snap
-        # With Chromium's sandbox, and a keyring the app has to reach: it saves no login otherwise.
-        # Snap run tracks the app in a scope of the user's own systemd, which a runner step lacks,
-        # so the test runs in the user's manager. The Snap has its own /tmp and can't see dot
-        # folders, so the profile goes in a visible one.
+        # The Secret Portal identifies the caller by its snap scope on the user's session bus.
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb gnome-keyring dbus-user-session
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb gnome-keyring dbus-user-session xdg-desktop-portal xdg-desktop-portal-gtk
           sudo snap install --dangerous dist-snap/*.snap
-          sudo snap connect mr-streamer:browser-support
-          sudo snap connect mr-streamer:password-manager-service
           sudo loginctl enable-linger "$USER"
           XDG_RUNTIME_DIR="/run/user/$(id -u)"
           export XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
@@ -908,8 +929,7 @@ jobs:
           systemd-run --user --wait --pipe --collect --working-directory="$PWD" \
             --setenv=PATH="$PATH" --setenv=TMPDIR="$HOME/snap-e2e" \
             --setenv=MR_STREAMER_FFMPEG=/snap/mr-streamer/current/app/resources/ffmpeg/ffmpeg \
-            sh -c 'printf ci | gnome-keyring-daemon --replace --unlock --components=secrets -d >/dev/null &&
-              xvfb-run -a node apps/desktop/test/e2e/packaged-app.ts /snap/bin/mr-streamer'
+            xvfb-run -a bash packaging/snap/smoke.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: snap-${{ needs.plan.outputs.version }}
@@ -919,7 +939,7 @@ jobs:
       - name: Name the tested Snap
         run: |
           {
-            echo "### Snap $VERSION"
+            echo "### Snap $VERSION from ${{ needs.plan.outputs.sha }}"
             echo '```'
             cat dist-snap/SHA256SUMS.txt
             echo '```'
@@ -933,6 +953,7 @@ jobs:
   # the archives reach publish with the installers.
   sources:
     name: Prepare sources
+    if: inputs.operation != 'snap'
     needs: [plan, bundle]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -1121,7 +1142,7 @@ jobs:
       ]
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.dry-run == 'false' && needs.plan.outputs.skip == 'false'
-      && github.event_name != 'pull_request'
+      && github.event_name != 'pull_request' && inputs.operation != 'snap'
       && needs.validation.result == 'success'
       && needs.bundle.result == 'success' && needs.package.result == 'success'
       && needs.package-windows.result == 'success' && needs.sources.result == 'success'

@@ -5,8 +5,8 @@ Project contact: Wout Stiens (`hello@mrstreamer.app`). `snapcraft.yaml` makes a 
 [strict runtime investigation](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288196796)
 chose this route, and the
 [packaging card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288196902)
-holds its verification. Nothing here registers a name, asks the Store for anything, uploads or
-publishes: each of those is a maintainer action that needs its own approval.
+holds its verification. The [Store delivery card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=347021879)
+records the revised confinement and storage checks.
 
 ## What the Snap is
 
@@ -14,15 +14,20 @@ publishes: each of those is a maintainer action that needs its own approval.
   keeping Electron, `app.asar`, ffmpeg and ffprobe byte for byte. It leaves out `chrome-sandbox`,
   the deb's AppArmor profile and its updater files (`app-update.yml`, `package-type`). The
   version is the deb's, with a nightly's `~` written back as `-`.
-- **Confined, with Chromium's own sandbox on.** `browser-support` with `allow-sandbox: true`
-  gives Chromium its user namespaces. Without that connection the app stops at launch (exit 133);
-  it is never started with `--no-sandbox`.
-- **Passwords in the desktop keyring or nowhere.** Run from `$SNAP`, the app pins Chromium's
-  password store: `kwallet6`, `kwallet5` or `kwallet` on KDE, by `KDE_SESSION_VERSION`, and
-  `gnome-libsecret` everywhere else. It never enables Chromium's fixed-key fallback. With no
-  reachable keyring, saving a login fails and names
-  `sudo snap connect mr-streamer:password-manager-service`. The plug's AppArmor rules allow
-  KWallet's own D-Bus API, but **KWallet is untested**: only GNOME Keyring has been run.
+- **Strict Snap confinement.** The Snap launcher uses ordinary `browser-support` and passes
+  `--no-sandbox`. Snapd confines all the processes together. Chromium's extra isolation between
+  the renderer and other processes is off. A compromised renderer could use the Snap's network
+  access, read and change non-hidden files in the home folder and retrieve the app's portal
+  secret to decrypt saved logins. It could also use removable media if connected. Other
+  packages keep their existing launch settings.
+- **Secrets scoped to this app.** The launcher enables Chromium's Secret Portal provider.
+  Electron's async safeStorage can encrypt with a fixed key even when it reports success.
+  Accept only the Secret Portal provider's `v12` ciphertext on read and write. Verify that
+  tag again on Electron upgrades. A portal outage leaves saved credentials intact and blocks
+  new saves. Older sideloaded builds used a different key and need their logins entered again.
+  GNOME Keyring provides the tested backend. Other desktops need a compatible Secret Portal.
+  Avoid overriding Chromium's feature switches. This can disable portal storage or restore
+  the media key handler.
 - **Updates belong to snapd.** The app reports the `snap` distribution: no update checks,
   downloads, installer, channel or update notice. Settings > Updates names
   `sudo snap refresh mr-streamer`.
@@ -40,7 +45,8 @@ publishes: each of those is a maintainer action that needs its own approval.
   marked with its own, so a revert never deletes a newer revision's recordings there.
 - **No import.** The Snap cannot read a deb or AppImage profile, and doesn't try. A viewer adds
   their subscription again. Both installs can run side by side.
-- **Media keys.** The `mpris` slot named `chromium` lets Chromium own its MPRIS bus name.
+- **Media keys.** The launcher disables hardware media keys to avoid claiming Chromium’s MPRIS name.
+  Use the player controls.
 
 ## Sleep and shutdown
 
@@ -78,64 +84,55 @@ one artifact by its SHA-256: the release workflow's `snap-<version>` artifact fo
 
 ```sh
 sudo snap install --dangerous ./mr-streamer_<version>_amd64.snap
-sudo snap connect mr-streamer:browser-support
-sudo snap connect mr-streamer:password-manager-service
 snap connections mr-streamer
 ```
 
-1. Run the packaged-app smoke from a checkout, with an unlocked keyring on the user's session bus
-   and a profile the Snap can see (it has its own `/tmp`, and the `home` plug hides dot folders).
-   Snap run tracks the app in a scope of the user's systemd: a private `dbus-run-session` bus
-   fails with `is not a snap cgroup`. From a desktop session's terminal:
+1. Check that ordinary `browser-support` connected automatically. There should be no
+   `password-manager-service` plug, `allow-sandbox` grant or Chromium MPRIS slot.
+   Run the packaged-app smoke on the user's session bus with a working Secret Portal and
+   an unlocked keyring. The Snap has its own temporary directory and cannot see hidden
+   folders under home. On a disposable Ubuntu runner, use the release job's
+   `systemd-run --user` command with `packaging/snap/smoke.sh`. The script replaces the test
+   user's keyring daemon. In an existing desktop session with the portal ready, run
 
    ```sh
    mkdir -p ~/snap-e2e
-   printf ci | gnome-keyring-daemon --replace --unlock --components=secrets -d >/dev/null
    TMPDIR=~/snap-e2e MR_STREAMER_FFMPEG=/snap/mr-streamer/current/app/resources/ffmpeg/ffmpeg \
-     xvfb-run -a node apps/desktop/test/e2e/packaged-app.ts /snap/bin/mr-streamer
+     node apps/desktop/test/e2e/packaged-app.ts /snap/bin/mr-streamer
    ```
 
-   The first line replaces the session's keyring daemon with one whose `login` keyring is
-   unlocked: use it only on a throwaway machine. Without a session (over SSH, or in CI), enable
-   lingering and run it in the user's manager with `systemd-run --user`, as the release job does.
    It must report `Updates: snap, for a snap build` and pass every check.
 
-2. Disconnect `password-manager-service`, or run without a Secret Service: adding a subscription
-   must fail with the `snap connect` command and leave no login in the profile.
+2. Save a fake subscription and restart. Check that the ciphertext starts with `v12` after
+   base64 decoding. In a disposable session without the Secret Portal, a fresh login must
+   fail with a portal error and leave no saved login. Check that the existing profile keeps
+   its sealed password and opens it after restoring the portal and restarting the app.
 3. Install a second artifact over the first, then `sudo snap revert mr-streamer` and
    `sudo snap revert mr-streamer --revision=<newer x revision>`: local installs have no Store
    revision to refresh to. Settings, the login, copies and recordings stay with each revision.
 4. `sudo snap remove mr-streamer` keeps a snapshot of the current revision (`snap saved`),
    without the excluded caches; reinstall, then `sudo snap restore <set>` brings it back and
    `sudo snap forget <set>` deletes it. `snap remove --purge` makes none, and deletes no older
-   snapshot. Neither removes the keyring's Chromium Safe Storage item.
+   snapshot. Restoring a login also requires the same portal secret.
 
-## Owner actions, none taken
+## Store delivery
 
-In this order, each with its own approval:
+Take the tested artifact and its SHA-256 from the stable run. For a Snap-only correction
+to the latest published version, run **Release** on `main` with operation `snap`, the current
+stable version and its reviewed full `main` SHA in `candidate-sha`. This builds the Linux
+packages and checks the Snap without publishing any release. Use the resulting Snap only
+after the run succeeds.
 
-1. **Register the name** `mr-streamer` with the project's Snapcraft account
-   (`snapcraft register mr-streamer`). Check first that the name is free; never take over a name
-   someone else holds.
-2. **Required: a snap declaration for `browser-support` with `allow-sandbox: true`**, asking for
-   connection and auto-connection, on the [Snapcraft forum's store-requests
-   category](https://forum.snapcraft.io/c/store-requests/19). The reason: Chromium's renderer
-   sandbox needs user namespaces, and snapd's base declaration denies this connection. If the
-   Store refuses it, this route is a no-go: there is no unsandboxed fallback.
-3. **Strongly preferred: auto-connection of `password-manager-service`**, saying plainly that it
-   reaches the user's whole keyring, and that the app uses it only for its own Chromium Safe
-   Storage key. Without it, every viewer runs the `snap connect` command once.
-4. **Optional:** `personal-files` to read an old deb profile, for a later import; the `mpris`
-   name. Not `shutdown`: see [Sleep and shutdown](#sleep-and-shutdown).
-5. **Upload** the pinned artifact to `edge` (`snapcraft upload --release=edge <file>`), install it
-   from the Store on a clean machine, repeat the checks above against Store assertions and
-   auto-connections, and only then promote. Publication to `stable` needs a maintainer's approval,
-   as every stable release does.
+Run `review-tools.snap-review` on that exact file. With maintainer approval, upload it once
+with `snapcraft upload --release=edge <file>`. On a clean machine install from the Store,
+verify the revision and auto-connections and repeat the installed checks. Promote the same
+verified revision with `snapcraft release mr-streamer <revision> stable` and confirm both
+channels with `snapcraft status mr-streamer`.
 
 ## Store listing
 
 - **Title** `Mr. Streamer`; **summary** and **description** from `snapcraft.yaml`, which say the
-  app has no content of its own and keeps passwords in the keyring.
+  app has no content of its own and needs the Secret Portal to save logins.
 - **Icon** `snap/gui/icon.png`, 512 × 512, from `apps/desktop/build/icon.png`.
 - **Category** Entertainment (primary), Photo and video.
 - **Links** website, contact, source code and issues, from `snapcraft.yaml`; licence
