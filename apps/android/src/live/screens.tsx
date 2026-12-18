@@ -96,6 +96,11 @@ function BrowseRows<Item>({
       }
       ListHeaderComponent={<>{header}</>}
       stickyHeaderIndices={tabs ? [1] : undefined}
+      // ScrollView disables subview clipping on Android only while stickyHeaderIndices is
+      // non-empty; letting FlatList default it to true flips ReactViewGroup back to false across
+      // bar/rail rotations or scroll windows, which can orphan clipped zero-height header/footer
+      // views and crash Fabric addViewAt.
+      removeClippedSubviews={false}
       ListFooterComponent={
         <>
           {!data.length ? empty : null}
