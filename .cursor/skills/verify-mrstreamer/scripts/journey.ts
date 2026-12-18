@@ -4,6 +4,7 @@ import type { Driver } from "./language.ts";
 import type { FakeProvider } from "../../../../apps/desktop/test/fake-provider.ts";
 import type { FakeTmdb } from "../../../../apps/desktop/test/fake-tmdb.ts";
 import { isCallable } from "../../../../packages/contracts/src/callable.ts";
+import { type } from "arktype";
 import { pathToFileURL } from "node:url";
 
 /**
@@ -64,17 +65,29 @@ export type JourneyKit = {
  */
 export type Journey = (d: Driver, kit: JourneyKit) => Promise<void>;
 
+/**
+ * What a journey module may ask of the fake provider beyond the default catalogue, as its
+ * `export const provider = { longSeries: true }` for a series of 20 seasons.
+ */
+const JOURNEY_PROVIDER = type({ "longSeries?": "boolean", "+": "reject" });
+
 /** Loads and validates a journey before the runner builds or launches the app. */
 export async function loadJourney(path: string) {
-  const loaded: { default?: unknown } = await import(pathToFileURL(path).href);
+  const loaded: { default?: unknown; provider?: unknown } = await import(pathToFileURL(path).href);
 
   if (!isCallable(loaded.default))
     throw new Error(`Journey ${path} has no default export function.`);
   // Runtime validation checks callability; the module author supplies the Journey contract.
   const journey = loaded.default as Journey;
+  const provider = JOURNEY_PROVIDER(loaded.provider ?? {});
 
-  return async (d: Driver, fixtures: Pick<JourneyKit, "provider" | "tmdb">) => {
+  if (provider instanceof type.errors)
+    throw new Error(`Journey ${path} exports an unknown provider: ${provider.summary}`);
+
+  const run = async (d: Driver, fixtures: Pick<JourneyKit, "provider" | "tmdb">) => {
     d.observed["journey"] = path;
     await journey(d, { ...fixtures, named, poster, dialog, focused });
   };
+
+  return Object.assign(run, { provider });
 }
