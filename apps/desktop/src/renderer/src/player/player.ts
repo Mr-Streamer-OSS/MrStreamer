@@ -68,6 +68,7 @@ import { ownedId, sameOwned } from "@mrstreamer/contracts/subscription";
 import {
   DEFAULT_SUBTITLE_LOOK,
   ORIGINAL_SOUND,
+  SOUND_ADVANCE_MAX_MS,
   rememberedTrack,
   type Preferences,
 } from "@mrstreamer/contracts/preferences";
@@ -86,6 +87,11 @@ import type { Cue } from "@mrstreamer/core/subtitles/webvtt";
 import { appError, describeError } from "../lib/errors.ts";
 import { flashNote } from "../features/watch/flash-state.ts";
 import { call, callForProfile, listen, profileOwner, currentProfile } from "../lib/ipc.ts";
+import {
+  currentSoundAdvanceMs,
+  onSoundAdvanceChange,
+  type SoundAdvanceSupport,
+} from "./adjustments.ts";
 import { decoders } from "./decoders.ts";
 import {
   createEngine,
@@ -241,6 +247,8 @@ export interface PlayerState {
   readonly timeline: LiveTimeline | null;
   /** That view is paused while its capture goes on. */
   readonly paused: boolean;
+  /** Whether the playing stream supports playing sound earlier than the picture. */
+  readonly soundAdvance: SoundAdvanceSupport;
 }
 
 export const LIVE_EDGE_MS = 5000;
@@ -276,6 +284,27 @@ function nextPaneOrder(owner: ActiveProfile | null, paneId: PaneId): number {
   paneOrders.set(key, next);
 
   return next;
+}
+
+const SUPPORTED_ADVANCE: SoundAdvanceSupport = { supported: true };
+const HLS_DELAY_ONLY: SoundAdvanceSupport = { supported: false, reason: "hls" };
+const STREAM_DELAY_ONLY: SoundAdvanceSupport = { supported: false, reason: "stream" };
+
+function liveSoundAdvance(
+  session: StreamSession | null,
+  engineName: EngineName | null,
+  isPane: boolean,
+  isPreview: boolean,
+): SoundAdvanceSupport {
+  if (isPane || isPreview) return STREAM_DELAY_ONLY;
+
+  if (!session) return SUPPORTED_ADVANCE;
+
+  if (session.format === "hls" || session.convertedHls) return HLS_DELAY_ONLY;
+
+  if (session.archive || engineName === "native") return STREAM_DELAY_ONLY;
+
+  return SUPPORTED_ADVANCE;
 }
 
 function createLiveController(video: HTMLVideoElement) {
@@ -342,6 +371,7 @@ function createLiveController(video: HTMLVideoElement) {
     fixed: false,
     timeline: null,
     paused: false,
+    soundAdvance: SUPPORTED_ADVANCE,
   }));
 
   const observation = new PlaybackObservation("live");
@@ -406,6 +436,7 @@ function createLiveController(video: HTMLVideoElement) {
       readonly from: number;
       readonly length: number;
     } | null;
+    readonly packetAdvanceMs: number;
   } | null = null;
 
   let volumeSave: ReturnType<typeof setTimeout> | null = null;
@@ -485,6 +516,27 @@ function createLiveController(video: HTMLVideoElement) {
   function cancelZap(): void {
     if (zapTimer) clearTimeout(zapTimer);
     zapTimer = null;
+  }
+
+  function reconcileSoundAdvance(): void {
+    if (disposed || !current || onReceiver) return;
+    const { channel, phase, paused, timeline, soundAdvance } = store.getState();
+
+    if (!channel || paused || phase.kind === "idle" || phase.kind === "failed") return;
+
+    const desired =
+      soundAdvance.supported && currentSoundAdvanceMs() > 0 ? SOUND_ADVANCE_MAX_MS : 0;
+
+    if (desired === current.packetAdvanceMs) return;
+    flushSound(video);
+    const retained = timeline !== null && !retainedSession?.convertedHls && !admissionPending();
+
+    if (retained) {
+      const cursor = liveCursor();
+      void player.seekLive(cursor >= timeline.end - LIVE_EDGE_MS ? null : cursor);
+    } else if (!pane && !quiet) {
+      void begin(channel);
+    }
   }
 
   function paneInput(sessionId: string) {
@@ -862,16 +914,27 @@ function createLiveController(video: HTMLVideoElement) {
     const opened =
       recording && span ? { of: recording, from: span.start, length: span.end - span.start } : null;
 
+    const support = liveSoundAdvance(session, null, pane !== null, quiet);
+
+    const packetAdvanceMs =
+      support.supported && currentSoundAdvanceMs() > 0 ? SOUND_ADVANCE_MAX_MS : 0;
+
+    const streamUrl =
+      packetAdvanceMs > 0 ? `${session.url}?advance=${packetAdvanceMs}` : session.url;
+
+    store.setState({ soundAdvance: support });
+
     let engine = createEngine(
       session.format,
       video,
-      session.url,
+      streamUrl,
       sound,
       opened?.length ?? null,
       replay,
+      packetAdvanceMs,
     );
 
-    current = { sessionId: session.sessionId, engine, archived: opened };
+    current = { sessionId: session.sessionId, engine, archived: opened, packetAdvanceMs };
     decoderReleased = false;
     engine.onPlayback?.((state) => {
       if (mine === selection) observation.note(state);
@@ -909,7 +972,8 @@ function createLiveController(video: HTMLVideoElement) {
     if (failure?.kind === "wrong-container" && mine === selection) {
       engine.destroy();
       engine = nativeEngine(video, session.url, opened?.length ?? null);
-      current = { sessionId: session.sessionId, engine, archived: opened };
+      current = { sessionId: session.sessionId, engine, archived: opened, packetAdvanceMs: 0 };
+      store.setState({ soundAdvance: liveSoundAdvance(session, "native", pane !== null, quiet) });
       decoderReleased = false;
       engine.onPlayback?.((state) => {
         if (mine === selection) observation.note(state);
@@ -1171,6 +1235,8 @@ function createLiveController(video: HTMLVideoElement) {
       store.setState({ phase: { kind: "idle" }, stopped: true });
     }
   }
+
+  const unsubscribeAdvance = onSoundAdvanceChange(() => reconcileSoundAdvance());
 
   const unsubscribeOutput = outputs.subscribe((now, before) => {
     if (!pane) outputChanged(now, before);
@@ -2210,6 +2276,10 @@ function createLiveController(video: HTMLVideoElement) {
       pane = { id, owner, lifetime: groupLifetime };
       selectedOwner = owner;
       quiet = false;
+      store.setState({
+        soundAdvance: liveSoundAdvance(retainedSession, current?.engine.name ?? null, true, false),
+      });
+      reconcileSoundAdvance();
     },
     followGroup() {
       unsubscribeGroup();
@@ -2218,6 +2288,10 @@ function createLiveController(video: HTMLVideoElement) {
     detach() {
       pane = null;
       unsubscribeGroup();
+      store.setState({
+        soundAdvance: liveSoundAdvance(retainedSession, current?.engine.name ?? null, false, quiet),
+      });
+      reconcileSoundAdvance();
     },
     dispose() {
       disposed = true;
@@ -2233,6 +2307,7 @@ function createLiveController(video: HTMLVideoElement) {
       current?.engine.destroy();
       current = null;
       retainedSession = null;
+      unsubscribeAdvance();
       unsubscribeOutput();
       unsubscribeFixed();
       unsubscribeTracks();

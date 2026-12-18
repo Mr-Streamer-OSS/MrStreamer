@@ -1163,7 +1163,13 @@ export const en = {
   "21:9": "21:9",
   "Picture zoom": "Zoom",
   Adjusted: "Adjusted",
-  "Sound can only play after the picture.": "Sound can only play after the picture.",
+  "Up to 1 second earlier or 2 seconds later.": "Up to 1 second earlier or 2 seconds later.",
+  "Direct HLS streams can only delay sound.": "Direct HLS streams can only delay sound.",
+  "Recordings still in progress can only delay sound.":
+    "Recordings still in progress can only delay sound.",
+  "This stream can only delay sound.": "This stream can only delay sound.",
+  "Playing at 0 ms here; {milliseconds} ms earlier stays saved.":
+    "Playing at 0 ms here; {milliseconds} ms earlier stays saved.",
   "Picture and sound settings apply on this computer only.":
     "Picture and sound settings apply on this computer only.",
   "Preview waits while {receiver} is connected": "Preview waits while {receiver} is connected",

@@ -2,6 +2,7 @@
 // The Picture and sound menu: what the viewer steps and picks plays and is saved, within the
 // contract's limits; Reset goes back to the stream's own; a failed save says so and Retry saves
 // it; while a receiver plays, the menu says it plays the stream as sent and offers no choices.
+import { defined } from "@mrstreamer/core/defined";
 import { selectProfileOwner } from "../../src/renderer/src/lib/ipc.ts";
 import { ipc } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
@@ -15,8 +16,16 @@ import {
 } from "@mrstreamer/contracts/preferences";
 import { PictureSoundMenu } from "../../src/renderer/src/features/watch/PictureSound.tsx";
 import { acceptPreferences, syncPreferences } from "../../src/renderer/src/lib/preferences.ts";
-import { attachSound, flushSound } from "../../src/renderer/src/player/sound.ts";
-import { hydratePlaybackAdjustments } from "../../src/renderer/src/player/adjustments.ts";
+import {
+  attachSound,
+  effectiveSoundDelayMs,
+  flushSound,
+  setSound,
+} from "../../src/renderer/src/player/sound.ts";
+import {
+  hydratePlaybackAdjustments,
+  type SoundAdvanceSupport,
+} from "../../src/renderer/src/player/adjustments.ts";
 import { queryView } from "./mount.ts";
 
 const local = {
@@ -37,14 +46,35 @@ afterEach(() => {
 });
 
 /** Opens the menu over `saved` adjustments; saves answer with what they ask for. */
-async function menu(saved: PlaybackAdjustments) {
-  let current: Preferences = { ...defaultPreferences, playbackAdjustments: saved };
-  ipc.answer("preferences.update", (change) => ipc.snapshot((current = { ...current, ...change })));
+async function menu(
+  saved: PlaybackAdjustments,
+  options?: { soundAdvanceMs?: number; soundAdvance?: SoundAdvanceSupport },
+) {
+  let current: Preferences = {
+    ...defaultPreferences,
+    playbackAdjustments: saved,
+    ...defined({ soundAdvanceMs: options?.soundAdvanceMs }),
+  };
+
+  ipc.answer("preferences.update", (change) => {
+    const next: Preferences = { ...current, ...change };
+
+    if (change.soundAdvanceMs === 0) delete next.soundAdvanceMs;
+    current = next;
+
+    return ipc.snapshot(current);
+  });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const stop = syncPreferences(client, hydratePlaybackAdjustments);
   acceptPreferences(client, ipc.snapshot(current));
   const mounted = queryView(client);
-  await mounted.render(createElement(PictureSoundMenu, { open: true, onOpenChange: () => {} }));
+  await mounted.render(
+    createElement(PictureSoundMenu, {
+      open: true,
+      onOpenChange: () => {},
+      ...defined({ soundAdvance: options?.soundAdvance }),
+    }),
+  );
   cleanup = () => {
     stop();
     mounted.unmount();
@@ -74,7 +104,7 @@ it("plays and saves what is stepped and picked, up to the limits, and resets", a
   await menu({ ...DEFAULT_PLAYBACK_ADJUSTMENTS, soundDelayMs: 1950, zoom: 275 });
   expect(dialog().getAttribute("aria-label")).toBe("Picture and sound");
   expect(dialog().textContent).toContain("1,950 ms");
-  expect(dialog().textContent).toContain("Sound can only play after the picture.");
+  expect(dialog().textContent).toContain("Up to 1 second earlier or 2 seconds later.");
 
   await press(named("Sound later"));
   await press(named("Zoom In"));
@@ -98,8 +128,107 @@ it("plays and saves what is stepped and picked, up to the limits, and resets", a
   await press(button("Reset"));
   expect(saves().at(-1)).toEqual(DEFAULT_PLAYBACK_ADJUSTMENTS);
   expect(button("Reset").getAttribute("aria-disabled")).toBe("true");
-  expect(named("Sound sooner").getAttribute("aria-disabled")).toBe("true");
+  expect(named("Sound sooner").getAttribute("aria-disabled")).toBe("false");
   expect(named("Zoom Out").getAttribute("aria-disabled")).toBe("true");
+
+  // Stepping below 0 advances sound in 50 ms steps down to -1,000 ms, saved beside playbackAdjustments.
+  await press(named("Sound sooner"));
+  expect(dialog().textContent).toContain("-50 ms");
+  expect(ipc.argsOf("preferences.update").at(-1)).toEqual({
+    playbackAdjustments: DEFAULT_PLAYBACK_ADJUSTMENTS,
+    soundAdvanceMs: 50,
+  });
+  expect(button("Reset").getAttribute("aria-disabled")).toBe("false");
+
+  for (let i = 0; i < 19; i++) await press(named("Sound sooner"));
+  expect(dialog().textContent).toContain("-1,000 ms");
+  expect(named("Sound sooner").getAttribute("aria-disabled")).toBe("true");
+  expect(ipc.argsOf("preferences.update").at(-1)?.soundAdvanceMs).toBe(1000);
+
+  await press(button("Reset"));
+  expect(ipc.argsOf("preferences.update").at(-1)).toEqual({
+    playbackAdjustments: DEFAULT_PLAYBACK_ADJUSTMENTS,
+    soundAdvanceMs: 0,
+  });
+  expect(dialog().textContent).toContain("0 ms");
+  expect(button("Reset").getAttribute("aria-disabled")).toBe("true");
+});
+
+it.each([
+  ["hls", "Direct HLS streams can only delay sound."],
+  ["recording", "Recordings still in progress can only delay sound."],
+  ["stream", "This stream can only delay sound."],
+] as const)(
+  "shows effective 0 ms and preserves saved advance on %s delay-only playback",
+  async (reason, expectedNote) => {
+    await menu(DEFAULT_PLAYBACK_ADJUSTMENTS, {
+      soundAdvanceMs: 500,
+      soundAdvance: { supported: false, reason },
+    });
+
+    expect(dialog().textContent).toContain("0 ms");
+    expect(dialog().textContent).toContain(expectedNote);
+    expect(dialog().textContent).toContain("Playing at 0 ms here; 500 ms earlier stays saved.");
+    expect(named("Sound sooner").getAttribute("aria-disabled")).toBe("true");
+    expect(named("Sound later").getAttribute("aria-disabled")).toBe("false");
+    expect(button("Reset").getAttribute("aria-disabled")).toBe("false");
+
+    // Unrelated edits keep the saved earlier-sound setting intact.
+    await press(named("Zoom In"));
+    expect(ipc.argsOf("preferences.update").at(-1)).toEqual({
+      playbackAdjustments: { ...DEFAULT_PLAYBACK_ADJUSTMENTS, zoom: 125 },
+    });
+    expect(dialog().textContent).toContain("Playing at 0 ms here; 500 ms earlier stays saved.");
+
+    // Stepping later sets a positive delay and clears soundAdvanceMs.
+    await press(named("Sound later"));
+    expect(dialog().textContent).toContain("50 ms");
+    expect(ipc.argsOf("preferences.update").at(-1)).toEqual({
+      playbackAdjustments: { ...DEFAULT_PLAYBACK_ADJUSTMENTS, soundDelayMs: 50, zoom: 125 },
+      soundAdvanceMs: 0,
+    });
+  },
+);
+
+it("computes effective DelayNode timing across packet advance, speed and unsupported transitions", async () => {
+  expect(
+    effectiveSoundDelayMs({ soundDelayMs: 0, soundAdvanceMs: 500, leveling: false }, 0, 1),
+  ).toBe(0);
+  expect(
+    effectiveSoundDelayMs({ soundDelayMs: 0, soundAdvanceMs: 500, leveling: false }, 1000, 1),
+  ).toBe(500);
+  expect(
+    effectiveSoundDelayMs({ soundDelayMs: 0, soundAdvanceMs: 500, leveling: false }, 1000, 1.5),
+  ).toBeCloseTo(166.67, 1);
+  expect(
+    effectiveSoundDelayMs({ soundDelayMs: 0, soundAdvanceMs: 1000, leveling: false }, 2000, 2),
+  ).toBe(0);
+  expect(
+    effectiveSoundDelayMs({ soundDelayMs: 0, soundAdvanceMs: 500, leveling: false }, 1000, 0.5),
+  ).toBe(1500);
+
+  // Delay-only element with saved advance must not open Web Audio before any routed adjustment.
+  const createdContexts = vi.fn();
+  vi.stubGlobal(
+    "AudioContext",
+    class {
+      constructor() {
+        createdContexts();
+      }
+    },
+  );
+  const unrouted = document.createElement("video");
+
+  try {
+    await setSound({ soundDelayMs: 0, soundAdvanceMs: 500, leveling: false });
+    const detachUnsupported = attachSound(unrouted, { packetAdvanceMs: 0 });
+    await act(async () => {});
+    expect(createdContexts).not.toHaveBeenCalled();
+    detachUnsupported();
+  } finally {
+    await setSound({ soundDelayMs: 0, soundAdvanceMs: 0, leveling: false });
+    vi.unstubAllGlobals();
+  }
 });
 
 it("says a choice wasn't saved, plays the saved one and saves it on Retry", async () => {
@@ -218,15 +347,20 @@ it("hydrates the new profile while an old profile save is pending", async () => 
 });
 
 const resumeAudio = vi.fn<() => Promise<void>>();
+const delayTargets: number[] = [];
 
 /** Browser audio boundary: only resume completion is controlled, never the sound module. */
-function soundDevice() {
+function soundDevice(packetAdvanceMs = 0) {
   const resume = resumeAudio.mockReset().mockResolvedValue();
+  delayTargets.length = 0;
 
   const node = () => ({
     connect: () => {},
     disconnect: () => {},
-    delayTime: { value: 0, setTargetAtTime: () => {} },
+    delayTime: {
+      value: 0,
+      setTargetAtTime: (seconds: number) => delayTargets.push(Math.round(seconds * 1000)),
+    },
   });
 
   vi.stubGlobal(
@@ -242,7 +376,7 @@ function soundDevice() {
     },
   );
   const element = document.createElement("video");
-  const detach = attachSound(element);
+  const detach = attachSound(element, { packetAdvanceMs });
   const previousCleanup = cleanup;
   cleanup = () => {
     detach();
@@ -365,3 +499,20 @@ it.each(["rollback", "playback", "hydration"])(
     expect(dialog().querySelector('[role="alert"]')).toBeNull();
   },
 );
+
+it("trims DelayNode on ratechange and drops to 0 ms when switching to an unsupported stream", async () => {
+  await menu(DEFAULT_PLAYBACK_ADJUSTMENTS, { soundAdvanceMs: 500 });
+  const { element, detach } = soundDevice(1000);
+  await act(async () => {});
+  expect(delayTargets.at(-1)).toBe(500);
+
+  element.playbackRate = 2;
+  element.dispatchEvent(new Event("ratechange"));
+  expect(delayTargets.at(-1)).toBe(0);
+
+  detach();
+  const detachHls = attachSound(element, { packetAdvanceMs: 0 });
+  await act(async () => {});
+  expect(delayTargets.at(-1)).toBe(0);
+  detachHls();
+});

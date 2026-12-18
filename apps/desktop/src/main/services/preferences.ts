@@ -13,6 +13,7 @@ import {
   PlaybackAdjustments,
   DEFAULT_NEXT_EPISODE_DELAY,
   DEFAULT_SUBTITLE_LOOK,
+  SOUND_ADVANCE_MAX_MS,
 } from "@mrstreamer/contracts/preferences";
 // Viewing settings in preferences.json. Two kinds share the file, as they always have, so the
 // newest stable release reads and writes it too. Preferences hold whichever subscription plays:
@@ -56,7 +57,7 @@ import { defined } from "@mrstreamer/core/defined";
  */
 const Stored = lazy(() =>
   Preferences()
-    .omit("nextEpisodeDelaySeconds", "multiviewLayouts", "playbackAdjustments")
+    .omit("nextEpisodeDelaySeconds", "multiviewLayouts", "playbackAdjustments", "soundAdvanceMs")
     .merge(SubscriptionPreferences())
     .merge({
       "favouriteChannelIds?": "string[]",
@@ -73,6 +74,7 @@ type Stored = Infer<typeof Stored> & {
   /** Preserve malformed and future values until the viewer explicitly replaces this leaf. */
   nextEpisodeDelaySeconds?: Json;
   playbackAdjustments?: Json;
+  soundAdvanceMs?: Json;
   multiviewLayouts?: Json;
   rememberedLiveBrowse?: Json;
   /**
@@ -405,6 +407,9 @@ function make(dataDir: string, usage: UsageObservers | undefined, profileId: str
           change((previous) => {
             const next = { ...previous, ...patch };
 
+            // Omit zero advance so files without earlier sound match 0.0.24 verbatim.
+            if (patch.soundAdvanceMs === 0) delete next.soundAdvanceMs;
+
             // Replace visible layouts while retaining entries this release cannot edit.
             if (patch.multiviewLayouts !== undefined && Array.isArray(previous.multiviewLayouts))
               next.multiviewLayouts = [
@@ -571,16 +576,30 @@ function general({
 
 /** Normalize replies only. File reconstruction must keep unsupported raw values intact. */
 function effective(file: Stored): Preferences {
-  const { nextEpisodeDelaySeconds, multiviewLayouts, playbackAdjustments, ...preferences } =
-    general(file);
+  const {
+    nextEpisodeDelaySeconds,
+    multiviewLayouts,
+    playbackAdjustments,
+    soundAdvanceMs,
+    ...preferences
+  } = general(file);
 
   const layouts = Array.isArray(multiviewLayouts)
     ? multiviewLayouts.filter((layout) => MultiviewLayout().allows(layout))
     : [];
 
+  const validAdvance =
+    type("number | number.NaN").allows(soundAdvanceMs) &&
+    Number.isInteger(soundAdvanceMs) &&
+    soundAdvanceMs > 0 &&
+    soundAdvanceMs <= SOUND_ADVANCE_MAX_MS
+      ? soundAdvanceMs
+      : undefined;
+
   return {
     ...preferences,
     ...(PlaybackAdjustments().allows(playbackAdjustments) && { playbackAdjustments }),
+    ...(validAdvance !== undefined && { soundAdvanceMs: validAdvance }),
     ...(layouts.length > 0 && { multiviewLayouts: layouts }),
     nextEpisodeDelaySeconds:
       type("number | number.NaN").allows(nextEpisodeDelaySeconds) &&

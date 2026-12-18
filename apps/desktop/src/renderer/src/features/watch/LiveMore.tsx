@@ -4,6 +4,7 @@ import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { type PlainKey, t } from "@mrstreamer/core/i18n";
 import { qualityName, shortQuality } from "../../lib/quality.ts";
 import { outputs, receiverName, useOutput } from "../../player/output.ts";
+import { usePlayer } from "../../player/player.ts";
 import { MiniPlayerButton } from "./MiniPlayer.tsx";
 import { MultiviewEntry } from "./multiview/Multiview.tsx";
 import { Receivers } from "./Output.tsx";
@@ -51,6 +52,7 @@ export function LiveMore({
   const destination = active ? receiverName(output.receiver) : t("This computer");
   const listed = offers.includes("cast");
   const adjusted = usePictureSoundAdjusted();
+  const soundAdvance = usePlayer((state) => state.soundAdvance);
 
   const available = {
     sound: sound !== null,
@@ -174,7 +176,7 @@ export function LiveMore({
                 {t(labels[page])}
               </button>
               {page === "sound" && sound && <SoundChoices {...sound} />}
-              {page === "picture" && <PictureSoundRows />}
+              {page === "picture" && <PictureSoundRows soundAdvance={soundAdvance} />}
               {page === "quality" && quality && <QualityChoices {...quality} />}
               {page === "output" && (
                 <Receivers onDone={done} onSystemList={() => action(() => outputs.pick())} />

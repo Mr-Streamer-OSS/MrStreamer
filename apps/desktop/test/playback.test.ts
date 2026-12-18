@@ -8,6 +8,7 @@ import {
 import { openHlsTsInput } from "../src/main/playback/hls-ts-input.ts";
 import { createInspector, createTableInspector } from "../src/main/playback/inspect.ts";
 import { inspectStart } from "../src/main/playback/live-start.ts";
+import { createTimestampShift } from "../src/main/playback/ts-shift.ts";
 import { spawnSync } from "node:child_process";
 import {
   appendFile,
@@ -3788,4 +3789,137 @@ it("still refuses converted HLS with an unresolved HEVC sequence header", async 
       diagnostic: { diagnostic_reason: "inspection_undetermined" },
     },
   });
+});
+
+describe("MPEG-TS video timestamp shift for earlier sound", () => {
+  const readPts = (packet: Uint8Array): number => {
+    const afc = (packet[3]! >> 4) & 0x03;
+    const pStart = afc === 3 ? 5 + packet[4]! : 4;
+
+    return (
+      ((packet[pStart + 9]! >> 1) & 0x07) * 2 ** 30 +
+      (packet[pStart + 10]! << 22) +
+      ((packet[pStart + 11]! >> 1) << 15) +
+      (packet[pStart + 12]! << 7) +
+      (packet[pStart + 13]! >> 1)
+    );
+  };
+
+  const pesPacket = (pid: number, streamId: number, pts: number): Uint8Array => {
+    const packet = new Uint8Array(188).fill(0xff);
+    packet[0] = 0x47;
+    packet[1] = 0x40 | ((pid >> 8) & 0x1f);
+    packet[2] = pid & 0xff;
+    packet[3] = 0x10;
+    const high = Math.floor(pts / 2 ** 30) & 0x07;
+    const low = pts % 2 ** 30;
+    packet.set(
+      [
+        0,
+        0,
+        1,
+        streamId,
+        0,
+        0,
+        0x80,
+        0x80,
+        5,
+        0x21 | (high << 1),
+        (low >>> 22) & 0xff,
+        ((low >>> 14) & 0xfe) | 1,
+        (low >>> 7) & 0xff,
+        ((low << 1) & 0xfe) | 1,
+      ],
+      4,
+    );
+
+    return packet;
+  };
+
+  it("shifts video and subtitle/caption private data across wraparound while leaving audio untouched", () => {
+    const nearWrap = 2 ** 33 - 45_000; // 0.5 s before 33-bit PTS wrap
+    const video = pesPacket(0x100, 0xe0, nearWrap);
+    const audio = pesPacket(0x101, 0xc0, nearWrap);
+    const captions = pesPacket(0x1ff0, 0xbd, nearWrap);
+    const subtitle = pesPacket(0x200, 0xbd, nearWrap);
+    const input = new Uint8Array(188 * 4);
+    input.set(video, 0);
+    input.set(audio, 188);
+    input.set(captions, 376);
+    input.set(subtitle, 564);
+
+    // Split mid-packet to verify carry handling, and verify input is never mutated.
+    const snapshot = new Uint8Array(input);
+    const shift = createTimestampShift(1000, { video: [0x100], privateData: [0x200] });
+    const a = shift.push(input.subarray(0, 250));
+    const b = shift.push(input.subarray(250));
+    const out = new Uint8Array(a.length + b.length);
+    out.set(a, 0);
+    out.set(b, a.length);
+
+    expect(input).toEqual(snapshot);
+    expect(readPts(out.subarray(0, 188))).toBe(45_000); // wrapped +90_000 across 2^33
+    expect(readPts(out.subarray(188, 376))).toBe(nearWrap); // audio untouched
+    expect(readPts(out.subarray(376, 564))).toBe(45_000); // CAPTION_PID shifted
+    expect(readPts(out.subarray(564, 752))).toBe(45_000); // subtitle PID shifted
+  });
+
+  it.runIf(hasFfmpeg)(
+    "shifts direct and converted live MPEG-TS video PTS by +1 s when ?advance=1000 is requested",
+    async () => {
+      const { playback, provider } = await connectedPlayback({ ffmpeg: true });
+
+      const firstPts = (tsBytes: Buffer) => {
+        const probe = spawnSync(
+          FFPROBE,
+          [
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,start_pts,start_time",
+            "-of",
+            "json",
+            "-f",
+            "mpegts",
+            "pipe:0",
+          ],
+          { input: tsBytes },
+        );
+
+        const parsed = JSON.parse(probe.stdout.toString()) as {
+          streams: { codec_type: string; start_time?: string }[];
+        };
+
+        const video = parsed.streams.find((s) => s.codec_type === "video");
+        const audio = parsed.streams.find((s) => s.codec_type === "audio");
+
+        return {
+          video: Number(video?.start_time),
+          audio: Number(audio?.start_time),
+        };
+      };
+
+      try {
+        // Direct MPEG-TS (H.264 + AAC) and Converted MPEG-TS (H.264 + MP2 -> AAC).
+        for (const name of ["TEST | H.264 + AAC", "TEST | H.264 + MP2"]) {
+          const session = await playback.open(channelNamed(provider, name), LINUX);
+          const base = await fetch(session.url);
+          expect(base.status).toBe(200);
+          const basePts = firstPts(Buffer.from(await base.arrayBuffer()));
+
+          const shifted = await fetch(`${session.url}?advance=1000`);
+          expect(shifted.status).toBe(200);
+          const shiftedPts = firstPts(Buffer.from(await shifted.arrayBuffer()));
+
+          const baseDelta = basePts.video - basePts.audio;
+          const shiftedDelta = shiftedPts.video - shiftedPts.audio;
+          expect(shiftedDelta - baseDelta).toBeGreaterThan(0.9);
+          expect(shiftedDelta - baseDelta).toBeLessThan(1.1);
+        }
+      } finally {
+        await playback.dispose();
+      }
+    },
+    20_000,
+  );
 });

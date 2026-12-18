@@ -147,12 +147,13 @@ export function createEngine(
   sound: SoundChoice,
   ends: number | null = null,
   replay = false,
+  packetAdvanceMs = 0,
 ): Engine {
   return loadingEngine(format, video, async () => {
     if (format === "mpegts") {
       const { default: mpegts } = await import("mpegts.js");
 
-      return () => mpegtsEngine(mpegts, video, url, ends, replay);
+      return () => mpegtsEngine(mpegts, video, url, ends, replay, packetAdvanceMs);
     }
 
     try {
@@ -249,6 +250,7 @@ function mpegtsEngine(
   url: string,
   ends: number | null,
   replay: boolean,
+  packetAdvanceMs: number,
 ): Engine {
   if (!mpegts.getFeatureList().mseLivePlayback) {
     return failedEngine("mpegts.js", video, {
@@ -282,6 +284,8 @@ function mpegtsEngine(
       player.destroy();
     },
     ends,
+    undefined,
+    packetAdvanceMs,
   );
 
   player.on(
@@ -741,10 +745,11 @@ function lifecycle(
   teardown: () => void,
   ends: number | null,
   failure?: PlaybackFailureSelector,
+  packetAdvanceMs = 0,
 ) {
   const observation = observeMediaPlayback(video);
   // Every engine sounds as the viewer's adjustments say (see sound.ts).
-  const releaseSound = attachSound(video);
+  const releaseSound = attachSound(video, { packetAdvanceMs });
   let settled = false;
   let finished = false;
   let destroyed = false;
@@ -760,14 +765,35 @@ function lifecycle(
   started.catch(() => {});
 
   const openedAt = Date.now();
+  // Shifted MPEG-TS streams begin near t = packetAdvanceMs / 1000 instead of 0; rebase on the
+  // first decoded frame so that initial jump neither settles playback early nor inflates played().
+  const advanceFloor = packetAdvanceMs > 0 ? Math.max(0, packetAdvanceMs / 1000 - 0.15) : 0;
+  let rebased = packetAdvanceMs <= 0;
   let lastTime = video.currentTime;
   let lastProgressAt = openedAt;
   let lastCheckAt = openedAt;
+
+  const onLoadedData = () => {
+    if (!rebased && video.currentTime >= advanceFloor) {
+      rebased = true;
+      lastTime = video.currentTime;
+    }
+  };
+
+  if (!rebased) video.addEventListener("loadeddata", onLoadedData);
 
   const watchdog = setInterval(() => {
     const now = Date.now();
     const sinceCheck = now - lastCheckAt;
     lastCheckAt = now;
+
+    if (!rebased && video.currentTime >= advanceFloor) {
+      rebased = true;
+      lastTime = video.currentTime;
+      lastProgressAt = now;
+
+      return;
+    }
 
     if (video.currentTime > lastTime + 0.05) {
       if (!settled && video.currentTime - lastTime > 0.25) begin();
@@ -881,6 +907,7 @@ function lifecycle(
   function detach(): void {
     observation.stop();
     clearInterval(watchdog);
+    video.removeEventListener("loadeddata", onLoadedData);
     video.removeEventListener("error", onError);
     video.removeEventListener("ended", onEnded);
   }
