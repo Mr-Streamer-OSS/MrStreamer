@@ -170,16 +170,21 @@ keep those two at the versions the root lockfile holds. Native modules are pinne
 or the registry offers later, and the workspace doesn't install peers on its own, so only the
 native modules named in `package.json` are linked into the build.
 
+Run these commands from the repository root after installing the workspace. Pass the root's
+pnpm version to Corepack because the iOS workspace can otherwise select a different version.
+
 ```sh
-cd apps/ios
-pnpm install --frozen-lockfile
-../../node_modules/.bin/tsc --noEmit -p . && ../../node_modules/.bin/tsc --noEmit -p scripts
+pm=$(node --print "require('./package.json').packageManager")
+corepack "$pm" --dir apps/ios install --frozen-lockfile
+pnpm exec tsc --noEmit -p apps/ios
+pnpm exec tsc --noEmit -p apps/ios/scripts
 ```
 
-After shared package or export changes, also resolve and bundle the real iOS entry with Metro:
+To check the real iOS entry and its imports, run the same Metro export as CI.
 
 ```sh
-CI=1 pnpm exec expo export --platform ios --output-dir ../../.local/ios-export --max-workers 2
+pm=$(node --print "require('./package.json').packageManager")
+CI=1 corepack "$pm" --dir apps/ios exec expo export --platform ios --output-dir ../../.local/ios-export --max-workers 2
 ```
 
 This export needs no native build or signing. It proves bundle resolution; native behavior still

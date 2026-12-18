@@ -41,21 +41,21 @@ test("the CLI selects full dispatch checks and preserves push, PR and reusable i
     const desktop = git("rev-parse", "HEAD");
 
     const cases = [
-      { name: "workflow_dispatch", event: {}, head: docs, expected: [true, true] },
-      { name: "push", event: { before: base }, head: docs, expected: [false, false] },
-      { name: "push", event: { before: docs }, head: desktop, expected: [true, false] },
-      { name: "push", event: { before: "0".repeat(40) }, head: docs, expected: [true, true] },
+      { name: "workflow_dispatch", event: {}, head: docs, expected: [true, true, true] },
+      { name: "push", event: { before: base }, head: docs, expected: [false, false, false] },
+      { name: "push", event: { before: docs }, head: desktop, expected: [true, false, false] },
+      { name: "push", event: { before: "0".repeat(40) }, head: docs, expected: [true, true, true] },
       ...[
-        { head: docs, expected: [false, false] },
-        { head: desktop, expected: [true, false] },
-        { head: "missing", expected: [true, true] },
+        { head: docs, expected: [false, false, false] },
+        { head: desktop, expected: [true, false, false] },
+        { head: "missing", expected: [true, true, true] },
       ].map(({ head, expected }) => ({
         name: "pull_request",
         event: { pull_request: { base: { sha: base }, head: { sha: head } } },
         head: docs,
         expected,
       })),
-      { name: "workflow_call", event: {}, head: docs, expected: [true, false] },
+      { name: "workflow_call", event: {}, head: docs, expected: [true, false, false] },
     ];
 
     for (const { name, event, head, expected } of cases) {
@@ -80,7 +80,7 @@ test("the CLI selects full dispatch checks and preserves push, PR and reusable i
       );
       assert.equal(
         readFileSync(output, "utf8"),
-        `desktop=${expected[0]}\nwebsite=${expected[1]}\n`,
+        `desktop=${expected[0]}\nwebsite=${expected[1]}\nios=${expected[2]}\n`,
         `${name}: ${JSON.stringify(event)}`,
       );
     }
@@ -96,14 +96,23 @@ test("select expensive work by known inputs; shared, unknown and incomplete chan
     ["pnpm-lock.yaml"],
     ["LICENSE"],
     ["packages/core/src/index.ts"],
+    ["packages/mobile/src/index.ts"],
+    ["apps/ios/src/app.tsx"],
+    ["apps/ios/pnpm-lock.yaml"],
+    [".github/workflows/checks.yml"],
     ["new/config"],
   ])
-    assert.deepEqual(selectChecks(paths), { desktop: true, website: true });
-  assert.deepEqual(selectChecks(["docs/guide.md"]), { desktop: false, website: false });
-  assert.deepEqual(selectChecks(["apps/desktop/src/main.ts"]), { desktop: true, website: false });
+    assert.deepEqual(selectChecks(paths), { desktop: true, website: true, ios: true });
+  assert.deepEqual(selectChecks(["docs/guide.md"]), { desktop: false, website: false, ios: false });
+  assert.deepEqual(selectChecks(["apps/desktop/src/main.ts"]), {
+    desktop: true,
+    website: false,
+    ios: false,
+  });
   assert.deepEqual(selectChecks(["apps/marketing/src/index.ts"]), {
     desktop: true,
     website: true,
+    ios: false,
   });
 
   for (const path of [
@@ -115,11 +124,34 @@ test("select expensive work by known inputs; shared, unknown and incomplete chan
     "apps/desktop/assets/brand/mark.svg",
     "apps/marketing/test/site.test.ts",
   ])
-    assert.deepEqual(selectChecks([path]), { desktop: true, website: true });
+    assert.deepEqual(selectChecks([path]), { desktop: true, website: true, ios: false });
   assert.deepEqual(selectChecks(["apps/desktop/a", "apps/marketing/b"]), {
     desktop: true,
     website: true,
+    ios: false,
   });
+});
+
+test("iOS also checks shared fixtures and the dependencies behind its script imports", () => {
+  assert.deepEqual(selectChecks(["docs/assets/marketing-demo-sources.json"]), {
+    desktop: true,
+    website: true,
+    ios: true,
+  });
+
+  for (const path of [
+    "apps/desktop/test/fake-provider.ts",
+    "apps/desktop/scripts/marketing-demo.ts",
+    "apps/desktop/package.json",
+  ])
+    assert.deepEqual(selectChecks(["docs/guide.md", path]), {
+      desktop: true,
+      website: false,
+      ios: true,
+    });
+
+  for (const path of ["apps/ios/README.md", "apps/android/src/index.ts", "docs/user/updates.md"])
+    assert.equal(selectChecks([path]).ios, false);
 });
 
 test("a complete multi-commit diff includes deleted paths and both sides of renames", () => {
@@ -145,9 +177,18 @@ test("a complete multi-commit diff includes deleted paths and both sides of rena
     git("commit", "-qm", "docs");
     const paths = changedPaths(base, git("rev-parse", "HEAD"), false);
     assert.deepEqual(paths, ["apps/desktop/a", "docs/a.md", "docs/b.md"]);
-    assert.deepEqual(selectChecks(paths), { desktop: true, website: false });
+    assert.deepEqual(selectChecks(paths), { desktop: true, website: false, ios: false });
     assert.deepEqual(changedPaths(base, git("rev-parse", "HEAD"), true), paths);
     assert.equal(changedPaths("0".repeat(40), base, false), null);
+
+    mkdirSync("apps/ios");
+    writeFileSync("apps/ios/index.ts", "entry");
+    git("add", ".");
+    git("commit", "-qm", "add iOS entry");
+    const entry = git("rev-parse", "HEAD");
+    git("rm", "-q", "apps/ios/index.ts");
+    git("commit", "-qm", "remove iOS entry");
+    assert.equal(selectChecks(changedPaths(entry, git("rev-parse", "HEAD"), true)).ios, true);
   } finally {
     process.chdir(previous);
     rmSync(dir, { recursive: true, force: true });

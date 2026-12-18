@@ -4,9 +4,10 @@ import { realpathSync, appendFileSync, readFileSync } from "node:fs";
 
 /** Only known independent inputs may omit expensive work. Unknown inputs fail closed. */
 export function selectChecks(paths: readonly string[] | null) {
-  if (!paths?.length) return { desktop: true, website: true };
+  if (!paths?.length) return { desktop: true, website: true, ios: true };
   let desktop = false;
   let website = false;
+  let ios = false;
 
   for (const path of paths) {
     const websiteInput =
@@ -18,16 +19,26 @@ export function selectChecks(paths: readonly string[] | null) {
     if (websiteInput) {
       desktop = true;
       website = true;
-    } else if (path.startsWith("apps/desktop/")) desktop = true;
-    else if (
+
+      // The iOS marketing fixture imports this manifest through the desktop demo.
+      if (path === "docs/assets/marketing-demo-sources.json") ios = true;
+    } else if (path.startsWith("apps/desktop/")) {
+      desktop = true;
+
+      // iOS tests and artwork scripts import the fake provider, demos and desktop Sharp.
+      if (/^apps\/desktop\/(?:test\/|scripts\/|package\.json$)/.test(path)) ios = true;
+    } else if (path.startsWith("apps/android/") || path === "apps/ios/README.md") {
+      desktop = true;
+      website = true;
+    } else if (
       path.startsWith("docs/") ||
       ["README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md"].includes(path)
     )
       continue;
-    else return { desktop: true, website: true };
+    else return { desktop: true, website: true, ios: true };
   }
 
-  return { desktop, website };
+  return { desktop, website, ios };
 }
 
 /** Local Git has no API file-list cap; --no-renames includes both sides of moves. */
@@ -65,11 +76,11 @@ if (
 
   // Reusable release calls always validate the entire desktop profile.
   const selected = process.env["VALIDATION_SHA"]
-    ? { desktop: true, website: false }
+    ? { desktop: true, website: false, ios: false }
     : selectChecks(paths);
 
   appendFileSync(
     process.env["GITHUB_OUTPUT"]!,
-    `desktop=${selected.desktop}\nwebsite=${selected.website}\n`,
+    `desktop=${selected.desktop}\nwebsite=${selected.website}\nios=${selected.ios}\n`,
   );
 }

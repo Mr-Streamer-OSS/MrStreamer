@@ -1,9 +1,9 @@
-# The app's and the website's checks, on every pull request, push to main and manual dispatch;
+# Desktop, iOS and website checks on every pull request, push to main and manual dispatch.
 # docs/maintainers/ci.md shows how the workflows fit together.
 #
-# Check always runs and reports. Test and Website run when their inputs changed, and whenever the
-# changed paths are unknown or couldn't be read. A pull request that only adds or edits Markdown and
-# images outside their inputs skips both; its Check checks formatting and documented paths. Test
+# Check always reports. Test, iOS and Website run when their inputs change or paths are unknown.
+# A pull request that only adds or edits Markdown and images outside those inputs skips all three.
+# Its Check verifies formatting and documented paths. Test
 # merges three test shards' reports. A release
 # calls this with the commit it builds (`sha`), which always checks and tests that commit. The
 # validation evidence artifact records what ran on the exact source;
@@ -48,6 +48,7 @@ jobs:
     outputs:
       desktop: ${{ steps.paths.outputs.desktop }}
       website: ${{ steps.paths.outputs.website }}
+      ios: ${{ steps.paths.outputs.ios }}
       docs: ${{ steps.docs.outputs.docs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,12 +63,13 @@ jobs:
         env:
           VALIDATION_SHA: ${{ inputs.sha }}
         run: node .github/scripts/ci-inputs.ts
-      # Check's format and documentation-path shortcut: a pull request that selects neither Test nor Website and only
-      # adds or edits Markdown and images. Other files, deletions and renames keep the full Check.
+      # Use the docs shortcut only for added or edited Markdown and images outside all build inputs.
+      # Other files, deletions and renames keep the full Check.
       - id: docs
         if: >-
           github.event_name == 'pull_request'
           && steps.paths.outputs.desktop == 'false' && steps.paths.outputs.website == 'false'
+          && steps.paths.outputs.ios == 'false'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
@@ -127,6 +129,38 @@ jobs:
         env:
           INPUT_RESULT: ${{ needs.inputs.result }}
         run: test "$INPUT_RESULT" = success
+
+  # The iOS app has a separate lockfile. Its native types never enter the desktop install.
+  ios:
+    name: iOS types and bundle
+    needs: inputs
+    if: ${{ !cancelled() && !inputs.sha && (needs.inputs.result != 'success' || needs.inputs.outputs.ios != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/ios/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # Corepack can select a different default inside the standalone iOS workspace.
+      - name: Install iOS dependencies with the root pnpm version
+        run: |
+          pm=$(node --print "require('./package.json').packageManager")
+          corepack "$pm" --dir apps/ios install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec tsc --noEmit -p apps/ios
+      - run: pnpm exec tsc --noEmit -p apps/ios/scripts
+      - name: Export the iOS app with Metro
+        run: |
+          pm=$(node --print "require('./package.json').packageManager")
+          corepack "$pm" --dir apps/ios exec expo export --platform ios --output-dir "$RUNNER_TEMP/ios-export" --max-workers 2
 
   # The suite runs in three shards side by side, each on its own runner as the whole suite ran.
   test-shard:
