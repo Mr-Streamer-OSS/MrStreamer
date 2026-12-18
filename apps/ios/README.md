@@ -657,9 +657,11 @@ Each responsibility has one owner, a plain module with a store the screens read:
   keeps the viewer's choice, a random installation id and a bounded outbox in `analytics.json`,
   and builds every event from fixed observations: the app's activity, the player's state and
   the screen on show. Deliberate beta On/Off choices survive; undecided beta identities, outbox
-  and unfinished work are discarded before capture, recovery or delivery. Settings > Privacy turns sharing off or on; neither setup nor a launch with restored providers asks. Only confirmed absence of both statistics files receives the new default, which is saved before capture. Corrupt or unreadable files stay off without overwriting them. Failed storage
-  keeps statistics off for that launch while setup remains usable; a later launch can restore the
-  previous saved choice. Events and properties are in `docs/telemetry.md`.
+  and unfinished work are discarded before capture, recovery or delivery. Settings > Privacy turns sharing off or on. Neither setup nor a launch with restored providers asks.
+  Only confirmed absence of both statistics files receives the new default, which is saved before capture.
+  Corrupt or unreadable files keep sharing off. A valid staged Off takes priority over an older On.
+  A staged On alone cannot enable sharing. **Keep sharing off** saves Off and can replace a truncated
+  temporary file. It leaves inaccessible or unsupported records untouched. Events and properties are in `docs/telemetry.md`.
 - `src/secrets.ts`: passwords in the Keychain. Keychain items outlive the app, so the first launch
   after installing removes what an earlier install left there, by an index of the ids it wrote;
   writes, removals and clearing run one at a time so none loses another's change to the index.

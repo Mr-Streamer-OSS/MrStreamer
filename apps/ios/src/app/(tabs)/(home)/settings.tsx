@@ -253,6 +253,14 @@ export default function Settings() {
           .filter(Boolean)
           .join(" ")}
       </Text>
+      {statistics.transport === "unavailable" && (
+        <Opens
+          label={t("Keep sharing off")}
+          role="button"
+          onPress={() => setStatistics(false)}
+          testID="settings-statistics-retry"
+        />
+      )}
       <Opens
         label={t("Privacy policy")}
         role="link"
@@ -624,7 +632,8 @@ function confirmRemove({ entry, label }: Member) {
 
 /** Where statistics go in this build, when that isn't PostHog. */
 function transportNote({ enabled, transport }: AnalyticsSettings): string | null {
-  if (transport === "unavailable") return t("They can't be saved on this iPhone right now.");
+  if (transport === "unavailable")
+    return t("Sharing is off for now. Your previous choice may return when you reopen the app.");
 
   if (!enabled || transport === "production") return null;
 

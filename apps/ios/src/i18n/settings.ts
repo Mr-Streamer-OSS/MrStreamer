@@ -91,8 +91,9 @@ export const t = catalogue(
     "What plays from it stops. Its favourites, watchlist, history and progress stay for when you add it again, unless you delete them too.":
       "What plays from it stops. Its favourites, watchlist, history and progress stay for when you add it again, unless you delete them too.",
     "Remove and delete history": "Remove and delete history",
-    "They can't be saved on this iPhone right now.":
-      "They can't be saved on this iPhone right now.",
+    "Sharing is off for now. Your previous choice may return when you reopen the app.":
+      "Sharing is off for now. Your previous choice may return when you reopen the app.",
+    "Keep sharing off": "Keep sharing off",
     "This development build sends them to a test endpoint on this computer only.":
       "This development build sends them to a test endpoint on this computer only.",
     "This build sends nothing.": "This build sends nothing.",
@@ -231,8 +232,9 @@ export const t = catalogue(
       "What plays from it stops. Its favourites, watchlist, history and progress stay for when you add it again, unless you delete them too.":
         "Wat ervan afspeelt, stopt. De favorieten, kijklijst, geschiedenis en voortgang blijven voor als je hem opnieuw toevoegt, tenzij je ze ook verwijdert.",
       "Remove and delete history": "Verwijderen en geschiedenis wissen",
-      "They can't be saved on this iPhone right now.":
-        "Ze kunnen nu niet op deze iPhone worden bewaard.",
+      "Sharing is off for now. Your previous choice may return when you reopen the app.":
+        "Delen staat nu uit. Wanneer je de app opnieuw opent, kan je vorige keuze weer gelden.",
+      "Keep sharing off": "Delen uit laten",
       "This development build sends them to a test endpoint on this computer only.":
         "Deze ontwikkelbuild stuurt ze alleen naar een testadres op deze computer.",
       "This build sends nothing.": "Deze build verstuurt niets.",
@@ -370,8 +372,9 @@ export const t = catalogue(
       "What plays from it stops. Its favourites, watchlist, history and progress stay for when you add it again, unless you delete them too.":
         "Ce qui en est lu s’arrête. Ses favoris, sa liste de suivi, son historique et sa progression restent pour quand vous l’ajouterez à nouveau, sauf si vous les supprimez aussi.",
       "Remove and delete history": "Supprimer avec l’historique",
-      "They can't be saved on this iPhone right now.":
-        "Elles ne peuvent pas être enregistrées sur cet iPhone pour le moment.",
+      "Sharing is off for now. Your previous choice may return when you reopen the app.":
+        "Le partage est désactivé pour le moment. Votre choix précédent peut être rétabli à la réouverture de l’app.",
+      "Keep sharing off": "Garder le partage désactivé",
       "This development build sends them to a test endpoint on this computer only.":
         "Cette version de développement les envoie uniquement à un point de test sur cet ordinateur.",
       "This build sends nothing.": "Cette version n’envoie rien.",
@@ -514,8 +517,9 @@ export const t = catalogue(
       "What plays from it stops. Its favourites, watchlist, history and progress stay for when you add it again, unless you delete them too.":
         "Was davon läuft, stoppt. Favoriten, Merkliste, Verlauf und Fortschritt bleiben für ein erneutes Hinzufügen, außer du löschst sie mit.",
       "Remove and delete history": "Entfernen und Verlauf löschen",
-      "They can't be saved on this iPhone right now.":
-        "Sie können gerade nicht auf diesem iPhone gespeichert werden.",
+      "Sharing is off for now. Your previous choice may return when you reopen the app.":
+        "Das Teilen ist vorerst deaktiviert. Wenn du die App wieder öffnest, gilt möglicherweise wieder deine vorherige Wahl.",
+      "Keep sharing off": "Teilen deaktiviert lassen",
       "This development build sends them to a test endpoint on this computer only.":
         "Dieser Entwicklungs-Build sendet sie nur an einen Testendpunkt auf diesem Computer.",
       "This build sends nothing.": "Dieser Build sendet nichts.",
@@ -654,7 +658,9 @@ export const t = catalogue(
       "What plays from it stops. Its favourites, watchlist, history and progress stay for when you add it again, unless you delete them too.":
         "Lo que se esté reproduciendo de él se detiene. Sus favoritos, lista, historial y progreso se conservan para cuando lo vuelvas a añadir, salvo que también los elimines.",
       "Remove and delete history": "Quitar y borrar el historial",
-      "They can't be saved on this iPhone right now.": "Ahora no se pueden guardar en este iPhone.",
+      "Sharing is off for now. Your previous choice may return when you reopen the app.":
+        "Por ahora no se comparten estadísticas. Al volver a abrir la app, puede que se restaure tu elección anterior.",
+      "Keep sharing off": "Mantener desactivado el envío",
       "This development build sends them to a test endpoint on this computer only.":
         "Esta versión de desarrollo solo las envía a un punto de prueba en este ordenador.",
       "This build sends nothing.": "Esta versión no envía nada.",

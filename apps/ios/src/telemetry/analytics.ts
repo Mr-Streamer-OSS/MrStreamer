@@ -44,7 +44,7 @@ export interface PlaybackView {
 
 export interface AnalyticsPorts {
   /** `analytics.json`: null when there is none. Throws when it can't be written. */
-  readonly store: { load(): Json; save(record: AnalyticsRecord): void };
+  readonly store: { load(intent?: "withdraw"): Json; save(record: AnalyticsRecord): void };
   readonly transport: CaptureTransport | null;
   readonly build: IosBuild;
   readonly monotonic: () => number;
@@ -105,13 +105,9 @@ export class Analytics {
       const saved = ports.store.load();
       missing = saved === null;
 
-      const record =
-        saved === null ? { ...fresh(), choice: "on" as const } : AnalyticsRecord()(saved);
-
-      if (record instanceof type.errors) throw new Error("Analytics state unavailable.");
-      this.record = loaded(record);
+      this.record = saved === null ? { ...fresh(), choice: "on" } : restoredStatistics(saved);
     } catch {
-      // Unreadable: nothing is captured until the viewer's next choice writes a new record.
+      // An explicit choice can retry the read, but must never overwrite unreadable state.
       this.available = false;
     }
 
@@ -164,14 +160,31 @@ export class Analytics {
       this.run.reported = false;
     }
 
-    const record = this.record ?? fresh();
+    const retryOff = !this.available && this.record?.choice === "off";
+
+    if (!this.record || retryOff) {
+      try {
+        // Finish a staged withdrawal by moving it. Rewriting it could tear the only copy.
+        const saved = this.ports.store.load(!enabled || retryOff ? "withdraw" : undefined);
+        const prior = saved === null ? fresh() : restoredStatistics(saved);
+        // A new choice after a blocked launch never authorizes delivery of an old queue.
+        this.record = { ...prior, pending: [], unfinished: null };
+      } catch {
+        return this.settings.get();
+      }
+    }
+
+    // Withdrawal discards queued work immediately, even when the save fails. An explicit
+    // opt-in after a refusal must never bring back events from before the withdrawal.
+    if (!enabled || (retryOff && this.record.choice !== "off")) {
+      this.record = { ...this.record, choice: "off", pending: [], unfinished: null };
+
+      // If no withdrawal reached disk, commit Off before allowing a new opt-in.
+      if (enabled && !this.save(this.record)) return this.settings.get();
+    }
+
     this.available = true;
-    this.save({
-      ...record,
-      choice,
-      pending: enabled ? record.pending : [],
-      unfinished: null,
-    });
+    this.save({ ...this.record, choice, unfinished: null });
     this.settings.set(this.snapshot());
     this.observe();
     this.pump();
@@ -513,7 +526,11 @@ function fresh(): AnalyticsRecord {
 }
 
 /** Checks a parsed record's identities and consent, quoting nothing when invalid. */
-function loaded(record: AnalyticsRecord): AnalyticsRecord {
+export function restoredStatistics(value: Json): AnalyticsRecord {
+  const record = AnalyticsRecord()(value);
+
+  if (record instanceof type.errors) throw new Error("Analytics state unavailable.");
+
   if (record.choice === null) return fresh();
 
   if (
