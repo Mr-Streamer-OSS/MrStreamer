@@ -25,7 +25,7 @@ export function diagnosticsText(input: {
     `Mr. Streamer ${checked(input.version, /^\d{1,4}\.\d{1,4}\.\d{1,4}$/)} (${checked(input.build, /^\d{1,9}$/)})`,
     `Android release: ${checked(input.release, /^\d{1,3}(\.\d{1,3}){0,2}$/)}`,
     `API level: ${Number.isInteger(input.api) && input.api >= 26 && input.api < 100 ? input.api : "unknown"}`,
-    `Providers: ${input.sources.kind === "restoring" ? "checking" : counts.join(", ") || "none"}`,
+    `Providers: ${input.sources.kind === "restoring" ? "checking" : input.sources.kind === "failed" ? "unavailable" : counts.join(", ") || "none"}`,
     "",
     ...all.flatMap((source, at) => [
       `Provider ${at + 1}, ${kinds[source.kind]}`,

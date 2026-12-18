@@ -120,7 +120,7 @@ let started: Promise<void> | undefined;
  * its owner, cancels missing sources synchronously, and never logs a credential failure. */
 export function startGuide(): Promise<void> {
   return (started ??= (async () => {
-    if (sources.state.get().kind === "restoring") {
+    if (sources.state.get().kind !== "ready") {
       await new Promise<void>((resolve) => {
         const stop = sources.state.subscribe(() => {
           if (sources.state.get().kind === "ready") {

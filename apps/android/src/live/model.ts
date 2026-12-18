@@ -94,6 +94,8 @@ export function resolve(entry: Identity, sources: Sources): Resolution {
   }
 
   if (sources.kind === "restoring") return { kind: "loading" };
+
+  if (sources.kind === "failed") return { kind: "failed" };
   const owner = resolutions(sources).get(entry.sourceId);
 
   return (
