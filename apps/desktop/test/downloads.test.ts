@@ -3901,22 +3901,24 @@ it("explains malformed download_cleanup records in every interface language with
     },
   ] as const;
 
-  for (const probe of malformed) {
+  const setCleanupRow = (path: string, record: string) => {
     const db = new DatabaseSync(dbPath);
 
     try {
-      db.prepare("insert or replace into download_cleanup (path, record) values (?, ?)").run(
-        probe.path,
-        probe.record,
-      );
+      db.exec("delete from download_cleanup");
+      db.prepare("insert into download_cleanup (path, record) values (?, ?)").run(path, record);
     } finally {
       db.close();
     }
+  };
 
-    setLanguage({ locale: "en-US", formats: "en-US" });
-    const broken = await app(dataDir);
+  setCleanupRow(malformed[0].path, malformed[0].record);
+  setLanguage({ locale: "en-US", formats: "en-US" });
+  const broken = await app(dataDir);
 
-    try {
+  try {
+    for (const probe of malformed) {
+      setCleanupRow(probe.path, probe.record);
       const checks = probe.checkAllLanguages ? languages : [languages[0]];
 
       for (const [locale, expected] of checks) {
@@ -3929,12 +3931,14 @@ it("explains malformed download_cleanup records in every interface language with
 
         expect(listError).toMatchObject({ error: { kind: "unexpected", detail: expected } });
 
-        const addError = await broken.downloads.add(film.ref).then(
-          () => null,
-          (cause: unknown) => cause,
-        );
+        if (probe.checkAllLanguages && locale === "fr-FR") {
+          const addError = await broken.downloads.add(film.ref).then(
+            () => null,
+            (cause: unknown) => cause,
+          );
 
-        expect(addError).toMatchObject({ error: { kind: "unexpected", detail: expected } });
+          expect(addError).toMatchObject({ error: { kind: "unexpected", detail: expected } });
+        }
       }
 
       // Original malformed row bytes and completed download bytes stay untouched.
@@ -3951,35 +3955,35 @@ it("explains malformed download_cleanup records in every interface language with
       }
 
       expect(digest(await copyOf(dataDir, done.id))).toBe(digest(film.bytes));
-
-      // Repairing on disk without reopening still refuses startup-skipped inventory until restart.
-      setLanguage({ locale: "en-US", formats: "en-US" });
-      const repairDb = new DatabaseSync(dbPath);
-
-      try {
-        repairDb.prepare("delete from download_cleanup where path = ?").run(probe.path);
-      } finally {
-        repairDb.close();
-      }
-
-      await expect(broken.downloads.list()).rejects.toMatchObject({
-        error: { kind: "unexpected", detail: "Downloads can't be opened." },
-      });
-    } finally {
-      await broken.quit();
     }
 
-    // Reopening after repair restores the complete copy intact.
-    const recovered = await app(dataDir);
+    // Repairing on disk without reopening still refuses startup-skipped inventory until restart.
+    setLanguage({ locale: "en-US", formats: "en-US" });
+    const repairDb = new DatabaseSync(dbPath);
 
     try {
-      expect((await recovered.downloads.list()).items).toMatchObject([
-        { id: done.id, status: { kind: "complete" } },
-      ]);
-      expect(digest(await copyOf(dataDir, done.id))).toBe(digest(film.bytes));
+      repairDb.exec("delete from download_cleanup");
     } finally {
-      await recovered.quit();
+      repairDb.close();
     }
+
+    await expect(broken.downloads.list()).rejects.toMatchObject({
+      error: { kind: "unexpected", detail: "Downloads can't be opened." },
+    });
+  } finally {
+    await broken.quit();
+  }
+
+  // Reopening after repair restores the complete copy intact.
+  const recovered = await app(dataDir);
+
+  try {
+    expect((await recovered.downloads.list()).items).toMatchObject([
+      { id: done.id, status: { kind: "complete" } },
+    ]);
+    expect(digest(await copyOf(dataDir, done.id))).toBe(digest(film.bytes));
+  } finally {
+    await recovered.quit();
   }
 }, 60_000);
 

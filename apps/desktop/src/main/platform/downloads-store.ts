@@ -141,7 +141,6 @@ export interface Inventory {
   readonly unreadable: ReadonlySet<string>;
 }
 
-const FolderPath = type("string > 0");
 const StoredText = type("string");
 const Cleanup = type({ path: "string > 0", "token?": "string", "device?": "string" });
 
@@ -202,7 +201,12 @@ export const downloadStoreLayer = Layer.effect(
 
       const remove = db.prepare("delete from downloads where id = ?");
       const allCleanups = db.prepare("select path, record from download_cleanup");
-      const readFolder = db.prepare("select path from download_folder where id = 1");
+
+      const insertCleanup = db.prepare(
+        "insert or replace into download_cleanup (path, record) values (?, ?)",
+      );
+
+      const deleteCleanup = db.prepare("delete from download_cleanup where path = ?");
 
       // Restore the connection's actual policy, including on a failed durable write.
       const durable = (run: () => void) => {
@@ -242,11 +246,7 @@ export const downloadStoreLayer = Layer.effect(
           attempt(() =>
             durable(() =>
               transaction(db, () => {
-                for (const item of pending)
-                  db.prepare("insert or replace into download_cleanup values (?, ?)").run(
-                    item.path,
-                    JSON.stringify(item),
-                  );
+                for (const item of pending) insertCleanup.run(item.path, JSON.stringify(item));
                 save(download);
               }),
             ),
@@ -254,19 +254,14 @@ export const downloadStoreLayer = Layer.effect(
         forgetCleanup: (path: string) =>
           attempt(() =>
             durable(() => {
-              db.prepare("delete from download_cleanup where path = ?").run(path);
+              deleteCleanup.run(path);
             }),
           ),
-        folder: attempt(() => readFolder.get()).pipe(
-          Effect.flatMap((row) => {
-            if (!row) return Effect.succeed(null);
-            const path = FolderPath(row.path);
+        folder: attempt(() => {
+          const row = db.prepare("select path from download_folder where id = 1").get();
 
-            return path instanceof type.errors
-              ? unavailable(t("Downloads can't be opened."))
-              : Effect.succeed(path);
-          }),
-        ),
+          return row ? String(row.path) : null;
+        }),
         setFolder: (path: string) =>
           attempt(() => {
             db.prepare(
