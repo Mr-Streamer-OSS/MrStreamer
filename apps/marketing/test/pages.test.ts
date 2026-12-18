@@ -133,13 +133,35 @@ describe("public document pages without JavaScript", () => {
     expect(document.querySelector("#download")?.textContent).toContain(
       "Download a movie, an episode or a whole series",
     );
-    expect(document.querySelector("#record")?.textContent).toContain("Live TV can't be recorded");
     expect(document.querySelector('main a[href="/docs/downloads"]')).not.toBeNull();
     expect(
       document.querySelector('main a[href="/docs/subscriptions#mapping-mixed-playlists"]'),
     ).not.toBeNull();
     expect(document.querySelector('nav a[href="/faq"][aria-current="page"]')).not.toBeNull();
     expect(document.querySelector('footer a[href="/faq"][aria-current="page"]')).not.toBeNull();
+  });
+
+  it("says desktop records live TV, apart from catch-up, wherever the site answers it", () => {
+    open(renderPage("faq/index.html", null, null));
+    const answer = document.querySelector("#record");
+    expect(answer?.querySelector(".a")?.textContent).toMatch(/^Yes, on a computer\./);
+    expect(answer?.textContent).toContain("Catch-up is separate");
+    expect(answer?.querySelector('a[href="/docs/live-tv#recordings"]')).not.toBeNull();
+
+    open(renderPage("docs/live-tv/index.html", null, null));
+    expect(document.querySelector("#recordings")).not.toBeNull();
+
+    open(home);
+
+    const row = [...document.querySelectorAll("#what-you-need tr")].find(
+      (tr) => tr.querySelector("th")?.textContent === "Record live TV",
+    );
+
+    expect(row?.querySelector("td")?.textContent).toMatch(/^Yes\./);
+
+    open(renderPage("about/index.html", null, null));
+    expect(document.querySelector('main a[href="/docs/live-tv#recordings"]')).not.toBeNull();
+    expect(document.querySelector("main")?.textContent).not.toMatch(/(not|n't) record/);
   });
 
   it("sends non-public documentation to the repository and renders untrusted notes safely", () => {

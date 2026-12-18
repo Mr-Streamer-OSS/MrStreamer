@@ -20,16 +20,16 @@
 
 Bring your own Xtream Codes login or M3U playlist; Mr. Streamer includes no channels and sells none. If it doesn't do what you need, the last column names players whose own pages say they do.
 
-| You want                                      | Mr. Streamer                                                      | Also documented by                                                                          |
-| --------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| **Watch on a Mac, Windows or Linux computer** | Yes                                                               | VLC, Kodi; IPTV Smarters on macOS and Windows; IPTVX on Apple silicon Macs                  |
-| **Watch on Android TV**                       | No, computers only                                                | TiviMate, IPTV Smarters, IPTVX                                                              |
-| **Sign in with Xtream Codes**                 | Yes, or add an M3U link                                           | TiviMate, IPTVX; IPTV Smarters names a provider API login                                   |
-| **Add your own XMLTV guide**                  | Yes, it fills in channels your provider's guide misses            | IPTVX with your EPG URL; Kodi with IPTV Simple                                              |
-| **Download movies and series**                | Yes, whole series included                                        | IPTVX on iPhone and iPad                                                                    |
-| **Record live TV**                            | No; catch-up plays aired programmes when your provider keeps them | TiviMate; IPTVX with IPTVX Media Server; VLC's record button                                |
-| **Play on a TV**                              | AirPlay on macOS, Google Cast on Windows; not on Linux            | IPTVX with AirPlay 2; VLC with Chromecast                                                   |
-| **Free and open source**                      | Yes, GPL-3.0, no ads or account                                   | VLC, Kodi. TiviMate and IPTVX have paid tiers; IPTV Smarters sells premium in its Apple app |
+| You want                                      | Mr. Streamer                                                             | Also documented by                                                                          |
+| --------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| **Watch on a Mac, Windows or Linux computer** | Yes                                                                      | VLC, Kodi; IPTV Smarters on macOS and Windows; IPTVX on Apple silicon Macs                  |
+| **Watch on Android TV**                       | No                                                                       | TiviMate, IPTV Smarters, IPTVX                                                              |
+| **Sign in with Xtream Codes**                 | Yes, or add an M3U link                                                  | TiviMate, IPTVX; IPTV Smarters names a provider API login                                   |
+| **Add your own XMLTV guide**                  | Yes, it fills in channels your provider's guide misses                   | IPTVX with your EPG URL; Kodi with IPTV Simple                                              |
+| **Download movies and series**                | Yes, whole series included                                               | IPTVX on iPhone and iPad                                                                    |
+| **Record live TV**                            | Yes, while the app runs and your computer is awake; catch-up is separate | TiviMate; IPTVX with IPTVX Media Server; VLC's record button                                |
+| **Play on a TV**                              | AirPlay on macOS, Google Cast on Windows; not on Linux                   | IPTVX with AirPlay 2; VLC with Chromecast                                                   |
+| **Free and open source**                      | Yes, GPL-3.0, no ads or account                                          | VLC, Kodi. TiviMate and IPTVX have paid tiers; IPTV Smarters sells premium in its Apple app |
 
 <details>
 <summary>Every player, side by side</summary>
@@ -51,7 +51,7 @@ Kodi is compared with its official [IPTV Simple](https://github.com/kodi-pvr/pvr
 
 |                   | Downloads                                         | Live TV recording                                  | Casting                                             | Price, source                                                              |
 | ----------------- | ------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------- |
-| **Mr. Streamer**  | Movies, episodes, whole series; pause and reorder | No; catch-up when your provider keeps it           | AirPlay on macOS, Google Cast on Windows; not Linux | Free, open source (GPL-3.0)                                                |
+| **Mr. Streamer**  | Movies, episodes, whole series; pause and reorder | Now, scheduled or by programme, while the app runs | AirPlay on macOS, Google Cast on Windows; not Linux | Free, open source (GPL-3.0)                                                |
 | **TiviMate**      | Not documented                                    | Yes                                                | Not documented                                      | Free, premium in-app purchase                                              |
 | **IPTV Smarters** | Not documented                                    | Not documented                                     | Not documented                                      | Apple app: free with ads, premium purchase; other platforms not documented |
 | **IPTVX**         | On iPhone and iPad                                | Scheduled, with IPTVX Media Server on a NAS or Mac | AirPlay 2, casting                                  | Free download; a subscription unlocks its features                         |

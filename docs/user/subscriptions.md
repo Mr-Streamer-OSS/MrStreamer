@@ -59,7 +59,7 @@ _Starting something from another subscription stops what was playing._
 
 Mr. Streamer plays one thing at a time, across all subscriptions. Starting a channel, movie or episode from another subscription stops what was playing first, so playing never takes a second connection from a provider.
 
-From 0.0.23, now in Nightly, a [recording](live-tv.md#recordings) uses a connection of its own, beside what plays. Mr. Streamer starts one only while the subscription has a connection free: as many as an Xtream account allows, and one for a playlist. It can't see other devices using the same account.
+From 0.0.23, a [recording](live-tv.md#recordings) uses a connection of its own, beside what plays; from 0.0.24, recording the channel playing here [can share its connection](live-tv.md#record-now). Mr. Streamer starts one only while the subscription has a connection free: as many as an Xtream account allows, and one for a playlist. It can't see other devices using the same account.
 
 Nothing switches to another subscription by itself. When a channel or a film doesn't play, Mr. Streamer says so and leaves the choice to you.
 

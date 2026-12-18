@@ -5,7 +5,7 @@
 - [About Mr. Streamer](./about.md)
 - [Download and install](../README.md#download-and-set-up)
 - [Subscriptions](./user/subscriptions.md)
-- [Live TV](./user/live-tv.md), and [recording it](./user/live-tv.md#recordings) from 0.0.23, now in Nightly
+- [Live TV](./user/live-tv.md), and [recording it](./user/live-tv.md#recordings) from 0.0.23
 - [Movies and series](./user/movies-and-series.md)
 - [Downloads](./user/downloads.md)
 - [Viewing profiles](./user/profiles.md), from 0.0.24

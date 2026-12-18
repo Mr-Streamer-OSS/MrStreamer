@@ -19,7 +19,7 @@ _Download beside Play and Save for a movie or a series, and each episode's own i
 
 A movie’s button then shows how the download stands: **Queued**, its progress, **Waiting for playback**, **Paused** with **Resume**, or what went wrong with **Retry**. Pressing it while it is queued or downloading cancels it, and while it is paused resumes it. Once it is on this computer it reads **Watch offline**, and on a movie the arrow beside it has **Delete download**.
 
-Supported are movies and episodes of Xtream subscriptions and of playlists whose groups you mapped to movies or series. Live channels aren't downloaded; from 0.0.23, now in Nightly, you can [record them](live-tv.md#recordings).
+Supported are movies and episodes of Xtream subscriptions and of playlists whose groups you mapped to movies or series. Live channels aren't downloaded; from 0.0.23 you can [record them](live-tv.md#recordings).
 
 ## The Downloads page
 
