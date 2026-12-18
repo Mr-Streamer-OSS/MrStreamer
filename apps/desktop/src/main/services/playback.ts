@@ -1,5 +1,5 @@
 import { H264_CODECS, RECEIVER_DECODERS } from "@mrstreamer/contracts/playback";
-import type { TrackChoice } from "@mrstreamer/contracts/preferences";
+import { SOUND_ADVANCE_MAX_MS, type TrackChoice } from "@mrstreamer/contracts/preferences";
 import { AdmittedKids, allowsApproval } from "./profile-policy.ts";
 import {
   paneStreamLimit,
@@ -132,6 +132,7 @@ import { paced, pacedEpochs } from "../playback/paced.ts";
 import { ffmpegArguments, planConversion, type Conversion } from "../playback/convert.ts";
 import { type Inspection, type StreamLayout } from "../playback/inspect.ts";
 import { CAPTION_PID, createCaptionCopy } from "../playback/caption-stream.ts";
+import { createTimestampShift, type InitialShiftPids } from "../playback/ts-shift.ts";
 import {
   hlsAddresses,
   isMultivariant,
@@ -1180,7 +1181,7 @@ function make(deps: PlaybackDeps) {
             response,
             (id) => `${base}/stream/${session.token}/${id}`,
           );
-        } else await serveLive(session, response);
+        } else await serveLive(session, url, response);
 
         return;
       }
@@ -1217,8 +1218,22 @@ function make(deps: PlaybackDeps) {
       }
     }
 
-    async function serveLive(session: LiveSession, response: ServerResponse): Promise<void> {
+    async function serveLive(
+      session: LiveSession,
+      url: URL,
+      response: ServerResponse,
+    ): Promise<void> {
       const started = performance.now();
+      const rawAdvance = Number(url.searchParams.get("advance"));
+
+      const advanceMs =
+        !session.archive &&
+        !session.receiver &&
+        Number.isInteger(rawAdvance) &&
+        rawAdvance > 0 &&
+        rawAdvance <= SOUND_ADVANCE_MAX_MS
+          ? rawAdvance
+          : 0;
 
       /** Notes how the stream reached the player, or why it didn't. */
       const report = (
@@ -1306,7 +1321,31 @@ function make(deps: PlaybackDeps) {
           PubSub.publishUnsafe(tracksChanged, session.id);
         });
 
-      const chunks = conversion ? chosenFirst : filtered(chosenFirst, captionCopy());
+      const outputFilter = (initial?: InitialShiftPids) => {
+        const captions = captionCopy();
+
+        // Confirmed audio-only MPEG-TS radio stays unshifted; slow starts with no PAT/PMT yet still
+        // pass through createTimestampShift, which parses PAT/PMT on the fly when they arrive.
+        if (advanceMs <= 0 || (layout && !video)) return captions;
+        const shift = createTimestampShift(advanceMs, initial);
+
+        return {
+          push(chunk: Uint8Array): Uint8Array {
+            return shift.push(captions.push(chunk));
+          },
+        };
+      };
+
+      const directInitial: InitialShiftPids | undefined =
+        layout && video
+          ? {
+              programPid: layout.programPid,
+              video: [video.pid],
+              privateData: layout.subtitles.map((each) => each.pid),
+            }
+          : undefined;
+
+      const chunks = conversion ? chosenFirst : filtered(chosenFirst, outputFilter(directInitial));
       const delivery = !conversion ? "direct" : session.repair ? "repaired" : "converted";
       const body = Readable.from(chunks);
       body.on("error", (cause) => {
@@ -1343,7 +1382,7 @@ function make(deps: PlaybackDeps) {
         return;
       }
 
-      convert(deps.ffmpeg, conversion, body, response, session, signal, captionCopy(), (outcome) =>
+      convert(deps.ffmpeg, conversion, body, response, session, signal, outputFilter(), (outcome) =>
         report(delivery, outcome),
       );
     }

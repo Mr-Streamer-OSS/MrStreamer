@@ -212,6 +212,192 @@ it.each(["paused", "seeking", "buffering", "seek-between-ticks"] as const)(
   },
 );
 
+it("shifts video tfdt across split chunks while leaving audio tfdt and mdat untouched", () => {
+  const box = (name: string, payload: Uint8Array) => {
+    const out = new Uint8Array(8 + payload.length);
+    new DataView(out.buffer).setUint32(0, out.length);
+
+    for (let i = 0; i < 4; i++) out[4 + i] = name.charCodeAt(i);
+    out.set(payload, 8);
+
+    return out;
+  };
+
+  const join = (...parts: Uint8Array[]) => {
+    const out = new Uint8Array(parts.reduce((sum, each) => sum + each.length, 0));
+    let at = 0;
+
+    for (const part of parts) {
+      out.set(part, at);
+      at += part.length;
+    }
+
+    return out;
+  };
+
+  const trak = (id: number, handler: "vide" | "soun", timescale: number) => {
+    const tkhd = new Uint8Array(24);
+    new DataView(tkhd.buffer).setUint32(12, id);
+    const mdhd = new Uint8Array(24);
+    new DataView(mdhd.buffer).setUint32(12, timescale);
+    const hdlr = new Uint8Array(12);
+
+    for (let i = 0; i < 4; i++) hdlr[8 + i] = handler.charCodeAt(i);
+
+    const avcC = new Uint8Array([1, 0x64, 0x00, 0x1f]);
+    const entry = new Uint8Array(78 + 8 + avcC.length);
+    entry.set(box("avcC", avcC), 78);
+
+    const stsdPayload = join(
+      new Uint8Array(8),
+      handler === "vide" ? box("avc1", entry) : box("mp4a", new Uint8Array(28)),
+    );
+
+    return box(
+      "trak",
+      join(
+        box("tkhd", tkhd),
+        box(
+          "mdia",
+          join(
+            box("mdhd", mdhd),
+            box("hdlr", hdlr),
+            box("minf", box("stbl", box("stsd", stsdPayload))),
+          ),
+        ),
+      ),
+    );
+  };
+
+  const trafV1 = (id: number, baseTime: bigint) => {
+    const tfhd = new Uint8Array(8);
+    new DataView(tfhd.buffer).setUint32(4, id);
+    const tfdt = new Uint8Array(12);
+    tfdt[0] = 1;
+    new DataView(tfdt.buffer).setBigUint64(4, baseTime);
+
+    return box("traf", join(box("tfhd", tfhd), box("tfdt", tfdt)));
+  };
+
+  const trafV0 = (id: number, baseTime: number) => {
+    const tfhd = new Uint8Array(8);
+    new DataView(tfhd.buffer).setUint32(4, id);
+    const tfdt = new Uint8Array(8);
+    new DataView(tfdt.buffer).setUint32(4, baseTime);
+
+    return box("traf", join(box("tfhd", tfhd), box("tfdt", tfdt)));
+  };
+
+  const moov = box("moov", join(trak(1, "vide", 90_000), trak(2, "soun", 48_000)));
+  const moof1 = box("moof", join(trafV1(1, 90_000n), trafV1(2, 48_000n)));
+  const mdat1 = box("mdat", new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]));
+  const moof2 = box("moof", join(trafV0(1, 180_000), trafV0(2, 96_000)));
+  const stream = join(box("ftyp", new Uint8Array(8)), moov, moof1, mdat1, moof2);
+
+  // Feed in odd 7-byte chunks so moov, moof and box headers split across reads.
+  const shifter = mp4.createMp4VideoShift(1000);
+  const parts: Uint8Array[] = [];
+
+  for (let offset = 0; offset < stream.length; offset += 7) {
+    parts.push(shifter.push(stream.subarray(offset, offset + 7)));
+  }
+
+  parts.push(shifter.flush());
+  const shifted = join(...parts);
+  expect(shifted.length).toBe(stream.length);
+
+  // First fragment: video decode time shifted +1.0 s (1.0 -> 2.0 s).
+  vi.mocked(mp4.readMp4Start).mockRestore();
+  expect(mp4.readMp4Start(shifted)).toMatchObject({
+    firstFragment: 2,
+    hasVideo: true,
+    hasAudio: true,
+  });
+
+  // Verify audio tfdt values stayed unchanged (48_000 and 96_000) and second video tfdt shifted (+90_000).
+  const moof1At = stream.length - moof1.length - mdat1.length - moof2.length;
+  const view = new DataView(shifted.buffer, shifted.byteOffset, shifted.byteLength);
+  // Inside moof1: traf1(v1) is 44 bytes, traf2(v1) starts at moof1At + 8 + 44, its tfdt is after 8+16 bytes.
+  const audio1Tfdt = view.getBigUint64(moof1At + 8 + 44 + 8 + 16 + 12);
+  expect(audio1Tfdt).toBe(48_000n);
+  const moof2At = stream.length - moof2.length;
+  const video2Tfdt = view.getUint32(moof2At + 8 + 8 + 16 + 12);
+  const audio2Tfdt = view.getUint32(moof2At + 8 + 40 + 8 + 16 + 12);
+  expect(video2Tfdt).toBe(270_000);
+  expect(audio2Tfdt).toBe(96_000);
+});
+
+it("applies packetAdvanceMs to timestampOffset only when video and audio are both present, and settles paused start=0 on loadeddata", async () => {
+  const createdBuffers: Buffer[] = [];
+  vi.spyOn(Source.prototype, "addSourceBuffer").mockImplementation(() => {
+    const buffer = new Buffer();
+    createdBuffers.push(buffer);
+
+    return buffer;
+  });
+  vi.stubGlobal("HTMLMediaElement", { HAVE_CURRENT_DATA: 2 });
+  vi.mocked(mp4.readMp4Start).mockReturnValue({
+    codecs: "avc1.64001f,mp4a.40.2",
+    firstFragment: 4,
+    hasVideo: true,
+    hasAudio: true,
+  });
+  vi.stubGlobal(
+    "fetch",
+    async () => new Response(new Uint8Array([1]), { headers: { "x-start": "4" } }),
+  );
+
+  const video = document.createElement("video");
+  engine = titleEngine(video, { ...run, start: 0, paused: true, packetAdvanceMs: 1000 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(createdBuffers.at(-1)?.timestampOffset).toBe(-1);
+
+  // At start=0, currentTime=0 never fires seeked in Chromium; loadeddata must settle the paused run.
+  video.dispatchEvent(new Event("loadeddata"));
+  await expect(engine.started).resolves.toBeUndefined();
+  engine.destroy();
+
+  // Audio-only titles must not apply packetAdvanceMs to timestampOffset.
+  vi.mocked(mp4.readMp4Start).mockReturnValue({
+    codecs: "mp4a.40.2",
+    firstFragment: 4,
+    hasVideo: false,
+    hasAudio: true,
+  });
+  engine = titleEngine(video, { ...run, start: 0, paused: true, packetAdvanceMs: 1000 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(createdBuffers.at(-1)?.timestampOffset).toBe(0);
+});
+
+it("passes malformed truncated tfhd/tfdt boxes through createMp4VideoShift without throwing", async () => {
+  const { createMp4VideoShift } = await vi.importActual<
+    typeof import("../../src/renderer/src/player/mp4.ts")
+  >("../../src/renderer/src/player/mp4.ts");
+
+  const box = (type: string, body: Uint8Array) => {
+    const out = new Uint8Array(8 + body.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, out.length);
+
+    for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(body, 8);
+
+    return out;
+  };
+
+  // Truncated tfhd (4 bytes) and v1 tfdt (8 bytes) inside moof must pass through without RangeError.
+  const badTfhd = box("tfhd", new Uint8Array(4));
+  const badTfdt = box("tfdt", new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0]));
+  const trafBody = new Uint8Array(badTfhd.length + badTfdt.length);
+  trafBody.set(badTfhd, 0);
+  trafBody.set(badTfdt, badTfhd.length);
+  const badMoof = box("moof", box("traf", trafBody));
+
+  const shifter = createMp4VideoShift(1000);
+  expect(() => shifter.push(badMoof)).not.toThrow();
+  expect(shifter.push(new Uint8Array(0))).toEqual(new Uint8Array(0));
+});
+
 it("caps stability credit to elapsed time when the clock jumps or plays faster", async () => {
   const video = document.createElement("video");
   const title = titleEngine(video, run);

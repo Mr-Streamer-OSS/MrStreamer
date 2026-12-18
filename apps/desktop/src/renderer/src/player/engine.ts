@@ -128,6 +128,10 @@ export interface Engine {
    * as unsupported rather than leaving another in its place. Engines without qualities ignore it.
    */
   fix?(variant: string | null): void;
+  /** Notifies when MPEG-TS demuxing confirms the stream has no video track (audio-only radio). */
+  onAudioOnly?(listener: () => void): void;
+  /** Updates whether this route permits earlier sound on its active sound chain attachment. */
+  setSoundSupported?(supported: boolean): void;
   info(): StreamInfo;
   /** Stops playback, closes the connection and frees the video element. */
   destroy(): void;
@@ -147,12 +151,13 @@ export function createEngine(
   sound: SoundChoice,
   ends: number | null = null,
   replay = false,
+  packetAdvanceMs = 0,
 ): Engine {
   return loadingEngine(format, video, async () => {
     if (format === "mpegts") {
       const { default: mpegts } = await import("mpegts.js");
 
-      return () => mpegtsEngine(mpegts, video, url, ends, replay);
+      return () => mpegtsEngine(mpegts, video, url, ends, replay, packetAdvanceMs);
     }
 
     try {
@@ -232,6 +237,8 @@ function loadingEngine(
       return current ? current.tracks : format === "hls" ? tracks : null;
     },
     fix: (variant) => forward((engine) => engine.fix?.(variant)),
+    onAudioOnly: (listener) => forward((engine) => engine.onAudioOnly?.(listener)),
+    setSoundSupported: (supported) => forward((engine) => engine.setSoundSupported?.(supported)),
     info: () => current?.info() ?? elementInfo(video),
     destroy() {
       if (destroyed) return;
@@ -249,6 +256,7 @@ function mpegtsEngine(
   url: string,
   ends: number | null,
   replay: boolean,
+  packetAdvanceMs: number,
 ): Engine {
   if (!mpegts.getFeatureList().mseLivePlayback) {
     return failedEngine("mpegts.js", video, {
@@ -282,6 +290,8 @@ function mpegtsEngine(
       player.destroy();
     },
     ends,
+    undefined,
+    packetAdvanceMs,
   );
 
   player.on(
@@ -300,6 +310,15 @@ function mpegtsEngine(
   });
 
   let privateData: ((pid: number, data: Uint8Array, at: number) => void) | null = null;
+  let audioOnlyListener: (() => void) | null = null;
+  let audioOnly = false;
+  // mpegts.js reports hasVideo once PAT/PMT is parsed; clear packet advance on audio-only radio.
+  player.on(mpegts.Events.MEDIA_INFO, (media: mpegts.MSEPlayerMediaInfo) => {
+    if (media.hasVideo !== false || audioOnly) return;
+    audioOnly = true;
+    life.clearPacketAdvance();
+    audioOnlyListener?.();
+  });
   // mpegts.js times private data in milliseconds on the timeline it gives the element.
   player.on(mpegts.Events.PES_PRIVATE_DATA_ARRIVED, (packet: PESPrivateData) => {
     if (!privateData || !PrivatePacket().allows(packet)) return;
@@ -319,6 +338,11 @@ function mpegtsEngine(
     ...life.handle,
     onPrivateData(listener) {
       privateData = listener;
+    },
+    onAudioOnly(listener) {
+      audioOnlyListener = listener;
+
+      if (audioOnly) listener();
     },
     tracks: null,
     info() {
@@ -741,10 +765,11 @@ function lifecycle(
   teardown: () => void,
   ends: number | null,
   failure?: PlaybackFailureSelector,
+  packetAdvanceMs = 0,
 ) {
   const observation = observeMediaPlayback(video);
   // Every engine sounds as the viewer's adjustments say (see sound.ts).
-  const releaseSound = attachSound(video);
+  const releaseSound = attachSound(video, { packetAdvanceMs });
   let settled = false;
   let finished = false;
   let destroyed = false;
@@ -760,14 +785,35 @@ function lifecycle(
   started.catch(() => {});
 
   const openedAt = Date.now();
+  // Shifted MPEG-TS streams begin near t = packetAdvanceMs / 1000 instead of 0; rebase on the
+  // first decoded frame so that initial jump neither settles playback early nor inflates played().
+  const advanceFloor = packetAdvanceMs > 0 ? Math.max(0, packetAdvanceMs / 1000 - 0.15) : 0;
+  let rebased = packetAdvanceMs <= 0;
   let lastTime = video.currentTime;
   let lastProgressAt = openedAt;
   let lastCheckAt = openedAt;
+
+  const onLoadedData = () => {
+    if (!rebased && video.currentTime >= advanceFloor) {
+      rebased = true;
+      lastTime = video.currentTime;
+    }
+  };
+
+  if (!rebased) video.addEventListener("loadeddata", onLoadedData);
 
   const watchdog = setInterval(() => {
     const now = Date.now();
     const sinceCheck = now - lastCheckAt;
     lastCheckAt = now;
+
+    if (!rebased && video.currentTime >= advanceFloor) {
+      rebased = true;
+      lastTime = video.currentTime;
+      lastProgressAt = now;
+
+      return;
+    }
 
     if (video.currentTime > lastTime + 0.05) {
       if (!settled && video.currentTime - lastTime > 0.25) begin();
@@ -881,15 +927,23 @@ function lifecycle(
   function detach(): void {
     observation.stop();
     clearInterval(watchdog);
+    video.removeEventListener("loadeddata", onLoadedData);
     video.removeEventListener("error", onError);
     video.removeEventListener("ended", onEnded);
   }
 
   return {
     fail,
+    clearPacketAdvance() {
+      rebased = true;
+      releaseSound.setPacketAdvance(0);
+    },
     handle: {
       onPlayback: observation.listen,
       started,
+      setSoundSupported(supported: boolean): void {
+        releaseSound.setSupported(supported);
+      },
       onFailure(listener: (error: EngineError) => void): void {
         failureListener = listener;
 

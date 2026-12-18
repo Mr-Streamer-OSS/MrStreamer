@@ -22,7 +22,7 @@ import { readFeedLine } from "@mrstreamer/core/subtitles/feed";
 import type { SubtitleChange } from "@mrstreamer/core/subtitles/screen";
 import { t } from "@mrstreamer/core/i18n";
 import { isEngineError, type EngineError, type StreamInfo } from "./engine.ts";
-import { readMp4Start } from "./mp4.ts";
+import { createMp4VideoShift, readMp4Start } from "./mp4.ts";
 import { attachSound } from "./sound.ts";
 import {
   addTextCue,
@@ -73,6 +73,8 @@ export interface TitleRun {
   readonly paused: boolean;
   /** Seconds, so the element's timeline covers the whole title. */
   readonly duration: number | null;
+  /** Media-timeline video shift (+ms) for earlier sound; 0 leaves fragments untouched. */
+  readonly packetAdvanceMs?: number;
 }
 
 /**
@@ -502,9 +504,20 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
     }
 
     if (run.duration) mediaSource.duration = run.duration;
+
+    if (abort.signal.aborted) return;
+
+    const activeAdvanceMs =
+      run.packetAdvanceMs && run.packetAdvanceMs > 0 && start.hasVideo && start.hasAudio
+        ? run.packetAdvanceMs
+        : 0;
+
+    releaseSound.setPacketAdvance(activeAdvanceMs);
+    const shifter = activeAdvanceMs > 0 ? createMp4VideoShift(activeAdvanceMs) : null;
     buffer = mediaSource.addSourceBuffer(type);
-    buffer.timestampOffset = pictureStart - start.firstFragment;
-    await append(buffer, head);
+    buffer.timestampOffset = pictureStart - start.firstFragment - activeAdvanceMs / 1000;
+    const firstChunk = shifter ? shifter.push(head) : head;
+    await append(buffer, firstChunk);
 
     if (abort.signal.aborted) return;
     // The picture decodes from the keyframe before the start and shows from the start itself,
@@ -520,10 +533,26 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
 
     if (run.paused) {
       // Paused, the clock doesn't move: the run has started once the picture is there, with the
-      // subtitles due on it.
-      void new Promise((ready) => {
-        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !video.seeking) ready(null);
-        else video.addEventListener("seeked", ready, { once: true });
+      // subtitles due on it. At position 0, assigning currentTime = 0 does not fire seeked, so
+      // loadeddata and canplay also settle once a frame is available.
+      void new Promise<void>((ready) => {
+        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !video.seeking)
+          return ready();
+        const wait = new AbortController();
+        const signal = AbortSignal.any([abort.signal, wait.signal]);
+
+        const done = () => {
+          wait.abort();
+          ready();
+        };
+
+        const frameReady = () => {
+          if (!video.seeking) done();
+        };
+
+        video.addEventListener("seeked", done, { signal });
+        video.addEventListener("loadeddata", frameReady, { signal });
+        video.addEventListener("canplay", frameReady, { signal });
       })
         .then(() => drawnAtStart)
         .then(() => {
@@ -543,7 +572,15 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
       const { value, done } = await reader.read().catch(networkFailure);
 
       if (done) break;
-      await append(buffer, value);
+      const chunk = shifter ? shifter.push(value) : value;
+
+      if (chunk.length > 0) await append(buffer, chunk);
+    }
+
+    if (shifter) {
+      const tail = shifter.flush();
+
+      if (tail.length > 0) await append(buffer, tail);
     }
 
     if (mediaSource.readyState === "open" && !buffer.updating) mediaSource.endOfStream();

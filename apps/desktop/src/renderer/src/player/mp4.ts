@@ -8,6 +8,10 @@ export interface Mp4Start {
   readonly codecs: string | null;
   /** When the first fragment's picture decodes, in seconds on the file's clock; null until known. */
   readonly firstFragment: number | null;
+  /** Whether the initialization segment carries a video track. */
+  readonly hasVideo?: boolean;
+  /** Whether the initialization segment carries an audio track. */
+  readonly hasAudio?: boolean;
 }
 
 interface Track {
@@ -36,7 +40,183 @@ export function readMp4Start(bytes: Uint8Array): Mp4Start {
   return {
     codecs: tracks.length > 0 && codecs.every(Boolean) ? codecs.join(",") : null,
     firstFragment,
+    hasVideo: tracks.some((track) => track.handler === "vide"),
+    hasAudio: tracks.some((track) => track.handler === "soun"),
   };
+}
+
+/**
+ * Streams a fragmented MP4 and adds `+advanceMs` to every video fragment's `tfdt` across arbitrary
+ * chunk boundaries. Only `moov` and `moof` headers are buffered; large `mdat` payloads pass
+ * straight through without extra buffering. Paired with `SourceBuffer.timestampOffset -= advanceMs
+ * / 1000`, video stays on the original title clock while sound plays earlier.
+ */
+export function createMp4VideoShift(advanceMs: number) {
+  const tracks = new Map<number, Track>();
+  /** Unparsed bytes at the current top-level box boundary (header, or a buffered `moov`/`moof`). */
+  let pending: Uint8Array = new Uint8Array(0);
+  /** Bytes remaining in the current pass-through box (e.g. `mdat`), or -1 when `size === 0` (to EOF). */
+  let passRemaining = 0;
+
+  const shiftMoof = (boxBytes: Uint8Array, headerLen: number): Uint8Array => {
+    const out = new Uint8Array(boxBytes);
+    const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+
+    for (const traf of boxes(view, headerLen, out.byteLength)) {
+      if (traf.type !== "traf") continue;
+      const tfhd = child(view, traf, "tfhd");
+      const tfdt = child(view, traf, "tfdt");
+
+      if (!tfhd || !tfdt) continue;
+
+      if (tfhd.end - tfhd.start < 8 || tfdt.end - tfdt.start < 8) continue;
+      const track = tracks.get(view.getUint32(tfhd.start + 4));
+
+      if (!track || track.handler !== "vide" || track.timescale <= 0) continue;
+      const deltaTicks = Math.round((advanceMs / 1000) * track.timescale);
+      const version = view.getUint8(tfdt.start);
+
+      if (version === 1) {
+        if (tfdt.end - tfdt.start < 12) continue;
+        const next = view.getBigUint64(tfdt.start + 4) + BigInt(deltaTicks);
+        view.setBigUint64(tfdt.start + 4, next);
+      } else {
+        const next = view.getUint32(tfdt.start + 4) + deltaTicks;
+
+        if (next <= 0xffffffff) view.setUint32(tfdt.start + 4, next >>> 0);
+      }
+    }
+
+    return out;
+  };
+
+  return {
+    push(chunk: Uint8Array): Uint8Array {
+      if (advanceMs <= 0 || chunk.length === 0) return chunk;
+
+      const out: Uint8Array[] = [];
+      let input: Uint8Array = chunk;
+
+      if (passRemaining === -1) return chunk;
+
+      if (passRemaining > 0) {
+        const take = Math.min(passRemaining, input.length);
+        out.push(input.subarray(0, take));
+        passRemaining -= take;
+        input = input.subarray(take);
+      }
+
+      if (input.length === 0) return concatChunks(out);
+      const data = pending.length > 0 ? concatChunks([pending, input]) : input;
+      let offset = 0;
+
+      while (offset < data.length) {
+        if (passRemaining === -1) {
+          out.push(data.subarray(offset));
+          offset = data.length;
+          break;
+        }
+
+        if (passRemaining > 0) {
+          const take = Math.min(passRemaining, data.length - offset);
+          out.push(data.subarray(offset, offset + take));
+          passRemaining -= take;
+          offset += take;
+          continue;
+        }
+
+        if (data.length - offset < 8) break;
+        const view = new DataView(data.buffer, data.byteOffset + offset, data.length - offset);
+        let size = view.getUint32(0);
+        let header = 8;
+
+        if (size === 1) {
+          if (data.length - offset < 16) break;
+          size = Number(view.getBigUint64(8));
+          header = 16;
+        }
+
+        const type = fourCC(view, 4);
+
+        // Size 0 means box extends to EOF; pass straight through.
+        if (size === 0) {
+          out.push(data.subarray(offset));
+          passRemaining = -1;
+          offset = data.length;
+          break;
+        }
+
+        // Malformed box header: pass remaining bytes through untouched so MSE reports its own error.
+        if (!Number.isSafeInteger(size) || size < header) {
+          out.push(data.subarray(offset));
+          passRemaining = -1;
+          offset = data.length;
+          break;
+        }
+
+        if (type === "moov" || type === "moof") {
+          if (offset + size > data.length) break;
+          const boxSlice = data.subarray(offset, offset + size);
+
+          if (type === "moov") {
+            const boxView = new DataView(boxSlice.buffer, boxSlice.byteOffset, boxSlice.byteLength);
+
+            for (const track of readTracks(boxView, { type, start: header, end: size })) {
+              tracks.set(track.id, track);
+            }
+
+            out.push(boxSlice);
+          } else {
+            out.push(shiftMoof(boxSlice, header));
+          }
+
+          offset += size;
+          continue;
+        }
+
+        // Non-moov/moof box (ftyp, mdat, free, etc.): pass through immediately without buffering.
+        const available = data.length - offset;
+
+        if (available >= size) {
+          out.push(data.subarray(offset, offset + size));
+          offset += size;
+        } else {
+          out.push(data.subarray(offset));
+          passRemaining = size - available;
+          offset = data.length;
+        }
+      }
+
+      pending = offset < data.length ? new Uint8Array(data.subarray(offset)) : new Uint8Array(0);
+
+      return concatChunks(out);
+    },
+
+    flush(): Uint8Array {
+      const rest = pending;
+      pending = new Uint8Array(0);
+
+      return rest;
+    },
+  };
+}
+
+function concatChunks(parts: readonly Uint8Array[]): Uint8Array {
+  if (parts.length === 0) return new Uint8Array(0);
+
+  if (parts.length === 1) return parts[0]!;
+  let total = 0;
+
+  for (const part of parts) total += part.length;
+  const joined = new Uint8Array(total);
+  let at = 0;
+
+  for (const part of parts) {
+    joined.set(part, at);
+    at += part.length;
+  }
+
+  return joined;
 }
 
 interface Box {

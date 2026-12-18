@@ -88,6 +88,7 @@ import type {
 import {
   DEFAULT_NEXT_EPISODE_DELAY,
   ORIGINAL_SOUND,
+  SOUND_ADVANCE_MAX_MS,
   type Preferences,
 } from "@mrstreamer/contracts/preferences";
 import { nextCopy, type NextCopy } from "@mrstreamer/core/downloads/series";
@@ -100,6 +101,11 @@ import { appError, describeError } from "../lib/errors.ts";
 import { t } from "@mrstreamer/core/i18n";
 import { flash, flashNote } from "../features/watch/flash-state.ts";
 import { call, callForProfile, listen, profileOwner, currentProfile } from "../lib/ipc.ts";
+import {
+  currentSoundAdvanceMs,
+  onSoundAdvanceChange,
+  type SoundAdvanceSupport,
+} from "./adjustments.ts";
 import { titleDecoders } from "./decoders.ts";
 import { isEngineError, type EngineError } from "./engine.ts";
 import { mediaClaim, video } from "./shared-media.ts";
@@ -402,6 +408,31 @@ function audioRanges(recording: RecordingSessionState, audioId: number | null): 
   );
 }
 
+const SUPPORTED_ADVANCE: SoundAdvanceSupport = { supported: true };
+const RECORDING_DELAY_ONLY: SoundAdvanceSupport = { supported: false, reason: "recording" };
+
+/** Whether the open title or recording supports playing sound earlier than the picture. */
+export function titleSoundAdvance(state: TitlePlayerState): SoundAdvanceSupport {
+  return state.recording && !state.recording.final ? RECORDING_DELAY_ONLY : SUPPORTED_ADVANCE;
+}
+
+/**
+ * Coarse media-timeline video shift (+ms) for a title at `speed`. Keeping `A >= soundAdvanceMs *
+ * speed` lets Web Audio's DelayNode (`A / speed - soundAdvanceMs`, <= 2000 ms) trim to the exact
+ * wall-clock offset without reloading across ordinary 50 ms steps or most speed changes.
+ */
+function desiredTitlePacketAdvance(
+  soundAdvanceMs: number,
+  speed: Speed,
+  supported: boolean,
+): number {
+  if (!supported || soundAdvanceMs <= 0) return 0;
+
+  return soundAdvanceMs * speed <= SOUND_ADVANCE_MAX_MS
+    ? SOUND_ADVANCE_MAX_MS
+    : SOUND_ADVANCE_MAX_MS * 2;
+}
+
 /** The latest a run of the open recording can start with the chosen tracks, or null. */
 export function recordingLatest(state: TitlePlayerState): number | null {
   return recordingRanges(state).at(-1)?.to ?? null;
@@ -459,7 +490,9 @@ function savedLength(state: TitlePlayerState): number | null {
 /** Takes an open recording's facts from its session, and its tracks, each keeping its id. */
 function takeRecording({ recording, duration, audio, subtitles }: CopyState): void {
   if (!recording) return;
-  const { audioId, subtitle } = store.getState();
+  const previous = store.getState();
+  const wasFinal = previous.recording?.final ?? false;
+  const { audioId, subtitle } = previous;
   const kept = subtitle ? (subtitles.find((track) => track.id === subtitle.id) ?? null) : null;
 
   // A chosen subtitle the session no longer lists has no feed: it goes from the screen.
@@ -477,6 +510,8 @@ function takeRecording({ recording, duration, audio, subtitles }: CopyState): vo
     audioId: audio.some((track) => track.id === audioId) ? audioId : (audio[0]?.id ?? null),
     subtitle: kept,
   });
+
+  if (!wasFinal && recording.final) reconcileSoundAdvance();
 }
 
 /** Whether the open recording's facts are being read, and whether a change came meanwhile. */
@@ -541,6 +576,7 @@ let playOwner: ActiveProfile | null = null;
 let openedAt = 0;
 const observation = new PlaybackObservation("vod");
 let engine: TitleEngine | null = null;
+let activePacketAdvanceMs = 0;
 
 /** Voids the runs of an earlier open or run, like the live player's selection. */
 let generation = 0;
@@ -1223,6 +1259,7 @@ function stopEngine(): void {
   observation.unbind();
   engine?.destroy();
   engine = null;
+  activePacketAdvanceMs = 0;
 
   // Its subtitles went with it, and with them anything to say of them.
   if (store.getState().subtitleState) store.setState({ subtitleState: null });
@@ -1259,6 +1296,37 @@ function releaseRun(): void {
   store.setState({ phase: { kind: "paused" }, position: released });
 }
 
+/** Restarts the local run when the required coarse packet advance changes for this title/speed. */
+function reconcileSoundAdvance(): void {
+  const state = store.getState();
+
+  if (
+    !session ||
+    !engine ||
+    receiver ||
+    state.phase.kind === "idle" ||
+    state.phase.kind === "opening" ||
+    state.phase.kind === "ended" ||
+    state.phase.kind === "failed"
+  )
+    return;
+
+  const desired = desiredTitlePacketAdvance(
+    currentSoundAdvanceMs(),
+    state.speed,
+    titleSoundAdvance(state).supported,
+  );
+
+  if (desired === activePacketAdvanceMs) return;
+
+  const at =
+    state.phase.kind === "starting" || state.phase.kind === "reconnecting"
+      ? state.position
+      : engine.position();
+
+  void run(at, 0, pausedByViewer());
+}
+
 /**
  * Starts a run at `start` with the chosen tracks, held on its first picture when `paused`.
  * `attempt` counts reconnects.
@@ -1271,7 +1339,16 @@ async function run(asked: number, attempt = 0, paused = false): Promise<void> {
   stopCountdown();
   released = null;
   holding = paused;
-  const { audioId, subtitle, duration } = store.getState();
+  const currentState = store.getState();
+  const { audioId, subtitle, duration } = currentState;
+
+  const packetAdvanceMs = desiredTitlePacketAdvance(
+    currentSoundAdvanceMs(),
+    currentState.speed,
+    titleSoundAdvance(currentState).supported,
+  );
+
+  activePacketAdvanceMs = packetAdvanceMs;
   store.setState({
     phase:
       attempt === 0
@@ -1285,12 +1362,13 @@ async function run(asked: number, attempt = 0, paused = false): Promise<void> {
     url: session.url,
     start,
     audio: audioId,
-    subtitle: store.getState().downloadedOn ? null : (subtitle?.id ?? null),
-    page: store.getState().downloadedOn ? null : (subtitle?.page ?? null),
+    subtitle: currentState.downloadedOn ? null : (subtitle?.id ?? null),
+    page: currentState.downloadedOn ? null : (subtitle?.page ?? null),
     convertSound,
     rejectedCopy,
     duration,
     paused,
+    packetAdvanceMs,
   });
 
   engine = started;
@@ -1952,6 +2030,8 @@ function keepSubtitleChoice(): void {
 
 outputs.subscribe(outputChanged);
 
+onSoundAdvanceChange(() => reconcileSoundAdvance());
+
 /** Synchronous self-cleanup also serves replacement, which keeps the controller's media claim. */
 function closeTitle(keepObservation = false): void {
   const skipSave = skipCloseSave;
@@ -2573,6 +2653,7 @@ export const titlePlayer = {
     if (!store.getState().now || receiver) return;
     store.setState({ speed });
     playAt(speed);
+    reconcileSoundAdvance();
   },
 
   /** < and >: the next speed down or up; returns the speed now. */

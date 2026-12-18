@@ -14,6 +14,7 @@ import { WatchScreen } from "../../src/renderer/src/features/watch/WatchScreen.t
 import type { Engine } from "../../src/renderer/src/player/engine.ts";
 import { readPreferences, syncPreferences } from "../../src/renderer/src/lib/preferences.ts";
 import { player, paneGroup } from "../../src/renderer/src/player/player.ts";
+import { hydratePlaybackAdjustments } from "../../src/renderer/src/player/adjustments.ts";
 
 const media = vi.hoisted(() => {
   const handlers = new Map<string, (() => void) | null>();
@@ -43,6 +44,9 @@ const engines = vi.hoisted(() => ({
   destroyed: 0,
   args: [] as unknown[][],
   waiting: (_waiting: boolean) => {},
+  audioOnly: (_engineIndex: number) => {},
+  audioOnlyListeners: [] as (() => void)[],
+  soundSupported: [] as boolean[],
 }));
 
 vi.mock("../../src/renderer/src/player/engine.ts", () => ({
@@ -61,6 +65,12 @@ vi.mock("../../src/renderer/src/player/engine.ts", () => ({
         engines.waiting = callback;
       },
       onPrivateData() {},
+      onAudioOnly(callback) {
+        engines.audioOnlyListeners.push(callback);
+      },
+      setSoundSupported(supported) {
+        engines.soundSupported.push(supported);
+      },
       played: () => 0,
       info: () => {
         if (destroyed) throw new Error("Decoder was released");
@@ -97,6 +107,9 @@ afterEach(() => {
   });
   ipc.reset();
   engines.started = Promise.resolve();
+  engines.audioOnlyListeners.length = 0;
+  engines.soundSupported.length = 0;
+  hydratePlaybackAdjustments(defaultPreferences);
   Reflect.deleteProperty(player.element, "videoWidth");
   Reflect.deleteProperty(player.element, "videoHeight");
   vi.restoreAllMocks();
@@ -2206,4 +2219,78 @@ it("ignores an obsolete pane success after stale cleanup and ordinary continuati
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(ipc.argsOf("playback.open")).toHaveLength(2);
   expect(ipc.argsOf("playback.openPane")).toHaveLength(2);
+});
+
+it("promotes a muted preview to Watch with saved earlier sound and drops it cleanly when entering Multiview", async () => {
+  const startOpened = engines.opened;
+  const end = Date.now();
+  hydratePlaybackAdjustments({ ...defaultPreferences, soundAdvanceMs: 500 });
+  answer({ start: end - 60_000, end, cursor: end, expired: false });
+  player.setAudible(false);
+
+  // 1. Muted preview starts unshifted and delay-only.
+  player.preview(watched);
+  await vi.waitFor(() => expect(engines.opened).toBe(startOpened + 1));
+  expect(engines.args.at(-1)?.[6]).toBe(0);
+  expect(player.state().soundAdvance).toEqual({ supported: false, reason: "stream" });
+
+  // 2. Promoting the preview to Watch enables earlier sound and reloads with ?advance=1000.
+  await player.refreshTimeline();
+  player.watch(watched);
+  player.setAudible(true);
+  expect(player.state().soundAdvance).toEqual({ supported: true });
+  await vi.waitFor(() => expect(engines.opened).toBe(startOpened + 2));
+  expect(engines.args.at(-1)?.[6]).toBe(1000);
+  expect(String(engines.args.at(-1)?.[2])).toContain("?advance=1000");
+
+  // 3. Entering Multiview holds off pane reload until adoptPane settles, immediately suppresses
+  //    earlier sound on the active engine, then reloads unshifted once adopted.
+  const adoption = ipc.hold("playback.adoptPane");
+  ipc.always("playback.paneSeek", { start: end - 60_000, end, cursor: end, expired: false });
+  const entering = paneGroup.enter();
+  expect(player.state().soundAdvance).toEqual({ supported: false, reason: "stream" });
+  expect(engines.soundSupported.at(-1)).toBe(false);
+  expect(ipc.argsOf("playback.paneSeek")).toHaveLength(0);
+
+  adoption.resolve({
+    sessionId: "watched",
+    channel: watched,
+    url: "http://127.0.0.1/watched.ts",
+    format: "mpegts",
+  });
+  await entering;
+  await vi.waitFor(() => expect(engines.opened).toBe(startOpened + 3));
+  expect(engines.args.at(-1)?.[6]).toBe(0);
+  expect(String(engines.args.at(-1)?.[2])).not.toContain("advance=");
+});
+
+it("marks MPEG-TS audio-only radio and converted HLS as stream delay-only", async () => {
+  const startOpened = engines.opened;
+  const end = Date.now();
+  hydratePlaybackAdjustments({ ...defaultPreferences, soundAdvanceMs: 500 });
+  answer({ start: end - 60_000, end, cursor: end, expired: false });
+  player.setAudible(true);
+
+  player.play(watched);
+  await vi.waitFor(() => expect(engines.opened).toBe(startOpened + 1));
+  expect(player.state().soundAdvance).toEqual({ supported: true });
+
+  // MEDIA_INFO reporting hasVideo === false switches to stream delay-only immediately.
+  engines.audioOnlyListeners.at(-1)?.();
+  expect(player.state().soundAdvance).toEqual({ supported: false, reason: "stream" });
+  expect(engines.soundSupported.at(-1)).toBe(false);
+  player.stop();
+
+  // Converted HLS gets stream delay-only (not the "Direct HLS" message).
+  ipc.always("playback.open", {
+    sessionId: "conv-hls",
+    channel: watched,
+    url: "http://127.0.0.1/conv-hls.ts",
+    format: "mpegts",
+    convertedHls: true,
+  });
+  player.play(watched);
+  await vi.waitFor(() => expect(engines.opened).toBe(startOpened + 2));
+  expect(player.state().soundAdvance).toEqual({ supported: false, reason: "stream" });
+  expect(engines.args.at(-1)?.[6]).toBe(0);
 });

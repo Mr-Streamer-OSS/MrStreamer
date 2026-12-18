@@ -8,6 +8,7 @@ import {
 import { openHlsTsInput } from "../src/main/playback/hls-ts-input.ts";
 import { createInspector, createTableInspector } from "../src/main/playback/inspect.ts";
 import { inspectStart } from "../src/main/playback/live-start.ts";
+import { createTimestampShift } from "../src/main/playback/ts-shift.ts";
 import { spawnSync } from "node:child_process";
 import {
   appendFile,
@@ -3788,4 +3789,269 @@ it("still refuses converted HLS with an unresolved HEVC sequence header", async 
       diagnostic: { diagnostic_reason: "inspection_undetermined" },
     },
   });
+});
+
+describe("MPEG-TS video timestamp shift for earlier sound", () => {
+  const readPts = (packet: Uint8Array): number => {
+    const afc = (packet[3]! >> 4) & 0x03;
+    const pStart = afc === 3 ? 5 + packet[4]! : 4;
+
+    return (
+      ((packet[pStart + 9]! >> 1) & 0x07) * 2 ** 30 +
+      (packet[pStart + 10]! << 22) +
+      ((packet[pStart + 11]! >> 1) << 15) +
+      (packet[pStart + 12]! << 7) +
+      (packet[pStart + 13]! >> 1)
+    );
+  };
+
+  const pesPacket = (pid: number, streamId: number, pts: number): Uint8Array => {
+    const packet = new Uint8Array(188).fill(0xff);
+    packet[0] = 0x47;
+    packet[1] = 0x40 | ((pid >> 8) & 0x1f);
+    packet[2] = pid & 0xff;
+    packet[3] = 0x10;
+    const high = Math.floor(pts / 2 ** 30) & 0x07;
+    const low = pts % 2 ** 30;
+    packet.set(
+      [
+        0,
+        0,
+        1,
+        streamId,
+        0,
+        0,
+        0x80,
+        0x80,
+        5,
+        0x21 | (high << 1),
+        (low >>> 22) & 0xff,
+        ((low >>> 14) & 0xfe) | 1,
+        (low >>> 7) & 0xff,
+        ((low << 1) & 0xfe) | 1,
+      ],
+      4,
+    );
+
+    return packet;
+  };
+
+  it("passes raw AAC through for radio detection when earlier sound is saved", () => {
+    // The player tries MPEG-TS first. It needs the original bytes to recognize a different format.
+    const silence = Buffer.from("fff14c8001bffc211004608c1c", "hex");
+    const radio = Buffer.alloc(188 * silence.length, silence);
+    const shifted = createTimestampShift(1000).push(radio);
+    expect(Buffer.from(shifted).equals(radio)).toBe(true);
+  });
+
+  it("shifts video and subtitle/caption private data across wraparound while leaving audio untouched", () => {
+    const nearWrap = 2 ** 33 - 45_000; // 0.5 s before 33-bit PTS wrap
+    const video = pesPacket(0x100, 0xe0, nearWrap);
+    const audio = pesPacket(0x101, 0xc0, nearWrap);
+    const captions = pesPacket(0x1ff0, 0xbd, nearWrap);
+    const subtitle = pesPacket(0x200, 0xbd, nearWrap);
+    const input = new Uint8Array(188 * 4);
+    input.set(video, 0);
+    input.set(audio, 188);
+    input.set(captions, 376);
+    input.set(subtitle, 564);
+
+    // Split mid-packet to verify carry handling, and verify input is never mutated.
+    const snapshot = new Uint8Array(input);
+    const shift = createTimestampShift(1000, { video: [0x100], privateData: [0x200] });
+    const a = shift.push(input.subarray(0, 250));
+    const b = shift.push(input.subarray(250));
+    const out = new Uint8Array(a.length + b.length);
+    out.set(a, 0);
+    out.set(b, a.length);
+
+    expect(input).toEqual(snapshot);
+    expect(readPts(out.subarray(0, 188))).toBe(45_000); // wrapped +90_000 across 2^33
+    expect(readPts(out.subarray(188, 376))).toBe(nearWrap); // audio untouched
+    expect(readPts(out.subarray(376, 564))).toBe(45_000); // CAPTION_PID shifted
+    expect(readPts(out.subarray(564, 752))).toBe(45_000); // subtitle PID shifted
+  });
+
+  it("allowlists only subtitle/teletext/CC08 descriptors on stream_type 0x06 and respects pinned programPid", () => {
+    const tablePacket = (pid: number, section: number[]): Uint8Array => {
+      const packet = new Uint8Array(188).fill(0xff);
+      packet[0] = 0x47;
+      packet[1] = 0x40 | ((pid >> 8) & 0x1f);
+      packet[2] = pid & 0xff;
+      packet[3] = 0x10;
+      packet[4] = 0; // pointer field
+      packet.set(section, 5);
+
+      return packet;
+    };
+
+    const pmtSection = (entries: { type: number; pid: number; desc: number[] }[]): number[] => {
+      const body: number[] = [];
+
+      for (const entry of entries) {
+        body.push(
+          entry.type,
+          0xe0 | ((entry.pid >> 8) & 0x1f),
+          entry.pid & 0xff,
+          0xf0 | ((entry.desc.length >> 8) & 0x0f),
+          entry.desc.length & 0xff,
+          ...entry.desc,
+        );
+      }
+
+      const sectionLen = 9 + body.length + 4;
+
+      return [
+        0x02,
+        0xb0 | ((sectionLen >> 8) & 0x0f),
+        sectionLen & 0xff,
+        0x00,
+        0x01,
+        0xc1,
+        0x00,
+        0x00,
+        0xe1,
+        0x00,
+        0xf0,
+        0x00,
+        ...body,
+        0,
+        0,
+        0,
+        0,
+      ];
+    };
+
+    // Multi-program PAT listing program 1 -> PMT 0x1000, program 2 -> PMT 0x1002.
+    const patLen = 5 + 8 + 4;
+
+    const pat = tablePacket(0, [
+      0x00,
+      0xb0 | ((patLen >> 8) & 0x0f),
+      patLen & 0xff,
+      0x00,
+      0x01,
+      0xc1,
+      0x00,
+      0x00,
+      0x00,
+      0x01,
+      0xf0,
+      0x00, // prog 1 -> 0x1000
+      0x00,
+      0x02,
+      0xf0,
+      0x02, // prog 2 -> 0x1002
+      0,
+      0,
+      0,
+      0,
+    ]);
+
+    // Unselected program 1 PMT (0x1000) carries a different video PID 0x111.
+    const otherPmt = tablePacket(0x1000, pmtSection([{ type: 0x1b, pid: 0x111, desc: [] }]));
+
+    // Selected program 2 PMT (0x1002): video 0x200, DVB sub 0x201 (0x59), teletext 0x202 (0x56),
+    // CC08 0x203, unknown 0x06 private audio DTSH 0x204, AC-4 ext 0x7f 0x205, SCTE-35 0x206.
+    const selectedPmt = tablePacket(
+      0x1002,
+      pmtSection([
+        { type: 0x1b, pid: 0x200, desc: [] },
+        { type: 0x06, pid: 0x201, desc: [0x59, 0x02, 0x00, 0x00] },
+        { type: 0x06, pid: 0x202, desc: [0x56, 0x02, 0x00, 0x00] },
+        { type: 0x06, pid: 0x203, desc: [0x05, 0x04, 0x43, 0x43, 0x30, 0x38] }, // CC08
+        { type: 0x06, pid: 0x204, desc: [0x05, 0x04, 0x44, 0x54, 0x53, 0x48] }, // DTSH audio
+        { type: 0x06, pid: 0x205, desc: [0x7f, 0x02, 0x15, 0x00] }, // AC-4 audio
+        { type: 0x06, pid: 0x206, desc: [] }, // unknown private data
+      ]),
+    );
+
+    const basePts = 180_000;
+
+    const packets = [
+      pat,
+      otherPmt,
+      selectedPmt,
+      pesPacket(0x111, 0xe0, basePts),
+      pesPacket(0x200, 0xe0, basePts),
+      pesPacket(0x201, 0xbd, basePts),
+      pesPacket(0x202, 0xbd, basePts),
+      pesPacket(0x203, 0xbd, basePts),
+      pesPacket(0x204, 0xbd, basePts),
+      pesPacket(0x205, 0xbd, basePts),
+      pesPacket(0x206, 0xbd, basePts),
+    ];
+
+    const input = Buffer.concat(packets);
+    const out = createTimestampShift(1000, { programPid: 0x1002 }).push(input);
+    const ptsAt = (index: number) => readPts(out.subarray(index * 188, (index + 1) * 188));
+
+    expect(ptsAt(3)).toBe(basePts); // unselected program video untouched
+    expect(ptsAt(4)).toBe(basePts + 90_000); // selected video shifted
+    expect(ptsAt(5)).toBe(basePts + 90_000); // DVB subtitle shifted
+    expect(ptsAt(6)).toBe(basePts + 90_000); // teletext shifted
+    expect(ptsAt(7)).toBe(basePts + 90_000); // CC08 shifted
+    expect(ptsAt(8)).toBe(basePts); // DTSH private audio untouched
+    expect(ptsAt(9)).toBe(basePts); // AC-4 private audio untouched
+    expect(ptsAt(10)).toBe(basePts); // unknown private data untouched
+  });
+
+  it.runIf(hasFfmpeg)(
+    "shifts direct and converted live MPEG-TS video PTS by +1 s when ?advance=1000 is requested",
+    async () => {
+      const { playback, provider } = await connectedPlayback({ ffmpeg: true });
+
+      const firstPts = (tsBytes: Buffer) => {
+        const probe = spawnSync(
+          FFPROBE,
+          [
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,start_pts,start_time",
+            "-of",
+            "json",
+            "-f",
+            "mpegts",
+            "pipe:0",
+          ],
+          { input: tsBytes },
+        );
+
+        const parsed = JSON.parse(probe.stdout.toString()) as {
+          streams: { codec_type: string; start_time?: string }[];
+        };
+
+        const video = parsed.streams.find((s) => s.codec_type === "video");
+        const audio = parsed.streams.find((s) => s.codec_type === "audio");
+
+        return {
+          video: Number(video?.start_time),
+          audio: Number(audio?.start_time),
+        };
+      };
+
+      try {
+        // Direct MPEG-TS (H.264 + AAC) and Converted MPEG-TS (H.264 + MP2 -> AAC).
+        for (const name of ["TEST | H.264 + AAC", "TEST | H.264 + MP2"]) {
+          const session = await playback.open(channelNamed(provider, name), LINUX);
+          const base = await fetch(session.url);
+          expect(base.status).toBe(200);
+          const basePts = firstPts(Buffer.from(await base.arrayBuffer()));
+
+          const shifted = await fetch(`${session.url}?advance=1000`);
+          expect(shifted.status).toBe(200);
+          const shiftedPts = firstPts(Buffer.from(await shifted.arrayBuffer()));
+
+          const baseDelta = basePts.video - basePts.audio;
+          const shiftedDelta = shiftedPts.video - shiftedPts.audio;
+          expect(shiftedDelta - baseDelta).toBeGreaterThan(0.9);
+          expect(shiftedDelta - baseDelta).toBeLessThan(1.1);
+        }
+      } finally {
+        await playback.dispose();
+      }
+    },
+    20_000,
+  );
 });

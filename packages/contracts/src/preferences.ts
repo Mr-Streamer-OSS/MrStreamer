@@ -21,12 +21,16 @@ export type PictureRatio = (typeof PICTURE_RATIOS)[number];
 /** The longest the sound can wait behind the picture. */
 export const SOUND_DELAY_MAX_MS = 2000;
 
+/** The most the sound can play earlier than the picture on routes that support it. */
+export const SOUND_ADVANCE_MAX_MS = 1000;
+
 /** Zoom in whole percent of the fitted picture. */
 export const PICTURE_ZOOM = { min: 100, max: 300 } as const;
 
 /**
- * Picture and sound adjustments for local playback. Sound can only wait: a player can hold sound
- * back behind the picture. Advancing audio would require a separate delayed video presentation path.
+ * Picture and sound adjustments for local playback. `soundDelayMs` stays non-negative so 0.0.24
+ * still reads the rest of the saved adjustments; earlier sound lives beside it in
+ * `Preferences.soundAdvanceMs`.
  */
 export const PlaybackAdjustments = lazy(() =>
   type({
@@ -54,11 +58,45 @@ export const DEFAULT_PLAYBACK_ADJUSTMENTS: PlaybackAdjustments = {
   zoom: PICTURE_ZOOM.min,
 };
 
-/** Whether any of `adjustments` differs from the stream's own: the sound part, the picture part or all. */
-export function isAdjusted(adjustments: Partial<PlaybackAdjustments>): boolean {
-  return Object.entries(adjustments).some(
-    ([key, value]) => value !== DEFAULT_PLAYBACK_ADJUSTMENTS[key as keyof PlaybackAdjustments],
+/** Whether any of `adjustments` or `soundAdvanceMs` differs from the stream's own. */
+export function isAdjusted(adjustments: Partial<PlaybackAdjustments>, soundAdvanceMs = 0): boolean {
+  return (
+    soundAdvanceMs !== 0 ||
+    Object.entries(adjustments).some(
+      ([key, value]) => value !== DEFAULT_PLAYBACK_ADJUSTMENTS[key as keyof PlaybackAdjustments],
+    )
   );
+}
+
+/**
+ * Signed sound timing in milliseconds: negative plays sound earlier than the picture, positive
+ * delays it behind the picture. A positive `soundDelayMs` takes precedence when both are present,
+ * as after 0.0.24 writes a delay while preserving an unknown `soundAdvanceMs` key.
+ */
+export function soundTimingMs(
+  preferences: Pick<Preferences, "playbackAdjustments" | "soundAdvanceMs"> | undefined,
+): number {
+  const delay = preferences?.playbackAdjustments?.soundDelayMs ?? 0;
+
+  if (delay > 0 || !preferences?.soundAdvanceMs) return delay;
+
+  return -preferences.soundAdvanceMs;
+}
+
+/** Splits a signed offset into the non-negative delay and earlier-sound fields kept on disk. */
+export function splitSoundTiming(offsetMs: number): {
+  readonly soundDelayMs: number;
+  readonly soundAdvanceMs: number;
+} {
+  const clamped = Math.max(
+    -SOUND_ADVANCE_MAX_MS,
+    Math.min(SOUND_DELAY_MAX_MS, Math.round(offsetMs)),
+  );
+
+  return {
+    soundDelayMs: Math.max(0, clamped),
+    soundAdvanceMs: Math.max(0, -clamped),
+  };
 }
 
 /**
@@ -141,6 +179,12 @@ export const Preferences = lazy(() =>
      * choice needs a new key, as for `subtitleLook`.
      */
     "playbackAdjustments?": PlaybackAdjustments(),
+    /**
+     * Whole milliseconds the sound plays earlier than the picture on routes that support it, kept
+     * beside `playbackAdjustments` so 0.0.24 still reads every adjustment it knows. Absent or 0
+     * means no advance; a positive `playbackAdjustments.soundDelayMs` takes precedence.
+     */
+    "soundAdvanceMs?": `0 <= number.integer <= ${SOUND_ADVANCE_MAX_MS}`,
   }),
 );
 

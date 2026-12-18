@@ -1185,7 +1185,14 @@ export const nl: Translation = {
   "21:9": "21:9",
   "Picture zoom": "Zoom",
   Adjusted: "Aangepast",
-  "Sound can only play after the picture.": "Geluid kan alleen na het beeld spelen.",
+  "Up to 1 second earlier or 2 seconds later.": "Tot 1 seconde eerder of 2 seconden later.",
+  "Direct HLS streams can only delay sound.":
+    "Directe HLS-streams kunnen het geluid alleen vertragen.",
+  "Recordings still in progress can only delay sound.":
+    "Opnames die nog lopen kunnen het geluid alleen vertragen.",
+  "This stream can only delay sound.": "Deze stream kan het geluid alleen vertragen.",
+  "Playing at 0 ms here; {milliseconds} ms earlier stays saved.":
+    "Speelt hier op 0 ms; {milliseconds} ms eerder blijft bewaard.",
   "Picture and sound settings apply on this computer only.":
     "Beeld- en geluidsinstellingen gelden alleen op deze computer.",
   "Preview waits while {receiver} is connected": "Voorbeeld wacht terwijl {receiver} verbonden is",

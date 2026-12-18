@@ -1,17 +1,23 @@
-// Picture and sound: sound delay, leveling, aspect, crop, zoom and Reset for everything playing on
-// this computer (player/adjustments.ts). A title opens them from its bar's button, which is on
+// Picture and sound: sound timing, leveling, aspect, crop, zoom and Reset for everything playing
+// on this computer (player/adjustments.ts). A title opens them from its bar's button, which is on
 // while anything differs from the stream; Live TV from its More page. Up and Down go from row to
 // row, Left and Right pick within a row.
-//   Sound can only wait behind the picture, and leveling preserves the device's output channels. A
-// choice that can't be saved plays the saved one again and offers Retry. While a receiver plays,
-// the panel says it plays the stream as sent instead of offering choices.
+//   Verified routes (live MPEG-TS, streamed titles and completed local files) allow sound up to
+// 1 second earlier and 2 seconds later; direct HLS, recordings still in progress and other
+// delay-only streams show their effective 0..2000 ms timing while keeping any saved earlier
+// setting for supported playback. Leveling preserves the device's output channels. A choice that
+// can't be saved plays the saved one again and offers Retry. While a receiver plays, the panel
+// says it plays the stream as sent instead of offering choices.
 import { SlidersHorizontal } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   PICTURE_RATIOS,
   PICTURE_ZOOM,
+  SOUND_ADVANCE_MAX_MS,
   SOUND_DELAY_MAX_MS,
   isAdjusted,
+  soundTimingMs,
+  splitSoundTiming,
   type PlaybackAdjustments,
 } from "@mrstreamer/contracts/preferences";
 import { formatNumber, formatPercent, t } from "@mrstreamer/core/i18n";
@@ -21,7 +27,10 @@ import {
   retryPlayback,
   useAdjustmentsRefusal,
   usePlaybackAdjustments,
+  type PlaybackAdjustmentsChange,
+  type SoundAdvanceSupport,
 } from "../../player/adjustments.ts";
+import { titleSoundAdvance, useTitlePlayer } from "../../player/title-player.ts";
 import {
   Segments,
   Step,
@@ -35,6 +44,8 @@ import { Menu, MenuNote } from "./TrackMenus.tsx";
 /** One press of − or +. */
 const SOUND_DELAY_STEP_MS = 50;
 const ZOOM_STEP = 25;
+
+const DEFAULT_SOUND_ADVANCE: SoundAdvanceSupport = { supported: true };
 
 const LEVELING = [
   { value: "off", short: "Leveling off", label: "Leveling off" },
@@ -55,16 +66,20 @@ const CROPS = [
 
 /** Whether picture and sound differ from the stream, for the button or page that opens them. */
 export const usePictureSoundAdjusted = () =>
-  usePlaybackAdjustments((state) => isAdjusted(state.adjustments));
+  usePlaybackAdjustments((state) => isAdjusted(state.adjustments, state.soundAdvanceMs));
 
 /** A title's button and menu. */
 export function PictureSoundMenu({
   open,
   onOpenChange,
+  soundAdvance,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  soundAdvance?: SoundAdvanceSupport;
 }) {
+  const titleSupport = useTitlePlayer(titleSoundAdvance);
+
   return (
     <Menu
       label={t("Picture and sound")}
@@ -73,14 +88,19 @@ export function PictureSoundMenu({
       onOpenChange={onOpenChange}
       trigger={<SlidersHorizontal />}
     >
-      <PictureSoundRows />
+      <PictureSoundRows soundAdvance={soundAdvance ?? titleSupport} />
     </Menu>
   );
 }
 
 /** The menu's rows, also Live TV's More page. */
-export function PictureSoundRows() {
+export function PictureSoundRows({
+  soundAdvance = DEFAULT_SOUND_ADVANCE,
+}: {
+  soundAdvance?: SoundAdvanceSupport;
+}) {
   const adjustments = usePlaybackAdjustments((state) => state.adjustments);
+  const soundAdvanceMs = usePlaybackAdjustments((state) => state.soundAdvanceMs);
   const failed = usePlaybackAdjustments((state) => state.failed);
   const refusal = useAdjustmentsRefusal();
 
@@ -92,22 +112,36 @@ export function PictureSoundRows() {
       </>
     );
 
-  const adjust = (change: Partial<PlaybackAdjustments>) => void adjustPlayback(change);
-  const { soundDelayMs, leveling, aspect, crop, zoom } = adjustments;
+  const adjust = (change: PlaybackAdjustmentsChange) => void adjustPlayback(change);
+  const { leveling, aspect, crop, zoom } = adjustments;
+  const savedOffsetMs = soundTimingMs({ playbackAdjustments: adjustments, soundAdvanceMs });
+  const minOffsetMs = soundAdvance.supported ? -SOUND_ADVANCE_MAX_MS : 0;
+  const effectiveOffsetMs = soundAdvance.supported ? savedOffsetMs : Math.max(0, savedOffsetMs);
+  const adjusted = isAdjusted(adjustments, soundAdvanceMs);
+
+  const timingNote = soundAdvance.supported
+    ? t("Up to 1 second earlier or 2 seconds later.")
+    : soundAdvance.reason === "hls"
+      ? t("Direct HLS streams can only delay sound.")
+      : soundAdvance.reason === "recording"
+        ? t("Recordings still in progress can only delay sound.")
+        : t("This stream can only delay sound.");
 
   return (
     <>
       <div className="px-2">
         <Stepper
           label={t("Sound delay")}
-          value={t("{milliseconds} ms", { milliseconds: formatNumber(soundDelayMs) })}
+          value={t("{milliseconds} ms", { milliseconds: formatNumber(effectiveOffsetMs) })}
         >
           <Step
             item={false}
             label={t("Sound sooner")}
-            disabled={soundDelayMs <= 0}
+            disabled={effectiveOffsetMs <= minOffsetMs}
             onClick={() =>
-              adjust({ soundDelayMs: Math.max(0, soundDelayMs - SOUND_DELAY_STEP_MS) })
+              adjust(
+                splitSoundTiming(Math.max(minOffsetMs, effectiveOffsetMs - SOUND_DELAY_STEP_MS)),
+              )
             }
           >
             −
@@ -115,11 +149,13 @@ export function PictureSoundRows() {
           <Step
             item={false}
             label={t("Sound later")}
-            disabled={soundDelayMs >= SOUND_DELAY_MAX_MS}
+            disabled={effectiveOffsetMs >= SOUND_DELAY_MAX_MS}
             onClick={() =>
-              adjust({
-                soundDelayMs: Math.min(SOUND_DELAY_MAX_MS, soundDelayMs + SOUND_DELAY_STEP_MS),
-              })
+              adjust(
+                splitSoundTiming(
+                  Math.min(SOUND_DELAY_MAX_MS, effectiveOffsetMs + SOUND_DELAY_STEP_MS),
+                ),
+              )
             }
           >
             +
@@ -132,7 +168,14 @@ export function PictureSoundRows() {
           onPick={(value) => adjust({ leveling: value === "on" })}
         />
       </div>
-      <MenuNote>{t("Sound can only play after the picture.")}</MenuNote>
+      <MenuNote>{timingNote}</MenuNote>
+      {!soundAdvance.supported && soundAdvanceMs > 0 && (
+        <MenuNote>
+          {t("Playing at 0 ms here; {milliseconds} ms earlier stays saved.", {
+            milliseconds: formatNumber(soundAdvanceMs),
+          })}
+        </MenuNote>
+      )}
       <div role="separator" className="my-1 border-t border-white/12" />
       <div className="px-2">
         <Segments
@@ -169,10 +212,10 @@ export function PictureSoundRows() {
       <div role="separator" className="my-1 border-t border-white/12" />
       <button
         data-item
-        aria-disabled={!isAdjusted(adjustments)}
+        aria-disabled={!adjusted}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
-          if (isAdjusted(adjustments)) void resetPlayback();
+          if (adjusted) void resetPlayback();
         }}
         className="flex w-full items-center rounded-lg px-2 py-1.5 text-left text-foreground/80 outline-none enabled:hover:bg-white/6 focus-visible:bg-white/10 aria-disabled:opacity-40"
       >
@@ -229,7 +272,7 @@ function Stepper({
         {less}
         <span
           aria-live="polite"
-          className="w-16 text-center text-[0.8125rem] whitespace-nowrap tabular-nums"
+          className="min-w-[4.75rem] text-center text-[0.8125rem] whitespace-nowrap tabular-nums"
         >
           {value}
         </span>

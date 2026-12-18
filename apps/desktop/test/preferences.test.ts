@@ -7,8 +7,10 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_PLAYBACK_ADJUSTMENTS,
   Preferences,
   rememberedTrack,
+  soundTimingMs,
   SubscriptionPreferences,
 } from "@mrstreamer/contracts/preferences";
 import { ipcInputs } from "@mrstreamer/contracts/ipc";
@@ -1090,5 +1092,133 @@ describe("channel choices", () => {
     ];
 
     expect(rememberedTrack(pages, { id: 600, page: 889, language: "nl" })).toBe(pages[1]);
+  });
+});
+
+describe("earlier sound preference", () => {
+  it("persists per profile, clears on zero, rejects out-of-range IPC, and stays compatible with 0.0.24", async () => {
+    const dataDir = await tempDir();
+    const settings = await settingsIn(dataDir);
+
+    const patch = ipcInputs["preferences.update"]()({
+      playbackAdjustments: {
+        ...DEFAULT_PLAYBACK_ADJUSTMENTS,
+        leveling: true,
+        aspect: "16:9",
+        crop: "4:3",
+        zoom: 150,
+      },
+      soundAdvanceMs: 500,
+    });
+
+    if (patch instanceof type.errors) throw new Error(patch.summary);
+    await settings.update(patch);
+
+    const reloaded = await (await settingsIn(dataDir)).get();
+    expect(reloaded.soundAdvanceMs).toBe(500);
+    expect(soundTimingMs(reloaded)).toBe(-500);
+
+    // Frozen 0.0.24 schemas (copied verbatim from v0.0.24 so future contract changes cannot hide
+    // regressions): `playbackAdjustments.soundDelayMs` is 0..2000 and `soundAdvanceMs` is unknown.
+    // Reading the file in 0.0.24 must keep leveling, aspect, crop, zoom and volume intact.
+    const onDisk = await stored(dataDir);
+
+    const v0024PlaybackAdjustments = type({
+      soundDelayMs: "0 <= number.integer <= 2000",
+      leveling: "boolean",
+      aspect: "'source' | '16:9' | '4:3' | '21:9'",
+      crop: "'none' | '16:9' | '4:3' | '21:9'",
+      zoom: "100 <= number.integer <= 300",
+    });
+
+    const v0024Stored = type({
+      volume: "0 <= number <= 1",
+      muted: "boolean",
+      "audioLanguage?": "string | null",
+      "subtitleLanguage?": "string | null",
+      "titleLanguage?": "string",
+      "tmdbKey?": "string",
+      "adultTitles?": "boolean",
+      "autoplayNext?": "boolean",
+      "seekStepSeconds?": "1 <= number.integer <= 600",
+      "analyticsEnabled?": "boolean",
+    })(onDisk);
+
+    if (v0024Stored instanceof type.errors) throw new Error(v0024Stored.summary);
+
+    const v0024Record: typeof v0024Stored & {
+      playbackAdjustments?: Json;
+      soundAdvanceMs?: Json;
+    } = v0024Stored;
+
+    expect(v0024PlaybackAdjustments.allows(v0024Record.playbackAdjustments)).toBe(true);
+    expect(v0024Record.soundAdvanceMs).toBe(500);
+
+    // If 0.0.24 later sets a positive soundDelayMs while keeping the unknown soundAdvanceMs leaf,
+    // the explicit positive delay takes precedence when reopened in 0.0.25.
+    await writeFile(
+      join(dataDir, "preferences.json"),
+      JSON.stringify({
+        ...v0024Stored,
+        playbackAdjustments: { ...reloaded.playbackAdjustments, soundDelayMs: 250 },
+      }),
+    );
+    expect(soundTimingMs(await (await settingsIn(dataDir)).get())).toBe(250);
+
+    // Resetting to 0 omits soundAdvanceMs on disk so files match 0.0.24 verbatim.
+    await (
+      await settingsIn(dataDir)
+    ).update({
+      playbackAdjustments: DEFAULT_PLAYBACK_ADJUSTMENTS,
+      soundAdvanceMs: 0,
+    });
+    expect(await stored(dataDir)).not.toHaveProperty("soundAdvanceMs");
+
+    // Private profile keeps its own earlier-sound setting apart from Default.
+    const consent = { read: Effect.succeed(true), write: () => Effect.void };
+    const profileDir = profileDirectory(dataDir, "cinema");
+    await mkdir(profileDir, { recursive: true });
+
+    const profile = await promised(
+      runtimeFor(
+        Settings.profileLayer(dataDir, "cinema", consent).pipe(
+          Layer.provide(
+            Subscriptions.layer({ dataDir, secrets: testSecrets, providerOptions: { userAgent } }),
+          ),
+        ),
+      ),
+      Settings,
+    );
+
+    await profile.update({ soundAdvanceMs: 1000 });
+    expect((await profile.get()).soundAdvanceMs).toBe(1000);
+    expect((await (await settingsIn(dataDir)).get()).soundAdvanceMs).toBeUndefined();
+
+    // Future out-of-range advance values survive unrelated writes without resetting preferences.
+    await writeFile(
+      join(dataDir, "preferences.json"),
+      JSON.stringify({
+        volume: 0.42,
+        muted: false,
+        lastChannelId: null,
+        lastCategoryId: null,
+        soundAdvanceMs: 1500,
+      }),
+    );
+    const futureReader = await settingsIn(dataDir);
+    expect((await futureReader.get()).volume).toBe(0.42);
+    expect((await futureReader.get()).soundAdvanceMs).toBeUndefined();
+    await futureReader.update({ muted: true });
+    expect(await stored(dataDir)).toMatchObject({
+      volume: 0.42,
+      muted: true,
+      soundAdvanceMs: 1500,
+    });
+
+    for (const invalid of [-50, 50.5, 1001, "500", null]) {
+      expect(ipcInputs["preferences.update"]()({ soundAdvanceMs: invalid })).toBeInstanceOf(
+        type.errors,
+      );
+    }
   });
 });

@@ -1255,7 +1255,15 @@ export const fr: Translation = {
   "21:9": "21:9",
   "Picture zoom": "Zoom",
   Adjusted: "Ajusté",
-  "Sound can only play after the picture.": "Le son ne peut que suivre l'image.",
+  "Up to 1 second earlier or 2 seconds later.":
+    "Jusqu'à 1 seconde plus tôt ou 2 secondes plus tard.",
+  "Direct HLS streams can only delay sound.":
+    "Les flux HLS directs peuvent seulement retarder le son.",
+  "Recordings still in progress can only delay sound.":
+    "Les enregistrements en cours peuvent seulement retarder le son.",
+  "This stream can only delay sound.": "Ce flux peut seulement retarder le son.",
+  "Playing at 0 ms here; {milliseconds} ms earlier stays saved.":
+    "Lecture à 0 ms ici ; {milliseconds} ms plus tôt reste enregistré.",
   "Picture and sound settings apply on this computer only.":
     "Les réglages d'image et de son ne s'appliquent que sur cet ordinateur.",
   "Preview waits while {receiver} is connected": "L'aperçu attend tant que {receiver} est connecté",
