@@ -33,6 +33,7 @@ import {
   SUBTITLE_POSITIONS,
 } from "../watch/subtitle-choices.ts";
 import { OnlineSubtitlesSection } from "./OnlineSubtitlesSection.tsx";
+import { ProfilesRow } from "../profiles/ProfilesRow.tsx";
 import { Row, Section, Select } from "./Rows.tsx";
 import { SaveFeedback } from "./SaveFeedback.tsx";
 import type { SettingsControl } from "./catalogue.ts";
@@ -174,6 +175,7 @@ export function GeneralSection() {
         error={update.error ?? language.error}
         retry={() => (update.isError ? choose(update.variables!) : void language.refetch())}
       />
+      <ProfilesRow />
     </Section>
   );
 }

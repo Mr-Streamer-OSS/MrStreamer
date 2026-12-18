@@ -1,95 +1,95 @@
-// The window bar's profile avatar and the menu it opens (Paper A): every local profile, the active
-// one checked and kids ones marked, a row to switch to each other, Delete for an inactive one with
-// a question first, New profile with its name field, and Manage profiles for an adult viewer. A
-// change the PIN protects asks for it first, or after main refuses it, and forgets it once done or
-// closed. A change that fails says why with Retry; a deletion that stopped partway stays listed
-// with Retry, and can't be switched to. Switching, its saves and the window's reload belong to
-// `profiles.ts`; this only asks for them.
+// The window bar's profile chip and the switcher it opens (Paper A): the active viewer's picture or
+// initial, name and Kids mark in the bar; in the switcher every profile with the active one first
+// and checked, a lock where opening one needs a PIN, and one row at the foot: Manage profiles for
+// Main, Edit your profile for everyone else. Switching is the only change made here: adding and
+// deleting people live in Manage profiles, away from it. A switch that needs a PIN asks for that
+// one PIN below the list, names whose it is, and forgets it once done or closed. A failed switch
+// says why with Retry. Switching, its saves and the window's reload belong to `profiles.ts`.
 import { Popover } from "@base-ui/react/popover";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Lock, Plus, Trash2 } from "lucide-react";
-import {
-  useState,
-  useSyncExternalStore,
-  useRef,
-  useLayoutEffect,
-  type FormEvent,
-  type KeyboardEvent,
-} from "react";
-import { DEFAULT_PROFILE_ID, type LocalProfile } from "@mrstreamer/contracts/profiles";
+import { Check, ChevronDown, House, Lock, Pencil, Users } from "lucide-react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { isMainProfile, type LocalProfile } from "@mrstreamer/contracts/profiles";
 import { t } from "@mrstreamer/core/i18n";
-import { Button } from "../../components/ui/button.tsx";
-import { Input } from "../../components/ui/input.tsx";
 import { menuItem, menuSurface } from "../../components/ui/menu.ts";
 import { cn } from "../../lib/utils.ts";
 import { Avatar, Failure, nameOf, PinPrompt } from "./ProfileControls.tsx";
+import { ProfileEditor } from "./ProfileEditor.tsx";
 import { ProfileManager } from "./ProfileManager.tsx";
 import {
-  createProfile,
   describeProfileError,
   pinRefused,
   profileListQuery,
   profileStatus,
-  removeProfile,
   subscribeProfiles,
   switchProfile,
 } from "./profiles.ts";
 
-/** The longest name main accepts, after trimming. */
-const NAME_MAX = 80;
+/** Which PIN opening `to` from `from` takes, as main decides it: none, theirs, or the household's. */
+export function pinFor(
+  from: LocalProfile | undefined,
+  to: LocalProfile,
+): "none" | "personal" | "household" {
+  // Leaving Kids for an adult always takes one PIN: the adult's own if they have one.
+  if (from?.kids && !to.kids) return to.pin ? "personal" : "household";
 
-type Change =
-  | { readonly kind: "switch"; readonly id: string }
-  | { readonly kind: "create"; readonly name: string }
-  | { readonly kind: "remove"; readonly id: string };
+  return to.requirePin ? "personal" : "none";
+}
+
+/** What the PIN prompt says for opening `to`, and what it says when that PIN was wrong. */
+export function pinWords(
+  to: LocalProfile,
+  needs: "personal" | "household",
+  leavingKids: boolean,
+): { heading: string; prompt: string; label: string; wrong: string } {
+  const name = nameOf(to);
+
+  if (needs === "household")
+    return {
+      heading: t("Household PIN"),
+      prompt: t("{name} has no PIN. Enter the household PIN to leave Kids.", { name }),
+      label: t("Household PIN"),
+      wrong: t("That isn't the household PIN."),
+    };
+
+  return {
+    heading: t("{name}'s PIN", { name }),
+    prompt: leavingKids
+      ? t("Enter {name}'s own PIN to leave Kids.", { name })
+      : t("{name} needs their PIN to open.", { name }),
+    label: t("{name}'s PIN", { name }),
+    wrong: t("That isn't {name}'s PIN.", { name }),
+  };
+}
 
 export function ProfileMenu() {
   const client = useQueryClient();
   const owner = useSyncExternalStore(subscribeProfiles, profileStatus).owner;
   const list = useQuery(profileListQuery());
-  const profiles = list.data ?? [];
+  const profiles = (list.data ?? []).filter((profile) => !profile.deleting);
   const active = profiles.find((profile) => profile.id === owner?.id);
   const [open, setOpen] = useState(false);
-  // Manage profiles opens once the menu has closed, so the menu's focus return can't take the
-  // keyboard from the sheet's PIN field.
+  // Manage opens once the menu has closed, so the menu's focus return can't take the keyboard
+  // from the sheet.
   const [managing, setManaging] = useState<"next" | boolean>(false);
-  const [confirming, setConfirming] = useState<string | null>(null);
-  const [naming, setNaming] = useState(false);
-  const [name, setName] = useState("");
-  // The change waiting for the PIN, and the PIN typed for it. Neither outlives the menu.
-  const [asking, setAsking] = useState<Change | null>(null);
+  // The switch waiting for a PIN, and the PIN typed for it. Neither outlives the menu.
+  const [asking, setAsking] = useState<string | null>(null);
   const [pin, setPin] = useState("");
   const [wrongPin, setWrongPin] = useState(false);
 
   const profileButton = useRef<HTMLButtonElement>(null);
-  const newButton = useRef<HTMLButtonElement>(null);
-  const nameField = useRef<HTMLInputElement>(null);
-  const cancelButton = useRef<HTMLButtonElement>(null);
   const pinField = useRef<HTMLInputElement>(null);
   const rows = useRef(new Map<string, HTMLButtonElement>());
-  const previous = useRef({ confirming, naming, asking, managing });
+  const previous = useRef({ asking, managing });
   useLayoutEffect(() => {
     const before = previous.current;
 
-    // The manager's menu row has unmounted; return to the surviving profile control.
+    // The manage row has unmounted; return to the surviving profile chip.
     if (before.managing === true && managing === false) profileButton.current?.focus();
-    else if (asking) {
-      if (!before.asking) pinField.current?.focus();
-    } else if (confirming) cancelButton.current?.focus();
-    else if (before.asking)
-      (before.asking.kind === "create"
-        ? (nameField.current ?? newButton.current)
-        : (rows.current.get(before.asking.id) ?? newButton.current)
-      )?.focus();
-    else if (before.confirming) (rows.current.get(before.confirming) ?? newButton.current)?.focus();
-    else if (before.naming && !naming) newButton.current?.focus();
-    previous.current = { confirming, naming, asking, managing };
-  }, [confirming, naming, asking, managing]);
-
-  const stopNaming = () => {
-    setNaming(false);
-    setName("");
-  };
+    else if (asking && !before.asking) pinField.current?.focus();
+    else if (!asking && before.asking) rows.current.get(before.asking)?.focus();
+    previous.current = { asking, managing };
+  }, [asking, managing]);
 
   const forgetPin = () => {
     setAsking(null);
@@ -99,79 +99,37 @@ export function ProfileMenu() {
 
   const change = useMutation({
     // The PIN stays out of the mutation's variables, which the query client keeps after it ends.
-    mutationFn: (next: Change) => {
-      const typed = pin || undefined;
-
-      return next.kind === "switch"
-        ? switchProfile(client, next.id, typed)
-        : next.kind === "create"
-          ? createProfile(client, next.name, typed)
-          : removeProfile(client, next.id, typed);
-    },
-    onSuccess: (_, next) => {
-      forgetPin();
-
-      if (next.kind === "create") stopNaming();
-    },
-    onError: (cause, next) => {
+    mutationFn: (id: string) => switchProfile(client, id, pin || undefined),
+    onSuccess: forgetPin,
+    onError: (cause, id) => {
       if (!pinRefused(cause)) return setAsking(null);
       // Ask again: a PIN that was typed was wrong; none typed means main wanted one.
       setWrongPin(pin !== "");
       setPin("");
-      setAsking(next);
+      setAsking(id);
       pinField.current?.focus();
-    },
-    // A refused deletion can leave its profile marked as deleting; the list shows it with Retry.
-    onSettled: (_, __, next) => {
-      if (next.kind === "remove") setConfirming(null);
     },
   });
 
-  const kidsActive = active?.kids === true;
-
-  // Leaving a kids profile for an adult one needs the PIN; so does adding or deleting once kids
-  // profiles exist. Main may still ask where this can't tell (a PIN with no kids profiles left).
-  const needsPin = (next: Change) =>
-    next.kind === "switch"
-      ? kidsActive && !profiles.find((profile) => profile.id === next.id)?.kids
-      : profiles.some((profile) => profile.kids);
-
-  // One change at a time; main would refuse a second while the first holds the profiles.
-  const send = (next: Change) => {
+  // One switch at a time; main would refuse a second while the first holds the profiles. Choosing
+  // a profile starts over: digits typed for another never go with it.
+  const send = (id: string) => {
     if (change.isPending) return;
+    const to = profiles.find((profile) => profile.id === id);
+    forgetPin();
+    change.reset();
 
-    if (!pin && needsPin(next)) {
-      setConfirming(null);
-      setAsking(next);
-
-      return;
-    }
-
-    change.mutate(next);
+    if (to && pinFor(active, to) !== "none") setAsking(id);
+    else change.mutate(id);
   };
-
-  const busy = (kind: Change["kind"], id?: string) =>
-    change.isPending &&
-    change.variables.kind === kind &&
-    (!id || ("id" in change.variables && change.variables.id === id));
 
   const failed = change.isError && !asking ? change.variables : null;
-  const trimmed = name.trim();
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-
-    if (trimmed) send({ kind: "create", name: trimmed });
-  };
-
-  // Escape leaves the name field, not the menu.
-  const leaveField = (event: KeyboardEvent) => {
-    if (event.key !== "Escape") return;
-    event.stopPropagation();
-    stopNaming();
-  };
-
+  const main = active ? isMainProfile(active.id) : false;
   const label = active ? t("Profile: {name}", { name: nameOf(active) }) : t("Profiles");
+  const asked = profiles.find((profile) => profile.id === asking);
+  const needs = asked ? pinFor(active, asked) : "none";
+  const words = asked && needs !== "none" ? pinWords(asked, needs, !!active?.kids) : null;
+  const ordered = active ? [active, ...profiles.filter((profile) => profile !== active)] : profiles;
 
   return (
     <Popover.Root
@@ -183,8 +141,6 @@ export function ProfileMenu() {
         setOpen(next);
 
         if (next) return;
-        setConfirming(null);
-        stopNaming();
         forgetPin();
 
         if (change.isError) change.reset();
@@ -197,11 +153,18 @@ export function ProfileMenu() {
             aria-label={label}
             title={label}
             onMouseDown={(event) => event.preventDefault()}
-            className="ml-1 grid size-8 flex-none place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="ml-1 flex h-8 max-w-48 flex-none items-center gap-1.5 rounded-full bg-white/8 py-1 pr-2 pl-1 text-[0.8125rem] font-semibold outline-none hover:bg-white/12 focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
       >
-        <Avatar profile={active} />
+        <Avatar profile={active} size={24} />
+        {active && <span className="min-w-0 truncate">{nameOf(active)}</span>}
+        {active?.kids && (
+          <span className="flex-none rounded-full px-1.5 text-[0.6875rem] leading-4 font-semibold ring-1 ring-white/45">
+            {t("Kids")}
+          </span>
+        )}
+        <ChevronDown aria-hidden className="size-3.5 flex-none text-muted-foreground" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="end" sideOffset={8} className="z-[60]">
@@ -209,7 +172,7 @@ export function ProfileMenu() {
             aria-label={t("Profiles")}
             className={cn(
               menuSurface,
-              "w-[18.75rem] max-h-[var(--available-height)] max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain text-[0.8125rem] leading-4 text-foreground",
+              "w-[17.5rem] max-h-[var(--available-height)] max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain text-[0.8125rem] leading-4 text-foreground",
             )}
           >
             {list.isError ? (
@@ -219,168 +182,102 @@ export function ProfileMenu() {
               />
             ) : (
               <ul aria-label={t("Profiles")} aria-busy={list.isPending || undefined}>
-                {profiles.map((profile) => {
+                {ordered.map((profile) => {
                   const current = profile.id === owner?.id;
-                  const row = "flex min-h-11 items-center gap-2.5 px-2 py-2";
+                  const locked = !current && pinFor(active, profile) !== "none";
+                  const busy = change.isPending && change.variables === profile.id;
 
-                  if (confirming === profile.id)
-                    return (
-                      <li key={profile.id} className="rounded-lg bg-accent p-2">
-                        <p className="pb-2">
-                          {t(
-                            "Delete {name}? Their lists, progress and settings go. Recordings and downloads stay.",
-                            { name: nameOf(profile) },
-                          )}
-                        </p>
-                        <div className="flex justify-end gap-2">
-                          <Button
-                            ref={cancelButton}
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setConfirming(null)}
-                          >
-                            {t("Cancel")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            aria-busy={busy("remove", profile.id) || undefined}
-                            onClick={() => send({ kind: "remove", id: profile.id })}
-                          >
-                            {busy("remove", profile.id) ? t("Deleting…") : t("Delete")}
-                          </Button>
-                        </div>
-                      </li>
-                    );
-
-                  if (profile.deleting)
-                    return (
-                      <li key={profile.id} className={row}>
-                        <Avatar profile={profile} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium">{nameOf(profile)}</span>
-                          <span className="block text-xs leading-[14px] text-muted-foreground">
-                            {t("Deleting didn't finish")}
-                          </span>
-                        </span>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={t("Retry deleting {name}", { name: nameOf(profile) })}
-                          onClick={() => send({ kind: "remove", id: profile.id })}
-                        >
-                          {busy("remove", profile.id) ? t("Deleting…") : t("Retry")}
-                        </Button>
-                      </li>
-                    );
+                  const note = [
+                    isMainProfile(profile.id) ? t("Main") : profile.kids ? t("Kids") : null,
+                    current ? t("Watching now") : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
 
                   return (
-                    <li
-                      key={profile.id}
-                      aria-current={current || undefined}
-                      className={cn("group flex items-center rounded-lg", current && "bg-accent")}
-                    >
+                    <li key={profile.id} aria-current={current || undefined}>
                       <button
                         ref={(element) => {
                           if (element) rows.current.set(profile.id, element);
                           else rows.current.delete(profile.id);
                         }}
                         onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => !current && send({ kind: "switch", id: profile.id })}
-                        aria-busy={busy("switch", profile.id) || undefined}
+                        onClick={() => !current && send(profile.id)}
+                        aria-busy={busy || undefined}
                         className={cn(
                           menuItem,
-                          row,
-                          "min-w-0 flex-1 text-left focus-visible:bg-white/10",
-                          !current && "hover:bg-white/10",
+                          "flex min-h-10 w-full items-center gap-2.5 px-2 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-white",
+                          current ? "bg-accent" : "hover:bg-white/10",
+                          asking === profile.id && "ring-2 ring-white",
                         )}
                       >
-                        <Avatar profile={profile} />
+                        <Avatar profile={profile} size={26} />
                         <span className="min-w-0 flex-1">
-                          <span
-                            className={cn(
-                              "block truncate",
-                              current ? "font-semibold" : "font-medium",
-                            )}
-                          >
-                            {nameOf(profile)}
-                          </span>
-                          {profile.kids && (
+                          <span className="block truncate font-semibold">{nameOf(profile)}</span>
+                          {note && (
                             <span className="block text-xs leading-[14px] text-muted-foreground">
-                              {t("Kids · allowed titles only")}
+                              {note}
                             </span>
                           )}
                         </span>
                         {current ? (
                           <Check aria-hidden className="size-4 flex-none" strokeWidth={2.5} />
+                        ) : busy ? (
+                          <span className="text-xs text-muted-foreground">{t("Switching…")}</span>
                         ) : (
-                          busy("switch", profile.id) && (
-                            <span className="text-xs text-muted-foreground">{t("Switching…")}</span>
+                          locked && (
+                            <>
+                              <Lock
+                                aria-hidden
+                                className="size-3.5 flex-none text-muted-foreground"
+                              />
+                              <span className="sr-only">{t("Needs a PIN")}</span>
+                            </>
                           )
                         )}
                       </button>
-                      {!current && profile.id !== DEFAULT_PROFILE_ID && (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("Delete {name}", { name: nameOf(profile) })}
-                          title={t("Delete {name}", { name: nameOf(profile) })}
-                          onClick={() => setConfirming(profile.id)}
-                          className="mr-1.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
-                        >
-                          <Trash2 />
-                        </Button>
-                      )}
                     </li>
                   );
                 })}
               </ul>
             )}
             <div className="mx-0 my-1.5 h-px bg-white/8" />
-            {naming ? (
-              <form onSubmit={submit} className="flex items-center gap-2 px-1 py-1">
-                <Input
-                  ref={nameField}
-                  compact
-                  autoFocus
-                  aria-label={t("Profile name")}
-                  placeholder={t("Profile name")}
-                  maxLength={NAME_MAX}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  onKeyDown={leaveField}
+            {asked && words && (
+              <div className="border-b border-white/8 pb-1.5">
+                <PinPrompt
+                  field={pinField}
+                  heading={
+                    <p className="flex items-center gap-2 pb-2 font-semibold">
+                      {needs === "household" ? (
+                        <House aria-hidden className="size-4 text-muted-foreground" />
+                      ) : (
+                        <Avatar profile={asked} size={18} />
+                      )}
+                      {words.heading}
+                    </p>
+                  }
+                  prompt={words.prompt}
+                  label={words.label}
+                  action={change.isPending ? t("Switching…") : t("Switch")}
+                  busy={change.isPending}
+                  wrong={wrongPin ? words.wrong : null}
+                  pin={pin}
+                  onPin={setPin}
+                  onSubmit={() => {
+                    if (pin && !change.isPending) change.mutate(asked.id);
+                  }}
+                  onCancel={forgetPin}
                 />
-                <Button
-                  type="submit"
-                  size="sm"
-                  variant="primary"
-                  aria-disabled={!trimmed || undefined}
-                  aria-busy={busy("create") || undefined}
-                >
-                  {busy("create") ? t("Adding…") : t("Add")}
-                </Button>
-              </form>
-            ) : (
-              <button
-                ref={newButton}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setNaming(true)}
-                className={cn(
-                  menuItem,
-                  "flex h-9 w-full items-center gap-2.5 px-2 text-left hover:bg-white/10 focus-visible:bg-white/10",
-                )}
-              >
-                <Plus aria-hidden className="size-[15px] text-muted-foreground" />
-                {t("New profile")}
-              </button>
+              </div>
             )}
-            {!kidsActive && list.isSuccess && (
+            {failed && (
+              <Failure text={describeProfileError(change.error)} onRetry={() => send(failed)} />
+            )}
+            {active && list.isSuccess && (
               <button
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   setOpen(false);
-                  setConfirming(null);
-                  stopNaming();
                   forgetPin();
                   setManaging("next");
                 }}
@@ -389,61 +286,25 @@ export function ProfileMenu() {
                   "flex h-9 w-full items-center gap-2.5 px-2 text-left hover:bg-white/10 focus-visible:bg-white/10",
                 )}
               >
-                <Lock aria-hidden className="size-[15px] text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate">{t("Manage profiles")}</span>
-                <span className="text-xs leading-[14px] text-muted-foreground">{t("PIN")}</span>
+                {main ? (
+                  <Users aria-hidden className="size-[15px] text-muted-foreground" />
+                ) : (
+                  <Pencil aria-hidden className="size-[15px] text-muted-foreground" />
+                )}
+                <span className="min-w-0 flex-1 truncate">
+                  {main ? t("Manage profiles") : t("Edit your profile")}
+                </span>
               </button>
             )}
-            {asking && (
-              <PinPrompt
-                field={pinField}
-                prompt={promptFor(asking, profiles)}
-                action={
-                  asking.kind === "switch"
-                    ? busy("switch")
-                      ? t("Switching…")
-                      : t("Switch")
-                    : asking.kind === "create"
-                      ? busy("create")
-                        ? t("Adding…")
-                        : t("Add")
-                      : busy("remove")
-                        ? t("Deleting…")
-                        : t("Delete")
-                }
-                busy={change.isPending}
-                wrong={wrongPin}
-                pin={pin}
-                onPin={setPin}
-                onSubmit={() => {
-                  if (pin && !change.isPending) change.mutate(asking);
-                }}
-                onCancel={forgetPin}
-              />
-            )}
-            {failed && (
-              <Failure text={describeProfileError(change.error)} onRetry={() => send(failed)} />
-            )}
-            <p className="px-2 pt-2 pb-1 text-xs text-muted-foreground">
-              {t(
-                "Recordings and downloads are shared. Lists, progress and favourites stay with each profile.",
-              )}
-            </p>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
-      {managing === true && <ProfileManager onClose={() => setManaging(false)} />}
+      {managing === true &&
+        (main ? (
+          <ProfileManager overSettings onClose={() => setManaging(false)} />
+        ) : (
+          <ProfileEditor onClose={() => setManaging(false)} />
+        ))}
     </Popover.Root>
   );
-}
-
-/** What the PIN is asked for, naming the profile the change is about. */
-function promptFor(next: Change, profiles: readonly LocalProfile[]): string {
-  if (next.kind === "create") return t("Enter the PIN to add {name}.", { name: next.name });
-  const profile = profiles.find((row) => row.id === next.id);
-  const name = profile ? nameOf(profile) : "";
-
-  return next.kind === "switch"
-    ? t("Enter the PIN to switch to {name}.", { name })
-    : t("Enter the PIN to delete {name}.", { name });
 }

@@ -26,6 +26,12 @@ const SETTINGS_CONTROLS = [
     label: "Interface language",
     synonyms: "settings.search.interface",
   },
+  {
+    id: "profiles",
+    section: "general",
+    label: "Profiles",
+    synonyms: "settings.search.profiles",
+  },
   { id: "audio", section: "playback", label: "Audio in", synonyms: "settings.search.audio" },
   {
     id: "keyboard-shortcuts",

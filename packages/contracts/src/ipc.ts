@@ -94,8 +94,10 @@ import type { ChosenChannel } from "./library.ts";
 import {
   ActiveProfileSchema,
   KidsProfilePolicySchema,
+  ProfilePictureSchema,
   type KidsPolicy,
   type ActiveProfile,
+  type ProfileSession,
   type ProfileRequest,
   type LocalProfile,
 } from "./profiles.ts";
@@ -343,11 +345,43 @@ export const ipcInputs = {
   /** Takes a reminder's notice in the window down for this run; it stays listed. */
   "reminders.dismiss": () => type({ id: "string > 0" }),
   "profiles.active": none,
+  "profiles.session": none,
   "profiles.list": none,
+  /**
+   * Main only. `pin` is the household PIN once one is set. A kids profile is created together
+   * with its empty approvals, and with `newPin` as the first household PIN when none is set yet.
+   */
   "profiles.create": () =>
-    type({ name: "string > 0", current: ActiveProfileSchema(), "pin?": "string" }),
+    type({
+      name: "string > 0",
+      current: ActiveProfileSchema(),
+      "pin?": "string",
+      "newPin?": "string",
+      "kids?": "boolean",
+      "picture?": ProfilePictureSchema(),
+    }),
+  /**
+   * `pin` is the destination's personal PIN when it asks for one, or, leaving a kids profile for
+   * an adult one without a personal PIN, the household PIN. Selecting the locked active profile
+   * with its PIN unlocks it.
+   */
   "profiles.switch": () =>
     type({ id: "string > 0", current: ActiveProfileSchema(), "pin?": "string" }),
+  /**
+   * One profile's picture and personal PIN settings, saved together. A viewer edits their own; Main
+   * also sets a kids profile's PIN settings. `pin` proves the current personal PIN before changing
+   * or removing it, or the household PIN when Main changes a kids profile's PIN settings.
+   * `newPin: null` removes the personal PIN and with it `requirePin`.
+   */
+  "profiles.edit": () =>
+    type({
+      id: "string > 0",
+      current: ActiveProfileSchema(),
+      "picture?": ProfilePictureSchema().or("null"),
+      "requirePin?": "boolean",
+      "pin?": "string",
+      "newPin?": "string | null",
+    }),
   "profiles.remove": () =>
     type({ id: "string > 0", current: ActiveProfileSchema(), "pin?": "string" }),
   "profiles.policy": () => type({ current: ActiveProfileSchema(), "pin?": "string" }),
@@ -963,9 +997,12 @@ export interface IpcOutputs {
    * Fails while the profiles can't be read or written, rather than guess one.
    */
   "profiles.active": ActiveProfile;
+  /** The active viewer and whether this run still waits for their PIN. */
+  "profiles.session": ProfileSession;
   "profiles.list": readonly LocalProfile[];
   "profiles.create": LocalProfile;
   "profiles.switch": ActiveProfile;
+  "profiles.edit": LocalProfile;
   "profiles.remove": null;
   "profiles.policy": KidsPolicy;
   "profiles.setPolicy": KidsPolicy;

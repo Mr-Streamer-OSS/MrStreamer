@@ -15,6 +15,10 @@ export const nl: Translation = {
   "Kids policy: enter the correct PIN.": "Kinderbeleid: voer de juiste pincode in.",
   "Kids policy: this content or action is not approved.":
     "Kinderbeleid: deze inhoud of actie is niet goedgekeurd.",
+  "Profile PIN: enter the correct PIN.": "Profielpincode: voer de juiste pincode in.",
+  "Only the Main profile can do this.": "Alleen het hoofdprofiel kan dit doen.",
+  "Only this profile can change its own settings.":
+    "Alleen dit profiel kan zijn eigen instellingen wijzigen.",
   "A channel can't be its own fallback.": "Een zender kan niet zijn eigen reserve zijn.",
   "This channel can't keep more fallback channels, counting those you can't see now.":
     "Deze zender kan geen reservezenders meer bewaren, ook die je nu niet ziet tellen mee.",
@@ -2090,4 +2094,109 @@ export const nl: Translation = {
     one: "{count} nieuwe aflevering",
     other: "{count} nieuwe afleveringen",
   },
+  // Profiles: pictures, personal PINs, Main and the lock screen.
+  Main: "Hoofd",
+  Adult: "Volwassene",
+  Fox: "Vos",
+  Owl: "Uil",
+  Whale: "Walvis",
+  Frog: "Kikker",
+  Bear: "Beer",
+  Octopus: "Octopus",
+  Robot: "Robot",
+  Cactus: "Cactus",
+  Initial: "Initiaal",
+  "Your profile": "Je profiel",
+  "Set a PIN first.": "Stel eerst een pincode in.",
+  "Enter your current PIN.": "Voer je huidige pincode in.",
+  "That isn't {name}'s PIN.": "Dat is niet de pincode van {name}.",
+  "That isn't the household PIN.": "Dat is niet de gezinspincode.",
+  "Your PIN": "Je pincode",
+  "{name}'s PIN": "Pincode van {name}",
+  "Removed when you save": "Verdwijnt bij bewaren",
+  Set: "Ingesteld",
+  "Not set": "Niet ingesteld",
+  "Set PIN": "Pincode instellen",
+  "Remove PIN": "Pincode verwijderen",
+  "Keep PIN": "Pincode houden",
+  "Ask for {name}'s PIN when opening {name}":
+    "Vraag de pincode van {name} bij het openen van {name}",
+  "Current PIN to save this": "Huidige pincode om dit te bewaren",
+  "Current PIN": "Huidige pincode",
+  "Set by {name}": "Ingesteld door {name}",
+  "Default manages who is here and what Kids can open.":
+    "Standaard beheert wie hier is en wat kinderen mogen openen.",
+  "{name} needs their PIN to open.": "{name} opent met de eigen pincode.",
+  "Opening…": "Openen…",
+  "Other profiles": "Andere profielen",
+  "Household PIN · set": "Gezinspincode · ingesteld",
+  "No household PIN yet": "Nog geen gezinspincode",
+  "Main profile": "Hoofdprofiel",
+  "Only Main adds and deletes profiles and sets Kids approvals. Default stays Main.":
+    "Alleen het hoofdprofiel voegt profielen toe of verwijdert ze en bepaalt wat kinderen mogen. Standaard blijft het hoofdprofiel.",
+  "Unsaved changes": "Niet-bewaarde wijzigingen",
+  "Set a household PIN before saving a kids profile.":
+    "Stel een gezinspincode in voor je een kinderprofiel bewaart.",
+  "Close without saving {count} changes?": {
+    one: "Sluiten zonder {count} wijziging te bewaren?",
+    other: "Sluiten zonder {count} wijzigingen te bewaren?",
+  },
+  "{count} unsaved changes": {
+    one: "{count} niet-bewaarde wijziging",
+    other: "{count} niet-bewaarde wijzigingen",
+  },
+  "Keep editing": "Verder bewerken",
+  "Set household PIN": "Gezinspincode instellen",
+  "Household PIN": "Gezinspincode",
+  "Main · You": "Hoofd · Jij",
+  "{count} allowed": { one: "{count} toegestaan", other: "{count} toegestaan" },
+  "Kids · Nothing allowed yet": "Kinderen · Nog niets toegestaan",
+  "Adult · own PIN": "Volwassene · eigen pincode",
+  "Kids profile · opens only what you allow here":
+    "Kinderprofiel · opent alleen wat je hier toestaat",
+  "Adult profile · opens everything": "Volwassenenprofiel · opent alles",
+  "Each approval is one source. Approving a channel's HD stream doesn't approve its SD stream, another provider or a downloaded copy.":
+    "Elke toestemming geldt voor één bron. De HD-stream van een zender toestaan staat de SD-stream, een andere provider of een gedownloade kopie niet toe.",
+  "Make {name} an adult profile": "Maak van {name} een volwassenenprofiel",
+  "Make {name} a kids profile": "Maak van {name} een kinderprofiel",
+  "Delete {name}…": "{name} verwijderen…",
+  "This profile": "Dit profiel",
+  "Enter a name.": "Voer een naam in.",
+  "New kids profile": "Nieuw kinderprofiel",
+  "{name} wasn't created": "{name} is niet aangemaakt",
+  "Nothing was saved, so there is no {name} profile without Kids limits.":
+    "Er is niets bewaard, dus er is geen profiel {name} zonder kinderbeperkingen.",
+  Profile: "Profiel",
+  "Arrow keys move, Space picks. {name} can change it later.":
+    "Pijltjestoetsen verplaatsen, Spatie kiest. {name} kan het later wijzigen.",
+  "Set a household PIN": "Stel een gezinspincode in",
+  "Needed to manage profiles, add or delete one, and leave Kids for an adult without their own PIN.":
+    "Nodig om profielen te beheren, toe te voegen of te verwijderen, en om een kinderprofiel te verlaten voor een volwassene zonder eigen pincode.",
+  "{name} starts with nothing allowed. Choose what {name} can open after creating.":
+    "{name} begint zonder iets toegestaan. Kies na het aanmaken wat {name} mag openen.",
+  "{name} opens with one click until {name} sets a PIN.":
+    "{name} opent met één klik tot {name} een pincode instelt.",
+  "Create {name}": "{name} aanmaken",
+  Create: "Aanmaken",
+  "Change household PIN": "Gezinspincode wijzigen",
+  "This can't be undone.": "Dit kan niet ongedaan worden.",
+  "Goes with {name}": "Verdwijnt met {name}",
+  "Watchlist, favourites, recent channels, progress, watched marks and settings":
+    "Kijklijst, favorieten, recente zenders, voortgang, gezien-markeringen en instellingen",
+  Stays: "Blijft",
+  "Downloads, recordings, subscriptions, guides and every other profile":
+    "Downloads, opnames, abonnementen, gidsen en elk ander profiel",
+  "{name} has no PIN. Enter the household PIN to leave Kids.":
+    "{name} heeft geen pincode. Voer de gezinspincode in om Kinderen te verlaten.",
+  "Enter {name}'s own PIN to leave Kids.":
+    "Voer de eigen pincode van {name} in om Kinderen te verlaten.",
+  "Watching now": "Kijkt nu",
+  "Needs a PIN": "Vraagt een pincode",
+  "Edit your profile": "Je profiel bewerken",
+  "{count} people · Default is Main": {
+    one: "{count} persoon · Standaard is het hoofdprofiel",
+    other: "{count} personen · Standaard is het hoofdprofiel",
+  },
+  "You're {name} · Default is Main": "Je bent {name} · Standaard is het hoofdprofiel",
+  "settings.search.profiles": "mensen persoon kijker kinderen pincode foto avatar hoofd gezin",
 };
