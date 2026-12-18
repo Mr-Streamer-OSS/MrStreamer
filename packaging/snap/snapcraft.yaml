@@ -6,15 +6,11 @@ base: core24
 adopt-info: mr-streamer
 summary: A clean, fast, open-source IPTV player
 description: |
-  Mr. Streamer plays live TV, movies and series from your own IPTV subscription, through an
-  Xtream Codes login or an M3U playlist. It comes with no channels or content of its own.
+  Mr. Streamer plays live TV, movies and series from your own IPTV subscription, through an Xtream Codes login or an M3U playlist. It comes with no channels or content of its own.
 
-  Browse channels with their programme guide, keep favourites and a watchlist, carry on where
-  you stopped, save copies to watch offline, and record live programmes. Subtitles and audio
-  tracks are yours to choose.
+  Browse channels with their programme guide, keep favourites and a watchlist, carry on where you stopped, save copies to watch offline, and record live programmes. Subtitles and audio tracks are yours to choose.
 
-  Saving a login requires a working Secret Portal. Unlock your desktop keyring before
-  connecting. Use the controls in the player for playback.
+  Linux demo screenshots show Home, the programme guide and series details. Footage courtesy of NASA and the U.S. National Park Service.
 grade: stable
 confinement: strict
 license: GPL-3.0-only
