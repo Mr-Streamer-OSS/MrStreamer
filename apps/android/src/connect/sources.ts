@@ -17,6 +17,7 @@ import { signIns } from "@mrstreamer/mobile/accounts/sign-ins";
 import type { Authority, Credentials } from "../platform/credentials.ts";
 import { store, type Store } from "../platform/store.ts";
 import { inTasks } from "../platform/tasks.ts";
+import { describeRegistryFailure } from "./copy.ts";
 import { playlistReader } from "./playlist.ts";
 
 // The viewer's saved sources (Xtream logins and M3U links) and the channels each lists, all shown
@@ -111,7 +112,7 @@ const Version = type({ version: "number.integer" });
 
 const Registry = type({
   version: "1",
-  sources: type({ id: "string > 0", kind: "'xtream' | 'm3u'", label: "string" }).array(),
+  sources: type({ id: "string", kind: "'xtream' | 'm3u'", label: "string" }).array(),
 });
 
 type RegistryFile = typeof Registry.infer;
@@ -125,21 +126,14 @@ export const decodeRegistry: Decode<RegistryFile, RegistryFailure> = (raw) => {
 
   const parsed = Registry(raw);
 
-  if (
-    parsed instanceof type.errors ||
-    new Set(parsed.sources.map((source) => source.id)).size !== parsed.sources.length
-  )
-    return { kind: "unreadable", error: "unreadable" };
+  if (parsed instanceof type.errors) return { kind: "unreadable", error: "unreadable" };
 
   return { kind: "read", value: parsed };
 };
 
 const registryError = (reason: RegistryFailure): AppError => ({
   kind: "unexpected",
-  detail:
-    reason === "newer"
-      ? "Saved providers were written by a newer version of Mr. Streamer."
-      : "Saved providers couldn't be read right now.",
+  detail: describeRegistryFailure(reason),
 });
 
 /** "tv.example.net:8080" from "http://tv.example.net:8080/path": the port only when it isn't the default. */

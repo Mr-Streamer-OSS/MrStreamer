@@ -198,8 +198,10 @@ the android-emulator skill's cleanup procedure.
   every host, since viewers type their own providers' addresses; https keeps Android's default
   certificate checks, system authorities only. Provider requests keep no HTTP cache and send or
   store no cookies.
-- **Launch.** Restore erases every sealed authority that `sources.json` doesn't name, so a
-  damaged list or a connect cut short leaves no login behind.
+- **Launch.** Restore erases orphaned sealed authorities only after an authoritative read of the
+  committed `sources.json` (or when it is genuinely absent on first launch), so a connect cut short
+  leaves no login behind while an unreadable, malformed, newer or uncommitted temporary registry
+  keeps saved logins and bytes intact for Retry.
 - **Temporary copies.** `src/connect/playlist.ts` reads M3U links under the iOS app's limits, and
   `src/platform/storage.ts`, `store.ts` and `tasks.ts` follow the iOS app's. The card "Share mobile account
   and catalogue behavior without changing iOS outcomes" owns their one shared replacement.

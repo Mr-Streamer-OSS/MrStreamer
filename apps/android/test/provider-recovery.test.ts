@@ -10,7 +10,9 @@ import type { Reminder } from "../src/reminders/rules.ts";
 
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(),
+  dirs: new Set<string>(),
   refuseRead: new Set<string>(),
+  refuseList: false,
 }));
 
 const sealed = vi.hoisted(() => ({
@@ -38,6 +40,13 @@ const nav = vi.hoisted(() => ({
 
 vi.mock("expo-file-system", () => ({
   Paths: { document: "test-doc" },
+  Directory: class {
+    list() {
+      if (disk.refuseList) throw new Error("EACCES");
+
+      return [...disk.files.keys(), ...disk.dirs].map((name) => ({ name }));
+    }
+  },
   File: class {
     readonly name: string;
     constructor(_folder: string, name: string) {
@@ -248,7 +257,9 @@ let root: ReturnType<typeof createRoot> | null = null;
 
 function seedSavedState() {
   disk.files.clear();
+  disk.dirs.clear();
   disk.refuseRead.clear();
+  disk.refuseList = false;
   sealed.entries.clear();
   sealed.retainCalls.length = 0;
   nav.pushed.length = 0;
@@ -284,7 +295,7 @@ beforeEach(() => {
 afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = null;
-  container?.remove();
+  window.document.body.innerHTML = "";
   container = null;
 });
 
@@ -332,6 +343,15 @@ describe("platform storage readJsonResult", () => {
     // Orphaned `.next` without committed file is unreadable, never missing or promoted.
     disk.files.delete("sources.json");
     expect(read()).toEqual({ kind: "unreadable", error: "unreadable" });
+
+    // A directory at the registry path or an unreadable parent folder is unreadable, never missing.
+    disk.files.clear();
+    disk.dirs.add("sources.json");
+    expect(read()).toEqual({ kind: "unreadable", error: "unreadable" });
+    disk.dirs.clear();
+    disk.refuseList = true;
+    expect(read()).toEqual({ kind: "unreadable", error: "unreadable" });
+    disk.refuseList = false;
   });
 });
 
@@ -437,9 +457,14 @@ describe("Android provider recovery integration", () => {
         });
         expect(nav.pushed).toContain("/offline");
 
-        // Retrying while still broken keeps failure state, announces it, and deletes nothing.
+        // Retrying while still broken keeps failure state, deduplicates rapid double-taps, and deletes nothing.
         await act(async () => {
-          connectEl.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')?.click();
+          const retryButton = connectEl.querySelector<HTMLButtonElement>(
+            'button[aria-label="Retry"]',
+          );
+
+          retryButton?.click();
+          retryButton?.click();
         });
         expect(sources.state.get()).toEqual({ kind: "failed", reason });
         expect(nav.announced.length).toBe(1);

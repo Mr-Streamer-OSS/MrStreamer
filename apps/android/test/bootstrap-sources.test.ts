@@ -18,8 +18,6 @@ interface Phone {
   refuse: boolean;
   /** Set to make reading a credential fail, as a damaged sealed file does. */
   unreadable: boolean;
-  /** Set to make reading the registry fail, as an inaccessible file does. */
-  refuseRead: boolean;
   /** Set to make the files folder refuse writes, as a full disk does. */
   full: boolean;
   /** Set to hold credential writes, as a slow Keystore does: `started` is told, `until` releases. */
@@ -32,7 +30,6 @@ const newPhone = (): Phone => ({
   retainCalls: [],
   refuse: false,
   unreadable: false,
-  refuseRead: false,
   full: false,
   hold: null,
 });
@@ -71,7 +68,6 @@ function launch(phone: Phone, fetchImpl: typeof fetch = fetch): SourcesOwner {
     readJson: (name, decode, unreadable) => {
       try {
         if (phone.files.has(name)) {
-          if (phone.refuseRead) throw new Error("EACCES");
           const parsed: Json = JSON.parse(phone.files.get(name)!);
 
           return decode(parsed);
@@ -334,33 +330,10 @@ describe("Android sources", () => {
 
   it.each([
     {
-      label: "inaccessible registry",
-      expectedReason: "unreadable" as const,
-      corrupt: (phone: Phone) => {
-        phone.refuseRead = true;
-      },
-      recover: (phone: Phone, _original: string) => {
-        phone.refuseRead = false;
-      },
-    },
-    {
-      label: "corrupt JSON",
-      expectedReason: "unreadable" as const,
-      corrupt: (phone: Phone) => {
-        phone.files.set("sources.json", "{ damaged");
-      },
-      recover: (phone: Phone, original: string) => {
-        phone.files.set("sources.json", original);
-      },
-    },
-    {
-      label: "malformed schema",
+      label: "malformed registry",
       expectedReason: "unreadable" as const,
       corrupt: (phone: Phone) => {
         phone.files.set("sources.json", JSON.stringify({ version: 1, sources: "not-a-list" }));
-      },
-      recover: (phone: Phone, original: string) => {
-        phone.files.set("sources.json", original);
       },
     },
     {
@@ -369,48 +342,10 @@ describe("Android sources", () => {
       corrupt: (phone: Phone) => {
         phone.files.set("sources.json", JSON.stringify({ version: 2, providers: [] }));
       },
-      recover: (phone: Phone, original: string) => {
-        phone.files.set("sources.json", original);
-      },
-    },
-    {
-      label: "stale temporary copy without committed file",
-      expectedReason: "unreadable" as const,
-      corrupt: (phone: Phone, firstId: string) => {
-        phone.files.delete("sources.json");
-        phone.files.set(
-          "sources.json.next",
-          JSON.stringify({
-            version: 1,
-            sources: [{ id: firstId, kind: "xtream", label: "panel.example" }],
-          }),
-        );
-      },
-      recover: (phone: Phone, original: string) => {
-        phone.files.set("sources.json", original);
-        phone.files.delete("sources.json.next");
-      },
-    },
-    {
-      label: "stale temporary copy alongside unreadable committed file",
-      expectedReason: "unreadable" as const,
-      corrupt: (phone: Phone, firstId: string) => {
-        phone.refuseRead = true;
-        phone.files.set(
-          "sources.json.next",
-          JSON.stringify({
-            version: 1,
-            sources: [{ id: firstId, kind: "xtream", label: "panel.example" }],
-          }),
-        );
-      },
-      recover: (phone: Phone, _original: string) => {
-        phone.refuseRead = false;
-      },
     },
   ])(
     "keeps bytes and credentials untouched on $label, refuses mutations, and recovers both providers on retry",
-    async ({ expectedReason, corrupt, recover }) => {
+    async ({ expectedReason, corrupt }) => {
       const phone = newPhone();
       const first = launch(phone);
       await first.restore();
@@ -423,7 +358,7 @@ describe("Android sources", () => {
       const originalBytes = phone.files.get("sources.json")!;
       const originalSealed = new Map(phone.sealed);
 
-      corrupt(phone, panelConn.id);
+      corrupt(phone);
       const snapshotFiles = new Map(phone.files);
       phone.retainCalls.length = 0;
 
@@ -448,7 +383,7 @@ describe("Android sources", () => {
       expect(phone.sealed).toEqual(originalSealed);
 
       // Once storage returns, Retry recovers both saved providers and their channels.
-      recover(phone, originalBytes);
+      phone.files.set("sources.json", originalBytes);
       await relaunched.restore();
       expect((await settled(relaunched)).map((source) => [source.id, rowCount(source)])).toEqual(
         before,

@@ -45,3 +45,11 @@ const dutch = {
 };
 
 export const t = catalogue(english, { "nl-NL": dutch });
+
+/** Localized message for a saved provider registry that couldn't be read or came from a newer app. */
+export const describeRegistryFailure = (reason: "unreadable" | "newer"): string =>
+  reason === "newer"
+    ? t(
+        "Saved providers were written by a newer version of Mr. Streamer. Your logins and downloads weren't deleted.",
+      )
+    : t("Saved providers couldn't be read right now. Your logins and downloads weren't deleted.");

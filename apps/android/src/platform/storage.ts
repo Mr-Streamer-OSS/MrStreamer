@@ -1,6 +1,6 @@
 import type { Json } from "@mrstreamer/contracts/json";
 import type { Decode, FileRead } from "@mrstreamer/contracts/persisted-file";
-import { File, Paths } from "expo-file-system";
+import { Directory, File, Paths } from "expo-file-system";
 
 // Whole JSON files in the app's private files folder, which Android deletes with the app and,
 // with backups off (app.json), never restores elsewhere. A write goes to a file beside it first,
@@ -49,6 +49,11 @@ export function readJsonResult<A, E>(
 
     if (pendingOf(name).exists)
       return { kind: "unreadable", error: unreadable(new Error("Uncommitted temporary file")) };
+
+    const entries = new Directory(Paths.document).list();
+
+    if (entries.some((entry) => entry.name === name || entry.name === `${name}.next`))
+      return { kind: "unreadable", error: unreadable(new Error("Unexpected registry entry")) };
 
     return { kind: "missing" };
   } catch (cause) {

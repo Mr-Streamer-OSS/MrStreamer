@@ -1,9 +1,8 @@
 import { ExploreEntry } from "../preview/controls.tsx";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, ScrollView, Text, View } from "react-native";
+import { AccessibilityInfo, Pressable, ScrollView, Text, View } from "react-native";
 import { router } from "expo-router";
-import { t as connectT } from "../connect/copy.ts";
-import type { RegistryFailure } from "../connect/sources.ts";
+import { describeRegistryFailure, t as connectT } from "../connect/copy.ts";
 import { t } from "../downloads/copy.ts";
 import { Icon, Press } from "../library/parts.tsx";
 import { useLocale } from "../live/catalogue.ts";
@@ -11,24 +10,18 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { sources } from "../bootstrap/sources.ts";
 import { ConnectScreen } from "../connect/connect-screen.tsx";
 import { useStore } from "../platform/store.ts";
+import { useKeyboardFocus } from "../ui/focus.ts";
 import { colors } from "../ui/theme.ts";
-
-const registryMessage = (reason: RegistryFailure) =>
-  reason === "newer"
-    ? connectT(
-        "Saved providers were written by a newer version of Mr. Streamer. Your logins and downloads weren't deleted.",
-      )
-    : connectT(
-        "Saved providers couldn't be read right now. Your logins and downloads weren't deleted.",
-      );
 
 /** The first source, or a retryable recovery view when the saved provider list couldn't be read. */
 export default function Connect() {
   useLocale();
   const state = useStore(sources.state);
   const insets = useSafeAreaInsets();
+  const retryFocus = useKeyboardFocus();
   const [hasDownloads, setHasDownloads] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const retryingRef = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -68,12 +61,15 @@ export default function Connect() {
   }, []);
 
   async function retryRestore() {
-    if (retrying) return;
+    if (retryingRef.current) return;
+    retryingRef.current = true;
     setRetrying(true);
 
     try {
       await sources.restore();
     } finally {
+      retryingRef.current = false;
+
       if (mounted.current) setRetrying(false);
     }
 
@@ -81,7 +77,7 @@ export default function Connect() {
     const next = sources.state.get();
 
     if (next.kind === "failed")
-      AccessibilityInfo.announceForAccessibility(registryMessage(next.reason));
+      AccessibilityInfo.announceForAccessibility(describeRegistryFailure(next.reason));
   }
 
   const downloadsRow = hasDownloads ? (
@@ -164,20 +160,24 @@ export default function Connect() {
                   paddingTop: 2,
                 }}
               >
-                {registryMessage(state.reason)}
+                {describeRegistryFailure(state.reason)}
               </Text>
             </View>
-            <Press
-              label={retrying ? connectT("Retrying") : connectT("Retry")}
-              onPress={() => {
-                if (!retrying) void retryRestore();
-              }}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={retrying ? connectT("Retrying") : connectT("Retry")}
+              accessibilityState={{ disabled: retrying }}
+              disabled={retrying}
+              onPress={() => void retryRestore()}
+              {...retryFocus.handlers}
+              android_ripple={{ color: colors.ripple }}
               style={{
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 16,
                 minHeight: 48,
                 paddingHorizontal: 16,
+                ...(retryFocus.focused ? { backgroundColor: colors.focus } : null),
               }}
             >
               <Icon name="refresh" color={retrying ? colors.secondary : colors.text} />
@@ -192,7 +192,7 @@ export default function Connect() {
               >
                 {retrying ? connectT("Retrying") : connectT("Retry")}
               </Text>
-            </Press>
+            </Pressable>
             {downloadsRow}
           </ScrollView>
         </View>
