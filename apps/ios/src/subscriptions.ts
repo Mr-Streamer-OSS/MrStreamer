@@ -5,8 +5,9 @@ import { type } from "arktype";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import { PlaylistMapping } from "@mrstreamer/contracts/playlist";
 import { sha256Hex } from "@mrstreamer/core/sha256";
+import { File, Paths } from "expo-file-system";
 import { DEMO_ID } from "./demo.ts";
-import { readJson, writeJson } from "./files.ts";
+import { writeJson } from "./files.ts";
 import type { SavedState } from "./storage.ts";
 import { defined } from "@mrstreamer/core/defined";
 
@@ -87,6 +88,9 @@ const RetiredPlaylist = lazy(() =>
 );
 
 const FILE = "subscriptions.json";
+const PENDING = `${FILE}.next`;
+const LEGACY_STATE = "state.json";
+const LEGACY_STATE_PENDING = `${LEGACY_STATE}.next`;
 
 /** Removed accounts remembered for their history; older ones are forgotten. */
 export const RETIRED_LIMIT = 16;
@@ -109,16 +113,22 @@ export interface RegistryFile {
   readonly opaque: Readonly<Record<string, Json | undefined>>;
 }
 
+export type RegistryFailure = "unreadable" | "corrupt" | "newer";
+
+export type RegistryRead =
+  | { readonly kind: "present"; readonly file: RegistryFile }
+  | { readonly kind: "absent"; readonly legacyState: boolean }
+  | { readonly kind: "failed"; readonly reason: RegistryFailure };
+
 const DemoValue = lazy(() => type({ version: "1", state: "'active' | 'erasing'" }));
+const NewerVersion = lazy(() => type("number > 1"));
 
-/** A bad demo field never invalidates the unchanged personal envelope. */
-export function readRegistry(): RegistryFile | null {
-  const read = readJson(FILE);
+const isJsonObject = (value: Json): value is JsonObject =>
+  type.keywords.object.root.allows(value) && !isCallable(value) && !Array.isArray(value);
 
-  const object = (value: Json): value is JsonObject =>
-    type.keywords.object.root.allows(value) && !isCallable(value) && !Array.isArray(value);
-
-  if (!object(read)) return null;
+/** Decodes one registry JSON payload. A bad demo field never invalidates the personal envelope. */
+function decodeRegistry(read: Json): RegistryRead {
+  if (!isJsonObject(read)) return { kind: "failed", reason: "corrupt" };
 
   const {
     version,
@@ -131,6 +141,17 @@ export function readRegistry(): RegistryFile | null {
     ...extra
   } = read;
 
+  if (NewerVersion().allows(version)) {
+    return { kind: "failed", reason: "newer" };
+  }
+
+  if (
+    (playlists !== undefined && !Array.isArray(playlists)) ||
+    (retiredPlaylists !== undefined && !Array.isArray(retiredPlaylists))
+  ) {
+    return { kind: "failed", reason: "corrupt" };
+  }
+
   const saved = readable(playlists, SavedPlaylist());
   const gone = readable(retiredPlaylists, RetiredPlaylist());
 
@@ -142,21 +163,96 @@ export function readRegistry(): RegistryFile | null {
     ...defined({ erasing }),
   });
 
-  if (parsed instanceof type.errors) return null;
+  if (parsed instanceof type.errors) return { kind: "failed", reason: "corrupt" };
   const { demo, ...rest } = extra;
   // Kept for the next write, which puts them back beside this build's own.
   const opaque = { ...rest, ...fields({ playlists: saved.unread, retiredPlaylists: gone.unread }) };
   const marker = DemoValue()(demo);
 
   return {
-    registry: parsed,
-    opaque,
-    demo: !Object.hasOwn(extra, "demo")
-      ? { kind: "absent" }
-      : marker instanceof type.errors
-        ? { kind: "unreadable", raw: demo }
-        : { kind: marker.state },
+    kind: "present",
+    file: {
+      registry: parsed,
+      opaque,
+      demo: !Object.hasOwn(extra, "demo")
+        ? { kind: "absent" }
+        : marker instanceof type.errors
+          ? { kind: "unreadable", raw: demo }
+          : { kind: marker.state },
+    },
   };
+}
+
+/** Reads and decodes one named registry file without falling back to any other file. */
+function readCandidate(name: string): RegistryRead {
+  let text: string;
+
+  try {
+    text = new File(Paths.document, name).textSync();
+  } catch {
+    return { kind: "failed", reason: "unreadable" };
+  }
+
+  let raw: Json;
+
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { kind: "failed", reason: "corrupt" };
+  }
+
+  return decodeRegistry(raw);
+}
+
+/**
+ * Reads the saved registry strictly from Documents, telling confirmed absence from an unreadable,
+ * corrupt or newer file. When the primary file exists, a temporary `.next` file beside it is never
+ * used as a fallback; `.next` is read only when the primary is confirmed absent.
+ */
+export function loadRegistry(): RegistryRead {
+  let names: ReadonlySet<string>;
+
+  try {
+    // Listing throws when Documents is inaccessible; File.exists can silently answer false.
+    names = new Set(Paths.document.list().map((entry) => entry.name));
+  } catch {
+    return { kind: "failed", reason: "unreadable" };
+  }
+
+  if (names.has(FILE)) return readCandidate(FILE);
+
+  if (names.has(PENDING)) return readCandidate(PENDING);
+
+  const legacyName = names.has(LEGACY_STATE)
+    ? LEGACY_STATE
+    : names.has(LEGACY_STATE_PENDING)
+      ? LEGACY_STATE_PENDING
+      : null;
+
+  if (legacyName !== null) {
+    let text: string;
+
+    try {
+      text = new File(Paths.document, legacyName).textSync();
+    } catch {
+      return { kind: "failed", reason: "unreadable" };
+    }
+
+    try {
+      JSON.parse(text);
+    } catch {
+      return { kind: "failed", reason: "corrupt" };
+    }
+  }
+
+  return { kind: "absent", legacyState: legacyName !== null };
+}
+
+/** The saved registry when readable and valid, else null (callers fail closed). */
+export function readRegistry(): RegistryFile | null {
+  const loaded = loadRegistry();
+
+  return loaded.kind === "present" ? loaded.file : null;
 }
 
 /** The entries of `list` that `schema` reads, and those it doesn't, as they are. */

@@ -56,7 +56,11 @@ function open() {
 function settle() {
   if (startup.get().kind === "open") return;
 
-  if (currentRoster().kind !== "ready") return;
+  const roster = currentRoster();
+
+  if (roster.kind === "failed") return open();
+
+  if (roster.kind !== "ready") return;
   const shows = restored && !readingSaved() && channelsWorkedOut() && titlesWorkedOut();
 
   if (expired || shows) open();

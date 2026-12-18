@@ -74,7 +74,6 @@ import {
   type Source,
 } from "./sources.ts";
 import {
-  firstLaunch,
   migrateRecentChannels,
   readState,
   rememberChannel,
@@ -86,16 +85,17 @@ import { store, useStore } from "./store.ts";
 import {
   EMPTY_REGISTRY,
   demoConflict,
+  loadRegistry,
   migrated,
   newSubscriptionId,
   playlistKey,
-  readRegistry,
   sameAccount,
   withoutPending,
   withoutSubscription,
   withPending,
   writeRegistry,
   type Registry,
+  type RegistryFailure,
   type RegistryFile,
   type PlaylistEntry,
   type SubscriptionEntry,
@@ -187,7 +187,9 @@ export interface Member {
 
 /** Registry known, independently of Keychain readiness. Ready with none: Connect shows. */
 export type Roster =
-  { readonly kind: "restoring" } | { readonly kind: "ready"; readonly members: readonly Member[] };
+  | { readonly kind: "restoring" }
+  | { readonly kind: "ready"; readonly members: readonly Member[] }
+  | { readonly kind: "failed"; readonly reason: RegistryFailure; readonly retrying: boolean };
 
 /** Every subscription's channels together. */
 export type Catalogue =
@@ -283,6 +285,18 @@ const loginFor = (entry: SubscriptionEntry, secret: string): readonly string[] =
 /** The registry as last written. */
 let registry: Registry = EMPTY_REGISTRY;
 let file: RegistryFile = { registry, demo: { kind: "absent" }, opaque: {} };
+
+/** Whether launch has authoritatively read or initialized the registry. */
+let registryLoaded = false;
+
+/** Active restore or retry attempt, so overlapping calls share one run. */
+let restoring: Promise<void> | null = null;
+
+const registryUnavailable = () =>
+  new AppFailure({
+    kind: "unexpected",
+    detail: "Your saved providers couldn't be read. Nothing was changed.",
+  });
 
 /** Personal cleanup must not turn a launch-time reserved id into demo authority mid-launch. */
 let demoReservedAtLaunch = false;
@@ -407,6 +421,7 @@ function commit(next: Registry) {
 }
 
 function commitFile(next: RegistryFile) {
+  if (!registryLoaded) throw registryUnavailable();
   writeRegistry(next);
   file = next;
   registry = next.registry;
@@ -911,18 +926,27 @@ function keyedBy(entry: SubscriptionEntry, link: string): SubscriptionEntry {
   return next;
 }
 
-/**
- * At launch: publishes the saved registry before waiting on Keychain or cleanup, then restores
- * each password independently. Resolves once those reads finish or are superseded, not provider
- * authentication or saved lists. The first launch clears secrets from an earlier install before
- * accepting new ones; beta 2's state migrates once, keeping its subscription id. Cleanup stays
- * serialized with edits.
- */
-export function restore(): Promise<void> {
-  const restored = serially(async () => {
-    const saved = readRegistry();
-    file = saved ?? { registry: migrated(readState()), demo: { kind: "absent" }, opaque: {} };
+function runRestore(): Promise<void> {
+  const attempt = serially(async () => {
+    if (registryLoaded) return null;
+    const loaded = loadRegistry();
+
+    if (loaded.kind === "failed") {
+      roster.set({ kind: "failed", reason: loaded.reason, retrying: false });
+
+      return null;
+    }
+
+    file =
+      loaded.kind === "present"
+        ? loaded.file
+        : {
+            registry: loaded.legacyState ? migrated(readState()) : EMPTY_REGISTRY,
+            demo: { kind: "absent" },
+            opaque: {},
+          };
     registry = file.registry;
+    registryLoaded = true;
     demoReservedAtLaunch ||= demoConflict(registry);
     reading.set(
       new Map(
@@ -935,14 +959,19 @@ export function restore(): Promise<void> {
     // Registry readiness chooses the real routes. It never grants credentials or cache access.
     syncRoster();
 
-    if (!saved && firstLaunch()) {
+    if (loaded.kind === "absent" && !loaded.legacyState) {
       await keychainSecrets.clear().catch(() => undefined);
-      writeState((state) => state);
+
+      try {
+        writeState((state) => state);
+      } catch {
+        // Shown from memory for now.
+      }
     }
 
     // A write that fails leaves the old files as they were, and the next launch tries again.
     try {
-      if (!saved) writeRegistry(file);
+      if (loaded.kind === "absent") writeRegistry(file);
       migrateRecentChannels();
     } catch {
       // Shown from memory for now.
@@ -963,30 +992,64 @@ export function restore(): Promise<void> {
     if (entriesOf().some((entry) => entry.kind === "demo")) signInDemo(null);
 
     return registry.subscriptions;
-  }).then(
-    (entries) =>
-      new Promise<void>((resolve, reject) => {
-        // A superseded Keychain request may never answer. Its reservation, not that obsolete
-        // promise, decides whether launch is still waiting for a password.
-        const settle = () => {
-          if ([...reading.get().values()].some((source) => source === null)) return;
-          stop();
-          resolve();
-        };
+  }).then((entries) => {
+    if (entries === null) return;
 
-        const stop = reading.subscribe(settle);
-        void Promise.all(entries.map(restorePassword)).then(settle, (cause: unknown) => {
-          stop();
-          reject(cause);
-        });
-        settle();
-      }),
-  );
+    return new Promise<void>((resolve, reject) => {
+      // A superseded Keychain request may never answer. Its reservation, not that obsolete
+      // promise, decides whether launch is still waiting for a password.
+      const settle = () => {
+        if ([...reading.get().values()].some((source) => source === null)) return;
+        stop();
+        resolve();
+      };
 
-  void restored.then(launchSettled, launchSettled);
-  void restored.then(retryDemoAfterLaunch, () => undefined);
+      const stop = reading.subscribe(settle);
+      void Promise.all(entries.map(restorePassword)).then(settle, (cause: unknown) => {
+        stop();
+        reject(cause);
+      });
+      settle();
+    });
+  });
 
-  return restored;
+  const settled = attempt.finally(() => {
+    if (restoring === settled) restoring = null;
+
+    if (registryLoaded) {
+      launchSettled();
+      retryDemoAfterLaunch();
+    }
+  });
+
+  restoring = settled;
+
+  return settled;
+}
+
+/**
+ * At launch: publishes the saved registry before waiting on Keychain or cleanup, then restores
+ * each password independently. Resolves once those reads finish or are superseded, not provider
+ * authentication or saved lists. When the registry cannot be read, refuses without writing files
+ * or clearing Keychain so `retryRestore` can recover it. Only confirmed absence clears prior-install
+ * secrets or migrates beta 2's state. Cleanup stays serialized with edits.
+ */
+export function restore(): Promise<void> {
+  if (registryLoaded) return launched;
+
+  return restoring ?? runRestore();
+}
+
+/** Retries reading the saved provider registry after a launch read failure. */
+export function retryRestore(): Promise<void> {
+  if (registryLoaded) return launched;
+
+  if (restoring) return restoring;
+  const now = roster.get();
+
+  if (now.kind === "failed") roster.set({ ...now, retrying: true });
+
+  return runRestore();
 }
 
 export type DemoPending = "downloads" | "history" | "saved-data" | "registry";
@@ -1053,6 +1116,8 @@ export const resetDemo = (): Promise<DemoStart> =>
 
 function activateDemo(): Promise<DemoStart> {
   return serially(async () => {
+    if (!registryLoaded) return { kind: "refused", reason: "registry-refused" };
+
     if (demoReserved()) return { kind: "refused", reason: "reserved-id" };
 
     if (file.demo.kind !== "absent") return { kind: "refused", reason: "marker-not-absent" };
@@ -1110,6 +1175,8 @@ async function demoSettlement(run: () => Promise<boolean>): Promise<boolean | "u
 
 async function eraseDemo(): Promise<DemoErase> {
   const staged = await serially(async () => {
+    if (!registryLoaded) return { kind: "refused", reason: "registry-refused" } as const;
+
     if (demoReserved()) return { kind: "refused", reason: "reserved-id" } as const;
 
     if (file.demo.kind === "unreadable")
@@ -1343,6 +1410,7 @@ const authenticate = (account: ProviderAccount, signal?: AbortSignal) =>
  * the id that the phone won't delete leave everything as it was too, and the promise rejects.
  */
 export async function add(input: LoginInput, signal?: AbortSignal): Promise<string | null> {
+  if (roster.get().kind === "failed") throw registryUnavailable();
   const { account } = parseLogin(input);
   const status = await authenticate(account, signal);
   const secret = account.kind === "xtream" ? account.password : account.link;
@@ -1357,6 +1425,8 @@ export async function add(input: LoginInput, signal?: AbortSignal): Promise<stri
         };
 
   return serially(async () => {
+    if (!registryLoaded) throw registryUnavailable();
+
     if (signal?.aborted) return null;
     const name = nameOf(input.name);
     const known = registry.subscriptions.find((entry) => sameAccount(entry, identity));
@@ -1480,6 +1550,7 @@ export async function update(
   change: { readonly name?: string; readonly password?: string },
   signal?: AbortSignal,
 ): Promise<void> {
+  if (roster.get().kind === "failed") throw registryUnavailable();
   const entry = registry.subscriptions.find((each) => each.id === id);
 
   if (!entry) throw new AppFailure({ kind: "no-subscription" });
@@ -1498,6 +1569,8 @@ export async function update(
   if (taken()) throw alreadySaved();
   const status = password ? await authenticate(accountOf(entry, password), signal) : null;
   await serially(async () => {
+    if (!registryLoaded) throw registryUnavailable();
+
     if (signal?.aborted) return;
     const now = registry.subscriptions.find((each) => each.id === id);
 
@@ -1565,6 +1638,7 @@ export async function update(
  */
 export function remove(id: string, { keepHistory }: { keepHistory: boolean }): Promise<void> {
   return serially(async () => {
+    if (!registryLoaded) throw registryUnavailable();
     const entry = registry.subscriptions.find((each) => each.id === id);
 
     if (!entry) return;
@@ -1900,6 +1974,7 @@ export const channelsWorkedOut = () =>
 
 /** Shows the channels from the parts there are, and works out those still to come. */
 function publish() {
+  if (roster.get().kind !== "ready") return;
   recheckPlayback();
   const all = members();
   const sources = liveSources(all);

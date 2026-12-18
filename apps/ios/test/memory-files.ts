@@ -8,8 +8,13 @@ export function memoryFiles(memory: { files: Map<string, string>; full: Set<stri
 
   class Directory {
     readonly path: string;
-    constructor(parent: string | Directory, name: string) {
-      this.path = pathOf(parent, name);
+    constructor(parent: string | Directory, name?: string) {
+      this.path =
+        name === undefined
+          ? arkType.keywords.string.root.allows(parent)
+            ? parent
+            : parent.path
+          : pathOf(parent, name);
     }
     get exists() {
       return true;
@@ -79,5 +84,9 @@ export function memoryFiles(memory: { files: Map<string, string>; full: Set<stri
     }
   }
 
-  return { File, Directory, Paths: { document: "/documents", cache: "/cache" } };
+  return {
+    File,
+    Directory,
+    Paths: { document: new Directory("/documents"), cache: new Directory("/cache") },
+  };
 }

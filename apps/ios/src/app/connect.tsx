@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { Image, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { retryRestore, useRoster } from "../account.ts";
 import { DownloadsLink } from "../downloads-screen.tsx";
 import { useDownloads } from "../downloads.ts";
 import { t } from "../i18n/onboarding.ts";
@@ -18,20 +19,57 @@ import { colors, TextButton } from "../ui.tsx";
  */
 export default function Connect() {
   const { fontScale } = useWindowDimensions();
+  const roster = useRoster();
   const downloads = useDownloads();
   const [form, setForm] = useState(false);
+  const failed = roster.kind === "failed" ? roster : null;
+  const showForm = !failed && form;
 
   return (
-    <SafeAreaView style={styles.screen} edges={form ? [] : ["top", "bottom"]}>
+    <SafeAreaView style={styles.screen} edges={showForm ? [] : ["top", "bottom"]}>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
-        contentInsetAdjustmentBehavior={form ? "automatic" : "never"}
-        alwaysBounceVertical={form}
+        contentInsetAdjustmentBehavior={showForm ? "automatic" : "never"}
+        alwaysBounceVertical={showForm}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
       >
-        {form ? (
+        {failed ? (
+          <>
+            <View style={[styles.brand, fontScale > 1.2 && styles.brandTop]}>
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <Image source={require("../../assets/mark.png") as number} style={styles.mark} />
+              </View>
+              <Text style={styles.brandName}>Mr. Streamer</Text>
+            </View>
+            <View
+              style={styles.welcome}
+              accessible
+              accessibilityLiveRegion="polite"
+              testID="connect-recovery-error"
+            >
+              <Text style={styles.title} accessibilityRole="header">
+                {failed.reason === "newer"
+                  ? t("Your providers were saved by a newer version of Mr. Streamer.")
+                  : t("Couldn't read your saved providers.")}
+              </Text>
+              <Text style={styles.lead}>
+                {failed.reason === "newer"
+                  ? t("Update Mr. Streamer to open them. Nothing was changed.")
+                  : t("Nothing was changed. Try again.")}
+              </Text>
+            </View>
+            <View style={styles.space} />
+            <TextButton
+              label={t("Try again")}
+              primary
+              disabled={failed.retrying}
+              onPress={() => void retryRestore()}
+              testID="connect-recovery-retry"
+            />
+          </>
+        ) : showForm ? (
           <>
             <TextButton label={t("Back")} onPress={() => setForm(false)} />
             <View style={styles.heading}>

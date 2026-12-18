@@ -62,7 +62,7 @@ export default function RootLayout() {
 
   return (
     <View style={styles.black}>
-      {roster.kind === "ready" ? <App signedIn={roster.members.length > 0} /> : null}
+      {roster.kind !== "restoring" ? <App signedIn={restored} /> : null}
       {opening ? <StartupScreen /> : null}
     </View>
   );

@@ -40,6 +40,12 @@ export const t = catalogue(
     Save: "Save",
     Saving: "Saving",
     "Try again": "Try again",
+    "Couldn't read your saved providers.": "Couldn't read your saved providers.",
+    "Your providers were saved by a newer version of Mr. Streamer.":
+      "Your providers were saved by a newer version of Mr. Streamer.",
+    "Nothing was changed. Try again.": "Nothing was changed. Try again.",
+    "Update Mr. Streamer to open them. Nothing was changed.":
+      "Update Mr. Streamer to open them. Nothing was changed.",
   },
   {
     "nl-NL": {
@@ -77,6 +83,12 @@ export const t = catalogue(
       Save: "Bewaren",
       Saving: "Bewaren…",
       "Try again": "Opnieuw proberen",
+      "Couldn't read your saved providers.": "Je bewaarde providers konden niet worden gelezen.",
+      "Your providers were saved by a newer version of Mr. Streamer.":
+        "Je providers zijn bewaard door een nieuwere versie van Mr. Streamer.",
+      "Nothing was changed. Try again.": "Er is niets gewijzigd. Probeer het opnieuw.",
+      "Update Mr. Streamer to open them. Nothing was changed.":
+        "Werk Mr. Streamer bij om ze te openen. Er is niets gewijzigd.",
     },
     "fr-FR": {
       "Your TV.\nYour provider.": "Votre TV.\nVotre fournisseur.",
@@ -114,6 +126,12 @@ export const t = catalogue(
       Save: "Enregistrer",
       Saving: "Enregistrement",
       "Try again": "Réessayer",
+      "Couldn't read your saved providers.": "Impossible de lire vos fournisseurs enregistrés.",
+      "Your providers were saved by a newer version of Mr. Streamer.":
+        "Vos fournisseurs ont été enregistrés par une version plus récente de Mr. Streamer.",
+      "Nothing was changed. Try again.": "Rien n’a été modifié. Réessayez.",
+      "Update Mr. Streamer to open them. Nothing was changed.":
+        "Mettez à jour Mr. Streamer pour les ouvrir. Rien n’a été modifié.",
     },
     "de-DE": {
       "Your TV.\nYour provider.": "Dein TV.\nDein Anbieter.",
@@ -150,6 +168,13 @@ export const t = catalogue(
       Save: "Speichern",
       Saving: "Wird gespeichert",
       "Try again": "Erneut versuchen",
+      "Couldn't read your saved providers.":
+        "Deine gespeicherten Anbieter konnten nicht gelesen werden.",
+      "Your providers were saved by a newer version of Mr. Streamer.":
+        "Deine Anbieter wurden von einer neueren Version von Mr. Streamer gespeichert.",
+      "Nothing was changed. Try again.": "Es wurde nichts geändert. Versuch es erneut.",
+      "Update Mr. Streamer to open them. Nothing was changed.":
+        "Aktualisiere Mr. Streamer, um sie zu öffnen. Es wurde nichts geändert.",
     },
     "es-ES": {
       "Your TV.\nYour provider.": "Tu TV.\nTu proveedor.",
@@ -186,6 +211,12 @@ export const t = catalogue(
       Save: "Guardar",
       Saving: "Guardando",
       "Try again": "Reintentar",
+      "Couldn't read your saved providers.": "No se pudieron leer tus proveedores guardados.",
+      "Your providers were saved by a newer version of Mr. Streamer.":
+        "Tus proveedores los guardó una versión más reciente de Mr. Streamer.",
+      "Nothing was changed. Try again.": "No se ha cambiado nada. Vuelve a intentarlo.",
+      "Update Mr. Streamer to open them. Nothing was changed.":
+        "Actualiza Mr. Streamer para abrirlos. No se ha cambiado nada.",
     },
   },
 );
