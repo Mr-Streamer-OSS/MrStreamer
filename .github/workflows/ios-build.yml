@@ -66,9 +66,7 @@ jobs:
         run: apps/ios/scripts/build-ffmpeg.sh ios
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/Library/Caches/CocoaPods
-            ~/Library/Caches/ReactNative
+          path: ~/Library/Caches/CocoaPods
           key: ios-pods-${{ hashFiles('apps/ios/pnpm-lock.yaml') }}
           restore-keys: ios-pods-
       - name: Generate the Xcode project
