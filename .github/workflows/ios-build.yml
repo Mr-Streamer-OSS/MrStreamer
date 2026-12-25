@@ -70,10 +70,10 @@ jobs:
           key: ios-pods-${{ hashFiles('apps/ios/pnpm-lock.yaml') }}
           restore-keys: ios-pods-
       - name: Generate the Xcode project
-        working-directory: apps/ios
         run: |
-          node_modules/.bin/expo prebuild --clean --platform ios --no-install
-          cd ios && pod install
+          pm=$(node --print "require('./package.json').packageManager")
+          corepack "$pm" --dir apps/ios exec expo prebuild --clean --platform ios --no-install
+          cd apps/ios/ios && pod install
       # Debug leaves the JavaScript out, which Checks bundles.
       - name: Compile for the simulator
         working-directory: apps/ios
