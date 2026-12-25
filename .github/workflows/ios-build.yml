@@ -1,0 +1,87 @@
+# Compiles the iPhone app for the simulator when its packages, Expo config or native code change.
+# Checks bundles the app's JavaScript on Linux, which can't notice native code that no longer
+# compiles. No secrets and no signing, so pull requests from forks run it too.
+#
+# xcode-27 is a standard runner, free for public repositories; its -xlarge variant is not.
+name: iOS build
+
+on:
+  pull_request:
+    paths: &paths
+      - apps/ios/package.json
+      - apps/ios/pnpm-lock.yaml
+      - apps/ios/pnpm-workspace.yaml
+      - apps/ios/app.json
+      - apps/ios/patches/**
+      - apps/ios/modules/**
+      - "!apps/ios/modules/*/test/**"
+      - apps/ios/scripts/build-ffmpeg.sh
+      - .github/workflows/ios-build.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  simulator:
+    name: iOS simulator build
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      # The runner's default Xcode moves with its image.
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      EXPO_NO_TELEMETRY: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/ios/pnpm-lock.yaml
+      - name: Install iOS dependencies with the root pnpm version
+        run: |
+          pm=$(node --print "require('./package.json').packageManager")
+          corepack "$pm" --dir apps/ios install --frozen-lockfile --ignore-scripts
+      # Everything the libraries are made from: the script pins FFmpeg's source by checksum.
+      - id: ffmpeg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/ios/modules/title-formats/ios/vendor/ffmpeg
+          key: ios-ffmpeg-xcode-27.3-${{ hashFiles('apps/ios/scripts/build-ffmpeg.sh') }}
+      - name: Build FFmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: apps/ios/scripts/build-ffmpeg.sh ios
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/Library/Caches/ReactNative
+          key: ios-pods-${{ hashFiles('apps/ios/pnpm-lock.yaml') }}
+          restore-keys: ios-pods-
+      - name: Generate the Xcode project
+        working-directory: apps/ios
+        run: |
+          node_modules/.bin/expo prebuild --clean --platform ios --no-install
+          cd ios && pod install
+      # Debug leaves the JavaScript out, which Checks bundles.
+      - name: Compile for the simulator
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          xcodebuild build -workspace ios/MrStreamer.xcworkspace -scheme MrStreamer -configuration Debug \
+            -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/build" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO | tee "$RUNNER_TEMP/xcodebuild.log" | xcbeautify --renderer github-actions --quiet
+      - name: Show the compiler's errors
+        if: failure()
+        run: |
+          [[ ! -f $RUNNER_TEMP/xcodebuild.log ]] || grep -E '(error|fatal error):' "$RUNNER_TEMP/xcodebuild.log" | sort -u | head -40
