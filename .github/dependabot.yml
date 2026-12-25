@@ -17,7 +17,7 @@ updates:
         patterns:
           - oxlint
           - "@oxlint/plugins"
-      # Expo packages use each other's native code, so their weekly updates come as one PR.
+      # Expo packages use each other's native code, so each app's weekly updates share a PR.
       expo:
         patterns:
           - expo
