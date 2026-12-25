@@ -188,7 +188,8 @@ CI=1 corepack "$pm" --dir apps/ios exec expo export --platform ios --output-dir 
 ```
 
 This export needs no native build or signing. It proves bundle resolution; native behavior still
-needs a simulator or device run.
+needs a simulator or device run. A pull request that changes the packages, Expo config or native
+code also compiles the app for the simulator on GitHub (`ios-build.yml`), without running it.
 
 Expo SDK 58 is a prerelease (React Native 0.88 release candidate). It is the first SDK whose
 template adopts the UIScene life cycle, without which an app built with the iOS 27 SDK stops at
