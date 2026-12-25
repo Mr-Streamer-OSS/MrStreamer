@@ -12,6 +12,9 @@ on:
       - apps/ios/pnpm-lock.yaml
       - apps/ios/pnpm-workspace.yaml
       - apps/ios/app.json
+      # The images app.json names, which go into the Xcode project.
+      - apps/ios/assets/icon.png
+      - apps/ios/assets/splash.png
       - apps/ios/patches/**
       - apps/ios/modules/**
       - "!apps/ios/modules/*/test/**"
@@ -80,7 +83,7 @@ jobs:
           set -o pipefail
           xcodebuild build -workspace ios/MrStreamer.xcworkspace -scheme MrStreamer -configuration Debug \
             -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/build" \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO | tee "$RUNNER_TEMP/xcodebuild.log" | xcbeautify --renderer github-actions --quiet
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | xcbeautify --renderer github-actions --quiet
       - name: Show the compiler's errors
         if: failure()
         run: |
