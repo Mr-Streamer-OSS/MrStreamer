@@ -2,7 +2,7 @@
 
 > For maintainers. [Releasing](releasing.md) has the release policy; [testing](../contributing/testing.md#ci) describes acceptance.
 
-The operational workflow set is Checks, Release and Website.
+The operational workflow set is Checks, iOS build, Release and Website.
 
 - `checks.yml` validates every PR and push to main. Check always reports and includes the desktop production build, except on a pull request that only adds or edits Markdown and images outside Test's and Website's inputs: there Check runs formatting and documentation path checks (`pnpm fmt:check` and `node scripts/docs-references.ts`). Test and Website use conservative input selection; unknown inputs run both. Main validates its actual merged source. PR evidence is diagnostic only. Test runs as three shards merged into the one Test status, described [below](#test-shards).
 - **iOS types and bundle** runs in Checks for iOS code, shared packages, toolchain changes, desktop test and script inputs, the marketing demo manifest and unknown changes. It uses both frozen installs, checks the app and scripts separately, then exports the iOS entry with Metro on Linux. See [the local commands](../../apps/ios/README.md#its-own-install). This job uses no signing credentials. Desktop release validation keeps its own evidence and does not request this job.
