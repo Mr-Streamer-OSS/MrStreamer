@@ -1039,14 +1039,14 @@
       ]
     },
     {
-      "id": "expo-screen-orientation@58.0.4",
+      "id": "expo-screen-orientation@58.0.3",
       "name": "expo-screen-orientation",
       "licence": "MIT",
-      "source": "https://registry.npmjs.org/expo-screen-orientation/-/expo-screen-orientation-58.0.4.tgz",
+      "source": "https://registry.npmjs.org/expo-screen-orientation/-/expo-screen-orientation-58.0.3.tgz",
       "facts": [
         {
           "label": "Version",
-          "value": "58.0.4"
+          "value": "58.0.3"
         },
         {
           "label": "In the app",
