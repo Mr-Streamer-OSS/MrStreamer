@@ -15,6 +15,9 @@ const disk = vi.hoisted(() => ({
   refuseRead: new Set<string>(),
   refuseList: false,
   refuseWrite: false,
+  failWriteSync: false,
+  failMoveSync: false,
+  deleteTargetBeforeMoveFail: false,
 }));
 
 const route = vi.hoisted(() => ({
@@ -52,12 +55,20 @@ vi.mock("expo-file-system", () => ({
       disk.files.set(this.name, "");
     }
     writeSync(text: string) {
-      if (disk.refuseWrite) throw new Error("EROFS");
+      if (disk.refuseWrite || disk.failWriteSync) throw new Error("ENOSPC");
       disk.files.set(this.name, text);
     }
     moveSync(target: { name: string }) {
-      if (disk.refuseWrite) throw new Error("EROFS");
+      if (disk.deleteTargetBeforeMoveFail) {
+        disk.files.delete(target.name);
+        throw new Error("EXDEV");
+      }
+
+      if (disk.refuseWrite || disk.failMoveSync) throw new Error("EROFS");
       disk.files.set(target.name, this.textSync());
+      disk.files.delete(this.name);
+    }
+    delete() {
       disk.files.delete(this.name);
     }
   },
@@ -147,6 +158,7 @@ vi.mock("react-native", async () => {
 });
 
 const { DetailsScreen } = await import("../src/library/screens.tsx");
+const { writeJson } = await import("../src/platform/storage.ts");
 const window = new Window();
 
 Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
@@ -160,13 +172,14 @@ const { createRoot } = (await import(reactDom)) as {
   };
 };
 
-let root: ReturnType<typeof createRoot> | undefined;
+const roots: ReturnType<typeof createRoot>[] = [];
 
 function show(node: ReactNode) {
   const container = window.document.createElement("div");
   window.document.body.append(container);
-  root = createRoot(container);
-  act(() => root?.render(node));
+  const mounted = createRoot(container);
+  roots.push(mounted);
+  act(() => mounted.render(node));
 
   return container;
 }
@@ -210,13 +223,22 @@ async function multiVersionModel() {
     },
   };
 
-  const model = libraryModel({ sources: () => [source, second], language: () => "en" });
+  let active = [source, second];
+  const model = libraryModel({ sources: () => active, language: () => "en" });
   await model.refresh();
   const title = model.made("movie").list("all")[0]!;
   const firstVersion = title.versions.find((v) => v.subscriptionId === source.id)!;
   const secondVersion = title.versions.find((v) => v.subscriptionId === second.id)!;
 
-  return { model, title, firstKey: ownedKey(firstVersion), secondKey: ownedKey(secondVersion) };
+  return {
+    model,
+    title,
+    firstKey: ownedKey(firstVersion),
+    secondKey: ownedKey(secondVersion),
+    setSecondActive: (present: boolean) => {
+      active = present ? [source, second] : [source];
+    },
+  };
 }
 
 beforeEach(() => {
@@ -225,13 +247,15 @@ beforeEach(() => {
   disk.refuseRead.clear();
   disk.refuseList = false;
   disk.refuseWrite = false;
+  disk.failWriteSync = false;
+  disk.failMoveSync = false;
+  disk.deleteTargetBeforeMoveFail = false;
   route.params = {};
   setLanguage(resolveLanguage("en-US", []));
 });
 
 afterEach(() => {
-  act(() => root?.unmount());
-  root = undefined;
+  for (const mounted of roots.splice(0)) act(() => mounted.unmount());
   window.document.body.innerHTML = "";
 });
 
@@ -387,34 +411,67 @@ describe("Android library version persistence (B004)", () => {
     });
   });
 
-  it("writes the existing flat JSON map format on a fresh install with no error notice", async () => {
-    const { model, title, secondKey } = await multiVersionModel();
-    route.params = { kind: "movie", title: title.key };
-    const shown = show(createElement(DetailsScreen, { model }));
-    await act(async () => {});
+  it.each(["writeSync", "moveSync"] as const)(
+    "cleans up .next after a failed first save (%s) so Try again writes the flat JSON map",
+    async (stage) => {
+      const { model, title, secondKey } = await multiVersionModel();
+      route.params = { kind: "movie", title: title.key };
+      const shown = show(createElement(DetailsScreen, { model }));
+      await act(async () => {});
 
-    expect(shown.textContent).not.toContain("Couldn't read saved versions.");
-    expect(shown.textContent).not.toContain("Couldn't save version.");
+      if (stage === "writeSync") disk.failWriteSync = true;
+      else disk.failMoveSync = true;
 
-    openVersionSheet(shown);
+      openVersionSheet(shown);
 
-    const secondOption = Array.from(
-      shown.querySelectorAll<HTMLElement>('dialog button[role="radio"]'),
-    ).find((b) => b.getAttribute("aria-label")?.includes("Living room"))!;
+      const secondOption = Array.from(
+        shown.querySelectorAll<HTMLElement>('dialog button[role="radio"]'),
+      ).find((b) => b.getAttribute("aria-label")?.includes("Living room"))!;
 
-    act(() => secondOption.click());
-    await act(async () => {});
-    expect(shown.textContent).not.toContain("Couldn't save version.");
-    expect(JSON.parse(disk.files.get("library-versions.json")!)).toEqual({
-      [title.key]: secondKey,
+      act(() => secondOption.click());
+      await act(async () => {});
+
+      expect(shown.textContent).toContain("Couldn't save version.");
+      expect(disk.files.has("library-versions.json")).toBe(false);
+      expect(disk.files.has("library-versions.json.next")).toBe(false);
+
+      disk.failWriteSync = false;
+      disk.failMoveSync = false;
+      press(shown, "Try again");
+      await act(async () => {});
+
+      expect(shown.textContent).not.toContain("Couldn't save version.");
+      expect(shown.textContent).not.toContain("Couldn't read saved versions.");
+      expect(JSON.parse(disk.files.get("library-versions.json")!)).toEqual({
+        [title.key]: secondKey,
+      });
+    },
+  );
+
+  it("removes stale .next on failed replacement when target survives, and keeps .next if target was deleted", () => {
+    const initial = JSON.stringify({ "other:movie": "source:other" });
+    disk.files.set("library-versions.json", initial);
+    disk.failMoveSync = true;
+
+    expect(() => writeJson("library-versions.json", { "other:movie": "next" })).toThrow();
+    expect(disk.files.get("library-versions.json")).toBe(initial);
+    expect(disk.files.has("library-versions.json.next")).toBe(false);
+
+    disk.failMoveSync = false;
+    disk.deleteTargetBeforeMoveFail = true;
+
+    expect(() => writeJson("library-versions.json", { "other:movie": "next" })).toThrow();
+    expect(disk.files.has("library-versions.json")).toBe(false);
+    expect(JSON.parse(disk.files.get("library-versions.json.next")!)).toEqual({
+      "other:movie": "next",
     });
   });
 
-  it("never overwrites an existing unreadable library-versions.json with only the new pick", async () => {
-    const { model, title, secondKey } = await multiVersionModel();
-    const saved = JSON.stringify({ "other:movie": "source:other" });
-    disk.files.set("library-versions.json", saved);
-    disk.refuseRead.add("library-versions.json");
+  it("clears a pending failed version save when its provider disappears from title.versions", async () => {
+    const { model, title, setSecondActive } = await multiVersionModel();
+    const initial = JSON.stringify({ "other:movie": "source:other" });
+    disk.files.set("library-versions.json", initial);
+    disk.failWriteSync = true;
 
     route.params = { kind: "movie", title: title.key };
     const shown = show(createElement(DetailsScreen, { model }));
@@ -428,14 +485,63 @@ describe("Android library version persistence (B004)", () => {
 
     act(() => secondOption.click());
     await act(async () => {});
-
-    // Disk file must NOT have been replaced with `{ [title.key]: secondKey }`.
-    expect(disk.files.get("library-versions.json")).toBe(saved);
     expect(shown.textContent).toContain("Couldn't save version.");
+    expect(shown.querySelector('button[aria-label="Try again"]')).not.toBeNull();
 
-    disk.refuseRead.delete("library-versions.json");
-    press(shown, "Try again");
+    // Provider disappears while another provider still lists the title.
+    setSecondActive(false);
+    await act(async () => {
+      await model.refresh();
+    });
+    expect(shown.textContent).not.toContain("Couldn't save version.");
+    expect(shown.querySelector('button[aria-label="Try again"]')).toBeNull();
+
+    // Even if writes recover and the provider returns later, the stale failure does not resurrect.
+    disk.failWriteSync = false;
+    setSecondActive(true);
+    await act(async () => {
+      await model.refresh();
+    });
+    expect(shown.textContent).not.toContain("Couldn't save version.");
+    expect(disk.files.get("library-versions.json")).toBe(initial);
+  });
+
+  it("clears a stale failed save in one DetailsScreen when another tab saves a newer version", async () => {
+    const { model, title, secondKey } = await multiVersionModel();
+    disk.files.set("library-versions.json", JSON.stringify({ "other:movie": "source:other" }));
+    disk.failWriteSync = true;
+
+    route.params = { kind: "movie", title: title.key };
+    const homeTab = show(createElement(DetailsScreen, { model }));
+    const moviesTab = show(createElement(DetailsScreen, { model }));
     await act(async () => {});
+
+    // First tab picks provider 1 and fails to save.
+    openVersionSheet(homeTab);
+
+    const firstOption = Array.from(
+      homeTab.querySelectorAll<HTMLElement>('dialog button[role="radio"]'),
+    ).find((b) => b.getAttribute("aria-label")?.includes("Test provider"))!;
+
+    act(() => firstOption.click());
+    await act(async () => {});
+    expect(homeTab.textContent).toContain("Couldn't save version.");
+    expect(homeTab.querySelector('button[aria-label="Try again"]')).not.toBeNull();
+
+    // Disk recovers and the second tab saves a newer version for the same title.
+    disk.failWriteSync = false;
+    openVersionSheet(moviesTab);
+
+    const secondOption = Array.from(
+      moviesTab.querySelectorAll<HTMLElement>('dialog button[role="radio"]'),
+    ).find((b) => b.getAttribute("aria-label")?.includes("Living room"))!;
+
+    act(() => secondOption.click());
+    await act(async () => {});
+
+    expect(moviesTab.textContent).not.toContain("Couldn't save version.");
+    expect(homeTab.textContent).not.toContain("Couldn't save version.");
+    expect(homeTab.querySelector('button[aria-label="Try again"]')).toBeNull();
     expect(JSON.parse(disk.files.get("library-versions.json")!)).toEqual({
       "other:movie": "source:other",
       [title.key]: secondKey,

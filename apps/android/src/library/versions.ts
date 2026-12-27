@@ -10,8 +10,16 @@ const FILE = "library-versions.json";
 type VersionMemoryError = "unreadable" | "save-failed";
 
 type VersionMemoryState =
-  | { readonly kind: "ready"; readonly picks: Readonly<JsonObject> }
-  | { readonly kind: "failed"; readonly picks: Readonly<JsonObject> };
+  | {
+      readonly kind: "ready";
+      readonly picks: Readonly<JsonObject>;
+      readonly revisions: Readonly<Record<string, number>>;
+    }
+  | {
+      readonly kind: "failed";
+      readonly picks: Readonly<JsonObject>;
+      readonly revisions: Readonly<Record<string, number>>;
+    };
 
 interface VersionMemoryStorage {
   readonly readJson: <A, E>(
@@ -83,23 +91,35 @@ export function versionMemory(storage: VersionMemoryStorage): {
 
   const state = store<VersionMemoryState>(
     initial.kind === "read"
-      ? { kind: "ready", picks: initial.value }
+      ? { kind: "ready", picks: initial.value, revisions: {} }
       : initial.kind === "missing"
-        ? { kind: "ready", picks: {} }
-        : { kind: "failed", picks: {} },
+        ? { kind: "ready", picks: {}, revisions: {} }
+        : { kind: "failed", picks: {}, revisions: {} },
   );
 
-  function publishReady(next: Readonly<JsonObject>) {
+  function publishReady(next: Readonly<JsonObject>, writtenKey?: string) {
     const current = state.get();
 
+    if (writtenKey !== undefined) {
+      const revisions = {
+        ...current.revisions,
+        [writtenKey]: (current.revisions[writtenKey] ?? 0) + 1,
+      };
+
+      state.set({ kind: "ready", picks: next, revisions });
+
+      return;
+    }
+
     if (current.kind !== "ready" || !samePicks(current.picks, next))
-      state.set({ kind: "ready", picks: next });
+      state.set({ kind: "ready", picks: next, revisions: current.revisions });
   }
 
   function publishFailed() {
     const current = state.get();
 
-    if (current.kind !== "failed") state.set({ kind: "failed", picks: current.picks });
+    if (current.kind !== "failed")
+      state.set({ kind: "failed", picks: current.picks, revisions: current.revisions });
   }
 
   function read(): FileRead<JsonObject, "unreadable"> {
@@ -145,7 +165,7 @@ export function versionMemory(storage: VersionMemoryStorage): {
         return { kind: "refused", error: "save-failed" };
       }
 
-      publishReady(next);
+      publishReady(next, key);
 
       return { kind: "written" };
     },

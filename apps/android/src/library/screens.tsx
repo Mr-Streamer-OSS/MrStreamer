@@ -1192,16 +1192,30 @@ export function DetailsScreen({ model: injected }: { model?: LibraryModel }) {
   const [failedSave, setFailedSave] = useState<{
     readonly titleKey: string;
     readonly next: string | null;
+    readonly revision: number;
   } | null>(null);
 
   const [attempt, setAttempt] = useState(0);
   const [answer, setAnswer] = useState<{ key: string; state: DetailState } | null>(null);
   const manual = params.version === "automatic" ? null : params.version;
   const remembered = title && !example ? versions.get(title.key) : undefined;
+  const versionRevision = title ? (versionState.revisions[title.key] ?? 0) : 0;
+
+  const failedSaveValid =
+    !example &&
+    title !== undefined &&
+    failedSave !== null &&
+    failedSave.titleKey === title.key &&
+    failedSave.revision === versionRevision &&
+    (failedSave.next === null || title.versions.some((v) => ownedKey(v) === failedSave.next));
 
   useEffect(() => {
     if (title && !example) versions.read();
   }, [versions, title?.key, example]);
+
+  useEffect(() => {
+    if (failedSave && !failedSaveValid) setFailedSave(null);
+  }, [failedSave, failedSaveValid]);
 
   const version = title
     ? chosenVersion(title, {
@@ -1248,7 +1262,21 @@ export function DetailsScreen({ model: injected }: { model?: LibraryModel }) {
   const savePick = (titleKey: string, next: string | null) => {
     const result = versions.set(titleKey, next);
 
-    setFailedSave(result.kind === "written" ? null : { titleKey, next });
+    setFailedSave(
+      result.kind === "written"
+        ? null
+        : { titleKey, next, revision: versions.state.get().revisions[titleKey] ?? 0 },
+    );
+  };
+
+  const retrySave = () => {
+    if (!failedSave || !failedSaveValid) {
+      setFailedSave(null);
+
+      return;
+    }
+
+    savePick(failedSave.titleKey, failedSave.next);
   };
 
   const pick = (next: string | null) => {
@@ -1396,11 +1424,8 @@ export function DetailsScreen({ model: injected }: { model?: LibraryModel }) {
           onPress={viewing.watchlist(shown).activate}
         />
       ) : null}
-      {!example && failedSave?.titleKey === title.key ? (
-        <DetailNotice
-          message={t("Couldn't save version.")}
-          onRetry={() => savePick(failedSave.titleKey, failedSave.next)}
-        />
+      {failedSaveValid ? (
+        <DetailNotice message={t("Couldn't save version.")} onRetry={retrySave} />
       ) : !example && versionState.kind === "failed" ? (
         <DetailNotice
           message={t("Couldn't read saved versions.")}
