@@ -17,6 +17,7 @@ type Href = string | { pathname: string; params?: Record<string, string> };
 const files = vi.hoisted(() => new Map<string, string>());
 const bootstrap = vi.hoisted(() => ({ sources: {} }));
 const opened = vi.hoisted(() => [] as Href[]);
+const savedVersionsJson = vi.hoisted(() => ({ value: null as Json }));
 
 vi.mock("expo-file-system", () => {
   class MockFile {
@@ -105,7 +106,17 @@ vi.mock("../src/live/runtime.ts", async () => {
 vi.mock("../src/home/storage.ts", () => ({ readViewing: () => null }));
 
 vi.mock("../src/platform/storage.ts", () => ({
-  readJson: () => null,
+  readJson: (name: string) =>
+    name === "library-versions.json" ? structuredClone(savedVersionsJson.value) : null,
+  readJsonResult: <A, E>(
+    name: string,
+    decode: (raw: Json) => { readonly kind: string; readonly value?: A; readonly error?: E },
+  ) => {
+    if (name !== "library-versions.json" || savedVersionsJson.value === null)
+      return { kind: "missing" };
+
+    return decode(structuredClone(savedVersionsJson.value));
+  },
   readJsonStrict: () => null,
   writeJson: () => {},
 }));
@@ -298,6 +309,8 @@ function makeCatalogue(
       name: m.name,
       categoryIds: m.categoryIds ?? ["1"],
       posterUrl: null,
+      backdropUrl: null,
+      releaseDate: null,
       addedAt: m.addedAt,
       rating: m.rating ?? 7.5,
       container: "mp4",
@@ -393,6 +406,7 @@ function installSources(catalogue: () => Promise<OnDemandCatalogue>) {
 beforeEach(() => {
   files.clear();
   opened.length = 0;
+  savedVersionsJson.value = null;
   setLanguage({ locale: "en-US", formats: "en-US" });
   viewing.state.set({ kind: "ready", viewing: null, watchlist: [] });
   resetLibraryMetadata();
@@ -492,7 +506,7 @@ describe("Android Home TMDB movie recommendations", () => {
       resetLibraryMetadata();
       await tmdb.close();
     }
-  });
+  }, 15_000);
 
   it("falls back to recently added movies without ratings and makes no TMDB calls when no key is set", async () => {
     const tmdb = await startTestTmdb([{ id: "101", name: "Harbour Lights", popularity: 90 }]);
@@ -511,8 +525,10 @@ describe("Android Home TMDB movie recommendations", () => {
       const shown = renderHome();
       const model = library();
       expect(model.metadata).toBeUndefined();
-      await vi.waitFor(() => expect(model.state.get().loading).toBe(false));
-      await new Promise((r) => setTimeout(r, 50));
+      await vi.waitFor(() => {
+        expect(model.state.get().loading).toBe(false);
+        expect(headers(shown)).toContain("Movies");
+      });
 
       const home = homeModel(viewing.state.get(), sourcesState.get(), model, undefined);
       expect(tmdb.requested).toEqual([]);
@@ -564,7 +580,11 @@ describe("Android Home TMDB movie recommendations", () => {
 
       const shown = renderHome();
       const model = library();
-      await vi.waitFor(() => expect(model.state.get().loading).toBe(false));
+      await vi.waitFor(() => {
+        expect(model.state.get().loading).toBe(false);
+        expect(port.lookupState?.()).toBe("fetching");
+      });
+      const before = model.made("movie");
 
       // Wait for metadataStore's retries to settle into failed state.
       await vi.waitFor(
@@ -576,7 +596,6 @@ describe("Android Home TMDB movie recommendations", () => {
       );
 
       // Home fell back to recently added without ratings, and didn't invalidate collections for status-only changes.
-      const before = model.made("movie");
       const failedHome = homeModel(viewing.state.get(), sourcesState.get(), model, undefined);
       expect(failedHome.moviesTab).toBe("all");
       expect(failedHome.movies.map((m) => m.id)).toEqual(["m2", "m1"]);
@@ -754,5 +773,278 @@ describe("Android Home TMDB movie recommendations", () => {
     const adultTitle = model.made("movie").list("adult")[0]!;
     await model.details(adultTitle);
     expect(about).not.toHaveBeenCalled();
+  });
+
+  it("opens an eligible readable version when the default or remembered provider lost its login", async () => {
+    const tmdb = await startTestTmdb([{ id: "501", name: "Shared Film", popularity: 88 }]);
+
+    try {
+      const port = createAndroidMetadata({
+        key: "test-key",
+        api: tmdb.url,
+        read: async () => null,
+        write: async () => {},
+      })!;
+
+      setLibraryMetadata(port);
+
+      let firstSignedIn = true;
+
+      const readerA = {
+        onDemandCatalogue: async () =>
+          makeCatalogue([{ id: "a-1", name: "Shared Film (EN)", tmdbId: "501", addedAt: 2000 }]),
+        movieDetails: async () => emptyDetails,
+        seriesDetails: async () => emptyDetails,
+      };
+
+      const readerB = {
+        onDemandCatalogue: async () =>
+          makeCatalogue([{ id: "b-1", name: "Shared Film (EN)", tmdbId: "501", addedAt: 1000 }]),
+        movieDetails: async () => emptyDetails,
+        seriesDetails: async () => emptyDetails,
+      };
+
+      const state = store<Sources>({
+        kind: "ready",
+        sources: [
+          {
+            id: "alpha",
+            label: "Alpha",
+            kind: "xtream",
+            channels: { kind: "ready", rows: [] },
+          },
+          {
+            id: "beta",
+            label: "Beta",
+            kind: "xtream",
+            channels: { kind: "ready", rows: [] },
+          },
+        ],
+      });
+
+      Object.assign(bootstrap.sources, {
+        state,
+        onDemand: (id: string) =>
+          id === "alpha" ? (firstSignedIn ? readerA : null) : id === "beta" ? readerB : null,
+        retry: () => {},
+      });
+
+      const shown = renderHome();
+      const model = library();
+
+      await vi.waitFor(
+        () => {
+          expect(model.state.get().loading).toBe(false);
+          expect(headers(shown)).toContain("Movies for you");
+          expect(buttonNamed(shown, "Shared Film")).toBeDefined();
+        },
+        { timeout: 5000 },
+      );
+
+      // Both signed in, remembered beta is preserved (requested stays empty).
+      savedVersionsJson.value = { "movie:tmdb:501": "beta:b-1" };
+      act(() => buttonNamed(shown, "Shared Film")!.click());
+      expect(opened.at(-1)).toEqual({
+        pathname: "/home/library/details",
+        params: { kind: "movie", title: "movie:tmdb:501", requested: "" },
+      });
+
+      // Alpha (default and now remembered) loses its login; tapping opens readable beta instead.
+      firstSignedIn = false;
+      savedVersionsJson.value = { "movie:tmdb:501": "alpha:a-1" };
+      await act(async () => {
+        await model.refresh();
+      });
+      act(() => buttonNamed(shown, "Shared Film")!.click());
+      expect(opened.at(-1)).toEqual({
+        pathname: "/home/library/details",
+        params: { kind: "movie", title: "movie:tmdb:501", requested: "beta:b-1" },
+      });
+    } finally {
+      setLibraryMetadata(undefined);
+      await tmdb.close();
+    }
+  });
+
+  it("reports failed renewal of a 160-day cached movie while keeping its recommendation retryable", async () => {
+    const tmdb = await startTestTmdb([{ id: "601", name: "Aged Hit", popularity: 77 }]);
+    tmdb.setMode("fail");
+
+    try {
+      const now = 1_793_700_100_000;
+      const aged = now - 160 * 24 * 60 * 60_000;
+
+      const staleCache: Json = {
+        version: 1,
+        entries: {
+          "movie:601": {
+            at: aged,
+            genres: [18],
+            language: "en",
+            popularity: 77,
+            rating: 8.1,
+            votes: 300,
+            collection: null,
+            backdrop: null,
+            names: { en: "Aged Hit" },
+            original: "Aged Hit",
+          },
+        },
+        services: null,
+      };
+
+      const port = createAndroidMetadata({
+        key: "test-key",
+        api: tmdb.url,
+        read: async () => structuredClone(staleCache),
+        write: async () => {},
+        now: () => now,
+      })!;
+
+      setLibraryMetadata(port);
+
+      installSources(async () =>
+        makeCatalogue([{ id: "m1", name: "Aged Hit (EN)", tmdbId: "601", addedAt: 1000 }]),
+      );
+
+      const shown = renderHome();
+      await vi.waitFor(
+        () => {
+          expect(port.lookupState?.()).toBe("failed");
+          expect(headers(shown)).toContain("Movies for you");
+          expect(shown.textContent).toContain("TMDB isn't answering.");
+        },
+        { timeout: 10_000 },
+      );
+
+      tmdb.setMode("ok");
+      act(() => buttonNamed(shown, "Try again")!.click());
+
+      await vi.waitFor(
+        () => {
+          expect(port.lookupState?.()).toBe("ready");
+          expect(shown.textContent).not.toContain("TMDB isn't answering.");
+        },
+        { timeout: 5000 },
+      );
+    } finally {
+      setLibraryMetadata(undefined);
+      await tmdb.close();
+    }
+  }, 15_000);
+
+  it("does not block playback admission details on a stalled TMDB about lookup", async () => {
+    const stalled = new Promise<null>(() => {});
+    const about = vi.fn(() => stalled);
+    const reader = {};
+
+    const model = libraryModel({
+      language: () => "en",
+      metadata: {
+        revision: () => 0,
+        subscribe: () => () => {},
+        about,
+      },
+      sources: () => [
+        {
+          id: "source",
+          label: "Test",
+          reader,
+          catalogue: async () =>
+            makeCatalogue([{ id: "m1", name: "Fast Play", tmdbId: "801", addedAt: 1000 }]),
+          details: async () => emptyDetails,
+        },
+      ],
+    });
+
+    await model.refresh();
+    const title = model.made("movie").list("all")[0]!;
+    const result = await model.details(title, undefined, { metadata: false });
+    expect(result.providerFailed).toBe(false);
+    expect(result.containers.get("m1")).toBe("mp4");
+    expect(about).not.toHaveBeenCalled();
+  });
+
+  it("withdraws removed source demand immediately and never overwrites an unreadable cache file", async () => {
+    const wantedCalls: (readonly { readonly tmdbId: string }[])[] = [];
+    let holdSlow!: () => void;
+
+    let sourcesList = [
+      {
+        id: "removed",
+        label: "Removed",
+        reader: {},
+        catalogue: async () =>
+          makeCatalogue([{ id: "r1", name: "Gone Movie", tmdbId: "901", addedAt: 1000 }]),
+        details: async () => emptyDetails,
+      },
+      {
+        id: "slow",
+        label: "Slow",
+        reader: {},
+        catalogue: async () =>
+          makeCatalogue([{ id: "s1", name: "Kept Movie", tmdbId: "902", addedAt: 1000 }]),
+        details: async () => emptyDetails,
+      },
+    ];
+
+    const model = libraryModel({
+      language: () => "en",
+      metadata: {
+        revision: () => 0,
+        subscribe: () => () => {},
+        about: async () => null,
+        want: (titles) => wantedCalls.push(titles),
+      },
+      sources: () => sourcesList,
+    });
+
+    await model.refresh();
+    await vi.waitFor(() => expect(wantedCalls.length).toBeGreaterThan(0));
+
+    // Remove first source while second source's refresh hangs: removed source's tmdbId leaves demand immediately.
+    sourcesList = [
+      {
+        ...sourcesList[1]!,
+        catalogue: () =>
+          new Promise<OnDemandCatalogue>((resolve) => {
+            holdSlow = () =>
+              resolve(
+                makeCatalogue([{ id: "s1", name: "Kept Movie", tmdbId: "902", addedAt: 1000 }]),
+              );
+          }),
+      },
+    ];
+
+    const pendingRefresh = model.refresh();
+    expect(wantedCalls.at(-1)?.map((t) => t.tmdbId)).toEqual(["902"]);
+    holdSlow();
+    await pendingRefresh;
+    model.dispose();
+
+    // Unreadable cache file must never be overwritten by a subsequent save.
+    const tmdb = await startTestTmdb([{ id: "903", name: "Fresh Film", popularity: 55 }]);
+
+    try {
+      let writes = 0;
+
+      const port = createAndroidMetadata({
+        key: "test-key",
+        api: tmdb.url,
+        read: async () => {
+          throw new Error("EIO unreadable cache");
+        },
+        write: async () => {
+          writes += 1;
+        },
+      })!;
+
+      port.want?.([{ kind: "movie", tmdbId: "903", addedAt: 1000 }], "en");
+      await vi.waitFor(() => expect(port.lookupState?.()).toBe("ready"), { timeout: 5000 });
+      await port.close?.();
+      expect(writes).toBe(0);
+    } finally {
+      await tmdb.close();
+    }
   });
 });

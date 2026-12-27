@@ -152,8 +152,29 @@ export function homeModel(
   const watchlist = watchlistRows(state, sources, library);
   const movies = library.made("movie");
 
-  const eligible = (list: readonly Title[]) =>
-    list.filter((t) => t.versions.some((v) => opens.has(v.subscriptionId)));
+  const eligible = (list: readonly Title[]) => {
+    const out: Title[] = [];
+
+    for (const t of list) {
+      if (opens.has(t.subscriptionId)) {
+        out.push(t);
+        continue;
+      }
+
+      const version = eligibleVersion(t, opens);
+
+      if (version) {
+        out.push({
+          ...t,
+          subscriptionId: version.subscriptionId,
+          id: version.id,
+          tags: version.tags,
+        });
+      }
+    }
+
+    return out;
+  };
 
   const recommended = library.metadata ? eligible(movies.list("popular", "popular")) : [];
   // The fallback is the All tab's default addition order, with the same language policy and no ratings.

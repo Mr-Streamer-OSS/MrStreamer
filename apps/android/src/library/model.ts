@@ -129,15 +129,41 @@ export function libraryModel(options: {
     const language = options.language();
     const facts = options.metadata?.facts;
     const tmdbKind = kind === "movie" ? "movie" : "tv";
+    let lastId: string | undefined;
+    let lastExpiry = Infinity;
+
+    const expiryOf = (id?: string) => {
+      if (!facts?.expiresAt) return Infinity;
+      const at = facts.expiresAt(tmdbKind, id);
+
+      if (id !== undefined) {
+        lastId = id;
+        lastExpiry = at;
+      }
+
+      return at;
+    };
 
     const value = collections({
       kind,
       titles: kindOf(index, kind).titles,
       language,
-      metadata: (id): TitleMetadata | null => facts?.get(tmdbKind, id) ?? null,
-      names: (id) => facts?.name(tmdbKind, id, language) ?? null,
+      metadata: (id): TitleMetadata | null => {
+        if (!facts) return null;
+
+        if (facts.expiresAt && id === lastId && lastExpiry === Infinity) return null;
+
+        return facts.get(tmdbKind, id);
+      },
+      names: (id) => {
+        if (!facts) return null;
+
+        if (facts.expiresAt && id === lastId && lastExpiry === Infinity) return null;
+
+        return facts.name(tmdbKind, id, language);
+      },
       services: facts?.services(tmdbKind) ?? ([] satisfies readonly ServiceTitles[]),
-      expiresAt: (id) => facts?.expiresAt?.(tmdbKind, id) ?? Infinity,
+      expiresAt: expiryOf,
       now: now(),
     });
 
@@ -176,6 +202,8 @@ export function libraryModel(options: {
     metadata: options.metadata,
     syncMetadata,
     dispose() {
+      generation += 1;
+
       if (metadataTimer !== undefined) {
         clearTimeout(metadataTimer);
         metadataTimer = undefined;
@@ -198,8 +226,16 @@ export function libraryModel(options: {
 
       state.set((s) => ({ ...s, loading: true }));
       const active = options.sources();
+      let removed = false;
 
-      for (const id of kept.keys()) if (!active.some((s) => s.id === id)) kept.delete(id);
+      for (const id of kept.keys()) {
+        if (!active.some((s) => s.id === id)) {
+          kept.delete(id);
+          removed = true;
+        }
+      }
+
+      if (removed) syncMetadata();
 
       const results = await Promise.all(
         active.map(async (source) => {
@@ -279,7 +315,11 @@ export function libraryModel(options: {
     search(kind: TitleKind, query: string, pages = 1) {
       return searchPage(catalogue(), kind, query, undefined, Math.max(1, pages) * 20);
     },
-    async details(title: Title, onUpdate?: (state: DetailState) => void): Promise<DetailState> {
+    async details(
+      title: Title,
+      onUpdate?: (state: DetailState) => void,
+      detailOptions?: { readonly metadata?: boolean },
+    ): Promise<DetailState> {
       const language = options.language();
       const key = `${title.kind}:${title.subscriptionId}:${title.id}`;
       const source = options.sources().find((s) => s.id === title.subscriptionId);
@@ -354,7 +394,9 @@ export function libraryModel(options: {
 
       if (stands()) onUpdate?.(result());
 
-      if (options.metadata && title.tmdbId && !title.adult) {
+      const enrich = detailOptions?.metadata !== false;
+
+      if (enrich && options.metadata && title.tmdbId && !title.adult) {
         try {
           const value = await options.metadata.about(title.kind, title.tmdbId, language);
 
