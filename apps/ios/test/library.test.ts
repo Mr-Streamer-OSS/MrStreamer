@@ -57,6 +57,26 @@ describe.each([
   });
 });
 
+it("pauses throughout a search of a long list, so taps come through", () => {
+  const library = only({
+    categories: [],
+    channels: Array.from({ length: 1000 }, (_, at) => channel(String(at), `Télé ${at}`, [])),
+  });
+
+  const steps = searchChannelsSteps(library, "tele 99");
+  let pauses = 0;
+  let next = steps.next();
+
+  while (!next.done) {
+    pauses += 1;
+    next = steps.next();
+  }
+
+  expect(pauses).toBeGreaterThanOrEqual(10);
+  expect(next.value).toEqual(searchChannels(library, "tele 99"));
+  expect(next.value).toHaveLength(19);
+});
+
 describe("the channels Live shows", () => {
   it("shows every channel when the provider lists no categories", () => {
     const library = only({

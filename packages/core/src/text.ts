@@ -8,8 +8,11 @@ export function normalize(text: string): string {
     .trim();
 }
 
-/** Punctuation between letters/digits may join a name; ordinary spaces never do. */
-const JOINER = /(?<=[\p{L}\p{N}]\p{M}*)['’ʼ\p{Pd}](?=[\p{L}\p{N}])/gu;
+/**
+ * Punctuation between letters/digits may join a name; ordinary spaces never do. The look behind
+ * comes after the punctuation, so a name without any costs one pass.
+ */
+const JOINER = /['’ʼ\p{Pd}](?<=[\p{L}\p{N}]\p{M}*.)(?=[\p{L}\p{N}])/gu;
 
 /** The ordinary spelling and, when different, one joined apostrophe/hyphen alternative. */
 export function searchSpellings(text: string): readonly string[] {
@@ -31,6 +34,12 @@ export function searchWords(query: string): string[] {
 }
 
 /**
+ * One character and its marks, folded. What isn't a letter or a digit folds to nothing: it parts
+ * words, as a space does.
+ */
+const foldCharacter = (character: string) => normalize(character) || " ";
+
+/**
  * Where a search's `words` show in `text`, as [start, end) pairs in order and apart, for marking
  * what matched. Empty unless every word shows, as a match needs them all.
  */
@@ -44,8 +53,7 @@ export function matchRanges(
   const sources: (readonly [number, number])[] = [];
 
   for (const { 0: character, index } of text.matchAll(/\P{M}\p{M}*/gu)) {
-    // What isn't a letter or a digit folds to nothing: it parts words, as a space does.
-    const piece = normalize(character) || " ";
+    const piece = foldCharacter(character);
     folded += piece;
 
     for (let unit = 0; unit < piece.length; unit++) sources.push([index, index + character.length]);
@@ -100,4 +108,48 @@ export function matchRanges(
   }
 
   return ranges;
+}
+
+/** A character whose fold is more than its lower case: any beyond plain ASCII, or with marks. */
+const UNPLAIN = /[^ -~]\p{M}*|[ -~]\p{M}+/gu;
+
+/**
+ * Whether `matchRanges` marks anything of a search's `words` in a text, without working out where:
+ * for picking the matches out of a long list. Make one per search. It remembers how that list's
+ * characters fold, as a list repeats a few and folding one costs far more than looking it up.
+ */
+export function wordMatcher(words: readonly string[]): (text: string) => boolean {
+  const folds = new Map<string, string>();
+
+  const foldOnce = (character: string) => {
+    const known = folds.get(character);
+
+    if (known !== undefined) return known;
+    const piece = foldCharacter(character);
+    folds.set(character, piece);
+
+    return piece;
+  };
+
+  // Plain punctuation can stay, as `words` hold only letters and digits. Lower case comes last:
+  // before, it would end a Greek word in another letter than `matchRanges` folds it to.
+  const fold = (text: string) => text.replace(UNPLAIN, foldOnce).toLowerCase();
+
+  /** `text` folded without the punctuation inside its names; nothing when it has none. */
+  const foldJoined = (text: string) => {
+    const joined = text.replace(JOINER, "");
+
+    return joined === text ? "" : fold(joined);
+  };
+
+  return (text) => {
+    if (words.length === 0) return false;
+    const folded = fold(text);
+    let joined: string | undefined;
+
+    // Ends at the first word in neither spelling, so a long search costs no more than a short one.
+    return words.every(
+      (word) => folded.includes(word) || (joined ??= foldJoined(text)).includes(word),
+    );
+  };
 }

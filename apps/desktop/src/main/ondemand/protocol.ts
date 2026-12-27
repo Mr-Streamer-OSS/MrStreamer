@@ -134,13 +134,18 @@ export interface WorkerCalls {
     /** Marked when the lists kept mark for adults a title the ones before listed without. */
     result: WorkerStatus & { readonly markedForAdults?: true };
   };
-  /** Titles by any of their versions, each named with the subscription that lists it. */
+  /**
+   * Titles by any of their versions, each named with the subscription that lists it. With `alone`
+   * each version makes a title of its own, as if nothing else were listed: no other version of the
+   * film joins it, even one that is asked for too.
+   */
   byIds: {
     args: Owners & {
       language: string;
       kind: TitleKind;
       versions: readonly OwnedId[];
       files?: readonly KnownFile[];
+      alone?: boolean;
     };
     result: readonly Title[];
   };

@@ -9,7 +9,8 @@
 // Programmes are kept by guide channel and start (`programme`, its primary key), in time order
 // and without overlaps, as `timeline` below lays them out. Titles are kept once each, folded for
 // search, and the (title, start) index finds a search's programmes in time order without reading
-// the others; programmes over six hours long have an index of their own.
+// the others; programmes over six hours long have an index of their own. A search of few enough
+// channels reads those channels' programmes instead.
 //
 // Ended programmes stay for the guide's archive window, so catch-up and a grid can show the
 // past; the next download of the same source brings along the past its document no longer
@@ -56,6 +57,12 @@ const SLICE_MS = 8;
 
 /** Title keys one step of a search compares with its words, matching or not. */
 const TITLES_PER_PAGE = 10_000;
+
+/**
+ * How many titles a search compares in the time it reads one programme by its channel, with a
+ * margin: about five, on guides of 91,000 and 1.17 million programmes.
+ */
+const TITLES_PER_PROGRAMME = 8;
 
 /** How far past `at` each stretch a search reads ends: six hours, a day, four days, then all. */
 const STRETCHES = [6, 24, 96].map((hours) => hours * 60 * 60 * 1000);
@@ -927,7 +934,8 @@ interface FoundProgramme {
  * Hands `visit` the programmes on `search.channels` whose title has each of its words, that
  * haven't ended at `at` and start before `before()`, in no particular order. `before` is asked
  * again between steps, so a search that has found enough reads no further. Whatever it reads, it
- * reads in pages, so however many titles or programmes match, it holds only a page of them.
+ * reads in pages or a row at a time, so however many titles or programmes match, it holds only a
+ * page of them.
  */
 function matching(
   db: DatabaseSync,
@@ -954,6 +962,25 @@ function matching(
   });
 
   const last = Number(db.prepare("select max(key) as last from title").get()?.["last"] ?? 0);
+  const programmes = Number(db.prepare("select programmes from meta").get()?.["programmes"] ?? 0);
+
+  // So few channels that reading about as many programmes as they have, long ones among them,
+  // takes less than comparing every title, which is the least the search below does.
+  if (channels.size * programmes * TITLES_PER_PROGRAMME <= last * listing) {
+    const own = db.prepare(`
+      select programme.channel, programme.start, programme.stop, title.text
+      from programme cross join title on title.key = programme.title
+      where programme.channel = ? and programme.start < ? and programme.stop > ?
+        and ${words.length ? words.map(() => "instr(title.folded, ?) > 0").join(" and ") : "1"}`);
+
+    for (const channel of channels) {
+      const to = Math.min(before(), Number.MAX_SAFE_INTEGER);
+
+      for (const row of own.iterate(channel, to, at, ...words)) visit(found(row));
+    }
+
+    return;
+  }
 
   // The titles that match, a page of title keys at a time.
   const titles = db.prepare(

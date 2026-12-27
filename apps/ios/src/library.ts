@@ -12,7 +12,7 @@ import type {
   ProviderTitle,
 } from "@mrstreamer/core/provider";
 import { finish, pacer, type Steps } from "@mrstreamer/core/steps";
-import { matchRanges, searchWords } from "@mrstreamer/core/text";
+import { searchWords, wordMatcher } from "@mrstreamer/core/text";
 
 // The live catalogues of every saved subscription as the app's screens show them, together, by
 // the shared rules the desktop app uses: names cleaned, a channel's qualities joined into one
@@ -402,13 +402,14 @@ export function* searchChannelsSteps(library: Library, query: string): Steps<rea
   const words = searchWords(query);
 
   if (words.length === 0) return [];
+  const matches = wordMatcher(words);
   const found: Channel[] = [];
   const due = pacer();
 
   for (const channel of library.channels) {
     if (due()) yield;
 
-    if (matchRanges(channel.title, words).length > 0) found.push(channel);
+    if (matches(channel.title)) found.push(channel);
   }
 
   return found;
@@ -430,7 +431,7 @@ export function searchPlaces(library: Library, query: string): readonly Place[] 
   const words = searchWords(query);
 
   if (words.length === 0) return [];
-  const matches = (name: string) => matchRanges(name, words).length > 0;
+  const matches = wordMatcher(words);
 
   // A region that is one category of its own name and no more: Live may add channels in no
   // category to a provider's own "Other channels", which its category then doesn't hold.

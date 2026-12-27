@@ -1,4 +1,5 @@
 import { isBuiltin } from "node:module";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "vitest/config";
 import { DurationSequencer } from "./test/sequencer.ts";
@@ -78,7 +79,19 @@ export const mobileResolver = {
   },
 };
 
-export default defineConfig({
+const defaultWorkerCap = 8;
+
+// Cap default workers on 16+ core hosts so shared machines don't spawn dozens of forked Node
+// processes, while never raising Vitest's native run-mode or watch-mode defaults on smaller
+// machines (CI runners, laptops, small VMs). CLI --maxWorkers and VITEST_MAX_WORKERS still
+// override this cap.
+export function defaultMaxWorkers(parallelism = availableParallelism()): number | undefined {
+  return parallelism >= defaultWorkerCap * 2 ? defaultWorkerCap : undefined;
+}
+
+const maxWorkers = defaultMaxWorkers();
+
+const config = defineConfig({
   plugins: [mobileResolver],
   test: {
     include,
@@ -89,3 +102,9 @@ export default defineConfig({
     sequence: { sequencer: DurationSequencer },
   },
 });
+
+if (maxWorkers !== undefined && config.test) {
+  config.test.maxWorkers = maxWorkers;
+}
+
+export default config;
