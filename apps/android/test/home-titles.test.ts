@@ -153,6 +153,17 @@ it("goes by the TMDB id a movie was saved with, not by a provider id given to an
   expect(shown.opens).toEqual(["30", null, "9"]);
 });
 
+it("shows no film for a saved adult title with the same TMDB id", async () => {
+  const f = await home({ one: [listed("7", "Lantern", { tmdbId: "100" })] });
+
+  const shown = f.shown([
+    saved("one", "7", { tmdbId: "100", savedAt: 2 }),
+    saved("one", "1", { tmdbId: "100", adult: true }),
+  ]);
+
+  expect(shown.watchlist).toEqual(["Lantern", "not-listed"]);
+});
+
 it("follows new lists, a removed movie, another language and newer metadata", async () => {
   let revision = 0;
   let name = "Lantern";
