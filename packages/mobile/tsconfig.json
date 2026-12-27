@@ -6,5 +6,14 @@
     "lib": ["ES2024"],
     "types": ["node"]
   },
-  "include": ["accounts", "language", "consent", "guide", "telemetry", "test"]
+  "include": [
+    "accounts",
+    "language",
+    "consent",
+    "guide",
+    "library",
+    "store.ts",
+    "telemetry",
+    "test"
+  ]
 }

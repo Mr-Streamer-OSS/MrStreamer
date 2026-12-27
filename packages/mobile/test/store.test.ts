@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-import { store } from "../src/store.ts";
+import { store } from "../store.ts";
 
 it("applies callable updaters across realms and prototype chains, notifying with the result", () => {
   const foreign: (current: number) => number = runInNewContext("(current) => current + 1");
