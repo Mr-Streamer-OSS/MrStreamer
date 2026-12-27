@@ -72,11 +72,11 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
     return pcrEpoch;
   }
 
-  function openPictureUnwrapped(): number | null {
-    if (!picture) return null;
+  function unwrappedLimit(pts: number | null): number | null {
+    if (pts === null) return null;
 
-    if (lastPts === null) return picture.pts;
-    const delta = signedDifference(picture.pts, lastPts);
+    if (lastPts === null) return pts;
+    const delta = signedDifference(pts, lastPts);
 
     if (delta < -MAX_BACKWARD_TICKS || delta > MAX_FORWARD_TICKS) return null;
 
@@ -149,7 +149,12 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
    * pictures are left open so continuation packets carrying SEI captions are not dropped, and
    * queued captions later than the open picture wait so B-frame display order is never reversed.
    */
-  function pcrWrapCaptions(data: Uint8Array, offset: number, pid: number): Uint8Array[] {
+  function pcrWrapCaptions(
+    data: Uint8Array,
+    offset: number,
+    pid: number,
+    incomingPts: number | null = picture?.pts ?? null,
+  ): Uint8Array[] {
     const pcr = pcrOf(data, offset);
 
     if (pcr === null) return [];
@@ -159,7 +164,7 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
     // field and payload (`adaptation === 3`).
     if (pid !== pcrPid && adaptation !== 3) return [];
     const previous = lastPcr;
-    const openLimit = openPictureUnwrapped();
+    const openLimit = unwrappedLimit(incomingPts);
     const out: Uint8Array[] = [];
 
     if (previous !== null && previous - pcr > PTS_WRAP / 2) {
@@ -355,17 +360,18 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
                 pendingDiscontinuity = false;
               }
 
+              const pts = payload ? pesTime(payload) : null;
+
               // Update PCR tracking before assigning the new picture's epoch, matching mpegts.js
               // (adaptation-field PCR is parsed before PES PTS on the same packet), while keeping
-              // all flushed captions ahead of this packet.
-              captions.push(...pcrWrapCaptions(data, offset, pid));
+              // all flushed captions ahead of this packet and bounded by the incoming picture's PTS.
+              captions.push(...pcrWrapCaptions(data, offset, pid, pts));
 
               if (captions.length > 0) {
                 flush(offset);
                 out.push(...captions);
               }
 
-              const pts = payload ? pesTime(payload) : null;
               picture =
                 pts === null || !payload
                   ? null

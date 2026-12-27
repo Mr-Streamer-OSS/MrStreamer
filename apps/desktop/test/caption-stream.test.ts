@@ -1226,4 +1226,52 @@ describe("caption stream 33-bit PTS wrap", () => {
       [PTS_WRAP + fourteenHours + FRAME_TICKS, "J2"],
     ]);
   });
+
+  it("preserves B-frame before P-frame display order when a wrapping PCR arrives on the earlier B-frame's own start packet", () => {
+    const copy = createCaptionCopy(() => {});
+    const chunks: Uint8Array[] = [];
+    const push = (chunk: Uint8Array) => chunks.push(copy.push(chunk));
+
+    push(concat([patPacket(), pmtPacket()]));
+    // I-frame at wrap - 9000 ("I0").
+    push(
+      videoPicture(PTS_WRAP - 3 * FRAME_TICKS, {
+        pcr: PTS_WRAP - 3 * FRAME_TICKS,
+        pair: [0x49, 0x30],
+        counter: 0,
+      }),
+    );
+    // P-frame at wrap - 3000 ("P2") arrives before B-frame at wrap - 6000.
+    push(
+      videoPicture(PTS_WRAP - FRAME_TICKS, {
+        pcr: PTS_WRAP - 2 * FRAME_TICKS,
+        pair: [0x50, 0x32],
+        counter: 1,
+      }),
+    );
+    push(pmtPacket());
+    // Incoming B-frame ("B1", PTS = wrap - 6000) carries the wrapping PCR = 0 on its own start
+    // packet! "P2" (wrap - 3000) must NOT flush ahead of "B1".
+    push(
+      videoPicture(PTS_WRAP - 2 * FRAME_TICKS, {
+        pcr: 0,
+        pair: [0x42, 0x31],
+        counter: 2,
+      }),
+    );
+    push(videoPicture(0, { pcr: FRAME_TICKS, pair: [0x57, 0x30], counter: 3 })); // "W0"
+
+    for (let i = 1; i <= 18; i++) {
+      push(videoPicture(i * FRAME_TICKS, { pcr: (i + 1) * FRAME_TICKS, counter: 3 + i }));
+    }
+
+    const demuxed = demuxWithMpegtsEpoch(concat(chunks));
+
+    expect(demuxed.map((entry) => [entry.unwrappedPts, pairText(entry.payload)])).toEqual([
+      [PTS_WRAP - 3 * FRAME_TICKS, "I0"],
+      [PTS_WRAP, "B1"],
+      [PTS_WRAP, "P2"],
+      [PTS_WRAP, "W0"],
+    ]);
+  });
 });
