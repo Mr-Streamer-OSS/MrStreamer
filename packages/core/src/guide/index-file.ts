@@ -642,10 +642,7 @@ function reader(
     `select ${columns} ${from} and programme.start < :to order by programme.start limit ${slots}`,
   );
 
-  const detail = db.prepare(`
-    select ${columns}, programme.description, ${metadataColumn(db)} as metadata
-    from programme join title on title.key = programme.title
-    where programme.channel = ? and programme.start = ?`);
+  const detail = db.prepare(`${selected} and programme.start = :start`);
 
   const unended = (rows: Record<string, SQLOutputValue>[], at: number) =>
     rows.flatMap((row) => {
@@ -701,7 +698,7 @@ function reader(
         .map(slotOf)
         .filter((slot) => slot.stop > at),
     programme(channel, start) {
-      const row = detail.get(channel.key, start);
+      const row = detail.get({ channel: channel.key, start });
 
       return row ? programmeOf(row) : null;
     },
