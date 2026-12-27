@@ -252,23 +252,16 @@ function useMovedClock() {
 
 /**
  * A picture host that answers nothing by itself: a test answers each request in turn, a body bit
- * by bit when it likes. Its time limits run on the moved clock.
+ * by bit when it likes.
  */
 function pictureHost() {
-  vi.spyOn(AbortSignal, "timeout").mockImplementation((wait) => {
-    const over = new AbortController();
-    setTimeout(() => over.abort(new DOMException("Timed out", "TimeoutError")), wait);
-
-    return over.signal;
-  });
-  onTestFinished(() => void vi.mocked(AbortSignal.timeout).mockRestore());
-
   const requests: {
     readonly url: string;
     open: boolean;
     send(text: string): void;
     end(): void;
-    refuse(): void;
+    /** Answers with something else, or fails without an answer. */
+    refuse(answer?: Response): void;
   }[] = [];
 
   let most = 0;
@@ -297,7 +290,10 @@ function pictureHost() {
           request.send(`picture of ${request.url}`);
           void body.close().catch(() => {});
         },
-        refuse: () => over(new TypeError("fetch failed")),
+        refuse: (answer?: Response) => {
+          if (answer) resolve(answer);
+          over(new TypeError("fetch failed"));
+        },
       };
 
       requests.push(request);
@@ -1648,9 +1644,12 @@ describe.skipIf(!hasTools)("downloads", () => {
       );
     });
 
-    it("costs only its own download the poster when a shared request fails", async () => {
+    it.each([
+      ["gets no answer", undefined],
+      ["finds the host busy", 503],
+    ])("costs only its own download the poster when a shared request %s", async (_, status) => {
       const { host, poster, shown } = await season(3);
-      (await host.request(poster)).refuse();
+      (await host.request(poster)).refuse(status ? new Response(null, { status }) : undefined);
       await host.answerUntil(async () => (await shown()).every((each) => each?.[1]));
       expect(await shown()).toEqual([
         [false, true],
@@ -1666,8 +1665,8 @@ describe.skipIf(!hasTools)("downloads", () => {
       const [held, other] = await host.requests(2);
       const waiting = stills.findIndex((still) => still !== held!.url && still !== other!.url);
       const fetching = stills.indexOf(held!.url);
-      await downloads.remove(ids[fetching]!);
       await downloads.remove(ids[waiting]!);
+      await downloads.remove(ids[fetching]!);
       await host.answerUntil(async () => (await shown()).every((each) => !each || each[1]));
       expect(await shown()).toEqual(
         ids.map((_, index) => (index === fetching || index === waiting ? undefined : [true, true])),
@@ -1677,6 +1676,78 @@ describe.skipIf(!hasTools)("downloads", () => {
       expect(folders.toSorted()).toEqual(
         ids.filter((_, index) => index !== fetching && index !== waiting).toSorted(),
       );
+    });
+
+    it.each([
+      ["isn't there", () => new Response(null, { status: 404 })],
+      [
+        "isn't a picture",
+        () => new Response("<html>", { headers: { "Content-Type": "text/html" } }),
+      ],
+      [
+        "is too big",
+        () =>
+          new Response(new Uint8Array(8 * 1024 * 1024 + 1), {
+            headers: { "Content-Type": "image/png" },
+          }),
+      ],
+    ])("asks once for a poster that %s, however many episodes follow", async (_, answer) => {
+      const { host, poster, ids, downloads, find, provider, subscriptionId } = await season(1);
+      (await host.request(poster)).refuse(answer());
+
+      for (const each of longSeason(provider, subscriptionId, 4).episodes.slice(1)) {
+        ids.push((await downloads.add(each.ref)).id);
+        await host.answerUntil(async () => (await find(ids.at(-1)!))?.wideUrl !== null);
+      }
+
+      expect(host.asked().filter((url) => url === poster)).toHaveLength(1);
+      expect((await find(ids.at(-1)!))?.posterUrl).toBeNull();
+    });
+
+    it("gives the turns of cancelled downloads to those still waiting", async () => {
+      const { host, poster, stills, ids, downloads } = await season(4);
+      (await host.request(poster)).end();
+      const silent = await host.requests(2);
+
+      for (const { url } of silent) await downloads.remove(ids[stills.indexOf(url)]!);
+
+      const next = await host.requests(2);
+      expect(next.map((request) => request.url).toSorted()).toEqual(
+        stills.filter((still) => silent.every((request) => request.url !== still)).toSorted(),
+      );
+    });
+
+    it("goes on fetching a poster for the others when the download that asked is cancelled", async () => {
+      const { host, poster, ids, shown, downloads, dataDir } = await season(3);
+      const shared = await host.request(poster);
+      await downloads.remove(ids[0]!);
+      expect(shared.open).toBe(true);
+      await host.answerUntil(async () => (await shown()).every((each) => !each || each[1]));
+      expect(await shown()).toEqual([undefined, [true, true], [true, true]]);
+      expect(host.asked().filter((url) => url === poster)).toHaveLength(1);
+      expect(await readdir(join(dataDir, "downloads"))).not.toContain(ids[0]);
+    });
+
+    it("saves a shared poster for every episode on a system that opens few files at once", async () => {
+      let open = 0;
+
+      const writing = vi.spyOn(files, "writeFile").mockImplementation(async (...args) => {
+        if (open >= 6) throw Object.assign(new Error("Too many open files"), { code: "EMFILE" });
+        open++;
+
+        try {
+          await actualFiles.writeFile(...args);
+          // Long enough for all that are written together to be open together.
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        } finally {
+          open--;
+        }
+      });
+
+      onTestFinished(() => void writing.mockRestore());
+      const { host, shown } = await season(20);
+      await host.answerUntil(async () => (await shown()).every((each) => each?.[1]));
+      expect(await shown()).toEqual(Array.from({ length: 20 }, () => [true, true]));
     });
 
     it("fetches the pictures of a download cancelled before they came when it is added again", async () => {
@@ -1693,18 +1764,50 @@ describe.skipIf(!hasTools)("downloads", () => {
       });
     });
 
-    it("quits without waiting for pictures, and asks for no more", async () => {
-      const { host, poster, quit } = await season(5);
+    it("stops fetching pictures when it quits, and saves none that still come", async () => {
+      const { host, poster, dataDir, quit } = await season(5);
       (await host.request(poster)).end();
       const held = await host.requests(2);
       const asked = host.asked();
       await quit();
+      expect(host.open()).toEqual([]);
+      const saved = () => readdir(join(dataDir, "downloads"), { recursive: true });
+      const before = await saved();
 
       for (const request of held) request.end();
 
-      // Time for the next in line to be asked for, were it still to have its turn.
+      // Time for them to be written, or the next in line asked for, were it still to happen.
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(host.asked()).toEqual(asked);
+      expect(await saved()).toEqual(before);
+      expect(before.filter((path) => path.endsWith("wide"))).toEqual([]);
+    });
+
+    it("finishes saving a picture that has come before it quits", async () => {
+      const writing = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+
+      const write = vi.spyOn(files, "writeFile").mockImplementation(async (...args) => {
+        if (String(args[0]).endsWith("poster")) {
+          writing.resolve();
+          await release.promise;
+        }
+
+        return actualFiles.writeFile(...args);
+      });
+
+      onTestFinished(() => void write.mockRestore());
+      const { host, poster, ids, dataDir, quit } = await season(1);
+      (await host.request(poster)).end();
+      await writing.promise;
+      let over = false;
+      const quitting = quit().then(() => (over = true));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(over).toBe(false);
+      release.resolve();
+      await quitting;
+      const again = await app(dataDir);
+      expect((await again.find(ids[0]!))?.posterUrl).not.toBeNull();
     });
 
     it("puts a picture that comes during a move into the copy's new folder", async () => {
