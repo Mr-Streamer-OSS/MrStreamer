@@ -36,7 +36,7 @@ import { preferenceValues } from "./preference-reply.ts";
 // `resolve` needs GH_TOKEN and GITHUB_REPOSITORY and runs anywhere; installed-upgrade-packages.ts
 // says what it checks. The explicit private-input/Fleet mode is documented in testing.md.
 import { once } from "node:events";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
@@ -300,7 +300,7 @@ interface WindowRequest {
 }
 
 /** Pointer and key input to the window, screenshots, and the app's read-only calls. */
-export function driver(page: Page, evidence: string, stage: Stage) {
+function driver(page: Page, evidence: string, stage: Stage) {
   const actions: { at: string; action: string }[] = [];
   const requests: WindowRequest[] = [];
   page.on("Network.requestWillBeSent", (params) => {
@@ -516,7 +516,7 @@ const openSettingsSection = async (d: Driver, section: "Live TV" | "Playback" | 
 };
 
 /** Settings > About's version line and the commit its source link names. */
-export async function about(d: Driver) {
+async function about(d: Driver) {
   await d.click("Open Settings", labelled("Settings"));
   await d.click("Open About", button("nav button", "About"));
   await d.wait(
@@ -1181,8 +1181,7 @@ const usage = `Usage:
   node apps/desktop/test/e2e/installed-upgrade.ts resolve --candidate <nightly tag> [--sha <its commit>] --out <new folder>
   node apps/desktop/test/e2e/installed-upgrade.ts run --packages <folder> --root <new folder under RUNNER_TEMP>
   node apps/desktop/test/e2e/installed-upgrade.ts resolve --private-input <JSON> --out <new folder>
-  node apps/desktop/test/e2e/installed-upgrade.ts run --packages <folder> --root <new folder under owned task temp> --fleet-owner <JSON> --repository <owner/repo> --verification-source <checkout commit>
-  node apps/desktop/test/e2e/installed-upgrade.ts telemetry --packages <resolved .15 pair> --root <new folder under RUNNER_TEMP>`;
+  node apps/desktop/test/e2e/installed-upgrade.ts run --packages <folder> --root <new folder under owned task temp> --fleet-owner <JSON> --repository <owner/repo> --verification-source <checkout commit>`;
 
 /**
  * Resolves the newest published stable and the candidate nightly, and writes their setups with
@@ -2130,101 +2129,11 @@ const reaches = (url: string): Promise<{ url: string; status: number | null; err
 /** The window's request to a public address, which the block must stop. */
 const probe = `fetch(${JSON.stringify(OUTSIDE)}, { mode: "no-cors", cache: "no-store" }).then(() => "reached", (error) => "refused: " + error.message)`;
 
-/** The frozen .15 telemetry matrix uses the same resolved pair and disposable install owner. */
-export async function telemetryCommand(args: string[]) {
-  const { values } = parseArgs({
-    args,
-    options: {
-      packages: { type: "string" },
-      root: { type: "string" },
-      "native-case": { type: "string", default: "all" },
-      sha: { type: "string" },
-    },
-  });
-
-  check(
-    values["native-case"] === "all" || values["native-case"] === "compatibility",
-    "Installed telemetry accepts --native-case all or compatibility",
-  );
-  check(!values.sha || /^[0-9a-f]{40}$/.test(values.sha), "Expected a full candidate SHA");
-  check(
-    values["native-case"] !== "compatibility" || !!values.sha,
-    "Focused compatibility requires an explicit full candidate --sha",
-  );
-  const runner = disposableRunner();
-  const root = values.root ?? "";
-  const under = relative(runner.temp, root);
-
-  if (
-    !values.packages ||
-    !isAbsolute(root) ||
-    !under ||
-    under.startsWith("..") ||
-    isAbsolute(under)
-  )
-    throw new Error("Telemetry requires --packages and a new --root under RUNNER_TEMP");
-  check(process.env["GITHUB_REF"] === "refs/heads/main", "Installed telemetry runs from main only");
-
-  const receipt = readReceipt(
-    JSON.parse(await readFile(join(values.packages, "receipt.json"), "utf8")),
-  );
-
-  check(
-    receipt.resolved.stableTag === "v0.0.15",
-    "Frozen telemetry acceptance requires published v0.0.15",
-  );
-  check(
-    receipt.packages[0].source === "cc6980d88673c838a5da4ee80af9495e430a4210",
-    "Frozen telemetry acceptance requires the published .15 source",
-  );
-  check(
-    !values.sha || values.sha === receipt.packages[1].source,
-    "Candidate pin differs from the resolved receipt",
-  );
-  check(
-    receipt.repository === process.env["GITHUB_REPOSITORY"],
-    "Receipt belongs to another repository",
-  );
-  await mkdir(root);
-  const profiles = join(root, "profiles");
-  await mkdir(profiles);
-  const pkg = receipt.packages[1];
-
-  const child = spawn(
-    process.execPath,
-    [
-      fileURLToPath(new URL("./analytics-app.ts", import.meta.url)),
-      "--native-telemetry",
-      ...(values["native-case"] === "compatibility" ? ["--native-case=compatibility"] : []),
-      `--installed-pair=${values.packages}`,
-      `--expected-version=${pkg.version}`,
-      `--expected-source=${pkg.source}`,
-      runner.executable,
-    ],
-    {
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        TMPDIR: profiles,
-        TEMP: profiles,
-        TMP: profiles,
-        MR_STREAMER_VERIFICATION_OUTPUT: join(root, "evidence"),
-        MR_STREAMER_FFMPEG: runner.tools[0],
-      },
-    },
-  );
-
-  const [code, signal] = (await once(child, "exit")) as [number | null, NodeJS.Signals | null];
-
-  if (code !== 0 || signal !== null) throw new Error(`Native telemetry failed: ${code ?? signal}`);
-}
-
 if (import.meta.main) {
   const [command, ...args] = process.argv.slice(2);
 
   if (command === "resolve") await resolveCommand(args);
   else if (command === "run") await runCommand(args);
-  else if (command === "telemetry") await telemetryCommand(args);
   else {
     console.error(usage);
     process.exit(2);
