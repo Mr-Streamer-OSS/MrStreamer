@@ -1,5 +1,7 @@
 import { isCallable } from "../../../packages/contracts/src/callable.ts";
 import { type as arkType } from "arktype";
+import { setLanguage } from "@mrstreamer/core/i18n";
+import type { Locale } from "@mrstreamer/contracts/language";
 import { createRoot, document } from "./dom.ts";
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -731,7 +733,8 @@ describe("selected A public guide UI with the real guide owner", () => {
     state.params = { channel: "a:1" };
     await draw(React.createElement(ScheduleScreen, { origin: "live" }));
     await settle();
-    expect(container.textContent).toContain("No programme information");
+    expect(container.textContent).toContain("Guide unavailable");
+    expect(container.textContent).not.toContain("No programme information for this day");
     expect(container.textContent).not.toContain("Loading schedule");
   });
   it("shows unavailable guide recovery through existing settings without inventing a retry queue", async () => {
@@ -1867,5 +1870,183 @@ describe("Live's Guide grid", () => {
     expect(state.did).toEqual([]);
     await click("Back to Guide");
     expect(detail()?.textContent).toBe("Choose a channel's Schedule");
+  });
+
+  it("shows a retryable read failure on Schedule when native reads fail by disk error, 2-second timeout, or refusal, and recovers on retry", async () => {
+    state.params = { channel: "a:1" };
+
+    // 1. Disk error with nothing shown before it.
+    state.answer = async () => ({ kind: "failed", error: "disk" });
+    await draw(React.createElement(ScheduleScreen, { origin: "live" }));
+    await settle();
+    expect(container.textContent).toContain("Guide unavailable");
+    expect(container.textContent).not.toContain("No programme information for this day");
+    state.answer = async () => answer([current]);
+    await click("Try again");
+    expect(container.textContent).toContain(current.title);
+    expect(container.textContent).not.toContain("Guide unavailable");
+
+    // 2. Refresh fails after a valid read: keep existing programmes visible with retry.
+    state.answer = async () => ({ kind: "failed", error: "disk" });
+    await tick();
+    expect(container.textContent).toContain(current.title);
+    expect(container.textContent).toContain("Couldn't update schedule");
+    state.answer = async () => answer([current, next]);
+    await click("Try again");
+    expect(container.textContent).toContain(next.title);
+    expect(container.textContent).not.toContain("Couldn't update schedule");
+
+    // 3. 2-second timeout with nothing shown before it (new day).
+    let releaseTimeout: (() => void) | undefined;
+    state.answer = () =>
+      new Promise((resolve) => {
+        releaseTimeout = () => resolve({ kind: "cancelled" });
+      });
+    await click("Next day");
+    await React.act(async () => {
+      vi.advanceTimersByTime(2001);
+    });
+    await React.act(async () => releaseTimeout?.());
+    await settle();
+    expect(container.textContent).toContain("Guide unavailable");
+    expect(container.textContent).not.toContain("No programme information for this day");
+
+    // 4. Job refusal with nothing shown before it (another new day).
+    const begin = fixture().native.begin;
+    fixture().native.begin = () => false;
+
+    try {
+      await click("Next day");
+      expect(container.textContent).toContain("Guide unavailable");
+      expect(container.textContent).not.toContain("No programme information for this day");
+    } finally {
+      fixture().native.begin = begin;
+    }
+
+    state.answer = async () => answer([next]);
+    await click("Try again");
+    expect(container.textContent).toContain(next.title);
+  });
+
+  it("localizes Schedule read failure and retry copy across all five iOS locales", async () => {
+    state.params = { channel: "a:1" };
+    state.answer = async () => ({ kind: "failed", error: "disk" });
+
+    const expected: readonly [Locale, string, string][] = [
+      ["en-US", "Guide unavailable", "Try again"],
+      ["nl-NL", "Gids niet beschikbaar", "Opnieuw proberen"],
+      ["fr-FR", "Guide indisponible", "Réessayer"],
+      ["de-DE", "Programmführer nicht verfügbar", "Erneut versuchen"],
+      ["es-ES", "Guía no disponible", "Reintentar"],
+    ];
+
+    try {
+      await draw(React.createElement(ScheduleScreen, { origin: "live" }));
+      await settle();
+
+      for (const [locale, headline, retryLabel] of expected) {
+        await React.act(async () => setLanguage({ locale, formats: locale }));
+        expect(container.textContent, locale).toContain(headline);
+        expect(
+          [...container.querySelectorAll("button")].some(
+            (button) => button.textContent === retryLabel,
+          ),
+          locale,
+        ).toBe(true);
+      }
+    } finally {
+      await React.act(async () => setLanguage({ locale: "en-US", formats: "en-US" }));
+    }
+  });
+
+  it("shows retryable error on Programme when native detail read fails and keeps a shown programme on refresh failure", async () => {
+    state.params = { channel: "a:1" };
+    state.answer = async () => answer([current]);
+    await draw(React.createElement(ScheduleScreen, { origin: "live" }));
+    await settle();
+    await click(`programme-${current.start}`);
+    state.params = (state.did.at(-1) as { params: typeof state.params }).params;
+
+    // Initial detail read fails with a disk error.
+    state.answer = async () => ({ kind: "failed", error: "disk" });
+    await draw(React.createElement(ProgrammeScreen, { origin: "live" }));
+    await settle();
+    expect(container.textContent).toContain("Guide unavailable");
+    expect(container.textContent).not.toContain("Programme unavailable");
+
+    // Retry once reads recover.
+    state.answer = async () => answer([current]);
+    await click("Try again");
+    expect(container.textContent).toContain(current.description);
+
+    // Refresh fails after the programme is already shown: keep existing details mounted with retry.
+    state.answer = async () => ({ kind: "failed", error: "disk" });
+    await tick();
+    expect(container.textContent).toContain(current.description);
+    expect(container.textContent).toContain("Guide unavailable");
+    state.answer = async () => answer([current]);
+    await click("Try again");
+    expect(container.textContent).toContain(current.description);
+    expect(container.textContent).not.toContain("Guide unavailable");
+
+    // Reminder/start route (`programmeAt`) also surfaces retryable guide error instead of unavailable.
+    state.params = { channel: "a:1" };
+    state.answer = async () => ({ kind: "failed", error: "disk" });
+    await draw(
+      React.createElement(Programme, {
+        channel: "a:1",
+        detail: "",
+        start: current.start,
+        origin: "live",
+      }),
+    );
+    await settle();
+    expect(container.textContent).toContain("Guide unavailable");
+    expect(container.textContent).not.toContain("Programme unavailable");
+    state.answer = async () => answer([current]);
+    await click("Try again");
+    expect(container.textContent).toContain(current.description);
+  });
+
+  it("retries failed Schedule pagination by fetching the missing next page", async () => {
+    state.params = { channel: "a:1" };
+    let failSecond = true;
+
+    state.answer = async (_mode, _ids, _from, _until, after) => {
+      if (after < 0) return answer([current], true);
+
+      if (failSecond) return { kind: "failed", error: "disk" };
+
+      return answer([next]);
+    };
+
+    await draw(React.createElement(ScheduleScreen, { origin: "live" }));
+    await settle();
+    expect(container.textContent).toContain(current.title);
+    expect(container.textContent).not.toContain(next.title);
+
+    await click("Show more");
+    expect(container.textContent).toContain(current.title);
+    expect(container.textContent).toContain("Couldn't update schedule");
+
+    failSecond = false;
+    await click("Try again");
+    expect(container.textContent).toContain(current.title);
+    expect(container.textContent).toContain(next.title);
+    expect(container.textContent).not.toContain("Couldn't update schedule");
+  });
+
+  it("shows Guide unavailable on a Guide grid row whose first-page read fails, then recovers on the next minute", async () => {
+    state.answer = async () => ({ kind: "failed", error: "disk" });
+    await draw(React.createElement(LiveHome));
+    await settle();
+    await click("Guide");
+    expect(container.textContent).toContain("Channel 1Guide unavailable");
+    expect(container.textContent).not.toContain("Channel 1No programme information");
+
+    state.answer = async () => answer([current, next]);
+    await tick();
+    expect(container.textContent).toContain(current.title);
+    expect(container.textContent).not.toContain("Channel 1Guide unavailable");
   });
 });

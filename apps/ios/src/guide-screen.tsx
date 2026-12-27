@@ -195,6 +195,9 @@ function Schedule({
                 ? t("Guide unavailable")
                 : t("No programme information for this day")
           }
+          {...(!schedule.loading && schedule.failed
+            ? { action: { label: t("Try again"), onPress: schedule.retry } }
+            : {})}
         />
       }
       renderItem={({ item }) => (
@@ -215,7 +218,12 @@ function Schedule({
             />
           ) : null}
           {schedule.failed && (schedule.page?.programmes.length ?? 0) > 0 ? (
-            <Message text={t("Couldn't update schedule")} />
+            <Message
+              text={t("Couldn't update schedule")}
+              {...(!schedule.loading
+                ? { action: { label: t("Try again"), onPress: schedule.retry } }
+                : {})}
+            />
           ) : null}
         </>
       }
@@ -338,14 +346,25 @@ export function Programme({
           {read.value.description ? (
             <Text style={styles.copy}>{read.value.description}</Text>
           ) : null}
+          {read.failed ? (
+            <Message
+              text={t("Guide unavailable")}
+              {...(!read.pending ? { action: { label: t("Try again"), onPress: read.retry } } : {})}
+            />
+          ) : null}
         </>
       ) : (
         <Message
           text={
             read.pending
               ? t("Loading programme…")
-              : t("Programme unavailable. Go Back and choose it again.")
+              : read.failed
+                ? t("Guide unavailable")
+                : t("Programme unavailable. Go Back and choose it again.")
           }
+          {...(!read.pending && read.failed
+            ? { action: { label: t("Try again"), onPress: read.retry } }
+            : {})}
         />
       )}
       <GuideNotice
