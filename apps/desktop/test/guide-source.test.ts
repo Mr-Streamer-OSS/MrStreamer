@@ -2166,3 +2166,43 @@ describe("the request for a guide's address", () => {
     }
   });
 });
+
+describe("unreadable sources.json", () => {
+  it("fails guide.sources instead of answering empty, keeps sources.json intact, and recovers once readable", async () => {
+    const dataDir = await tempDir();
+    const guidesDir = sourcesIn(dataDir);
+    await mkdir(guidesDir, { recursive: true });
+    const corrupt = "{ not valid json";
+    const file = join(guidesDir, "sources.json");
+    await writeFile(file, corrupt);
+
+    const instance = await app(dataDir);
+
+    try {
+      const error = await failureOf(instance.sources());
+      expect(error).toMatchObject({ kind: "unexpected" });
+      expect(await readFile(file, "utf8")).toBe(corrupt);
+
+      // Once repaired, reading guide.sources again succeeds in the same run.
+      const repaired = JSON.stringify({
+        version: 1,
+        sources: [
+          {
+            id: randomUUID(),
+            origin: "https://guide.example.org",
+            identity: "https://guide.example.org/epg.xml",
+            sealedAddress: "https://guide.example.org/epg.xml",
+            document: null,
+          },
+        ],
+      });
+
+      await writeFile(file, repaired);
+      const list = await instance.sources();
+      expect(list).toHaveLength(1);
+      expect(list[0]?.origin).toBe("https://guide.example.org");
+    } finally {
+      await instance.close();
+    }
+  });
+});

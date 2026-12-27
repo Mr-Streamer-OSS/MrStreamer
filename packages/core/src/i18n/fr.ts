@@ -792,6 +792,8 @@ export const fr: Translation = {
   "Move down, or to the bottom with Shift": "Descendre, ou tout en bas avec Maj",
   "{name}, {position} of {count}": "{name}, {position} sur {count}",
   "Couldn't save the order.": "Impossible d'enregistrer l'ordre.",
+  "Couldn't save favourite.": "Impossible d'enregistrer le favori.",
+  "Couldn't save quality.": "Impossible d'enregistrer la qualité.",
   "Option with Up or Down moves the selected row":
     "Option avec Haut ou Bas déplace la ligne choisie",
   "Alt with Up or Down moves the selected row": "Alt avec Haut ou Bas déplace la ligne choisie",

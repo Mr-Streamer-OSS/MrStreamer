@@ -754,6 +754,8 @@ export const nl: Translation = {
   "Move down, or to the bottom with Shift": "Omlaag, of met Shift naar onder",
   "{name}, {position} of {count}": "{name}, {position} van {count}",
   "Couldn't save the order.": "De volgorde kon niet worden bewaard.",
+  "Couldn't save favourite.": "Favoriet kon niet worden bewaard.",
+  "Couldn't save quality.": "Kwaliteit kon niet worden bewaard.",
   "Option with Up or Down moves the selected row":
     "Option met Omhoog of Omlaag verplaatst de gekozen rij",
   "Alt with Up or Down moves the selected row":

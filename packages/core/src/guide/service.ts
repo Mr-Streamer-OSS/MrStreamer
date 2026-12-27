@@ -603,8 +603,8 @@ export class Guide extends Context.Service<
      * when the computer wakes, as the clock may have moved meanwhile.
      */
     readonly checkTime: Effect.Effect<void>;
-    /** The global sources, in their order. */
-    readonly sources: Effect.Effect<readonly GuideSourceStatus[]>;
+    /** The global sources, in their order. Fails while `sources.json` cannot be read. */
+    readonly sources: Effect.Effect<readonly GuideSourceStatus[], Failed>;
     /**
      * Adds the XMLTV guide at the address typed after the other sources, named `label`, at once,
      * and starts its download. The same address again leaves the source it is as it is, its name
@@ -1958,35 +1958,43 @@ function make() {
         for (const subscription of saved) yield* retireLegacy(subscription);
       });
 
+    const loadSources = <E>(read: Effect.Effect<readonly Source[], E>) =>
+      Effect.gen(function* () {
+        // Reading what is set for each subscription moves an address a release before gave it.
+        const saved = yield* source.saved;
+        yield* Effect.forEach(saved, settingsOf, { discard: true });
+        const list = yield* read;
+
+        const unopened = ({ id, document }: Source) =>
+          document !== null &&
+          !cacheLoaded.has(document.file) &&
+          !cacheUnread.has(document.file) &&
+          jobs.get(sourceKey(id))?.kind !== "reindex";
+
+        if (list.some(unopened)) yield* turn(SOURCES, readStoredSources);
+
+        if (!swept && !keepAll && sourceList) {
+          swept = true;
+          // In the background: it takes each folder's turn, which a change under way may hold,
+          // and nothing waits for it, every file in use being held.
+          yield* Effect.forkIn(sweepAll(saved), scope);
+        }
+
+        return sourceList ?? list;
+      });
+
     /**
      * The sources in their order, each one's download opened from what is kept, once, with the
      * addresses releases before gave subscriptions among them. A download an older release kept
      * as XMLTV is indexed in the background meanwhile. The first time everything could be read,
      * the run's sweep begins. Never runs in a turn.
      */
-    const currentSources = Effect.gen(function* () {
-      // Reading what is set for each subscription moves an address a release before gave it.
-      const saved = yield* source.saved;
-      yield* Effect.forEach(saved, settingsOf, { discard: true });
-      const list = yield* sourcesNow;
+    const currentSources = loadSources(sourcesNow);
 
-      const unopened = ({ id, document }: Source) =>
-        document !== null &&
-        !cacheLoaded.has(document.file) &&
-        !cacheUnread.has(document.file) &&
-        jobs.get(sourceKey(id))?.kind !== "reindex";
-
-      if (list.some(unopened)) yield* turn(SOURCES, readStoredSources);
-
-      if (!swept && !keepAll && sourceList) {
-        swept = true;
-        // In the background: it takes each folder's turn, which a change under way may hold,
-        // and nothing waits for it, every file in use being held.
-        yield* Effect.forkIn(sweepAll(saved), scope);
-      }
-
-      return sourceList ?? list;
-    });
+    /** Like `currentSources`, but fails while `sources.json` cannot be read. */
+    const requireSources = loadSources(
+      Effect.suspend(() => (sourceList ? Effect.succeed(sourceList) : turn(SOURCES, readSources))),
+    );
 
     /** Only runs in the sources' turn. */
     const readStoredSources = Effect.gen(function* () {
@@ -2885,7 +2893,7 @@ function make() {
         }),
 
       sources: Effect.gen(function* () {
-        const list = yield* currentSources;
+        const list = yield* requireSources;
         const counts = yield* matched;
 
         return list.map((each) => sourceStatusOf(each, counts.get(each.id) ?? 0));
