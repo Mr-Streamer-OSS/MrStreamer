@@ -9404,28 +9404,78 @@ describe.runIf(hasTools)("a running recording's index", () => {
     expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path, paused!.gaps));
   });
 
-  it("describes a file made anew in a gap as it is, at the old one's place and size", async () => {
-    // The same length of another channel: one sound track where the first has two.
-    const other = fixture("h264-aac.mpegts").subarray(0, 200 * 188);
+  it.each(["while it pauses", "once it goes on"] as const)(
+    "describes a file made anew in a gap as it is, at the old one's place and size, opened %s",
+    async (when) => {
+      // The same length of another channel: one sound track where the first has two.
+      const other = fixture("h264-aac.mpegts").subarray(0, 200 * 188);
 
-    const { runtime, recordings, id, row, file, reads } = await capturing(
-      bytes.subarray(0, other.length),
-      other,
+      const { runtime, recordings, id, row, file, reads } = await capturing(
+        bytes.subarray(0, other.length),
+        other,
+      );
+
+      await passing(runtime, () => reads.bytes === other.length);
+      const before = await readWhole(file.path);
+      await recordings.suspend();
+
+      // Written where it is, so it keeps its device and inode.
+      if (when === "while it pauses") await writeFile(file.path, other);
+      else {
+        await truncate(file.path, 0);
+        await recordings.check();
+
+        await until(row, (each) => each.status.kind === "recording" && each.bytes === other.length);
+      }
+
+      const opened = (await recordings.copy(id))!.recording!;
+      const whole = await readWhole(file.path, (await row()).gaps);
+      expect(whole.layout).not.toEqual(before.layout);
+      expect(mediaOf(await opened.read())).toEqual(whole);
+      await recordings.stop(id);
+    },
+  );
+
+  it("reads a file anew that was cut short under its index, once a check found it so", async () => {
+    const { runtime, recordings, id, holds, more, file, reads } = await capturing(
+      bytes.subarray(0, half),
     );
 
-    await passing(runtime, () => reads.bytes === other.length);
-    const before = await readWhole(file.path);
-    await recordings.suspend();
-    // Emptied where it is, so it keeps its device and inode.
-    await truncate(file.path, 0);
-    await recordings.check();
+    await passing(runtime, () => reads.bytes === half);
+    const looking = fs.stat;
+    let seen = 0;
 
-    await until(row, (each) => each.status.kind === "recording" && each.bytes === other.length);
+    const looks = vi.spyOn(fs, "stat").mockImplementation(async (path, options) => {
+      const found = await looking(path, options);
 
+      if (path === file.path) seen = Number(found?.size);
+
+      return found;
+    });
+
+    onTestFinished(() => looks.mockRestore());
+    await truncate(file.path, 188);
+    await passing(runtime, () => seen === 188);
+    // Capture writes on where it was, leaving nothing but zeros before.
+    more(bytes.subarray(half));
+    await holds(bytes.length);
     const opened = (await recordings.copy(id))!.recording!;
-    const whole = await readWhole(file.path, (await row()).gaps);
-    expect(whole.layout).not.toEqual(before.layout);
-    expect(mediaOf(await opened.read())).toEqual(whole);
+    expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path));
+    await recordings.stop(id);
+  });
+
+  it("fails a first open whose file can't be read after one try", async () => {
+    const { recordings, id, reads } = await capturing(bytes);
+    let failures = 0;
+
+    reads.before = async () => {
+      failures++;
+      throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" });
+    };
+
+    await expect(recordings.copy(id)).rejects.toBeTruthy();
+    expect(failures).toBe(1);
+    expect(reads.open).toBe(0);
     await recordings.stop(id);
   });
 

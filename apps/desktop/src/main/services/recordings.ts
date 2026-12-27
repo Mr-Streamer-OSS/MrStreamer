@@ -510,9 +510,9 @@ function make(deps: RecordingsDeps) {
 
     const records = new Map<string, StoredRecording>();
     /**
-     * The one index of each recording that runs, made by whoever needs it first (see `indexFor`):
-     * `publish` lets it go as the recording ends, and a capture that goes on after a gap starts a
-     * new one, as its file may have been made anew meanwhile.
+     * The one index of each recording that runs, made by whoever needs it first (see `indexFor`).
+     * It goes as a capture pauses or goes on, since its file may be made anew in the gap, once it
+     * can't be read, and as the recording ends (see `publish`).
      */
     const recordingFiles = new Map<string, RecordingIndex>();
     /**
@@ -1119,6 +1119,7 @@ function make(deps: RecordingsDeps) {
         const now = Date.now();
         const seen = { ...record, bytes: capture.bytes() };
         active.delete(id);
+        recordingFiles.delete(id);
         remeasure(record);
 
         // Stop and Quit end it for good, whatever ended its capture meanwhile.
@@ -3875,10 +3876,15 @@ function make(deps: RecordingsDeps) {
       return index;
     };
 
+    /** Lets `id`'s index go as one that can't be read, unless another took its place. */
+    const forget = (id: string, index: RecordingIndex) => {
+      if (recordingFiles.get(id) === index) recordingFiles.delete(id);
+    };
+
     /**
      * Brings the index of `id`, which `live` captures, up to date, AHEAD_BYTES at most and only
      * until that capture ends. Settles once it let go of the file, and never fails: one that can't
-     * be read is left to whoever opens it.
+     * be read goes, and whoever opens the recording reads its file anew.
      */
     const readAhead = async ([id, live]: [string, Active]) => {
       const going = () => active.get(id) === live;
@@ -3886,11 +3892,11 @@ function make(deps: RecordingsDeps) {
 
       if (!record || !going() || !live.followed) return;
 
-      await indexFor(record)
-        .advance(AHEAD_BYTES, going)
-        .catch(() => {
-          live.followed = false;
-        });
+      const index = indexFor(record);
+      await index.advance(AHEAD_BYTES, going).catch(() => {
+        live.followed = false;
+        forget(id, index);
+      });
     };
 
     // While anything captures, so opening a recording that still runs needn't read its whole file
@@ -3938,16 +3944,18 @@ function make(deps: RecordingsDeps) {
 
         return Effect.tryPromise({ try: (signal) => index.read(signal), catch: failedWith }).pipe(
           Effect.as(index),
-          Effect.tapError(() =>
-            Effect.sync(() => {
-              if (recordingFiles.get(id) === index) recordingFiles.delete(id);
-            }),
-          ),
+          Effect.tapError(() => Effect.sync(() => forget(id, index))),
         );
       });
 
-      // An index that can't be read is made anew once: opening never depends on what was read ahead.
-      return Effect.andThen(usable, opened.pipe(Effect.catch(() => opened)));
+      // One kept from before that can't be read is made anew: opening never depends on what was
+      // read ahead.
+      return Effect.andThen(
+        usable,
+        Effect.suspend(() =>
+          recordingFiles.has(id) ? opened.pipe(Effect.catch(() => opened)) : opened,
+        ),
+      );
     };
 
     return {
