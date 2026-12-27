@@ -111,20 +111,6 @@ export function createMp4VideoShift(advanceMs: number) {
       let offset = 0;
 
       while (offset < data.length) {
-        if (passRemaining === -1) {
-          out.push(data.subarray(offset));
-          offset = data.length;
-          break;
-        }
-
-        if (passRemaining > 0) {
-          const take = Math.min(passRemaining, data.length - offset);
-          out.push(data.subarray(offset, offset + take));
-          passRemaining -= take;
-          offset += take;
-          continue;
-        }
-
         if (data.length - offset < 8) break;
         const view = new DataView(data.buffer, data.byteOffset + offset, data.length - offset);
         let size = view.getUint32(0);

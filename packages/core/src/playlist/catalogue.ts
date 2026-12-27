@@ -53,10 +53,7 @@ export function playlistCatalogue(entries: Iterable<PlaylistEntry>): PlaylistCat
     const name = entry.name || entry.attributes["tvg-name"] || `Channel ${channels.length + 1}`;
     const id = unusedId(streams, guideId ?? name, name);
 
-    const groups = (entry.attributes["group-title"] || entry.group || "")
-      .split(";")
-      .map((group) => group.trim())
-      .filter(Boolean);
+    const groups = entryGroups(entry);
 
     for (const group of groups) {
       if (!categories.has(group)) categories.set(group, { id: group, name: group });
@@ -77,17 +74,26 @@ export function playlistCatalogue(entries: Iterable<PlaylistEntry>): PlaylistCat
     streams.set(id, {
       url: entry.url,
       format,
-      headers: {
-        ...defined({
-          "User-Agent": entry.userAgent || undefined,
-          Referer: entry.referrer || undefined,
-        }),
-      },
+      headers: entryHeaders(entry),
       ...defined({ catchup: catchup ?? undefined }),
     });
   }
 
   return { categories: [...categories.values()], channels, streams };
+}
+
+export function entryGroups(entry: PlaylistEntry): string[] {
+  return (entry.attributes["group-title"] || entry.group || "")
+    .split(";")
+    .map((group) => group.trim())
+    .filter(Boolean);
+}
+
+export function entryHeaders(entry: PlaylistEntry): Readonly<Record<string, string>> {
+  return defined({
+    "User-Agent": entry.userAgent || undefined,
+    Referer: entry.referrer || undefined,
+  });
 }
 
 /**

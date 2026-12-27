@@ -1,20 +1,21 @@
 import type { Observations } from "./language.ts";
 import type { Json } from "../../../../packages/contracts/src/json.ts";
 import type { preflight } from "./control.ts";
-import { type as arkType } from "arktype";
 // The owned run the downloads scenarios of `pnpm verify:desktop` share: one profile, the fake
 // provider, TMDB and a picture server, starts of the built app checked to be this run's, window
 // driving, the failure screenshot, cleanup in order and `proof.json`. Each scenario keeps its own
 // steps, observations and limits.
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
-import type { Server } from "node:http";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 import { connect, type Page } from "../../../../apps/desktop/test/e2e/app.ts";
 import {
   startFakeProvider,
@@ -22,8 +23,21 @@ import {
 } from "../../../../apps/desktop/test/fake-provider.ts";
 import { startFakeTmdb, type FakeTmdb } from "../../../../apps/desktop/test/fake-tmdb.ts";
 import { SOURCE_LOCALE, type Locale } from "../../../../packages/contracts/src/language.ts";
-import { evidenceDirectory, freePort, record, stop } from "./session.ts";
+import { t } from "../../../../packages/core/src/i18n.ts";
 import { defined } from "../../../../packages/core/src/defined.ts";
+import { byText, openRow } from "./helpers.ts";
+import {
+  appEnvironment,
+  capturePage,
+  cleanupVerdict,
+  createCleaner,
+  evidenceDirectory,
+  freePort,
+  hasExited,
+  record,
+  saveFailureShot,
+  stop,
+} from "./session.ts";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const desktop = join(root, "apps/desktop");
@@ -60,8 +74,144 @@ export interface Started {
   readonly url: string;
 }
 
+/** A download as main lists it to the window: read as an observation, never changed. */
+export interface ListedDownload {
+  readonly id: string;
+  readonly name: string;
+  readonly status: { readonly kind: string; readonly received?: number };
+  readonly subscription: { readonly id: string } | null;
+  readonly progress: { readonly position: number; readonly duration: number } | null;
+  readonly posterUrl: string | null;
+  readonly title: { readonly kind: "movie" | "episode"; readonly id: string };
+  readonly series?: string | null;
+}
+
+export const labelled = (label: string) =>
+  `document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)})`;
+
+export const row = (id: string) => `document.querySelector('[data-download="${id}"]')`;
+
+export const inRow = (id: string, words: string) => byText("button", words, row(id));
+
 export function now(): string {
   return new Date().toISOString();
+}
+
+/** Answers every path with a picture of its own colour, as an artwork CDN would. */
+export async function pictureServer(): Promise<Server> {
+  const server = createServer((request, response) => {
+    const [r, g, b] = createHash("sha256")
+      .update(request.url ?? "/")
+      .digest();
+
+    response
+      .writeHead(200, { "Content-Type": "image/png" })
+      .end(solidPng(300, 450, [r! / 2 + 40, g! / 2 + 40, b! / 2 + 40]));
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+  return server;
+}
+
+/** A PNG of one colour. */
+function solidPng(width: number, height: number, rgb: readonly number[]): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+
+    return Buffer.concat([length, body, crc]);
+  };
+
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const line = Buffer.alloc(1 + width * 3);
+
+  for (let x = 0; x < width; x++) line.set(rgb.map(Math.round), 1 + x * 3);
+  const pixels = Buffer.concat(Array.from({ length: height }, () => line));
+
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(pixels)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/** Connects the fake provider through the Connect form and waits for the app header. */
+export async function connectFixture(d: BaseDriver, url: string): Promise<void> {
+  await d.wait(() =>
+    d.page.evaluate<boolean>("document.querySelectorAll('form input').length >= 3"),
+  );
+
+  for (const [index, value] of [url, "demo", "demo"].entries()) {
+    await d.click(
+      `Fill Connect field ${index + 1}`,
+      `document.querySelectorAll('form input')[${index}]`,
+    );
+    await d.page.send("Input.insertText", { text: value });
+  }
+
+  await d.click("Submit Connect", "document.querySelector('form button[type=submit]')");
+  await d.wait(() => d.exists("document.querySelector('header')"));
+}
+
+/** Opens the Downloads page from the top bar and waits for its heading. */
+export async function openDownloads(d: BaseDriver): Promise<void> {
+  await d.click("Open Downloads", byText("header button", t("Downloads")));
+  await d.wait(() =>
+    d.exists(`document.querySelector('h1')?.textContent === ${JSON.stringify(t("Downloads"))}`),
+  );
+}
+
+/** Removes the saved subscription through Settings > Subscriptions and waits for Connect. */
+export async function removeSubscription(
+  d: BaseDriver,
+  beforeConfirm?: () => Promise<void>,
+): Promise<void> {
+  await d.click("Open Settings", labelled(t("Settings")));
+  await d.click("Open Subscriptions", byText("nav button", t("Subscriptions")));
+  const subscriptionRow = `[...document.querySelectorAll('li')].find(r => r.querySelector('button')?.textContent.includes(' · '))`;
+  await openRow(d, "the subscription", subscriptionRow);
+  const [removeBefore, removeAfter] = t("Remove {name}", { name: "\n" }).split("\n");
+  await d.click(
+    "Ask to remove it",
+    `[...(${subscriptionRow})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim().startsWith(${JSON.stringify(removeBefore?.trim() ?? "")}) && b.textContent.trim().endsWith(${JSON.stringify(removeAfter?.trim() ?? "")}))`,
+  );
+  await beforeConfirm?.();
+  await d.click("Confirm removal", byText("button", t("Remove"), subscriptionRow));
+  await d.wait(() => d.exists("document.querySelector('form input')"), 30_000);
+}
+
+/** What main and the window asked of the network between two moments, but the proxy's own. */
+export function during(
+  networkLog: string,
+  windowRequests: readonly { readonly at: number; readonly url: string }[],
+  from: number,
+  until: number,
+  requestsFrom: number,
+): NetworkObservation {
+  const local = (url: string) =>
+    /^(mrstreamer:|data:|blob:|file:|devtools:|http:\/\/127\.0\.0\.1:\d+\/(title|source)\/)/.test(
+      url,
+    );
+
+  const main = readLines(networkLog).filter(
+    (line) => line.at >= from && line.at <= until && line.kind !== "ipc",
+  );
+
+  const seen = windowRequests.slice(requestsFrom).filter((request) => request.at <= until);
+
+  return {
+    main,
+    window: seen.filter((request) => !local(request.url)),
+    windowRequests: seen.length,
+  };
 }
 
 /** The window driving every downloads scenario uses, with real pointer and key input. */
@@ -87,19 +237,8 @@ function baseDriver(
 
   const exists = (expression: string) => page.evaluate<boolean>(`!!(${expression})`);
 
-  const capture = async (name: string) => {
-    if (style !== "single")
-      await page.evaluate(
-        "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
-      );
-    const shot = await page.send("Page.captureScreenshot", { format: "png" });
-
-    if (!record(shot.result) || !arkType.keywords.string.root.allows(shot.result["data"]))
-      throw new Error("No screenshot returned.");
-    await writeFile(join(evidence, `${name}.png`), Buffer.from(shot.result["data"], "base64"));
-    const tree = await page.send("Accessibility.getFullAXTree");
-    await writeFile(join(evidence, `${name}.ax.json`), JSON.stringify(tree.result, null, 2));
-  };
+  const capture = (name: string) =>
+    capturePage(page, evidence, name, { settle: style !== "single" });
 
   const click = async (label: string, element: string) => {
     await wait(() => exists(element));
@@ -185,7 +324,13 @@ function baseDriver(
   const text = (selector = "body") =>
     page.evaluate<string>(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ""`);
 
-  return { page, wait, exists, capture, click, key, press, tabTo, text };
+  /** Main's list, read as the window reads it: an observation, never a change. */
+  const listed = () =>
+    page.evaluate<ListedDownload[]>(
+      "window.mrStreamer.invoke('downloads.list').then(r => { if (!r.ok) throw new Error('downloads.list failed: ' + JSON.stringify(r.error)); return r.value.items; })",
+    );
+
+  return { page, wait, exists, capture, click, key, press, tabTo, text, listed };
 }
 
 export type BaseDriver = ReturnType<typeof baseDriver>;
@@ -258,7 +403,7 @@ export async function ownedRun<D>(
   /** The started app, owned from spawn on; its page only once CDP answers. */
   let running: { app: ChildProcess; page?: Page } | undefined;
   let failed: unknown;
-  const cleanupErrors: string[] = [];
+  const { clean, errors: cleanupErrors } = createCleaner();
   let fixturePorts: number[] = [];
 
   try {
@@ -279,16 +424,7 @@ export async function ownedRun<D>(
 
     const start = async (label: string, which: Build = { kind: "candidate" }) => {
       const port = await freePort();
-
-      const env = Object.fromEntries(
-        Object.entries(process.env).filter(
-          ([name]) =>
-            !name.startsWith("MR_STREAMER_") &&
-            name !== "ELECTRON_RUN_AS_NODE" &&
-            name !== "NODE_OPTIONS" &&
-            !/^(LANGUAGE|LANG|LC_ALL|LC_MESSAGES)$/.test(name),
-        ),
-      );
+      const env = appEnvironment(["NODE_OPTIONS"]);
 
       // A packaged build takes no --require: its main's requests are only the fixtures'.
       if (which.kind === "candidate")
@@ -423,24 +559,8 @@ export async function ownedRun<D>(
     });
   } catch (error) {
     failed = error;
-
-    if (running?.page) {
-      const shot = await running.page
-        .send("Page.captureScreenshot", { format: "png" })
-        .catch(() => undefined);
-
-      if (record(shot?.result) && arkType.keywords.string.root.allows(shot.result["data"]))
-        await writeFile(join(evidence, "failure.png"), Buffer.from(shot.result["data"], "base64"));
-    }
+    await saveFailureShot(running?.page, evidence);
   } finally {
-    const clean = async (operation: () => Promise<void>) => {
-      try {
-        await operation();
-      } catch (error) {
-        cleanupErrors.push(String(error));
-      }
-    };
-
     await clean(async () => options.release?.(clean));
 
     if (running) {
@@ -460,7 +580,7 @@ export async function ownedRun<D>(
       await clean(() => new Promise<void>((resolve) => pictures!.close(() => resolve())));
     observed["mainNetwork"] = summarise(readLines(networkLog), fixturePorts);
 
-    if (profile && (!running || running.app.exitCode !== null || running.app.signalCode !== null))
+    if (profile && hasExited(running?.app))
       await clean(() => rm(profile!, { recursive: true, force: true, maxRetries: 5 }));
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
@@ -476,17 +596,7 @@ export async function ownedRun<D>(
           actions,
           observed,
           error: failed ? String(failed) : null,
-          cleanup: {
-            fixturesClosed: cleanupErrors.length === 0,
-            appExited: !running || running.app.exitCode !== null || running.app.signalCode !== null,
-            profileRemoved: profile
-              ? await access(profile).then(
-                  () => false,
-                  () => true,
-                )
-              : true,
-            errors: cleanupErrors,
-          },
+          cleanup: await cleanupVerdict(running?.app, profile, cleanupErrors),
           limits: [
             "Fake provider/TMDB and a loopback picture server; no real subscription acceptance",
             "Development build on this platform; no installer or native-platform proof",

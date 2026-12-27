@@ -770,16 +770,13 @@ export class Analytics {
   }
 
   /**
-   * Queues one event in memory and coalesces a burst into one outbox write. Returns whether it
-   * was queued; consent, quit and the rate limit refuse it.
+   * Queues one event in memory and coalesces a burst into one outbox write. Consent, quit and the
+   * rate limit refuse it.
    */
-  private capture<Name extends DirectName>(
-    event: Name,
-    properties: EventProperties<Name>,
-  ): boolean {
-    if (!this.transport || !this.canCapture() || this.closing || !this.record) return false;
+  private capture<Name extends DirectName>(event: Name, properties: EventProperties<Name>): void {
+    if (!this.transport || !this.canCapture() || this.closing || !this.record) return;
 
-    if (!this.admit(this.rate)) return false;
+    if (!this.admit(this.rate)) return;
     this.incoming.push({
       uuid: randomUUID(),
       timestamp: new Date().toISOString(),
@@ -790,8 +787,6 @@ export class Analytics {
       },
     });
     this.flush();
-
-    return true;
   }
 
   private common() {

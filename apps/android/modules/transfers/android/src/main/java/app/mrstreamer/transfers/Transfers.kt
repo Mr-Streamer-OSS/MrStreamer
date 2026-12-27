@@ -93,7 +93,7 @@ object Transfers {
       }
       rows.removeAll { it.getString("state") == "removing" }
       ledger.save(rows)
-    } else if (rows.any { it.has("blocked") }) ledger.save(rows)
+    }
     val publicRows = rows.map { row -> JSONObject(row.toString()).apply {
       for (field in listOf("binding", "attempt", "etag", "modified", "retries")) remove(field)
       put("blocked", isBlocked(getString("sourceId")))
@@ -208,6 +208,7 @@ object Transfers {
     }
     val secret = Credentials.read(context, row.getString("sourceId")) ?: error("credentials")
     row.remove("artwork")
+    row.remove("blocked")
     row.put("id", UUID.randomUUID().toString()).put("state", "queued")
       .put("binding", fingerprint(secret)).put("bytes", 0).put("total", 0).put("reason", "")
     Ledger.attempt(row)

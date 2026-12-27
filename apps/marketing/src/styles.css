@@ -4,10 +4,10 @@
  * - Up to 700 px wide everything is one column: the hero, the stage with the desktop window
  *   running off the edge behind the iPhone, the five tricks, the screens, Is it for you? with its
  *   needs as stacked rows, Questions and the download lanes as rows.
- * - From 700 px the needs are a table.
- * - From 1120 px the stage centres the window with the iPhone overlapping its right edge, the
- *   sections share one width, the tricks show a screen beside the lit row, and the systems sit in
- *   four columns.
+ * - From 700 px the stage centres the window with the iPhone overlapping its right edge and the
+ *   needs are a table.
+ * - From 1120 px the sections share one width, the tricks show a screen beside the lit row, and
+ *   the systems sit in four columns.
  * - From 1600 px the page stops growing and stays centred.
  * Every download action on the home page is a link to /download. There, the visitor's own system
  * comes first (src/system.ts), then its other routes and a row for each other system.
@@ -226,7 +226,6 @@ footer a:hover {
 }
 
 h1 {
-  margin-top: 0.3em;
   font-size: 2.5em;
   font-weight: 650;
   line-height: 1.05;
@@ -295,7 +294,6 @@ h1 {
  * the iPhone is its screen in a dark bezel. Both keep their capture's shape.
  */
 .window {
-  display: block;
   overflow: hidden;
   border: 1px solid #333;
   border-radius: 0.75em;
@@ -304,7 +302,6 @@ h1 {
 
 .window img,
 .phone img {
-  display: block;
   width: 100%;
   height: auto;
 }
@@ -527,7 +524,6 @@ h1 {
 }
 
 .screen.watching .window {
-  width: 92%;
   margin-left: 0;
 }
 
@@ -738,7 +734,7 @@ h1 {
 
 /*
  * Get Mr. Streamer: each system with what it needs and how it installs, then the one button, to
- * /download. A row per system with its name on the left; from 1120 px three columns, the button
+ * /download. A row per system with its name on the left; from 1120 px four columns, the button
  * beside the heading. Package links appear only when the build writes them (scripts/pages.ts).
  */
 .downloads {
@@ -855,10 +851,6 @@ footer p {
   .screen .phone {
     width: 22%;
     margin: 5% 0 0 2.9%;
-  }
-
-  .screen.watching .window {
-    width: 79.4%;
   }
 
   .screen.watching .phone {
@@ -1257,7 +1249,6 @@ footer p {
 }
 
 .doc h1 {
-  margin: 0;
   /*
    * The title's longest word, --longest letters long as the build counts it, always fits the
    * width: Troubleshooting on a phone is smaller than What plays. Bold letters average about
@@ -1801,8 +1792,7 @@ footer p {
   letter-spacing: -0.04em;
 }
 
-.download .eyebrow,
-.download .eyebrow a {
+.download .eyebrow {
   color: var(--soft);
 }
 
@@ -1829,7 +1819,6 @@ footer p {
 .mine .note {
   max-width: 640px;
   font-size: 15px;
-  line-height: 1.45;
 }
 
 .mine .note a {
@@ -2159,13 +2148,6 @@ footer p {
   text-align: center;
 }
 
-.not-found h1 {
-  margin-top: 0;
-  font-size: 2.5em;
-  line-height: 1.05;
-  letter-spacing: -0.04em;
-}
-
 .not-found p {
   color: var(--soft);
   line-height: 1.5;
@@ -2187,7 +2169,6 @@ footer p {
   .subpage .logo {
     gap: 10px;
     font-size: 16px;
-    letter-spacing: -0.01em;
   }
 
   .subpage .logo img {
@@ -2505,7 +2486,6 @@ footer p {
 
   .doc:is(.download, .releases) h1 {
     font-size: 72px;
-    line-height: 1.05;
   }
 
   .doc:is(.download, .releases) .answer {
@@ -2513,7 +2493,6 @@ footer p {
     margin-top: 4px;
     padding-bottom: 0;
     font-size: 16px;
-    line-height: 21px;
   }
 
   .download .opening {
@@ -2522,7 +2501,6 @@ footer p {
 
   .mine .note {
     font-size: 16px;
-    line-height: 1.45;
   }
 
   .system,
@@ -2575,7 +2553,6 @@ footer p {
     grid-column: 3;
     justify-content: flex-end;
     gap: 4px 24px;
-    font-size: 16px;
   }
 
   .route a.get::before,
@@ -2591,15 +2568,10 @@ footer p {
     clip-path: none;
   }
 
-  .others .get a {
-    font-weight: 600;
-  }
-
   .more-links {
     display: flex;
     flex-wrap: wrap;
     gap: 8px 42px;
-    margin-top: 36px;
     line-height: 1.3;
   }
 

@@ -19,7 +19,7 @@ node apps/desktop/scripts/package-updates.ts render --version 0.0.18 \
 ```
 
 The offline `srcinfo` step needs an unprivileged clean Arch builder with `makepkg`,
-`vercmp`, the [repository-supported Node/pnpm toolchain](../../docs/contributing/development.md)
+the [repository-supported Node/pnpm toolchain](../../docs/contributing/development.md)
 and a checkout prepared with `pnpm install --frozen-lockfile`. The builder user must
 be able to read that checkout and its installed dependencies and write to the
 rendered directory. Copying only the rendered folder into a `base-devel` environment
@@ -31,27 +31,26 @@ node apps/desktop/scripts/package-updates.ts srcinfo --dir "/path/to/rendered-di
 ```
 
 See [package updates](../../docs/maintainers/releasing.md#package-updates) for
-candidate `--candidate <nightly> --run <id>`, positive `--pkgrel`, exact input checks
-and the three-day candidate receipt window. Render needs only the existing
+positive `--pkgrel` and exact input checks. Render needs only the existing
 read-only GitHub login, never AUR credentials. Each output leaf must be new.
 `preparation.json` is written last, with deterministic output hashes and
 `native: null`. The offline step validates it and the PKGBUILD digest for
 consistency, generates identical metadata twice, checks its version/revision/deb
-URL/hash and candidate ordering, then records native completion. Missing native
+URL/hash, then records native completion. Missing native
 tools leave it incomplete without writing `.SRCINFO`. makepkg sources the local
 PKGBUILD as usual; the digest comparison is not a security boundary.
 
 Its output contract is:
 
-| Literal token          | Required value                                                           |
-| ---------------------- | ------------------------------------------------------------------------ |
-| `@PREPARATION_NOTICE@` | `Verified stable release` or `CANDIDATE TEST ONLY. NEVER PUBLISH.`       |
-| `@PKGVER@`             | Stable upstream version; candidate `0.0.18alphaYYYYMMDD.RUN`             |
-| `@PKGREL@`             | Positive Arch package revision, initially `1`                            |
-| `@UPSTREAM_VERSION@`   | Exact upstream version, including the nightly suffix for candidate tests |
-| `@SOURCE_COMMIT@`      | Full verified 40-character release source commit                         |
-| `@DEB_SHA256@`         | Verified deb SHA-256 from the matching official `SHA256SUMS.txt`         |
-| `@LICENSE_SHA256@`     | SHA-256 of `LICENSE` fetched from that exact source commit               |
+| Literal token          | Required value                                                   |
+| ---------------------- | ---------------------------------------------------------------- |
+| `@PREPARATION_NOTICE@` | `Verified stable release`                                        |
+| `@PKGVER@`             | Stable upstream version                                          |
+| `@PKGREL@`             | Positive Arch package revision, initially `1`                    |
+| `@UPSTREAM_VERSION@`   | Exact stable upstream version                                    |
+| `@SOURCE_COMMIT@`      | Full verified 40-character release source commit                 |
+| `@DEB_SHA256@`         | Verified deb SHA-256 from the matching official `SHA256SUMS.txt` |
+| `@LICENSE_SHA256@`     | SHA-256 of `LICENSE` fetched from that exact source commit       |
 
 Render by literal replacement after validation, never shell evaluation of input. Reject
 unexpanded/unknown tokens. URLs are constructed by the template from the version and commit;
@@ -70,17 +69,6 @@ checksum mismatch and wrong-origin or unversioned URLs. Verify the release check
 downloaded bytes; an API digest alone is not release acceptance. The inspected Linux deb has
 no embedded signature and the release exposes no detached Linux signature. Do not claim a
 signature check where only HTTPS and SHA-256 were available.
-
-Candidate-test input requires a successful published `0.0.18-nightly.YYYYMMDD.RUN` prerelease
-run, verified release assets and checksums, and the nightly tag's exact source commit, which
-must contain the managed-update implementation. The version string alone does not prove marker awareness.
-Unpublished dry-run workflow artifacts cannot use this template's canonical release URLs.
-Render the candidate before running Arch installed-package acceptance on that render; full
-Arch acceptance is not a prerequisite for building its input. Use a separate ignored output
-directory, the explicit candidate notice, no credentials and no publishing path.
-Keep the upstream version unchanged in its download URL; only Arch `pkgver` changes to
-`0.0.18alphaYYYYMMDD.RUN`. Native `vercmp` must show candidate < stable and increasing candidate
-runs in order. Never use the usual underscore conversion without checking its ordering.
 
 No actual marker-aware candidate was available for this recipe slice. The local 0.0.17
 **payload inspection** render has a different package name, no `provides`/`conflicts` and no

@@ -2,16 +2,28 @@
 import type { Json } from "../../../../packages/contracts/src/json.ts";
 import { type as arkType } from "arktype";
 // Real local-site navigation in an isolated browser, for environments without T3 preview.
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { connect, type Page } from "../../../../apps/desktop/test/e2e/app.ts";
-import { electronExecutable, freePort, record, stop } from "./session.ts";
+import {
+  assertOwnedBrowser,
+  cdpSend,
+  electronExecutable,
+  freePort,
+  launch,
+  record,
+  saveFailureShot,
+  startPreview,
+  teardownWebsite,
+} from "./session.ts";
+
+export { cleanUp } from "./session.ts";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const marketing = join(root, "apps/marketing");
@@ -51,13 +63,6 @@ export async function waitUntil(
   } while (Date.now() < deadline);
 
   throw new Error(`Website readiness timed out: ${check.toString()}`);
-}
-
-/** Runs every cleanup at once and returns each error, so one failure never hides another. */
-export async function cleanUp(tasks: readonly (() => Promise<void>)[]): Promise<string[]> {
-  const results = await Promise.allSettled(tasks.map(async (task) => task()));
-
-  return results.flatMap((result) => (result.status === "rejected" ? [String(result.reason)] : []));
 }
 
 /**
@@ -197,37 +202,8 @@ async function run() {
       ),
     );
 
-    const launch = (binary: string, args: string[], cwd: string) => {
-      const child = spawn(binary, args, {
-        cwd,
-        env,
-        detached: process.platform !== "win32",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-
-      child.on("error", (error) => {
-        logs.push(String(error));
-      });
-
-      for (const stream of [child.stdout, child.stderr])
-        stream?.on("data", (chunk: Buffer) => logs.push(chunk.toString()));
-
-      return child;
-    };
-
-    server = launch(
-      process.execPath,
-      [
-        join(marketing, "node_modules/vite/bin/vite.js"),
-        "preview",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        String(serverPort),
-        "--strictPort",
-      ],
-      marketing,
-    );
+    const runChild = launch(logs, env);
+    server = startPreview(runChild, marketing, serverPort);
 
     const wait = (check: () => Promise<boolean>) => waitUntil(check, abort.signal);
 
@@ -253,7 +229,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => app.quit());
 `,
     );
-    browser = launch(
+    browser = runChild(
       executable,
       [
         `--remote-debugging-port=${browserPort}`,
@@ -267,15 +243,7 @@ app.on('window-all-closed', () => app.quit());
     );
     page = await connect(browserPort, "page", { pollMs: 40, app: browser });
     const livePage = page;
-
-    const send = async (method: string, params: Record<string, Json | undefined> = {}) => {
-      abort.signal.throwIfAborted();
-      const reply = await livePage.send(method, params);
-
-      if (reply.error) throw new Error(`${method}: ${JSON.stringify(reply.error)}`);
-
-      return reply.result;
-    };
+    const send = cdpSend(() => livePage, abort.signal);
 
     const doctor = async () => {
       if (
@@ -285,16 +253,11 @@ app.on('window-all-closed', () => app.quit());
         server?.signalCode !== null
       )
         throw new Error("Owned website session exited.");
-      const identity = await send("Browser.getBrowserCommandLine");
-      const browserArgs = record(identity) ? identity["arguments"] : undefined;
-
-      if (
-        !Array.isArray(browserArgs) ||
-        ![shell, `--user-data-dir=${profile}`, `--remote-debugging-port=${browserPort}`].every(
-          (arg) => browserArgs.includes(arg),
-        )
-      )
-        throw new Error("Website CDP belongs to another browser.");
+      await assertOwnedBrowser(
+        send,
+        [shell, `--user-data-dir=${profile}`, `--remote-debugging-port=${browserPort}`],
+        "Website CDP belongs to another browser.",
+      );
       const url = await livePage.evaluate<string>("location.origin");
 
       if (url !== origin) throw new Error("Browser left our local website.");
@@ -541,40 +504,11 @@ app.on('window-all-closed', () => app.quit());
     );
   } catch (error) {
     failure = error;
-
-    const screenshot = await page
-      ?.send("Page.captureScreenshot", { format: "png" })
-      .catch(() => undefined);
-
-    if (
-      record(screenshot?.result) &&
-      arkType.keywords.string.root.allows(screenshot.result["data"])
-    )
-      await writeFile(
-        join(evidence, "failure.png"),
-        Buffer.from(screenshot.result["data"], "base64"),
-      );
+    await saveFailureShot(page, evidence);
   } finally {
-    const errors = await cleanUp([
-      async () => {
-        if (browser) await stop(browser, page);
-      },
-      async () => {
-        if (server) await stop(server, undefined);
-      },
-    ]);
+    const cleanup = await teardownWebsite({ browser, server, page, scratch });
 
-    page?.close();
-
-    const exited = (child: ChildProcess | undefined) =>
-      !child || child.exitCode !== null || child.signalCode !== null;
-
-    if (exited(browser) && exited(server))
-      await rm(scratch, { recursive: true, force: true, maxRetries: 5 }).catch((error) =>
-        errors.push(String(error)),
-      );
-
-    if (errors.length) failure ??= new Error(errors.join("\n"));
+    if (cleanup.errors.length) failure ??= new Error(cleanup.errors.join("\n"));
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
     await writeFile(join(evidence, "session.log"), logs.join(""));
@@ -586,15 +520,7 @@ app.on('window-all-closed', () => app.quit());
           actions,
           observed,
           error: failure ? String(failure) : null,
-          cleanup: {
-            browserExited: exited(browser),
-            serverExited: exited(server),
-            scratchRemoved: await access(scratch).then(
-              () => false,
-              () => true,
-            ),
-            errors,
-          },
+          cleanup,
           limits: [
             "Local built website, no production deployment check",
             "External browser requests blocked; feed refresh not proved",

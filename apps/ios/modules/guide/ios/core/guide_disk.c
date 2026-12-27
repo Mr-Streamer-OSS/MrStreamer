@@ -28,7 +28,10 @@ struct mr_guide_vfs {
   mr_guide_disk *disk;
   mr_guide_io_check check;
   void *context;
+  mr_guide_read_check read_check;
+  void *read_context;
   unsigned open;
+  int read_error;
   char name[64];
 };
 typedef struct {
@@ -139,11 +142,6 @@ void mr_guide_disk_destroy(mr_guide_disk *disk) {
   pthread_mutex_unlock(&disk->lock);
   if (!remaining) { pthread_mutex_destroy(&disk->lock); free(disk->root); free(disk); }
 }
-int mr_guide_disk_check(mr_guide_disk *disk) {
-  pthread_mutex_lock(&disk->lock);
-  int code = capacity(disk, 0, 0, NULL, NULL);
-  pthread_mutex_unlock(&disk->lock); return code;
-}
 mr_guide_disk_stats mr_guide_disk_inspect(mr_guide_disk *disk) {
   pthread_mutex_lock(&disk->lock); mr_guide_disk_stats stats = disk->stats;
   pthread_mutex_unlock(&disk->lock); return stats;
@@ -174,7 +172,7 @@ int mr_guide_disk_write(mr_guide_disk *disk, const char *path, int fd, const voi
 int mr_guide_disk_open(mr_guide_disk *disk, const char *path) {
   pthread_mutex_lock(&disk->lock);
   int fd = -1;
-  if (owned(disk, path) && capacity(disk, 0, 0, NULL, NULL) == SQLITE_OK) fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+  if (owned(disk, path)) fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
   pthread_mutex_unlock(&disk->lock);
   return fd;
 }
@@ -211,8 +209,7 @@ int mr_guide_disk_replace(mr_guide_disk *disk, const char *source, const char *t
   pthread_mutex_lock(&disk->lock);
   int code = SQLITE_CANTOPEN;
   if (owned(disk, source) && owned(disk, target)) {
-    code = capacity(disk, 0, 0, NULL, NULL);
-    if (code == SQLITE_OK && rename(source, target)) code = SQLITE_IOERR_WRITE;
+    code = rename(source, target) ? SQLITE_IOERR_WRITE : SQLITE_OK;
   }
   pthread_mutex_unlock(&disk->lock); return code;
 }
@@ -235,7 +232,17 @@ static int close_file(sqlite3_file *base) {
   return code;
 }
 static int read_file(sqlite3_file *base, void *data, int count, sqlite3_int64 offset) {
-  GuideFile *f = (GuideFile *)base; return f->original->pMethods->xRead(f->original, data, count, offset);
+  GuideFile *f = (GuideFile *)base;
+  mr_guide_vfs *v = f->vfs;
+  int code = v->read_check && v->read_check(v->read_context, f->flags, (int64_t)offset, count)
+    ? SQLITE_IOERR_READ
+    : f->original->pMethods->xRead(f->original, data, count, offset);
+  if (code != SQLITE_OK && code != SQLITE_IOERR_SHORT_READ) {
+    pthread_mutex_lock(&v->disk->lock);
+    v->read_error = 1;
+    pthread_mutex_unlock(&v->disk->lock);
+  }
+  return code;
 }
 static int write_file(sqlite3_file *base, const void *data, int count, sqlite3_int64 offset) {
   GuideFile *f = (GuideFile *)base; mr_guide_vfs *v = f->vfs;
@@ -374,6 +381,26 @@ mr_guide_vfs *mr_guide_vfs_create(mr_guide_disk *disk, mr_guide_io_check check, 
   if (sqlite3_vfs_register(&v->base, 0) != SQLITE_OK) { free(v); return NULL; }
   pthread_mutex_lock(&disk->lock); disk->references++; pthread_mutex_unlock(&disk->lock);
   return v;
+}
+void mr_guide_vfs_set_read_check(mr_guide_vfs *vfs, mr_guide_read_check check, void *context) {
+  if (!vfs) return;
+  pthread_mutex_lock(&vfs->disk->lock);
+  vfs->read_check = check;
+  vfs->read_context = context;
+  pthread_mutex_unlock(&vfs->disk->lock);
+}
+int mr_guide_vfs_read_error(mr_guide_vfs *vfs) {
+  if (!vfs) return 0;
+  pthread_mutex_lock(&vfs->disk->lock);
+  int failed = vfs->read_error;
+  pthread_mutex_unlock(&vfs->disk->lock);
+  return failed;
+}
+void mr_guide_vfs_clear_read_error(mr_guide_vfs *vfs) {
+  if (!vfs) return;
+  pthread_mutex_lock(&vfs->disk->lock);
+  vfs->read_error = 0;
+  pthread_mutex_unlock(&vfs->disk->lock);
 }
 const char *mr_guide_vfs_name(mr_guide_vfs *vfs) { return vfs ? vfs->name : NULL; }
 int mr_guide_vfs_destroy(mr_guide_vfs *vfs) {

@@ -1,8 +1,8 @@
 import type { CollectionId, CollectionRow, Title, TitleKind } from "@mrstreamer/contracts/ondemand";
 import { ownedId } from "@mrstreamer/contracts/subscription";
-import { seriesOf } from "@mrstreamer/contracts/ondemand";
+import { isCollectionId, seriesOf } from "@mrstreamer/contracts/ondemand";
 import { collectionRows, rowIds, type Collections } from "@mrstreamer/core/ondemand/collections";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { reloadTitles, retryTitles, useRoster } from "./account.ts";
@@ -184,7 +184,6 @@ function Browse({ made, kind }: { made: Collections; kind: TitleKind }) {
   const viewing = useViewing();
   const inset = useDockInset();
   const chosen = useStore(places)[kind];
-  const open = useCallback((title: Title) => openDetails(title), []);
 
   /** For you starts with titles like the one of this kind watched last. */
   const like = useMemo(() => {
@@ -262,7 +261,7 @@ function Browse({ made, kind }: { made: Collections; kind: TitleKind }) {
     >
       {header}
       {tab === "for-you" ? (
-        <ForYou kind={kind} rows={rows} open={open} />
+        <ForYou kind={kind} rows={rows} />
       ) : tab === "new" ? (
         rows.map((row) => (
           <Shelf
@@ -271,7 +270,7 @@ function Browse({ made, kind }: { made: Collections; kind: TitleKind }) {
             titles={row.titles}
             total={row.total}
             onAll={() => router.push(collectionHref(kind, row.id))}
-            onPress={open}
+            onPress={openDetails}
           />
         ))
       ) : (
@@ -291,15 +290,7 @@ function Browse({ made, kind }: { made: Collections; kind: TitleKind }) {
   );
 }
 
-function ForYou({
-  kind,
-  rows,
-  open,
-}: {
-  kind: TitleKind;
-  rows: readonly CollectionRow[];
-  open: (title: Title) => void;
-}) {
+function ForYou({ kind, rows }: { kind: TitleKind; rows: readonly CollectionRow[] }) {
   const continuing = useContinueWatching(kind);
   const featured = rows[0]?.titles[0] ?? null;
 
@@ -326,7 +317,7 @@ function ForYou({
           titles={row.titles}
           total={row.total}
           onAll={() => router.push(collectionHref(kind, row.id))}
-          onPress={open}
+          onPress={openDetails}
         />
       ))}
       {rows.length === 0 && continuing.length === 0 ? (
@@ -365,6 +356,17 @@ function Featured({ title }: { title: Title }) {
       </Text>
       {line ? <Text style={styles.featuredLine}>{line}</Text> : null}
     </Pressable>
+  );
+}
+
+export function CollectionRoute({ kind }: { kind: TitleKind }) {
+  useLocale();
+  const { id } = useLocalSearchParams<{ id: string }>();
+
+  return isCollectionId(id) ? (
+    <CollectionScreen kind={kind} id={id} />
+  ) : (
+    <Message text={t("Nothing here.")} />
   );
 }
 

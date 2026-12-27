@@ -364,7 +364,6 @@ interface Section {
   readonly heading: string;
   readonly dek?: string | undefined;
   readonly body: string;
-  readonly open?: boolean;
 }
 
 /** The answer-first opening every document page shares, before its sections. */
@@ -388,8 +387,8 @@ function opening({ eyebrow, title, answer, after = "" }: Opening): string {
 function sections(parts: readonly Section[]): string {
   return `<div class="sections">${parts
     .map(
-      ({ anchors = "", heading, dek, body, open }) =>
-        `${anchors}<details class="section"${open ? " open" : ""}><summary>${heading}${
+      ({ anchors = "", heading, dek, body }) =>
+        `${anchors}<details class="section"><summary>${heading}${
           dek ? `<span class="dek">${dek}</span>` : ""
         }</summary><div class="body">${body}</div></details>`,
     )

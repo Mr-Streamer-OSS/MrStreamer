@@ -18,7 +18,7 @@ export function analyticsOptions(args: string[]) {
     )
       flags.add(arg);
     else if (
-      /^--(built-desktop|expected-version|expected-source|native-case|prior-executable|prior-source|installed-pair)=/.test(
+      /^--(built-desktop|expected-version|expected-source|native-case|prior-executable|prior-source)=/.test(
         arg,
       )
     ) {
@@ -71,9 +71,7 @@ export function analyticsOptions(args: string[]) {
 
   if (
     !native &&
-    ["--native-case", "--prior-executable", "--prior-source", "--installed-pair"].some((key) =>
-      values.has(key),
-    )
+    ["--native-case", "--prior-executable", "--prior-source"].some((key) => values.has(key))
   )
     throw new Error("Native options require --native-telemetry");
 
@@ -82,9 +80,6 @@ export function analyticsOptions(args: string[]) {
 
   if (values.has("--prior-executable") !== values.has("--prior-source"))
     throw new Error("Prior executable and source must be supplied together");
-
-  if (values.has("--installed-pair") && values.has("--prior-executable"))
-    throw new Error("Select an installed Windows pair or separate prior executable");
 
   return {
     executable: executable ? resolve(executable) : undefined,
@@ -100,7 +95,6 @@ export function analyticsOptions(args: string[]) {
       ? resolve(values.get("--prior-executable")!)
       : undefined,
     priorSource: values.get("--prior-source"),
-    installedPair: values.get("--installed-pair"),
     volume: flags.has("--volume-workload"),
     rollover: flags.has("--observe-rollover"),
     slowStartup: flags.has("--slow-startup"),

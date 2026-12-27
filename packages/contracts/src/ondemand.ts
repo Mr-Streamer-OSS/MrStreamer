@@ -358,7 +358,6 @@ export const COLLECTION_SORTS = ["added", "popular", "rating", "title"] as const
 
 export type CollectionSort = (typeof COLLECTION_SORTS)[number];
 
-/** The tabs of rows: For you, and New. */
 export const ROW_TABS = ["for-you", "new"] as const;
 
 export type RowTab = (typeof ROW_TABS)[number];
@@ -379,7 +378,6 @@ export interface CollectionTile {
   readonly artworkUrl: string | null;
 }
 
-/** One page of a collection, with its name. */
 export interface CollectionPage extends TitlePage {
   readonly name: string;
 }

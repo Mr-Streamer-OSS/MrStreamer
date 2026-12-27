@@ -52,8 +52,6 @@ interface TitleFormatsModule {
   close(id: string): void;
   closed(id: string): Promise<void>;
   failure(id: string): NativeFailure | null;
-  /** The session's requests to the provider so far, without their address, for native proofs. */
-  trace(id: string): readonly Readonly<Record<string, number | string>>[];
   /** Once per session that opened and then stopped serving, with what `failure` answers. */
   addListener(
     event: "onFailure",

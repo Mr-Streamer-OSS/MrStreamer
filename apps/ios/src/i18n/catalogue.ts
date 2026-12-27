@@ -9,8 +9,7 @@ import {
 } from "@mrstreamer/core/i18n";
 import { useSyncExternalStore } from "react";
 
-// The iOS app's own text, one catalogue per feature area (onboarding.ts, navigation.ts,
-// settings.ts, failures.ts), so a later area adds its own file without touching these. Each is
+// The iOS app's own text, one catalogue per feature area, each in its own file here. Each is
 // keyed by its English text, as core's catalogue is, in the language core's `setLanguage` made the
 // active one (language.ts sets it at launch and when Settings changes it; a screen renders again
 // for it with language.ts's `useInterfaceLanguage`):

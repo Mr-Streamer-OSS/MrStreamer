@@ -37,7 +37,7 @@ async function compare(report: Report) {
   const node = await runCases({ fixture: origin, fetches: { global: fetch } });
   const byName = new Map(node.map((result) => [result.name, result]));
 
-  const verdicts = report.results.map((app) => {
+  return report.results.map((app) => {
     const reference = byName.get(app.name);
 
     const verdict =
@@ -51,8 +51,6 @@ async function compare(report: Report) {
 
     return { name: app.name, verdict, app, node: reference ?? null };
   });
-
-  return verdicts;
 }
 
 const server = createServer(async (request, response) => {

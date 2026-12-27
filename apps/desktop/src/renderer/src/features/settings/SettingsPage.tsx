@@ -69,7 +69,6 @@ const CONTROL_SELECTOR =
 export function SettingsPage() {
   const tab = useUi((state) => state.settings);
   const target = useUi((state) => state.settingsTarget);
-  const legacyOnline = useUi((state) => state.onlineSubtitles);
   const [query, setQuery] = useState("");
   const [visited, setVisited] = useState<ReadonlySet<SettingsSection>>(new Set());
   const root = useRef<HTMLDivElement>(null);
@@ -118,15 +117,6 @@ export function SettingsPage() {
 
     if (shownTab) setVisited((previous) => new Set([...previous, shownTab]));
   }, [tab, shownTab]);
-
-  useEffect(() => {
-    if (legacyOnline)
-      useUi.setState({
-        settings: "subtitles",
-        settingsTarget: "online-subtitles",
-        onlineSubtitles: false,
-      });
-  }, [legacyOnline]);
 
   // Wait for an enabled control or informational destination, including a section still loading.
   useEffect(() => {
@@ -479,7 +469,7 @@ function KeyboardShortcuts() {
       return setRefusal(
         problem && problem.kind === "conflict"
           ? t("{key} is used by {command}. Press another key.", {
-              key: keyName(binding!),
+              key: keyName(binding),
               command: commandLabel(problem.command),
             })
           : t("That key is reserved. Press another key."),
@@ -497,12 +487,7 @@ function KeyboardShortcuts() {
         {save.error.message}
       </p>
     ) : (
-      <SaveFeedback
-        pending={busy}
-        error={save.error}
-        retryDisabled={busy}
-        retry={() => save.mutate(change)}
-      />
+      <SaveFeedback pending={busy} error={save.error} retry={() => save.mutate(change)} />
     ));
 
   const lanes = "w-40 flex-none lg:w-50";

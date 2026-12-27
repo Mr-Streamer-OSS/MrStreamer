@@ -572,7 +572,6 @@ describe("publication boundaries", () => {
             (
               ({
                 "inputs.operation": operation,
-                "inputs.native_case": "compatibility",
                 "inputs.allow-regress": true,
                 "inputs.draft": "draft-id",
                 "inputs.draft-metadata-sha256": "fingerprint",
@@ -585,11 +584,6 @@ describe("publication boundaries", () => {
       );
     };
 
-    expect(selected("upgrade", "NATIVE_CASE", "release")).toEqual(["all", "all"]);
-    expect(selected("upgrade", "NATIVE_CASE", "upgrade")).toEqual([
-      "compatibility",
-      "compatibility",
-    ]);
     expect(selected("feed", "ALLOW_REGRESS", "release")).toEqual([false]);
     expect(selected("feed", "ALLOW_REGRESS", "feed")).toEqual([true]);
 

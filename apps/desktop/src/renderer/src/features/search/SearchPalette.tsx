@@ -244,9 +244,9 @@ function Palette() {
 
   const kept = results.findIndex((result) => identity(result) === selected);
   const active = Math.max(kept, 0);
-  const setActive = (index: number) => select(results[index] ? identity(results[index]!) : null);
+  const setActive = (index: number) => select(results[index] ? identity(results[index]) : null);
   useLayoutEffect(() => {
-    if (current && results[active]) select(identity(results[active]!));
+    if (current && results[active]) select(identity(results[active]));
   }, [current, results, active]);
 
   // Keep the highlighted result in view while moving through the list with the keyboard.

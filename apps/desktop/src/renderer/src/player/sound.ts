@@ -24,8 +24,6 @@ type ChainAdjustments = Pick<PlaybackAdjustments, "soundDelayMs" | "leveling">;
 export interface SoundAttachmentOptions {
   /** Media-timeline video shift (+ms) applied to this element's stream, or 0 when delay-only. */
   readonly packetAdvanceMs?: number;
-  /** Whether earlier sound is permitted for this route (defaults to true). */
-  readonly supported?: boolean;
 }
 
 /** Callable detach handle returned by `attachSound`, with setters scoped to this attachment. */
@@ -305,7 +303,7 @@ export function attachSound(
 
   const holder: Attachment = {
     packetAdvanceMs: options?.packetAdvanceMs ?? 0,
-    supported: options?.supported ?? true,
+    supported: true,
   };
 
   entry.holders.push(holder);

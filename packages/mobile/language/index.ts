@@ -5,10 +5,4 @@ export { catalogue } from "./catalogue.ts";
 
 export { resolveAndroidLanguage, type LanguageChoice } from "./resolve.ts";
 
-export {
-  currentLanguage,
-  onLanguageChange,
-  setLanguage,
-  formatDate,
-  formatNumber,
-} from "@mrstreamer/core/i18n";
+export { currentLanguage, onLanguageChange, setLanguage } from "@mrstreamer/core/i18n";

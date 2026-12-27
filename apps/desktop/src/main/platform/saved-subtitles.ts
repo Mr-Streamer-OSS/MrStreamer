@@ -75,8 +75,6 @@ const Proof = lazy(() =>
 
 /** Also prepared by account erasure when no playback service has run. */
 export function prepareSavedSubtitles(db: DatabaseSync): void {
-  // Profile removal owns exact-owner cleanup, including before any subtitle operation runs.
-  db.exec("drop trigger if exists delete_profile_subtitle_choices");
   db.exec(`create table if not exists profile_subtitle_choices (
     profile_id text not null, account text not null, kind text not null, id text not null,
     source_stamp text not null, listing_key text not null, choice text not null,

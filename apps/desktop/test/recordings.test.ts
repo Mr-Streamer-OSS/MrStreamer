@@ -38,6 +38,11 @@ import * as TestClock from "effect/testing/TestClock";
 import { installingOnceStopsKept } from "../src/main/recordings/restart.ts";
 import { occurrences } from "../src/main/recordings/schedules.ts";
 import { readRecordings } from "../src/main/recordings/store.ts";
+import {
+  indexRecording,
+  type RecordingExtent,
+  type RecordingFile,
+} from "../src/main/playback/file-source.ts";
 import { mainLayer } from "../src/main/runtime.ts";
 import { Downloads } from "../src/main/services/downloads.ts";
 import { Library } from "../src/main/services/library.ts";
@@ -86,19 +91,29 @@ const RELEASE = {
   page: "https://example.test/releases/v0.3.0",
 };
 
-/** The app's services on `dataDir`, as one start of the app has them, with `ffprobe` as its tool. */
-async function app(dataDir: string, secrets = testSecrets, ffprobe = "ffprobe") {
+/**
+ * The app's services on `dataDir`, as one start of the app has them, with `ffprobe` as its tool.
+ * With `clocked`, what they wait for between checks passes only as the test moves its TestClock.
+ */
+async function app(
+  dataDir: string,
+  secrets = testSecrets,
+  ffprobe = "ffprobe",
+  clocked: boolean = false,
+) {
+  const main = mainLayer({
+    ...testConfig(dataDir),
+    secrets,
+    ffmpeg: "ffmpeg",
+    ffprobe,
+    // A picture for every artwork address, so a download needs no network.
+    downloads: {
+      fetch: async () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47])),
+    },
+  });
+
   const runtime = runtimeFor(
-    mainLayer({
-      ...testConfig(dataDir),
-      secrets,
-      ffmpeg: "ffmpeg",
-      ffprobe,
-      // A picture for every artwork address, so a download needs no network.
-      downloads: {
-        fetch: async () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47])),
-      },
-    }),
+    clocked ? main.pipe(Layer.provideMerge(TestClock.layer({ warningDelay: "1 day" }))) : main,
   );
 
   return {
@@ -117,7 +132,11 @@ async function app(dataDir: string, secrets = testSecrets, ffprobe = "ffprobe") 
 }
 
 /** A connected subscription of a live fake provider, its channels loaded. */
-async function connected(options: FakeProviderOptions = {}, ffprobe?: string) {
+async function connected(
+  options: FakeProviderOptions = {},
+  ffprobe?: string,
+  clocked: boolean = false,
+) {
   const provider = await fakeProvider({
     live: true,
     maxConnections: 1,
@@ -126,7 +145,7 @@ async function connected(options: FakeProviderOptions = {}, ffprobe?: string) {
   });
 
   const dataDir = await tempDir();
-  const started = await app(dataDir, testSecrets, ffprobe);
+  const started = await app(dataDir, testSecrets, ffprobe, clocked);
   const { id: subscriptionId } = await started.subscriptions.add(demoLogin(provider));
   await started.library.refresh(subscriptionId);
 
@@ -9156,6 +9175,525 @@ describe.runIf(hasTools)("recorder-owned file checkpoint", () => {
 
       if (damage === "truncated") await truncate(file.path, before.bytes - 1);
       await expect(source.read()).rejects.toBeTruthy();
+    },
+  );
+});
+
+describe.runIf(hasTools)("a running recording's index", () => {
+  const bytes = fixture(TRACKS_FIXTURE);
+  const half = Math.floor(bytes.length / 188 / 2) * 188;
+
+  /** How much is read of recordings' files, by handles of their own, and how many stay open. */
+  function recordingReads() {
+    const opening = fs.open;
+
+    const reads = {
+      bytes: 0,
+      open: 0,
+      /** What each read waits for first, or fails with. */
+      before: async () => {},
+    };
+
+    const opens = vi.spyOn(fs, "open").mockImplementation(async (path, flags, mode) => {
+      const file = await opening(path, flags, mode);
+
+      if (flags !== "r" || !String(path).endsWith(".ts")) return file;
+      reads.open++;
+      const read = file.read.bind(file);
+      const close = file.close.bind(file);
+
+      return Object.assign(file, {
+        read: async (...args: Parameters<typeof read>) => {
+          await reads.before();
+          const done = await read(...args);
+          reads.bytes += done.bytesRead;
+
+          return done;
+        },
+        close: async () => {
+          await close();
+          reads.open--;
+        },
+      });
+    });
+
+    onTestFinished(() => opens.mockRestore());
+
+    return reads;
+  }
+
+  /** Lets `seconds` pass at a time until `done`. */
+  const passing = (
+    runtime: Awaited<ReturnType<typeof app>>["runtime"],
+    done: () => boolean,
+    seconds = 10,
+  ) =>
+    until(
+      async () => {
+        await runtime.runPromise(TestClock.adjust(`${seconds} seconds`));
+
+        return done();
+      },
+      (over) => over,
+    );
+
+  /**
+   * A recording that captured the first of `parts`, and what is read of its file from then on:
+   * each request its provider gets answers with the next part.
+   */
+  async function capturing(...parts: readonly Buffer[]) {
+    let asked = 0;
+    const outputs: Writable[] = [];
+
+    const started = await connected(
+      {
+        streams: (_source, out) => {
+          outputs.push(out);
+          out.write(parts[asked++] ?? bytes);
+        },
+        // One more, for a recording beside it.
+        maxConnections: 2,
+      },
+      undefined,
+      true,
+    );
+
+    const answer = await started.recordings.start(started.channel(TRACKS), Date.now() + 60_000, {});
+
+    if (answer.kind !== "started") throw new Error("Recording did not start");
+    const { id } = answer.recording;
+    const row = async () => (await started.recordings.list()).find((each) => each.id === id)!;
+
+    const holds = (total: number) =>
+      until(row, (each) => each.status.kind === "recording" && each.bytes === total);
+
+    await holds(parts[0]!.length);
+
+    return {
+      ...started,
+      id,
+      row,
+      holds,
+      more: (part: Buffer) => outputs.at(-1)!.write(part),
+      file: await fileOf(started.dataDir, answer.recording),
+      reads: recordingReads(),
+    };
+  }
+
+  /** The file at `path` as it is, of a recording interrupted by `gaps`. */
+  async function wholeFile(path: string, gaps: Recording["gaps"] = []): Promise<RecordingFile> {
+    const found = await stat(path, { bigint: true });
+
+    return {
+      read: async () => ({
+        revision: 0,
+        bytes: Number(found.size),
+        device: found.dev.toString(),
+        inode: found.ino.toString(),
+        final: false,
+        status: { kind: "recording" },
+        duration: null,
+        seekable: [],
+        gaps,
+        mediaRevision: gaps.length,
+      }),
+      wait: () => new Promise(() => {}),
+    };
+  }
+
+  /** The media facts of an index, beside those its owner told it. */
+  const mediaOf = ({ access, duration, layout, presentation, tables }: RecordingExtent) => ({
+    access,
+    duration,
+    layout,
+    presentation,
+    tables,
+  });
+
+  /** What a reader that never saw `path` before makes of all of it. */
+  async function readWhole(path: string, gaps?: Recording["gaps"]) {
+    const found = mediaOf(await indexRecording(path, await wholeFile(path, gaps)).read());
+    expect(found.layout).toBeDefined();
+
+    return found;
+  }
+
+  it("reads a file a piece at a time, going on where one that was called off stopped", async () => {
+    const path = join(await tempDir(), "long.ts");
+    // Longer than the 256 KiB an index reads at a time, on one clock: null packets pad it.
+    const padding = Buffer.alloc(3000 * 188, 0xff);
+
+    for (let at = 0; at < padding.length; at += 188) padding.set([0x47, 0x1f, 0xff, 0x10], at);
+    const long = Buffer.concat([bytes.subarray(0, half), padding, bytes.subarray(half)]);
+    await writeFile(path, long);
+    const facts = await readWhole(path);
+    expect(facts.access?.length).toBeGreaterThan(1);
+    const reads = recordingReads();
+    const index = indexRecording(path, await wholeFile(path));
+    await index.advance(1000, () => true);
+    expect(reads).toMatchObject({ bytes: 1000, open: 0 });
+    await index.advance(300_000, () => true);
+    expect(reads.bytes).toBe(301_000);
+    // Called off as its first piece of 256 KiB is read.
+    await index.advance(long.length, () => reads.bytes === 301_000);
+    expect(reads).toMatchObject({ bytes: 301_000 + 256 * 1024, open: 0 });
+    expect(mediaOf(await index.read())).toEqual(facts);
+    expect(reads.bytes).toBe(long.length);
+    await index.advance(long.length, () => true);
+    expect(reads).toMatchObject({ bytes: long.length, open: 0 });
+  });
+
+  it("opens with only what its capture wrote last still to read, and the facts of the whole file", async () => {
+    const { runtime, recordings, id, holds, more, file, reads } = await capturing(
+      bytes.subarray(0, half),
+    );
+
+    await passing(runtime, () => reads.bytes === half);
+    expect(reads).toMatchObject({ bytes: half, open: 0 });
+    more(bytes.subarray(half));
+    await holds(bytes.length);
+    const opened = (await recordings.copy(id))!.recording!;
+    expect(reads.bytes).toBe(bytes.length);
+    expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path));
+    await recordings.stop(id);
+  });
+
+  it("follows a new index after a gap or a relaunch, from what was captured before it", async () => {
+    const { runtime, dataDir, subscriptionId, recordings, id, row, holds, file, reads, quit } =
+      await capturing(bytes, bytes, bytes);
+
+    await passing(runtime, () => reads.bytes === bytes.length);
+    await recordings.suspend();
+    await recordings.check();
+    await holds(2 * bytes.length);
+    reads.bytes = 0;
+    await passing(runtime, () => reads.bytes === 2 * bytes.length);
+    const opened = (await recordings.copy(id))!.recording!;
+    expect(reads).toMatchObject({ bytes: 2 * bytes.length, open: 0 });
+    expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path, (await row()).gaps));
+
+    await recordings.leave("away");
+    await quit();
+    const again = await app(dataDir, testSecrets, undefined, true);
+    onTestFinished(again.quit);
+    reads.bytes = 0;
+    await again.library.refresh(subscriptionId);
+    await again.recordings.check();
+    await until(again.recordings.list, ([first]) => first?.bytes === 3 * bytes.length);
+    await passing(again.runtime, () => reads.bytes === 3 * bytes.length);
+    const reopened = (await again.recordings.copy(id))!.recording!;
+    expect(reads).toMatchObject({ bytes: 3 * bytes.length, open: 0 });
+
+    expect(mediaOf(await reopened.read())).toEqual(
+      await readWhole(file.path, (await again.recordings.list())[0]!.gaps),
+    );
+    await again.recordings.stop(id);
+  });
+
+  it("opens a paused recording after a relaunch, before anything read it", async () => {
+    const { dataDir, recordings, id, file, reads, quit } = await capturing(bytes);
+    await recordings.leave("away");
+    await quit();
+    const again = await app(dataDir, testSecrets, undefined, true);
+    onTestFinished(again.quit);
+    expect(reads.bytes).toBe(0);
+    const opened = (await again.recordings.copy(id))!.recording!;
+    const [paused] = await again.recordings.list();
+    expect(paused?.status.kind).toBe("paused");
+    expect(reads).toMatchObject({ bytes: bytes.length, open: 0 });
+    expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path, paused!.gaps));
+  });
+
+  it.each(["while it pauses", "once it goes on"] as const)(
+    "describes a file made anew in a gap as it is, at the old one's place and size, opened %s",
+    async (when) => {
+      // The same length of another channel: one sound track where the first has two.
+      const other = fixture("h264-aac.mpegts").subarray(0, 200 * 188);
+
+      const { runtime, recordings, id, row, file, reads } = await capturing(
+        bytes.subarray(0, other.length),
+        other,
+      );
+
+      await passing(runtime, () => reads.bytes === other.length);
+      const before = await readWhole(file.path);
+      await recordings.suspend();
+
+      // Written where it is, so it keeps its device and inode.
+      if (when === "while it pauses") await writeFile(file.path, other);
+      else {
+        await truncate(file.path, 0);
+        await recordings.check();
+
+        await until(row, (each) => each.status.kind === "recording" && each.bytes === other.length);
+      }
+
+      const opened = (await recordings.copy(id))!.recording!;
+      const whole = await readWhole(file.path, (await row()).gaps);
+      expect(whole.layout).not.toEqual(before.layout);
+      expect(mediaOf(await opened.read())).toEqual(whole);
+      await recordings.stop(id);
+    },
+  );
+
+  it("reads a file anew that was cut short under its index, once a check found it so", async () => {
+    const { runtime, recordings, id, holds, more, file, reads } = await capturing(
+      bytes.subarray(0, half),
+    );
+
+    await passing(runtime, () => reads.bytes === half);
+    const looking = fs.stat;
+    let seen = 0;
+
+    const looks = vi.spyOn(fs, "stat").mockImplementation(async (path, options) => {
+      const found = await looking(path, options);
+
+      if (path === file.path) seen = Number(found?.size);
+
+      return found;
+    });
+
+    onTestFinished(() => looks.mockRestore());
+    await truncate(file.path, 188);
+    await passing(runtime, () => seen === 188);
+    // Capture writes on where it was, leaving nothing but zeros before.
+    more(bytes.subarray(half));
+    await holds(bytes.length);
+    const opened = (await recordings.copy(id))!.recording!;
+    expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path));
+    await recordings.stop(id);
+  });
+
+  it("fails a first open whose file can't be read after one try", async () => {
+    const { recordings, id, reads } = await capturing(bytes);
+    let failures = 0;
+
+    reads.before = async () => {
+      failures++;
+      throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" });
+    };
+
+    await expect(recordings.copy(id)).rejects.toBeTruthy();
+    expect(failures).toBe(1);
+    expect(reads.open).toBe(0);
+    await recordings.stop(id);
+  });
+
+  it("opens a file replaced while it records, though its index followed the one before", async () => {
+    const { runtime, recordings, id, file, reads } = await capturing(bytes);
+    await passing(runtime, () => reads.bytes === bytes.length);
+    await writeFile(file.path + ".new", bytes);
+    await rename(file.path + ".new", file.path);
+    const opened = (await recordings.copy(id))!.recording!;
+    expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path));
+    await recordings.stop(id);
+  });
+
+  it.each([false, true])(
+    "captures on when its disk can't be read, asks no more of it, and opens once it can (opened before: %s)",
+    async (before) => {
+      const { runtime, recordings, id, holds, more, file, reads } = await capturing(
+        bytes.subarray(0, half),
+      );
+
+      if (before) await recordings.copy(id);
+      let failures = 0;
+
+      reads.before = async () => {
+        failures++;
+        throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" });
+      };
+
+      more(bytes.subarray(half));
+      expect(await holds(bytes.length)).toMatchObject({ status: { kind: "recording" } });
+      await passing(runtime, () => failures > 0);
+
+      for (let check = 0; check < 5; check++) {
+        await runtime.runPromise(TestClock.adjust("5 minutes"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+
+      expect(failures).toBe(1);
+      expect(reads.open).toBe(0);
+      reads.before = async () => {};
+
+      const opened = (await recordings.copy(id))!.recording!;
+      expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path));
+      await recordings.stop(id);
+    },
+  );
+
+  /** Holds each read of `reads` until the answered `release`. */
+  function standing(reads: ReturnType<typeof recordingReads>) {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    reads.before = () => promise;
+    onTestFinished(() => resolve());
+
+    return resolve;
+  }
+
+  const letGo = (reads: ReturnType<typeof recordingReads>) =>
+    until(
+      async () => reads.open,
+      (open) => open === 0,
+    );
+
+  it("captures on beside a read that stands, then rests twenty times as long as it stood", async () => {
+    const { runtime, recordings, id, holds, more, reads } = await capturing(
+      bytes.subarray(0, half),
+    );
+
+    const release = standing(reads);
+    await passing(runtime, () => reads.open > 0);
+    more(bytes.subarray(half));
+    expect(await holds(bytes.length)).toMatchObject({ status: { kind: "recording" } });
+    // One read at a time, however long it takes.
+    await runtime.runPromise(TestClock.adjust("10 seconds"));
+    expect(reads.open).toBe(1);
+    release();
+    expect(await letGo(reads)).toBe(0);
+
+    // At least 200 seconds.
+    for (let check = 0; check < 5; check++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await runtime.runPromise(TestClock.adjust("30 seconds"));
+    }
+
+    expect(reads.bytes).toBe(half);
+    await passing(runtime, () => reads.bytes === bytes.length, 60);
+    expect(reads).toMatchObject({ bytes: bytes.length, open: 0 });
+    await recordings.stop(id);
+  });
+
+  it("reads nothing else while a read stands, also once its recording stopped", async () => {
+    const { runtime, recordings, channel, id, reads } = await capturing(bytes, bytes);
+    const beside = await recordings.start(channel(GUIDED), Date.now() + 60_000, {});
+
+    if (beside.kind !== "started") throw new Error("Recording did not start");
+    const release = standing(reads);
+    // The one that began first is read first.
+    await passing(runtime, () => reads.open > 0);
+    await recordings.stop(id);
+
+    for (let check = 0; check < 5; check++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await runtime.runPromise(TestClock.adjust("10 minutes"));
+    }
+
+    expect(reads.open).toBe(1);
+    release();
+    await passing(runtime, () => reads.bytes === 2 * bytes.length);
+    expect(reads).toMatchObject({ bytes: 2 * bytes.length, open: 0 });
+    await recordings.stop(beside.recording.id);
+  });
+
+  it("goes on within minutes after a read that stood for an hour", async () => {
+    const { runtime, recordings, id, holds, more, reads } = await capturing(
+      bytes.subarray(0, half),
+    );
+
+    const release = standing(reads);
+    await passing(runtime, () => reads.open > 0);
+    await runtime.runPromise(TestClock.adjust("1 hour"));
+    release();
+    expect(await letGo(reads)).toBe(0);
+    more(bytes.subarray(half));
+    await holds(bytes.length);
+
+    for (let minute = 0; minute < 6; minute++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await runtime.runPromise(TestClock.adjust("1 minute"));
+    }
+
+    await until(
+      async () => reads.bytes,
+      (read) => read === bytes.length,
+      1000,
+    );
+
+    expect(reads).toMatchObject({ bytes: bytes.length, open: 0 });
+    await recordings.stop(id);
+  });
+
+  it.each(["stops", "is deleted"] as const)(
+    "reads nothing twice for a first open that waits as its recording %s",
+    async (how) => {
+      const { runtime, dataDir, recordings, id, holds, more, file, reads } = await capturing(
+        bytes.subarray(0, half),
+      );
+
+      await passing(runtime, () => reads.bytes === half);
+      more(bytes.subarray(half));
+      await holds(bytes.length);
+      const whole = await readWhole(file.path);
+      reads.bytes = 0;
+      const release = standing(reads);
+      const opening = recordings.copy(id).catch(() => null);
+
+      await until(
+        async () => reads.open,
+        (open) => open === 1,
+      );
+
+      await recordings.stop(id);
+
+      if (how === "is deleted") await recordings.remove(id);
+      release();
+      const opened = await opening;
+      expect(reads).toMatchObject({ bytes: bytes.length - half, open: 0 });
+
+      if (how === "is deleted") expect(await leftBehind(dataDir)).toEqual([]);
+      else
+        expect(await opened!.recording!.read()).toMatchObject({
+          final: true,
+          access: whole.access,
+          layout: whole.layout,
+        });
+    },
+  );
+
+  it("reads one recording at a time, and none that ended while it waited its turn", async () => {
+    const { runtime, recordings, channel, id, row, reads } = await capturing(bytes, bytes);
+    const beside = await recordings.start(channel(GUIDED), Date.now() + 60_000, {});
+
+    if (beside.kind !== "started") throw new Error("Recording did not start");
+    const release = standing(reads);
+    await passing(runtime, () => reads.open > 0);
+    await recordings.stop(beside.recording.id);
+    expect(reads.open).toBe(1);
+    release();
+
+    for (let check = 0; check < 5; check++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await runtime.runPromise(TestClock.adjust("60 seconds"));
+    }
+
+    expect(reads).toMatchObject({ bytes: (await row()).bytes, open: 0 });
+    await recordings.stop(id);
+  });
+
+  it.each(["deleted", "quit"] as const)(
+    "stops and is %s at once while its file is read, letting go of it after",
+    async (how) => {
+      // Two pieces, as an index reads 256 KiB at a time.
+      const long = Buffer.concat([bytes, bytes, bytes]);
+      const { runtime, recordings, id, dataDir, reads, quit } = await capturing(long);
+      const release = standing(reads);
+      await passing(runtime, () => reads.open > 0);
+      expect(reads.open).toBe(1);
+
+      if (how === "deleted") {
+        await recordings.stop(id);
+        await recordings.remove(id);
+        expect(await recordings.list()).toEqual([]);
+        expect(await leftBehind(dataDir)).toEqual([]);
+      } else await quit();
+
+      expect(reads.open).toBe(1);
+      release();
+      expect(await letGo(reads)).toBe(0);
+      // The piece it was at, and no more.
+      expect(reads.bytes).toBeLessThan(long.length);
     },
   );
 });

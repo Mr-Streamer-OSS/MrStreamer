@@ -19,6 +19,7 @@ import {
   type MessageKey,
 } from "../../../../packages/core/src/i18n.ts";
 import { GUIDE_KEY, type GuideHost } from "../../../../apps/desktop/test/fake-guide-host.ts";
+import { byText, expect, size, typeAhead, xmltvTime } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 /** The channels the fake provider names by a guide's id, by the name it lists them under. */
@@ -33,9 +34,6 @@ export const labelledGuideId = (name: string): string | undefined =>
 
 const SLOT = 30 * 60 * 1000;
 
-const stamp = (at: number) =>
-  `${new Date(at).toISOString().slice(0, 19).replace(/[-T:]/g, "")} +0000`;
-
 /** An XMLTV document of half-hour programmes from an hour back to a day ahead on `id`. */
 function xmltv(id: string): string {
   const first = Math.floor(Date.now() / SLOT) * SLOT - 2 * SLOT;
@@ -43,7 +41,7 @@ function xmltv(id: string): string {
   const programmes = Array.from({ length: 50 }, (_, slot) => {
     const start = first + slot * SLOT;
 
-    return `<programme start="${stamp(start)}" stop="${stamp(start + SLOT)}" channel="${id}"><title>${id} ${slot}</title></programme>`;
+    return `<programme start="${xmltvTime(start)}" stop="${xmltvTime(start + SLOT)}" channel="${id}"><title>${id} ${slot}</title></programme>`;
   });
 
   return `<?xml version="1.0" encoding="utf-8"?><tv><channel id="${id}"><display-name>${id}</display-name></channel>${programmes.join("")}</tv>`;
@@ -55,10 +53,6 @@ export function serveLabelled(host: GuideHost): void {
   host.serve("/b.xml", xmltv(LABELLED.b.guideId));
 }
 
-const expect = (ok: boolean, message: string, seen?: Json) => {
-  if (!ok) throw new Error(`${message}${seen === undefined ? "" : `: ${JSON.stringify(seen)}`}`);
-};
-
 /** The interface language select of Settings > General. */
 const LANGUAGE = `document.querySelector('main section select:has(option[value="en-US"])')`;
 
@@ -69,9 +63,6 @@ export async function guideLabelsScenario(d: Driver, host: GuideHost): Promise<v
   /** `key` in the language shown. */
   const tr = <K extends MessageKey>(key: K, ...params: MessageArgs<K>) =>
     translate(locale, key, ...params);
-
-  const byText = (selector: string, text: string) =>
-    `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
 
   const labelled = (label: string) =>
     `document.querySelector(${JSON.stringify(`[aria-label="${label.replaceAll('"', '\\"')}"]`)})`;
@@ -103,13 +94,7 @@ export async function guideLabelsScenario(d: Driver, host: GuideHost): Promise<v
   };
 
   const width = async (pixels: number) => {
-    d.action(`Size the page ${pixels} px wide`);
-    await d.send("Emulation.setDeviceMetricsOverride", {
-      width: pixels,
-      height: 800,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
+    await size(d, pixels, 800);
     // The viewport takes the width before the page is laid out at it: wait for the fonts, and for
     // the rows to measure the same over two frames, before anything is read or captured.
     await d.wait(() =>
@@ -344,11 +329,7 @@ export async function guideLabelsScenario(d: Driver, host: GuideHost): Promise<v
     await d.wait(() => d.exists(LANGUAGE));
     d.action(`Pick ${LANGUAGE_NAMES[next]} with the keyboard`);
     await d.evaluate(`${LANGUAGE}.focus()`);
-
-    for (const char of LANGUAGE_NAMES[next].slice(0, 2)) {
-      await d.send("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char });
-      await d.send("Input.dispatchKeyEvent", { type: "keyUp", key: char });
-    }
+    await typeAhead(d, LANGUAGE_NAMES[next].slice(0, 2));
 
     await d.wait(async () => (await d.evaluate<string>("document.documentElement.lang")) === next);
     locale = next;

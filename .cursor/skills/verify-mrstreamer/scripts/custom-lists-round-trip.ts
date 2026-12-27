@@ -1,4 +1,3 @@
-import { isCallable } from "../../../../packages/contracts/src/callable.ts";
 import { type as arkType } from "arktype";
 // The prior stable release and this build on one profile, each driven through its own window.
 // This build makes a list holding channels of two subscriptions and chooses it in Live TV. The
@@ -16,16 +15,22 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Json } from "../../../../packages/contracts/src/json.ts";
+import { JsonValue } from "../../../../packages/contracts/src/json-value.ts";
 import {
   FIRST,
+  HEADING,
   SECOND,
+  SETTINGS,
+  SUBSCRIPTION_ROWS,
   addBackup,
+  clearSearch,
   makeList,
   openList,
   rowMenu,
   shownRows,
   tick,
 } from "./custom-lists.ts";
+import { byText, expect } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 /** A driver that can also start the prior release's app on the run's profile. */
@@ -33,19 +38,11 @@ interface RoundTripDriver extends Driver {
   launch(system?: string, which?: "candidate" | "prior"): Promise<void>;
 }
 
-const named = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
-
-const SETTINGS = "document.querySelector('header button[aria-pressed]')";
-const HEADING = "document.querySelector('main h1')?.textContent";
-const SUBSCRIPTION_ROWS = "document.querySelectorAll('main section > ul > li')";
+const REMEMBERED = arkType({ "rememberedLiveBrowse?": JsonValue });
+const PRIOR_DOCTOR = arkType({ executable: "string" });
 
 const row = (name: string) =>
   `[...document.querySelectorAll('main [data-index]')].find(r => r.querySelector('[title=${JSON.stringify(name)}]'))`;
-
-const check = (value: boolean, message: string) => {
-  if (!value) throw new Error(message);
-};
 
 /** Read-only diagnostics of the profile's database: never a user path, never a write. */
 function onDisk(profile: string, account: string) {
@@ -81,22 +78,17 @@ function onDisk(profile: string, account: string) {
 
 /** What preferences.json remembers of discovery, read-only. */
 async function remembered(profile: string): Promise<Json> {
-  const file: Json = JSON.parse(await readFile(join(profile, "preferences.json"), "utf8"));
+  const file = REMEMBERED.assert(
+    JSON.parse(await readFile(join(profile, "preferences.json"), "utf8")),
+  );
 
-  if (
-    file === null ||
-    !(arkType.keywords.object.root.allows(file) && !isCallable(file)) ||
-    Array.isArray(file)
-  )
-    throw new Error("Expected preferences.json to contain an object");
-
-  return "rememberedLiveBrowse" in file ? (file.rememberedLiveBrowse ?? null) : null;
+  return file.rememberedLiveBrowse ?? null;
 }
 
 /** Removes the second subscription from Settings with Also delete ticked: the same in both builds. */
 async function eraseBackup(d: Driver) {
   await d.click("Open Settings to remove a subscription", SETTINGS);
-  await d.click("Open Subscriptions", named("nav button", "Subscriptions"));
+  await d.click("Open Subscriptions", byText("nav button", "Subscriptions"));
   const item = `${SUBSCRIPTION_ROWS}[1]`;
 
   if (!(await d.exists(`${item}.querySelector('[role=region]')`)))
@@ -123,7 +115,7 @@ async function eraseBackup(d: Driver) {
  * only when it isn't what shows: picking it is a choice, which takes the remembered one's place.
  */
 async function search(d: Driver, name: string, text: string) {
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.wait(async () =>
     arkType.keywords.string.root.allows(await d.evaluate<string | undefined>(HEADING)),
   );
@@ -136,11 +128,7 @@ async function search(d: Driver, name: string, text: string) {
   await d.wait(async () => (await d.evaluate<string | undefined>(HEADING)) === "All channels");
   const field = `document.querySelector('main input[aria-label^="Search "]')`;
 
-  if ((await d.evaluate<string>(`${field}?.value ?? ''`)) !== "")
-    await d.click(
-      "Clear the search",
-      "document.querySelector('main button[aria-label=\"Clear search\"]')",
-    );
+  if ((await d.evaluate<string>(`${field}?.value ?? ''`)) !== "") await clearSearch(d);
   await d.click("Search All channels", field);
   await d.send("Input.insertText", { text });
   await d.wait(() => d.exists(row(name)));
@@ -155,7 +143,7 @@ export async function customListRoundTripScenario(
 
   // This build: a list holding channels of both subscriptions, chosen in Live TV.
   await addBackup(d, fixture.otherUrl);
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await makeList(d, "Round trip");
   await openList(d, "All channels");
 
@@ -168,10 +156,7 @@ export async function customListRoundTripScenario(
     await tick(d, "Round trip", true);
   }
 
-  await d.click(
-    "Clear the list search",
-    "document.querySelector('main button[aria-label=\"Clear search\"]')",
-  );
+  await clearSearch(d);
   await openList(d, "Round trip");
   await d.wait(async () => (await shownRows(d)).length === 3);
   d.observed["candidateBefore"] = await shownRows(d);
@@ -188,15 +173,7 @@ export async function customListRoundTripScenario(
   );
   d.observed["priorUserAgent"] = await d.evaluate<string>("navigator.userAgent");
   // The prior release's own files, by hash: the app it runs is the one published.
-  const priorDoctor = d.observed["priorDoctor"];
-
-  const executable =
-    priorDoctor &&
-    arkType.keywords.object.root.allows(priorDoctor) &&
-    !isCallable(priorDoctor) &&
-    "executable" in priorDoctor
-      ? String(priorDoctor.executable)
-      : "";
+  const { executable } = PRIOR_DOCTOR.assert(d.observed["priorDoctor"]);
 
   const sha256 = async (path: string) =>
     createHash("sha256")
@@ -207,7 +184,7 @@ export async function customListRoundTripScenario(
     executable: await sha256(executable),
     appAsar: await sha256(join(dirname(executable), "resources/app.asar")),
   };
-  await d.click("Open Live TV in the prior release", named("header button", "Live TV"));
+  await d.click("Open Live TV in the prior release", byText("header button", "Live TV"));
   await d.wait(async () =>
     arkType.keywords.string.root.allows(await d.evaluate<string | undefined>(HEADING)),
   );
@@ -254,52 +231,49 @@ export async function customListRoundTripScenario(
   d.observed["diskAfterPrior"] = prior;
   d.observed["rememberedAfterPrior"] = await remembered(d.profile);
   // It kept the choice it doesn't know, as it was.
-  check(
+  expect(
     JSON.stringify(d.observed["rememberedAfterPrior"]) ===
       JSON.stringify(d.observed["rememberedAfterCandidate"]),
     "The prior release changed the remembered list without being asked to",
   );
   // Diagnostics: the prior release recorded for the account again, wrote it no anchor, and left
   // the channels it doesn't know in the file.
-  check(
+  expect(
     prior.eventsOfErased.length > 0 && prior.anchorsOfErased === 0,
     "The prior release wrote no new events, or an anchor",
   );
-  check(prior.membersOfErased > 0, "The prior release's erase took channels it doesn't know");
+  expect(prior.membersOfErased > 0, "The prior release's erase took channels it doesn't know");
 
   // This build again.
   await d.launch();
   await d.wait(() => d.exists("document.querySelector('header')"));
-  await d.click("Open Live TV again", named("header button", "Live TV"));
+  await d.click("Open Live TV again", byText("header button", "Live TV"));
   await d.wait(async () => (await d.evaluate<string | undefined>(HEADING)) === "Round trip");
   await d.wait(async () => (await shownRows(d)).length === 2);
   const after = await shownRows(d);
   d.observed["candidateAfter"] = after;
-  check(
+  expect(
     JSON.stringify(after) === JSON.stringify([FIRST, HEVC]),
     "The erased account's channel came back, or another went",
   );
   d.observed["awayAfter"] = await d.evaluate<boolean>(
     "[...document.querySelectorAll('main p')].some(p => p.textContent.includes(\"isn't saved\") || p.textContent.includes(\"aren't saved\"))",
   );
-  check(d.observed["awayAfter"] === false, "The erased account's channel is still counted");
+  expect(d.observed["awayAfter"] === false, "The erased account's channel is still counted");
   await d.capture("candidate-after");
   const candidate = onDisk(d.profile, erased);
   d.observed["diskAfterCandidateStart"] = candidate;
-  check(candidate.membersOfErased === 0, "The erased account's channels stayed in the file");
+  expect(candidate.membersOfErased === 0, "The erased account's channels stayed in the file");
   // The prior release's viewing shows: both favourites it starred.
   d.observed["favouritesAfter"] = await d.evaluate<Json>(
     "(async () => { const r = await window.mrStreamer.invoke('viewing.get'); return r.ok ? r.value.favourites.length : null; })()",
   );
-  check(d.observed["favouritesAfter"] === 2, "The prior release's favourites are gone");
+  expect(d.observed["favouritesAfter"] === 2, "The prior release's favourites are gone");
   // A channel of the account added again goes in the list anew, and stays.
   await openList(d, "All channels");
   await rowMenu(d, SECOND, "H.264 + AAC");
   await tick(d, "Round trip", true);
-  await d.click(
-    "Clear the list search",
-    "document.querySelector('main button[aria-label=\"Clear search\"]')",
-  );
+  await clearSearch(d);
   await openList(d, "Round trip");
   await d.wait(
     async () => JSON.stringify(await shownRows(d)) === JSON.stringify([FIRST, HEVC, SECOND]),

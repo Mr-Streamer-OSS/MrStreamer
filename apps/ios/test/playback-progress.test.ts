@@ -123,4 +123,16 @@ describe("periodic progress under managed playback observations", () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(saves).toEqual(stopped);
   });
+
+  it("ignores non-finite playback positions when reporting progress", async () => {
+    await watching("movie");
+
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      port.currentTime = bad;
+      await vi.advanceTimersByTimeAsync(60_000);
+      await progressSettled();
+    }
+
+    expect(saves).toEqual([]);
+  });
 });

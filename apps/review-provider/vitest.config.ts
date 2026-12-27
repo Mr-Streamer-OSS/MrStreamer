@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   root: fileURLToPath(new NodeURL(".", import.meta.url)),
-  cacheDir: process.env["MR_REVIEW_CACHE"] ?? ".local/vitest-cache",
+  cacheDir: ".local/vitest-cache",
   test: {
     include: ["test/**/*.test.ts"],
     environment: "node",

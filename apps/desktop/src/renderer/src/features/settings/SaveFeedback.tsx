@@ -48,7 +48,7 @@ export function SaveFeedback({
         variant="ghost"
         aria-disabled={retryDisabled}
         onClick={(event) => {
-          if (pending || retryDisabled) return;
+          if (retryDisabled) return;
           focusSettingControl(event.currentTarget);
           retry();
         }}

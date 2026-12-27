@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import {
   sameProfile,
   type ActiveProfile,
@@ -331,6 +331,14 @@ export const profileListQuery = () => ({
   queryKey: ["profiles", "list"] as const,
   queryFn: () => call("profiles.list"),
 });
+
+/** The profile list query alongside the profiles not currently being deleted. */
+export function useProfiles() {
+  const list = useQuery(profileListQuery());
+  const profiles = (list.data ?? []).filter((profile) => !profile.deleting);
+
+  return { list, profiles };
+}
 
 /**
  * Main adds a person. Once a PIN protects the installation, adding needs it as `pin`. A kids

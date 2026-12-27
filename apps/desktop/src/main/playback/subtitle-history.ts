@@ -238,12 +238,6 @@ export interface Need {
   readonly fresh: ((entry: SubtitleEntry) => boolean) | null;
 }
 
-/** What a file's index lists of a track; see matroska.ts. */
-export interface TrackIndex {
-  /** The time of each packet it lists, in seconds on the file's clock, in order. */
-  readonly times: readonly number[];
-}
-
 /** How far before a listed time a reading for the packet listed there starts. */
 const INDEX_EDGE_S = 0.05;
 
@@ -292,23 +286,23 @@ export function replayFor(history: SubtitleHistory, need: Need): readonly Subtit
 export function nextScan(
   history: SubtitleHistory,
   need: Need,
-  index: TrackIndex | null,
+  listed: readonly number[],
   tries: number,
 ): { readonly from: number | null; readonly to: number } {
   // What is read reaches down to `low`: the reading ends there.
   const low = history.spanAt(need.upTo)?.from ?? need.upTo;
-  const listed = index?.times.filter((time) => time < low) ?? [];
+  const times = listed.filter((time) => time < low);
   let from = Number.NEGATIVE_INFINITY;
 
   if (need.fresh && tries < SCANS_BEFORE_START) {
-    const nearest = listed.at(-1);
+    const nearest = times.at(-1);
 
     if (nearest === undefined) {
       from = low - FIRST_LOOK_BACK_S * 2 ** tries;
     } else {
       // The nearest packet first, then the one before it, then twice as many each time, so a
       // fresh start far back takes few readings.
-      from = (listed.at(-(2 ** Math.max(0, tries - 1))) ?? listed[0] ?? nearest) - INDEX_EDGE_S;
+      from = (times.at(-(2 ** Math.max(0, tries - 1))) ?? times[0] ?? nearest) - INDEX_EDGE_S;
     }
   }
 

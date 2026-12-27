@@ -13,9 +13,8 @@ import type { ChannelIdentity } from "../guide/routes.ts";
 import { Icon, Press, guideColors } from "../guide/ui.tsx";
 
 // Paper A's reminder action on a programme: Remind me, outlined, in the actions row beside Watch
-// live once that is wired; once set it reads Reminder set on #262626 and pressing it cancels.
-// A refusal or failure is one line under the actions, with Allow when Android has a setting to
-// open.
+// live; once set it reads Reminder set on #262626 and pressing it cancels. A refusal or failure is
+// one line under the actions, with Allow when Android has a setting to open.
 
 /** Opens the Android setting `permission` names; a failure shows as `failed`. */
 export function Allow({

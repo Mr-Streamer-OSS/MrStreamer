@@ -133,7 +133,7 @@ Actual background and physical-device acceptance remain separate from source and
 
 - **iOS 0.1.0**, build 17, went to Apple App Review on 27 October 2026 with manual release. It
   remains `WAITING_FOR_REVIEW` as of 4 November 2026. None of the work below changes that build or its review
-  ([iOS app card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288133475)).
+  ([release card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288153777)).
 - **iOS 0.2.0** is the parity wave on `main`: M3U playlists, XMLTV guides and channel mapping, the
   guide grid, programme Search, catch-up, custom lists, reminders, Live audio and subtitle tracks,
   embedded and online subtitles, the next-episode countdown, speed and Now Playing, the download
@@ -1018,7 +1018,7 @@ skill, then launch it with the bound AgentDevice command. Do not run the `expo r
 `simctl launch` lines below in T3: both launch outside its managed device session. Those two
 lines are for sessions without T3's device tools. A simulator run proves what that exact build did on that
 simulator. Physical iPhones, iPads and Duos, background transfers iOS defers, notifications iOS
-delivers and receivers are separate results: what runs goes on the [native acceptance card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288197148), and the [owner's card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288197485) the checks only the owner's hardware can make.
+delivers and receivers are separate results: what runs goes on the [native acceptance card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288197148), and the [release card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288153777) the checks only the owner's hardware can make.
 
 ```sh
 node scripts/fixture-server.ts 8791 8792
@@ -1055,7 +1055,7 @@ node scripts/log-scan.ts 'cnry Usr7Kq' 'cnry+Pw@9&Zq' metro.log unified.log
 `src/proof/` runs shared rules on Hermes, and `scripts/proof-server.ts` runs the same cases in
 Node and compares them. Each area in `src/proof/groups/` loads on its own, so a module that fails
 on Hermes fails only its group. It is a development screen, Runtime proof, linked from Connect and
-Settings, so the guide group that fails on purpose never runs at launch. Each run sends one
+Settings, so it runs on demand rather than at launch. Each run sends one
 report; receipts go to `.local/ios-proof/` at the repository's root. A release build leaves the
 proof out: `src/app/proof.tsx` loads it only in development.
 
@@ -1142,7 +1142,7 @@ The provider guide foundation is `src/guide.ts`, fed by account restore, sign-in
 erasure lifecycle calls. It resolves only the current catalogue's trusted IDs, including stream
 aliases. The private Expo Guide module downloads on a utility callback queue, refuses automatic
 redirects, validates gzip and XML before indexing, and publishes complete immutable SQLite
-generations through one atomic manifest. Cached queries and account controls run independently of unrelated ingestion; cancellation waits for the relevant job to close its resources. Failed refreshes retain last-good data, quiet background cancellation permits a foreground retry, and committed publication receipts reconcile the cache across lifecycle changes. Missing native
+generations through one atomic manifest. Cached queries and account controls run independently of unrelated ingestion; cancellation waits for the relevant job to close its resources. Failed refreshes retain last-good data, transient read errors at restore or attach keep intact saved guide files on disk and report unavailable until a retry reads them again (while confirmed absence or corruption still prunes), quiet background cancellation permits a foreground retry, and committed publication receipts reconcile the cache across lifecycle changes. Missing native
 bindings report unavailable. Removal and password replacement revoke work before awaited erasure,
 including when viewing history is kept.
 
@@ -1178,8 +1178,8 @@ There is no UI polling clock, guide cache, provider request or XML parser. The o
 foreground minute notifications update progress and Today after midnight. Stale last-good data
 stays marked; cold, missing, discarded and failed reads finish with honest empty/unavailable
 copy. Provider settings is the recovery entry. There is no pull-to-refresh or promised queued
-retry: a pending attach suppresses refresh, and failed attach needs the existing account sign-in
-path. The Expo bridge and native UI geometry, VoiceOver, Dynamic Type, rotation and physical
+retry: a pending attach suppresses refresh, and a failed attach retries on foreground or minute
+ticks after backoff, or through manual refresh and account sign-in. The Expo bridge and native UI geometry, VoiceOver, Dynamic Type, rotation and physical
 phone performance still need the exact-app verification below; source tests do not establish them.
 
 Focused source verification is `pnpm exec vitest run apps/ios/test/guide-screen.test.ts`.

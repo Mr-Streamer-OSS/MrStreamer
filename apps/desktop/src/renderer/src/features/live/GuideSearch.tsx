@@ -201,9 +201,10 @@ export function GuideSearch({
   const [dayFilter, setDays] = useState<Days & { days?: SavedGuideQuery["days"] }>({ days: "any" });
 
   const now = useNow();
+  const choices = dayChoices(now);
 
   const days = dayFilter.days
-    ? dayChoices(now).find((choice) => choice.token === dayFilter.days)!.days
+    ? choices.find((choice) => choice.token === dayFilter.days)!.days
     : dayFilter;
 
   const [chosenChannels, setChannels] = useState<Channels>(undefined);
@@ -265,7 +266,6 @@ export function GuideSearch({
     if (!opener) opener = document.querySelector<HTMLElement>("[data-guide-search-opener]");
   }, []);
 
-  const choices = dayChoices(now);
   const knownDays = choices.some((choice) => sameDays(choice.days, days));
 
   const listCovers = !everything && listIds !== undefined;
@@ -418,7 +418,7 @@ export function GuideSearch({
           )}
           {custom && (
             <Chip pressed onClick={() => {}}>
-              {t("{count} channels", { count: chosenChannels?.length ?? 0 })}
+              {t("{count} channels", { count: chosenChannels.length })}
             </Chip>
           )}
           {!everything && (tooMany || noneHere) && (
@@ -579,8 +579,7 @@ function SavedSearches({
 
   const list = saved.data ?? [];
   const existing = list.find((each) => each.query === current.query);
-  const replaces = existing !== undefined;
-  const full = list.length >= MOST_SAVED && !replaces;
+  const full = list.length >= MOST_SAVED && !existing;
 
   const same = (each: SavedGuideQuery) =>
     each.query === current.query &&
@@ -650,7 +649,7 @@ function SavedSearches({
             <span role="alert" className="text-xs text-foreground">
               {t("The search couldn't be saved.")} {describeError(appError(write.error))}{" "}
               <button
-                onClick={() => write.variables && write.mutate(write.variables)}
+                onClick={() => write.mutate(write.variables)}
                 className="text-white underline underline-offset-4"
               >
                 {t("Retry")}

@@ -677,9 +677,7 @@ export function ListsSheet({ entry, onClose }: { entry: Entry | null; onClose: (
           confirm={t("Create")}
           failed={(name) => t("Couldn't make {name}", { name })}
           onClose={() => setCreating(false)}
-          onSave={(name) => {
-            return Boolean(lists.create(name, entry));
-          }}
+          onSave={(name) => Boolean(lists.create(name, entry))}
         />
       ) : null}
     </FitSheet>

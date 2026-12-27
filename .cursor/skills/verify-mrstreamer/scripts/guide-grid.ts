@@ -8,6 +8,7 @@ import type { Json } from "../../../../packages/contracts/src/json.ts";
 // `guideGridScrollScenario` scrolls a catalogue of 20,000 channels and a guide of two days, in
 // the list and then in the grid, and records frames.
 import type { ArchiveRequest } from "../../../../apps/desktop/test/fake-provider.ts";
+import { byText, expect, searchChannel, size } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 const GRID = "document.querySelector('[role=grid]')";
@@ -16,13 +17,6 @@ const SELECTED = "document.querySelector('[role=grid] [role=gridcell][aria-selec
 
 /** A programme's cell, not a stretch without guide. */
 const PROGRAMME = '[role=gridcell]:not([aria-label^="No programme information"])';
-
-const named = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
-
-const expect = (value: boolean, message: string, seen?: Json) => {
-  if (!value) throw new Error(`${message}${seen === undefined ? "" : `: ${JSON.stringify(seen)}`}`);
-};
 
 /** What the grid shows: its rows, programmes, stretches without any, and the cursor's details. */
 const gridState = (d: Driver) =>
@@ -64,7 +58,7 @@ interface GridFixture {
 
 /** One- and two-minute programmes keep their timeline width, including shaded replay cells. */
 export async function guideGridCellsScenario(d: Driver) {
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.key("g", 71);
   await d.wait(() => d.exists(GRID));
   await d.wait(async () => (await gridState(d)).programmes > 10);
@@ -89,12 +83,7 @@ export async function guideGridCellsScenario(d: Driver) {
     })()`);
 
   for (const scale of [1, 1.25]) {
-    await d.send("Emulation.setDeviceMetricsOverride", {
-      width: scale === 1 ? 1280 : 960,
-      height: scale === 1 ? 800 : 600,
-      deviceScaleFactor: scale,
-      mobile: false,
-    });
+    await size(d, scale === 1 ? 1280 : 960, scale === 1 ? 800 : 600, scale);
     await d.wait(async () => (await geometry()).cells.length > 0);
     const before = await geometry();
     d.observed[`shortCells-${scale}`] = before;
@@ -174,23 +163,15 @@ export async function guideGridCellsScenario(d: Driver) {
 
 export async function guideGridScenario(d: Driver, fixture: GridFixture) {
   // A channel plays first, so Live TV has its preview strip with Watch, mute and Guide.
-  await d.click("Open global Search", "document.querySelector('button[aria-label=Search]')");
-  d.action("Search TEST | H.264 + AAC");
-  await d.send("Input.insertText", { text: "TEST | H.264 + AAC" });
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "document.querySelector('[aria-label=\"Search results\"] [aria-selected=true]')?.textContent.includes('H.264 + AAC') ?? false",
-    ),
-  );
-  await d.key("Enter", 13);
+  await searchChannel(d, "TEST | H.264 + AAC");
   await d.wait(async () => {
     const v = await picture(d);
 
     return v.watching && v.time >= 1 && v.width > 0;
   });
   await d.key("Escape", 27);
-  await d.click("Open Live TV", named("header button", "Live TV"));
-  const guideButton = named("main section button", "Guide");
+  await d.click("Open Live TV", byText("header button", "Live TV"));
+  const guideButton = byText("main section button", "Guide");
   await d.wait(() => d.exists(guideButton));
   d.observed["stripButtons"] = await d.evaluate<string[]>(
     "[...document.querySelector('main section').querySelectorAll('button')].map(b => b.textContent.trim() || b.getAttribute('aria-label'))",
@@ -211,7 +192,7 @@ export async function guideGridScenario(d: Driver, fixture: GridFixture) {
   expect(!opened.overflow, "The page overflows at 1280 px");
   d.observed["gridOpened"] = opened;
   expect(
-    (await d.exists(named("main section button", "List"))) && !(await d.exists(guideButton)),
+    (await d.exists(byText("main section button", "List"))) && !(await d.exists(guideButton)),
     "The strip's switch doesn't read List in the grid",
   );
   await d.capture("grid-1280");
@@ -298,7 +279,7 @@ export async function guideGridScenario(d: Driver, fixture: GridFixture) {
   await previewNamesRecording(d, "main section", aired, "list-recording-preview-1280");
   await d.key("Escape", 27);
   await previewNamesRecording(d, "[data-home-preview]", aired, "home-recording-preview-1280");
-  await d.click("Open Live TV from Home", named("header button", "Live TV"));
+  await d.click("Open Live TV from Home", byText("header button", "Live TV"));
   await d.wait(() => d.exists(guideButton));
   await d.key("g", 71);
   await d.wait(() => d.exists(GRID));
@@ -314,7 +295,7 @@ export async function guideGridScenario(d: Driver, fixture: GridFixture) {
     () =>
       d.click(
         "Click Watch live on the channel whose recording plays",
-        named("[role=grid] [role=region] button", "Watch live"),
+        byText("[role=grid] [role=region] button", "Watch live"),
       ),
     true,
   );
@@ -367,20 +348,13 @@ export async function guideGridScenario(d: Driver, fixture: GridFixture) {
   d.action("Quit and start the app again on the same profile");
   await d.quit();
   await d.launch();
-  await d.click("Open Live TV after the restart", named("header button", "Live TV"));
+  await d.click("Open Live TV after the restart", byText("header button", "Live TV"));
   await d.wait(() => d.exists(GRID));
   d.observed["gridAfterRestart"] = true;
   await d.wait(async () => (await gridState(d)).programmes > 5);
 
   // 900 px: smaller than the window allows, so the page's size is set.
-  d.action("Size the page to 900 × 800");
-  await d.send("Emulation.setDeviceMetricsOverride", {
-    width: 900,
-    height: 800,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  await d.wait(() => d.evaluate<boolean>("innerWidth === 900 && innerHeight === 800"));
+  await size(d, 900, 800);
   await d.wait(async () => (await gridState(d)).programmes > 5);
   // Home: the first channel, the one with catch-up, at the cursor's time.
   await d.key("Home", 36);
@@ -599,7 +573,7 @@ export async function guideGridScrollScenario(d: Driver) {
   d.observed["guideStatus"] = await d.evaluate<Json>(
     "(async () => (await window.mrStreamer.invoke('guide.status')).value.map(g => ({ channels: g.channels, listed: g.listed, processing: g.processing })))()",
   );
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.wait(() => d.exists("document.querySelector('main [data-index]')"));
 
   const measure = async (label: string, area: string, wheels: { x: number; y: number }[]) => {

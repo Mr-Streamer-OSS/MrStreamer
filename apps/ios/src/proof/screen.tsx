@@ -9,8 +9,7 @@ import { keychainSecrets } from "../secrets.ts";
 
 // The runtime proof, a development screen apart from the app's own (Connect and Settings link to
 // it): it runs the shared rules on Hermes and, when Metro serves EXPO_PUBLIC_PROOF_URL, sends the
-// report to scripts/proof-server.ts. Its guide group fails on purpose while core's XMLTV reader
-// needs Buffer, so the app never runs it at launch.
+// report to scripts/proof-server.ts. It runs on demand from those links, never at launch.
 const PROOF_URL = process.env.EXPO_PUBLIC_PROOF_URL;
 
 /** What the app threw outside the cases, such as a shared module failing while it loads. */

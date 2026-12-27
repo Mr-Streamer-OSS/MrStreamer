@@ -60,12 +60,9 @@ const anyKept = (list: DownloadList) => list.items.length > 0;
  * Details get a bar of their own above their backdrop for it (`App.tsx`). `onBack` overrides
  * where it goes, as a playing title or an open collection does. Subscriptions with live TV only
  * have no Movies or Series. Watchlist, Downloads and Recordings show once anything is saved or
- * kept; hiding an empty page's entry leaves that page open. Where the window is too
- * narrow for every page's name, Downloads goes beside Search as a button of its own, under the same name. That
- * place also says how the downloads stand while one is under way, waits or stopped, except over
- * the Downloads page itself while its name is in the bar. Where even the other names, or Back,
- * don't fit beside those words, Downloads and Update keep their icons alone, with their words
- * on hover and focus. In `recovery`, while the viewer's profile can't load and no page is mounted,
+ * kept; hiding an empty page's entry leaves that page open. When the window is too narrow for
+ * every page's name or Back, controls fold in stages (see `Fold` and `useFolds`). In `recovery`,
+ * while the viewer's profile can't load and no page is mounted,
  * the bar keeps only the brand and its drag area: nothing in it opens a page, Search or Settings.
  * `children` are the page's own items before the notices, as the multiview's layout and streams.
  */
@@ -212,29 +209,25 @@ export function WindowBar({
             )}
           </>
         )}
-        {!alone && (
+        {!alone && !recovery && (
           <>
-            {!recovery && (
-              <>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("Search")}
-                  onClick={() => useUi.setState({ searchOpen: true })}
-                >
-                  <Search />
-                </Button>
-                <Button
-                  variant={settingsOpen ? "secondary" : "ghost"}
-                  size="icon-sm"
-                  aria-label={t("Settings")}
-                  aria-pressed={settingsOpen}
-                  onClick={() => useUi.setState({ settings: settingsOpen ? null : "general" })}
-                >
-                  <Settings />
-                </Button>
-              </>
-            )}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("Search")}
+              onClick={() => useUi.setState({ searchOpen: true })}
+            >
+              <Search />
+            </Button>
+            <Button
+              variant={settingsOpen ? "secondary" : "ghost"}
+              size="icon-sm"
+              aria-label={t("Settings")}
+              aria-pressed={settingsOpen}
+              onClick={() => useUi.setState({ settings: settingsOpen ? null : "general" })}
+            >
+              <Settings />
+            </Button>
           </>
         )}
         <ProfileMenu />

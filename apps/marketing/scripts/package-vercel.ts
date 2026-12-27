@@ -1,4 +1,3 @@
-import { isCallable } from "../../../packages/contracts/src/callable.ts";
 import { type as arkType } from "arktype";
 import type { Json } from "../../../packages/contracts/src/json.ts";
 // Packs the built site as Vercel's Build Output API, version 3, in .vercel/output/, and checks
@@ -13,17 +12,7 @@ import type { Json } from "../../../packages/contracts/src/json.ts";
 //   404.html with status 404. No builds.json: without one the CLI deploys to the target it is
 //   told, where a builds.json naming a preview would win.
 //
-// Fails, listing every problem, when:
-// - a page names a file the package lacks, or has no script or styles
-// - a listed page lacks its address, description or social picture, or the sitemap
-//   doesn't list it
-// - the home or download page lacks the script that names the visitor's system, a page links
-//   an installer anywhere but this repository's releases, or the home page describes the app to
-//   search engines in data that doesn't read or shows a picture the package lacks
-// - a Markdown page lacks source headings, or a public link or fragment is missing
-// - search engines could list 404.html
-// - robots.txt doesn't name the sitemap, or a route answers with a missing page
-// - the site's script sends to PostHog directly, past its own route
+// Fails, listing every problem found.
 import { execFileSync } from "node:child_process";
 import { INDEXNOW_KEY, INDEXNOW_MARKER, readIndexNowBuild } from "./indexnow.ts";
 import {
@@ -194,10 +183,7 @@ try {
   const [, json = ""] = /<script type="application\/ld\+json">(.*?)<\/script>/s.exec(home) ?? [];
   const parsed: Json = JSON.parse(json);
 
-  if (
-    !(arkType.keywords.object.root.allows(parsed) && !isCallable(parsed)) ||
-    Array.isArray(parsed)
-  )
+  if (!arkType.keywords.object.root.allows(parsed) || Array.isArray(parsed))
     throw new Error("Invalid app metadata");
   const { "@type": type, screenshot } = Object.fromEntries(Object.entries(parsed));
   const pictures = Array.isArray(screenshot) ? screenshot : [screenshot];

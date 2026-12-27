@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, History as HistoryIcon, Play, Volume2, VolumeX } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Listing } from "@mrstreamer/contracts/guide";
 import type { Category, LiveChannel } from "@mrstreamer/contracts/library";
 import { seriesOf, type Title, type TitleKind } from "@mrstreamer/contracts/ondemand";
@@ -188,16 +188,13 @@ function Home({ active, onHistory }: { active: boolean; onHistory: () => void })
   const last = notForAdults(useLastChannel());
 
   // Each channel shown, once.
-  const listed = useMemo(
-    () => [
-      ...new Map(
-        [playing, last, ...shown.favourites, ...shown.recent, ...shown.category].flatMap(
-          (channel) => (channel ? [[ownedKey(channel), channel] as const] : []),
-        ),
-      ).values(),
-    ],
-    [playing, last, shown.favourites, shown.recent, shown.category],
-  );
+  const listed = [
+    ...new Map(
+      [playing, last, ...shown.favourites, ...shown.recent, ...shown.category].flatMap((channel) =>
+        channel ? [[ownedKey(channel), channel] as const] : [],
+      ),
+    ).values(),
+  ];
 
   const listings =
     useQuery({

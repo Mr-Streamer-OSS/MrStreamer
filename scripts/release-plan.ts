@@ -11,22 +11,17 @@ import type { Json } from "../packages/contracts/src/json.ts";
 //   node scripts/release-plan.ts record --version <version>  after a stable release, on main
 //   node scripts/release-plan.ts feed --out <file> [--current <url>] [--allow-regress]
 //
-// Versions: the app's package.json (apps/desktop/package.json) on main holds the newest stable
-// release (0.0.0 before the first). Nightlies preview the next patch, 0.0.2-nightly.20261002.14,
-// counting from that package.json or the
-// newest stable release, whichever is newer, so a stable release that main has not recorded yet
-// never makes later nightlies sort below it. A stable release rebuilds the commit of the tested
-// nightly it is given, as the version that nightly previewed unless another is given. The nightly
-// must sort above the newest stable release and strictly descend from its commit, the rule
-// packages/contracts/src/promotion.ts holds for the plan and the upgrade check alike. When main
-// moves after the selected nightly, promotion still builds only the selected source.
+// Versions: nightlies preview the next patch after max(apps/desktop/package.json, newest stable);
+// stable promotes a tested nightly's commit (see docs/maintainers/releasing.md and promotion.ts).
 //
 // Reads GitHub with gh, prints the plan as GitHub Actions outputs, and fails with the reason when
 // a release is refused. Release jobs run it with plain node before installing packages, so it
 // imports only node: modules and dependency-free files, by relative path rather than package name.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+
+import { output, summary } from "./actions-output.ts";
 
 import {
   channelOf,
@@ -121,7 +116,6 @@ export interface NightlyRequest {
   readonly dryRun: boolean;
 }
 
-/** Stable selects the tested nightly; newer main never adds a second candidate. */
 export interface StableRequest extends Omit<NightlyRequest, "scheduled" | "dryRun"> {
   /**
    * Replaces the version the nightly previewed; the commit stays the nightly's. Required when the
@@ -446,8 +440,6 @@ async function nightlySkip(repo: Repository, sha: string, now: number): Promise<
 export function desktopReleaseChanged(paths: readonly string[] | null): boolean {
   if (paths === null) return true;
 
-  if (paths.length === 0) return false;
-
   return paths.some(
     (path) =>
       !(
@@ -589,23 +581,7 @@ function githubRepository(): Repository {
   };
 }
 
-function output(values: Record<string, string>): void {
-  const lines = Object.entries(values).map(([key, value]) => `${key}=${value}`);
-  console.log(lines.join("\n"));
-  const file = process.env["GITHUB_OUTPUT"];
-
-  if (file) appendFileSync(file, `${lines.join("\n")}\n`);
-}
-
-function summary(markdown: string): void {
-  const file = process.env["GITHUB_STEP_SUMMARY"];
-
-  if (file) appendFileSync(file, `${markdown}\n`);
-}
-
-/**
- * Prints the one candidate and its promoted nightly, if any.
- */
+/** Prints the planned release or skip as GitHub Actions outputs. */
 function outputPlan({ dryRun, plan, promoted }: RunPlan): void {
   if ("skip" in plan) {
     console.log(`${plan.warning ? "::warning::" : ""}${plan.skip}`);

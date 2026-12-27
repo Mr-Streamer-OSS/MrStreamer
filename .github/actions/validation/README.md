@@ -51,14 +51,7 @@ Checks run, authenticate its repository, workflow path, event, branch, source SH
 against GitHub's API, and download that exact run attempt's artifact. Never take producer metadata
 from the artifact itself. Do not accept artifacts from a different run, an expired/missing artifact,
 a fork, a PR, a failed/cancelled run or an untrusted workflow revision. The consumer must verify
-that the producing workflow revision is trusted under its release policy before calling verify.
-
-Use `node .github/scripts/validation-evidence.ts verify <file> <producer.json>` with VALIDATION_SHA
-set to the exact candidate. Producer JSON uses API-verified `repository`, `event`, `branch`,
-`workflow` (workflow path), `sha`, and `conclusion`. Exit 0 permits reuse; nonzero means run the
-shared Check/Test action instead. Identity is recomputed from the current trusted validation
-checkout and toolchain. Toolchain/image drift deliberately falls back. Website failures cannot be
-reused; an intentionally skipped Website does not constitute executed website validation.
+that the producing workflow revision is trusted under its release policy before accepting evidence.
 
 Checks checks out trusted workflow tools in `.local/validation-tools` independently of the candidate.
 The action runs candidate checks/build/tests, and its own validation contract tests from those tools.

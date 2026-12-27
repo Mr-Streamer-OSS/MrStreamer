@@ -210,25 +210,23 @@ export const ChannelRow = memo(function ChannelRow({
           {programme && status ? <Text style={styles.detail}>{status}</Text> : null}
         </View>
       </Pressable>
-      <View style={[styles.actions, stacked && styles.under]}>
-        {onFavourite ? (
-          <Pressable
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            accessibilityLabel={star}
-            onPress={() => onFavourite(channel, !favourite)}
-            style={({ pressed }) => [styles.star, pressed && styles.pressed]}
-            testID={`star-${channel.key}`}
-          >
-            <SymbolView
-              name={favourite ? "star.fill" : "star"}
-              size={stacked ? 28 : 18}
-              tintColor={colors.text}
-              weight="semibold"
-            />
-          </Pressable>
-        ) : null}
-      </View>
+      {onFavourite ? (
+        <Pressable
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          accessibilityLabel={star}
+          onPress={() => onFavourite(channel, !favourite)}
+          style={({ pressed }) => [styles.star, stacked && styles.under, pressed && styles.pressed]}
+          testID={`star-${channel.key}`}
+        >
+          <SymbolView
+            name={favourite ? "star.fill" : "star"}
+            size={stacked ? 28 : 18}
+            tintColor={colors.text}
+            weight="semibold"
+          />
+        </Pressable>
+      ) : null}
     </View>
   );
 });
@@ -328,8 +326,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16 },
   starred: { paddingRight: 4 },
   stacked: { flexDirection: "column", alignItems: "stretch", gap: 4, paddingVertical: 8 },
-  actions: { flexDirection: "row", alignItems: "center" },
-  under: { alignSelf: "flex-end", gap: 8 },
+  under: { alignSelf: "flex-end" },
   main: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "stretch" },
   star: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.5 },

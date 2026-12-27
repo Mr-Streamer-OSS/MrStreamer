@@ -71,13 +71,6 @@ async function packedMainScripts(resources: string, expectedAsarSha256: string) 
   };
 }
 
-/** The main entry's integrity-checked bytes from the pinned installed ASAR, without launching it. */
-export async function installedMainScript(resources: string, expectedAsarSha256: string) {
-  const packed = await packedMainScripts(resources, expectedAsarSha256);
-
-  return packed.read("index.js");
-}
-
 /** Reads only packed, integrity-checked static ESM imports of the unique actual worker entry. */
 export async function catalogueWorkerScripts(resources: string, expectedAsarSha256: string) {
   const packed = await packedMainScripts(resources, expectedAsarSha256);

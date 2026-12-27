@@ -1,4 +1,3 @@
-import type { Json } from "../../../../packages/contracts/src/json.ts";
 // Scheduling through the built window, against the fake provider's one connection: Record's At a
 // time, the guide grid's schedule panel for a programme once and on its weekday, the conflict the
 // channel below shows at the same time, Scheduled in Recordings with Edit and Cancel schedule, and
@@ -10,10 +9,8 @@ import type { Json } from "../../../../packages/contracts/src/json.ts";
 // the connection in use by the rule.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { byText, expect, playChannel, size } from "./helpers.ts";
 import type { Driver } from "./language.ts";
-
-const named = (selector: string, text: string, within = "document") =>
-  `[...${within}.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
 
 const POPUP = "document.querySelector('[role=dialog][aria-label=Record]')";
 const GRID = "document.querySelector('[role=grid]')";
@@ -30,21 +27,6 @@ const CURSOR_SHOWN = `(() => {
     cell.bottom <= grid.getBoundingClientRect().bottom + 0.5;
 })()`;
 
-const expect = (value: boolean, message: string, seen?: Json) => {
-  if (!value) throw new Error(`${message}${seen === undefined ? "" : `: ${JSON.stringify(seen)}`}`);
-};
-
-async function size(d: Driver, width: number, height: number) {
-  d.action(`Size the page ${width} × ${height}`);
-  await d.send("Emulation.setDeviceMetricsOverride", {
-    width,
-    height,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  await d.wait(() => d.evaluate<boolean>(`innerWidth === ${width} && innerHeight === ${height}`));
-}
-
 const text = (d: Driver, expression: string) =>
   d.evaluate<string>(`${expression}?.innerText ?? ''`);
 
@@ -53,23 +35,11 @@ export async function schedulesScenario(d: Driver) {
   await d.quit();
   await d.launch();
   await size(d, 1280, 800);
-  await d.click("Open global Search", "document.querySelector('button[aria-label=Search]')");
-  await d.send("Input.insertText", { text: "TEST | H.264 + AAC" });
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "document.querySelector('[aria-label=\"Search results\"] [aria-selected=true]')?.textContent.includes('H.264 + AAC') ?? false",
-    ),
-  );
-  await d.key("Enter", 13);
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "!!document.querySelector('[data-view=watch]') && (document.querySelector('video')?.currentTime ?? 0) >= 1",
-    ),
-  );
+  await playChannel(d, "TEST | H.264 + AAC");
   await d.key("Escape", 27);
   await d.wait(async () => !(await d.exists("document.querySelector('[data-view=watch]')")));
-  await d.click("Open Live TV", named("header button", "Live TV"));
-  const record = named("button", "Record");
+  await d.click("Open Live TV", byText("header button", "Live TV"));
+  const record = byText("button", "Record");
   await d.wait(() => d.exists(record));
 
   // 1 · Record now's At a time.
@@ -96,7 +66,7 @@ export async function schedulesScenario(d: Driver) {
   await d.wait(() => d.evaluate<boolean>(`${GRID}.querySelectorAll('[role=gridcell]').length > 4`));
   await d.key("ArrowRight", 39);
   await d.wait(() => d.exists(DETAILS));
-  const detailsRecord = named("[role=grid] [role=region] button", "Record");
+  const detailsRecord = byText("[role=grid] [role=region] button", "Record");
   await d.click("Record the next programme", detailsRecord);
   await d.wait(() => d.exists(PANEL));
   await d.wait(async () => (await text(d, PANEL)).includes("A connection is free then."));
@@ -114,18 +84,13 @@ export async function schedulesScenario(d: Driver) {
   await d.wait(async () => (await text(d, PANEL)).includes("days "));
 
   // Arrows inside the panel step the padding, and the grid stays where it is.
-  const selected = () =>
-    d.evaluate<string>(
-      `document.querySelector('[role=grid] [role=gridcell][aria-selected=true]')?.getAttribute('aria-label') ?? ''`,
-    );
-
-  const before = await selected();
+  const before = await selected(d);
   await d.evaluate(`${PANEL}.querySelector('[role=spinbutton]').focus()`);
   await d.key("ArrowUp", 38);
   await d.key("ArrowDown", 40);
   await d.key("ArrowUp", 38);
   await d.wait(async () => (await text(d, PANEL)).includes("3 min early"));
-  expect((await selected()) === before, "Keys in the panel moved the grid");
+  expect((await selected(d)) === before, "Keys in the panel moved the grid");
   d.observed["repeat"] = await text(d, PANEL);
   await d.capture("2-guide-repeat");
   await d.key("Escape", 27);
@@ -139,26 +104,26 @@ export async function schedulesScenario(d: Driver) {
 
   await d.click("Record again", detailsRecord);
   await d.wait(async () => (await text(d, PANEL)).includes("A connection is free then."));
-  await d.click("Schedule", named("button", "Schedule", PANEL));
+  await d.click("Schedule", byText("button", "Schedule", PANEL));
   await d.wait(async () => !(await d.exists(PANEL)));
-  await d.wait(() => d.exists(named("[role=grid] [role=region] button", "Scheduled")));
-  d.observed["scheduledCell"] = await selected();
+  await d.wait(() => d.exists(byText("[role=grid] [role=region] button", "Scheduled")));
+  d.observed["scheduledCell"] = await selected(d);
   await d.capture("2-guide-scheduled");
 
   // 3 · The channel below at the same time: the one connection is the first schedule's.
   await d.key("ArrowDown", 40);
-  await d.wait(async () => (await selected()) !== d.observed["scheduledCell"]);
+  await d.wait(async () => (await selected(d)) !== d.observed["scheduledCell"]);
   await d.click("Record below", detailsRecord);
   await d.wait(async () => (await text(d, PANEL)).includes("Every connection is in use"));
   d.observed["conflict"] = await text(d, PANEL);
   await d.capture("3-guide-conflict");
   await d.click("Every day", `${PANEL}.querySelector('[data-repeat=every]')`);
   await d.wait(async () => (await text(d, PANEL)).includes("Every day "));
-  await d.click("Schedule anyway", named("button", "Schedule anyway", PANEL));
+  await d.click("Schedule anyway", byText("button", "Schedule anyway", PANEL));
   await d.wait(async () => !(await d.exists(PANEL)));
 
   // 5 · Recordings, with a missed and a late one written in while the app is closed.
-  await d.click("Open Recordings", named("header button", "Recordings"));
+  await d.click("Open Recordings", byText("header button", "Recordings"));
   await d.wait(() =>
     d.evaluate<boolean>(
       "document.querySelectorAll('section[aria-label=Scheduled] li').length === 2",
@@ -237,7 +202,7 @@ export async function schedulesScenario(d: Driver) {
   await writeFile(path, JSON.stringify(kept));
   await d.launch();
   await size(d, 1280, 800);
-  await d.click("Open Recordings", named("header button", "Recordings"));
+  await d.click("Open Recordings", byText("header button", "Recordings"));
   await d.wait(() =>
     d.evaluate<boolean>(
       "document.querySelectorAll('section[aria-label=Recorded] li').length === 2",
@@ -270,7 +235,7 @@ export async function schedulesScenario(d: Driver) {
   await d.wait(() => d.exists("document.querySelector('[role=dialog] [role=group]')"));
   await d.capture("10-recordings-edit-960");
   await d.key("Escape", 27);
-  await d.click("Live TV at 960", named("header button", "Live TV"));
+  await d.click("Live TV at 960", byText("header button", "Live TV"));
 
   if (!(await d.exists(GRID))) await d.key("g", 71);
   await d.wait(() => d.exists(GRID));
@@ -288,12 +253,12 @@ export async function schedulesScenario(d: Driver) {
   await d.key("Escape", 27);
 
   // Cancel a schedule from its menu.
-  await d.click("Recordings at 960", named("header button", "Recordings"));
+  await d.click("Recordings at 960", byText("header button", "Recordings"));
   await d.click(
     "Open the schedule's menu",
     "document.querySelector('section[aria-label=Scheduled] button[aria-label^=\"More for\"]')",
   );
-  await d.click("Cancel schedule", named("[role=menuitem]", "Cancel schedule"));
+  await d.click("Cancel schedule", byText("[role=menuitem]", "Cancel schedule"));
   await d.wait(() =>
     d.evaluate<boolean>(
       "document.querySelectorAll('section[aria-label=Scheduled] li').length === 1",
@@ -313,7 +278,7 @@ export async function schedulesScenario(d: Driver) {
   await d.wait(() => d.exists("document.querySelector('[role=dialog] [role=group]')"));
   await d.capture("10-recordings-edit-960-larger");
   await d.key("Escape", 27);
-  await d.click("Live TV, larger", named("header button", "Live TV"));
+  await d.click("Live TV, larger", byText("header button", "Live TV"));
   await d.wait(() => d.exists(GRID));
   await d.key("Home", 36);
   await d.key("ArrowRight", 39);
@@ -343,7 +308,7 @@ export async function schedulesScenario(d: Driver) {
   await d.quit();
   await d.launch("de_DE");
   await size(d, 1280, 800);
-  await d.click("Aufnahmen", named("header button", "Aufnahmen"));
+  await d.click("Aufnahmen", byText("header button", "Aufnahmen"));
   await d.wait(() => d.evaluate<boolean>("document.querySelectorAll('section li').length >= 3"));
   await d.capture("lang-de-recordings");
   await d.click("Bearbeiten", "document.querySelector('section button[aria-label$=bearbeiten]')");
@@ -358,10 +323,10 @@ export async function schedulesScenario(d: Driver) {
 const DIALOG = "document.querySelector('[role=dialog]')";
 
 async function grid(d: Driver) {
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
 
   if (!(await d.exists(GRID))) {
-    await d.wait(() => d.exists(named("button", "Record")));
+    await d.wait(() => d.exists(byText("button", "Record")));
     await d.key("g", 71);
   }
 
@@ -376,19 +341,7 @@ const selected = (d: Driver) =>
 
 async function ruleJourney(d: Driver) {
   await size(d, 1280, 800);
-  await d.click("Open global Search", "document.querySelector('button[aria-label=Search]')");
-  await d.send("Input.insertText", { text: "TEST | H.264 + AAC" });
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "document.querySelector('[aria-label=\"Search results\"] [aria-selected=true]')?.textContent.includes('H.264 + AAC') ?? false",
-    ),
-  );
-  await d.key("Enter", 13);
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "!!document.querySelector('[data-view=watch]') && (document.querySelector('video')?.currentTime ?? 0) >= 1",
-    ),
-  );
+  await playChannel(d, "TEST | H.264 + AAC");
   // Stopped, nothing playing in this window holds the connection the rule and schedule share.
   await d.click(
     "Stop playing",
@@ -405,12 +358,12 @@ async function ruleJourney(d: Driver) {
   await d.key("ArrowDown", 40);
   await d.key("ArrowRight", 39);
   await d.wait(() => d.exists(DETAILS));
-  const record = named("[role=grid] [role=region] button", "Record");
+  const record = byText("[role=grid] [role=region] button", "Record");
   await d.click("Record below", record);
   await d.wait(async () => (await text(d, PANEL)).includes("A connection is free then."));
-  await d.click("Schedule below", named("button", "Schedule", PANEL));
+  await d.click("Schedule below", byText("button", "Schedule", PANEL));
   await d.wait(async () => !(await d.exists(PANEL)));
-  await d.wait(() => d.exists(named("[role=grid] [role=region] button", "Scheduled")));
+  await d.wait(() => d.exists(byText("[role=grid] [role=region] button", "Scheduled")));
   const below = await selected(d);
   await d.key("ArrowUp", 38);
   await d.wait(async () => (await selected(d)) !== below && (await d.exists(record)));
@@ -489,12 +442,12 @@ async function ruleJourney(d: Driver) {
   expect(d.observed["focusInPanel"] === true, "Padding keys lost panel focus");
   await d.capture("r2-guide-follow-keys");
 
-  await d.click("Turn on rule", named("button", "Turn on rule", PANEL));
+  await d.click("Turn on rule", byText("button", "Turn on rule", PANEL));
   await d.wait(async () => !(await d.exists(PANEL)));
   // The rule's first airing is the programme it was made from: its details read Scheduled.
-  await d.wait(() => d.exists(named("[role=grid] [role=region] button", "Scheduled")), 60_000);
+  await d.wait(() => d.exists(byText("[role=grid] [role=region] button", "Scheduled")), 60_000);
   await d.capture("r3-guide-rule-scheduled");
-  await d.click("Scheduled", named("[role=grid] [role=region] button", "Scheduled"));
+  await d.click("Scheduled", byText("[role=grid] [role=region] button", "Scheduled"));
   await d.wait(() => d.exists(PANEL));
   await d.wait(async () => (await text(d, PANEL)).includes("A rule following"));
   d.observed["occurrence"] = await text(d, PANEL);
@@ -502,7 +455,7 @@ async function ruleJourney(d: Driver) {
   await d.key("Escape", 27);
   await d.wait(async () => !(await d.exists(PANEL)));
 
-  await d.click("Open Recordings", named("header button", "Recordings"));
+  await d.click("Open Recordings", byText("header button", "Recordings"));
   await d.wait(() => d.exists("document.querySelector('section[aria-label=Rules] li')"));
   await d.wait(() =>
     d.evaluate<boolean>(
@@ -563,7 +516,7 @@ async function ruleJourney(d: Driver) {
     await d.quit();
     await d.launch(locale);
     await size(d, 960, 600);
-    await d.click(recordings, named("header button", recordings));
+    await d.click(recordings, byText("header button", recordings));
     const section = `document.querySelector('section[aria-label=${JSON.stringify(rules)}]')`;
     await d.wait(() => d.exists(`${section}?.querySelector('li')`));
     await d.capture(`rule-${locale}-rows`);
@@ -584,7 +537,7 @@ async function ruleJourney(d: Driver) {
     });
     await d.wait(() =>
       d.evaluate<boolean>(
-        `(() => { const b = ${named("button", stop, DIALOG)}; const r = b?.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; })()`,
+        `(() => { const b = ${byText("button", stop, DIALOG)}; const r = b?.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; })()`,
       ),
     );
     await d.capture(`rule-${locale}-actions-larger`);
@@ -596,7 +549,7 @@ async function ruleJourney(d: Driver) {
     "Open the rule's menu",
     "document.querySelector('section[aria-label=Regeln] button[aria-label^=\"Mehr zu\"]')",
   );
-  await d.click("Nicht mehr folgen", named("[role=menuitem]", "Nicht mehr folgen"));
+  await d.click("Nicht mehr folgen", byText("[role=menuitem]", "Nicht mehr folgen"));
   await d.wait(
     async () => !(await d.exists("document.querySelector('section[aria-label=Regeln]')")),
   );
@@ -615,7 +568,7 @@ async function ruleJourney(d: Driver) {
     "Open the schedule's menu",
     "document.querySelector('section[aria-label=Geplant] button[aria-label^=\"Mehr zu\"]')",
   );
-  await d.click("Planung aufheben", named("[role=menuitem]", "Planung aufheben"));
+  await d.click("Planung aufheben", byText("[role=menuitem]", "Planung aufheben"));
   await d.wait(
     async () => !(await d.exists("document.querySelector('section[aria-label=Geplant] li')")),
   );

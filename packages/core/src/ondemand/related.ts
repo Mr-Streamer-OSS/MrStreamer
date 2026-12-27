@@ -1,5 +1,5 @@
-import type { RelatedTitles, Title } from "@mrstreamer/contracts/ondemand";
-import { sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
+import type { RelatedTitles, Title, TitleVersion } from "@mrstreamer/contracts/ondemand";
+import { sameOwned } from "@mrstreamer/contracts/subscription";
 import type { ProviderTitle } from "../provider.ts";
 import { kindOf, type IndexedCatalogue } from "./catalogue.ts";
 import { TITLE_LANGUAGES } from "./languages.ts";
@@ -14,10 +14,12 @@ export interface RelatedProviderFacts {
 
 export interface RelatedSource {
   readonly opened: Title;
-  readonly version: OwnedId;
+  /** The version of `opened` it was opened by. */
+  readonly version: TitleVersion;
+  /** Titles that score the same keep this order. Each names a genre at most once. */
   readonly titles: readonly Title[];
   /** Fallback names and category ids belong to the opened version's provider. */
-  readonly provider: (version: OwnedId) => RelatedProviderFacts | null;
+  readonly provider: (version: TitleVersion) => RelatedProviderFacts | null;
 }
 
 const LIMIT = 12;
@@ -79,28 +81,24 @@ function words(name: string): Set<string> {
   );
 }
 
-/** Retain this map with its immutable provider list; names are needed only for fallback. */
-export function relatedProviderFacts(
-  rows: readonly ProviderTitle[],
-  normalizedNames?: ReadonlyMap<string, string>,
-): ReadonlyMap<string, RelatedProviderFacts> {
-  const facts = new Map<string, RelatedProviderFacts>();
+/** The facts of a provider row; `title`, when its cleaned-up name is known, saves reading it again. */
+export function relatedProviderFacts(row: ProviderTitle, title?: string): RelatedProviderFacts {
+  let nameWords: ReadonlySet<string> | undefined;
 
-  for (const row of rows) {
-    if (facts.has(row.id)) continue;
-    let nameWords: ReadonlySet<string> | undefined;
-    facts.set(row.id, {
-      categoryIds: row.categoryIds,
-      get words() {
-        return (nameWords ??= words(
-          normalizedNames?.get(row.id) ?? titleName(row.name, row.releaseDate).title,
-        ));
-      },
-    });
-  }
-
-  return facts;
+  return {
+    categoryIds: row.categoryIds,
+    get words() {
+      return (nameWords ??= words(title ?? titleName(row.name, row.releaseDate).title));
+    },
+  };
 }
+
+/** What a shared genre scores before its count and language: above any provider fallback. */
+const SHARED_GENRE = 100;
+const SAME_CATEGORY = 20;
+
+/** The most words alike in two names count for. */
+const SIMILAR_NAME = 10;
 
 /** Rank available titles without fetching metadata, libraries or playable files. */
 export function relatedTitles(source: RelatedSource): RelatedTitles {
@@ -109,51 +107,64 @@ export function relatedTitles(source: RelatedSource): RelatedTitles {
   const original = source.provider(version);
   const categories = new Set(original?.categoryIds ?? []);
   const best: { title: Title; reason: string; score: number }[] = [];
-  const seen = new Set<string>();
+
+  // No title scores above this: every genre of the opened one and its language, or its category.
+  const highest =
+    genres.size > 0
+      ? SHARED_GENRE + genres.size * 2 + Number(Boolean(opened.originalLanguage))
+      : SAME_CATEGORY;
 
   for (let candidate of source.titles) {
+    // What a title must beat to enter. It only rises, so a title turned away stays out.
+    const bar = best.length === LIMIT ? best[LIMIT - 1]!.score : 0;
+
+    if (bar >= highest) break;
+
+    if (candidate.key === opened.key || candidate.kind !== opened.kind || candidate.adult) continue;
+    let shared = 0;
+
+    for (const genre of candidate.genres) if (genres.has(genre)) shared++;
+
+    const sameLanguage =
+      Boolean(opened.originalLanguage) && opened.originalLanguage === candidate.originalLanguage;
+
+    let score = shared > 0 ? SHARED_GENRE + shared * 2 + Number(sameLanguage) : SAME_CATEGORY;
+
+    // Most titles end here, before anything is read about their versions or written about them.
     if (
-      candidate.key === opened.key ||
-      candidate.kind !== opened.kind ||
-      candidate.adult ||
-      seen.has(candidate.key) ||
+      score <= bar ||
+      best.some(({ title }) => title.key === candidate.key) ||
       candidate.versions.some((each) => sameOwned(each, version))
     )
       continue;
-    seen.add(candidate.key);
-    const shared = candidate.genres.filter((genre) => genres.has(genre));
-    let score = 0;
-    let reason = "";
-    let selected: Title["versions"][number] | undefined;
+    let reason: string;
 
-    if (shared.length > 0) {
-      const sameLanguage = Boolean(
-        opened.originalLanguage && opened.originalLanguage === candidate.originalLanguage,
-      );
-
-      score = 100 + shared.length * 2 + Number(sameLanguage);
-      reason = shared.slice(0, 2).join(", ");
+    if (shared > 0) {
+      reason = candidate.genres
+        .filter((genre) => genres.has(genre))
+        .slice(0, 2)
+        .join(", ");
 
       if (sameLanguage && opened.originalLanguage) {
         reason += ` · ${formatLanguageName(opened.originalLanguage) ?? opened.originalLanguage}`;
       }
-    } else if (genres.size === 0 || candidate.genres.length === 0) {
-      if (!original) continue;
+    } else {
+      // Genres known on both sides and none shared: the provider's facts don't outweigh that.
+      if (!original || (genres.size > 0 && candidate.genres.length > 0)) continue;
 
       const ownVersions = candidate.versions.filter(
         (each) => each.subscriptionId === version.subscriptionId,
       );
 
-      selected = ownVersions.find((each) =>
+      let selected = ownVersions.find((each) =>
         source.provider(each)?.categoryIds.some((category) => categories.has(category)),
       );
 
-      if (selected) {
-        score = 20;
-        reason = t("Same category");
-      } else {
-        // A name scores at most ten and cannot displace a full row of stronger matches.
-        if (best.length === LIMIT && best[LIMIT - 1]!.score >= 10) continue;
+      reason = t("Same category");
+
+      if (!selected) {
+        if (bar >= SIMILAR_NAME) continue;
+        score = 0;
 
         for (const own of ownVersions) {
           const facts = source.provider(own);
@@ -169,22 +180,17 @@ export function relatedTitles(source: RelatedSource): RelatedTitles {
             if (word.length >= 5) informative = true;
           }
 
-          const wordScore = Math.min(sharedWords, 10);
+          const wordScore = Math.min(sharedWords, SIMILAR_NAME);
 
           if ((!informative && sharedWords < 2) || wordScore <= score) continue;
           score = wordScore;
           selected = own;
         }
 
+        if (!selected || score <= bar) continue;
         reason = t("Similar name");
       }
 
-      if (!selected) continue;
-    }
-
-    if (!score || (best.length === LIMIT && score <= best[LIMIT - 1]!.score)) continue;
-
-    if (selected) {
       // A fallback always opens the version whose provider supplied the matching facts.
       candidate = {
         ...candidate,

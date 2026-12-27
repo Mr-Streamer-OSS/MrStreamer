@@ -51,17 +51,15 @@ function applyRouterConfigurationMainActivity(contents) {
     }
 
     const insertAt = openBraceIndex + 1 + superIndex;
-    let updatedBody;
 
     if (!body.includes("\n")) {
-      updatedBody = `${contents.slice(0, insertAt)}${UNLOAD_CALL}; ${contents.slice(insertAt)}`;
-    } else {
-      const lineStart = contents.lastIndexOf("\n", insertAt - 1) + 1;
-      const indent = /^[\t ]*/.exec(contents.slice(lineStart, insertAt))?.[0] ?? "    ";
-      updatedBody = `${contents.slice(0, insertAt)}${UNLOAD_CALL}\n${indent}${contents.slice(insertAt)}`;
+      return `${contents.slice(0, insertAt)}${UNLOAD_CALL}; ${contents.slice(insertAt)}`;
     }
 
-    return updatedBody;
+    const lineStart = contents.lastIndexOf("\n", insertAt - 1) + 1;
+    const indent = /^[\t ]*/.exec(contents.slice(lineStart, insertAt))[0];
+
+    return `${contents.slice(0, insertAt)}${UNLOAD_CALL}\n${indent}${contents.slice(insertAt)}`;
   }
 
   const classClose = contents.lastIndexOf("}");

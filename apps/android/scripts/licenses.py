@@ -51,6 +51,7 @@ def autolink(command):
 # Virtual polyfills have no package owner. Every other source must resolve to a real package.
 sources = sorted({source for filename in sys.argv[1:] for source in json.loads(Path(filename).read_text())['sources']})
 root = APP.parents[1]
+app_version = json.loads((APP / 'app.json').read_text())['expo']['version']
 folders = set()
 js_components = set()
 lock = (APP / 'pnpm-lock.yaml').read_text()
@@ -66,7 +67,7 @@ def component_for(source, folder):
         entry = re.search(r'      [\"\']?' + re.escape(name) + r'[\"\']?:\n        specifier: [^\n]+\n        version: ([^\n(]+)', importers)
         if not entry: raise RuntimeError(f'No lockfile importer for {source}')
         return name + '@' + entry[1]
-    return metadata['name'] + '@' + json.loads((APP / 'app.json').read_text())['expo']['version']
+    return metadata['name'] + '@' + app_version
 for source in sources:
     if source.startswith('\x00'): continue
     path = (root if source.startswith('/packages/') else APP) / source.lstrip('/')
@@ -90,7 +91,7 @@ for module in autolink('resolve')['modules']:
             if not (folder / 'package.json').is_file(): folder = APP
             folders.add(folder)
             metadata = json.loads((folder / 'package.json').read_text())
-            native_projects[project['name']] = metadata['name'] + '@' + (json.loads((APP / 'app.json').read_text())['expo']['version'] if folder == APP else metadata['version'])
+            native_projects[project['name']] = metadata['name'] + '@' + (app_version if folder == APP else metadata['version'])
         local = folder / 'local-maven-repo'
         if local.is_dir(): local_repositories[local.as_uri() + '/'] = f"https://www.npmjs.com/package/{module['packageName']}"
 for name, dependency in autolink('react-native-config')['dependencies'].items():
@@ -101,63 +102,60 @@ for name, dependency in autolink('react-native-config')['dependencies'].items():
     metadata = json.loads((folder / 'package.json').read_text())
     native_projects[project] = name + '@' + metadata['version']
 if set(native_projects) != shipped_projects: raise RuntimeError('Unresolved Gradle projects')
-js = {}
+grouped = {}
 for folder in sorted(folders):
     metadata = json.loads((folder / 'package.json').read_text())
     licence = metadata.get('license', 'See notice')
     if isinstance(licence, dict): licence = licence.get('type', 'See notice')
-    js.setdefault(licence, []).append(dict(name=metadata['name'], paths=[str(folder)]))
-app_version = json.loads((APP / 'app.json').read_text())['expo']['version']
-for licence, packages in js.items():
-    for package in packages:
-        for folder in package['paths']:
-            local = Path(folder) / 'local-maven-repo'
-            if local.is_dir(): local_repositories[local.as_uri() + '/'] = f"https://www.npmjs.com/package/{package['name']}"
-        for folder in package['paths']:
-            folder = Path(folder)
-            metadata = json.loads((folder / 'package.json').read_text())
-            if folder == APP or folder.is_relative_to(root / 'packages'):
-                components.append(dict(name=metadata['name'], version=app_version, licence=licence,
-                                       source='https://git.cafe/mr-streamer-oss/mrstreamer', notice=(root / 'LICENSE').read_text()))
-                continue
-            text = notices(folder)
-            if not text:
-                text = '\n\n'.join(p.read_text(errors='replace') for p in sorted(folder.rglob('*')) if p.is_file() and re.search(r'(^|[.\-_])(licen[cs]e|unlicen[cs]e|notice)([.\-_]|$)', p.name, re.I))
-            repository = metadata.get('repository', '')
-            if isinstance(repository, dict): repository = repository.get('url', '')
-            if not repository:
-                bugs = metadata.get('bugs', {})
-                if isinstance(bugs, dict): repository = bugs.get('url', '').removesuffix('/issues')
-            if not text:
-                for code in sorted(folder.glob('*.js')):
-                    content = code.read_text(errors='replace')
-                    comment = re.search(r'/\*([\s\S]*?)\*/', content)
-                    if comment and 'Permission is hereby granted' in comment[1]:
-                        text = comment[1].strip()
-                        break
-            if not text and repository:
-                repo = repository_url(repository)
-                if repo.startswith('https://github.com/'):
-                    location = repo.removeprefix('https://github.com/')
-                    published = fetch(f"https://registry.npmjs.org/{package['name']}/{metadata['version']}")
-                    head = json.loads(published).get('gitHead') if published else None
-                    tags = [head, f"{package['name']}@{metadata['version']}", f"v{metadata['version']}", metadata['version']]
-                    for tag in filter(None, tags):
-                        for filename in ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'license', 'license.md', 'LICENCE', 'LICENSE-MIT', 'UNLICENSE', 'README.md']:
-                            value = fetch(f'https://raw.githubusercontent.com/{location}/{tag}/{filename}')
-                            if value:
-                                candidate = value.decode('utf8', errors='replace')
-                                if filename == 'README.md' and 'Permission is hereby granted' not in candidate: continue
-                                text = candidate
-                                break
-                        if text: break
-            notice_source = notice_sources.get(f"{package['name']}@{metadata['version']}")
-            if not text and notice_source:
-                value = fetch(notice_source)
-                if value: text = value.decode('utf8', errors='replace')
-            if not text: raise RuntimeError(f"No JS notice: {package['name']}")
-            components.append(dict(name=package['name'], version=metadata['version'], licence=licence,
-                                   source=(repository_url(repository) if repository else '') or metadata.get('homepage') or f"https://www.npmjs.com/package/{package['name']}", notice=text))
+    grouped.setdefault(licence, []).append((folder, metadata))
+
+for licence, entries in grouped.items():
+    for folder, metadata in entries:
+        name = metadata['name']
+        local = folder / 'local-maven-repo'
+        if local.is_dir(): local_repositories[local.as_uri() + '/'] = f"https://www.npmjs.com/package/{name}"
+        if folder == APP or folder.is_relative_to(root / 'packages'):
+            components.append(dict(name=name, version=app_version, licence=licence,
+                                   source='https://git.cafe/mr-streamer-oss/mrstreamer', notice=(root / 'LICENSE').read_text()))
+            continue
+        text = notices(folder)
+        if not text:
+            text = '\n\n'.join(p.read_text(errors='replace') for p in sorted(folder.rglob('*')) if p.is_file() and re.search(r'(^|[.\-_])(licen[cs]e|unlicen[cs]e|notice)([.\-_]|$)', p.name, re.I))
+        repository = metadata.get('repository', '')
+        if isinstance(repository, dict): repository = repository.get('url', '')
+        if not repository:
+            bugs = metadata.get('bugs', {})
+            if isinstance(bugs, dict): repository = bugs.get('url', '').removesuffix('/issues')
+        if not text:
+            for code in sorted(folder.glob('*.js')):
+                content = code.read_text(errors='replace')
+                comment = re.search(r'/\*([\s\S]*?)\*/', content)
+                if comment and 'Permission is hereby granted' in comment[1]:
+                    text = comment[1].strip()
+                    break
+        if not text and repository:
+            repo = repository_url(repository)
+            if repo.startswith('https://github.com/'):
+                location = repo.removeprefix('https://github.com/')
+                published = fetch(f"https://registry.npmjs.org/{name}/{metadata['version']}")
+                head = json.loads(published).get('gitHead') if published else None
+                tags = [head, f"{name}@{metadata['version']}", f"v{metadata['version']}", metadata['version']]
+                for tag in filter(None, tags):
+                    for filename in ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'license', 'license.md', 'LICENCE', 'LICENSE-MIT', 'UNLICENSE', 'README.md']:
+                        value = fetch(f'https://raw.githubusercontent.com/{location}/{tag}/{filename}')
+                        if value:
+                            candidate = value.decode('utf8', errors='replace')
+                            if filename == 'README.md' and 'Permission is hereby granted' not in candidate: continue
+                            text = candidate
+                            break
+                    if text: break
+        notice_source = notice_sources.get(f"{name}@{metadata['version']}")
+        if not text and notice_source:
+            value = fetch(notice_source)
+            if value: text = value.decode('utf8', errors='replace')
+        if not text: raise RuntimeError(f"No JS notice: {name}")
+        components.append(dict(name=name, version=metadata['version'], licence=licence,
+                               source=(repository_url(repository) if repository else '') or metadata.get('homepage') or f"https://www.npmjs.com/package/{name}", notice=text))
 
 coordinates = set()
 for line in (DEST / 'releaseRuntimeClasspath.txt').read_text().splitlines():

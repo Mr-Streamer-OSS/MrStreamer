@@ -120,7 +120,14 @@ export const categoryHref = ({ region, shelf }: Category) =>
  * Home's On now shows the country chosen last until channels are watched.
  */
 export function chooseCountry(region: Region | null) {
-  if (region) writeState((state) => ({ ...state, region: region.name }));
+  if (region) {
+    try {
+      writeState((state) => ({ ...state, region: region.name }));
+    } catch {
+      // Chosen for this session while state.json is unreadable or refuses writes.
+    }
+  }
+
   place.set((current) => ({ ...current, region: region?.name ?? null }));
 }
 

@@ -33,7 +33,8 @@ import type { UsageObservers } from "../analytics/observers.ts";
 // next start: none are kept without the events that made them. Builds from before films were
 // marked, or several episodes at once, skip those events and never read `marked_movies`; their
 // differing state version rebuilds the marks from the events they know, and this one's again.
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLOutputValue, StatementSync } from "node:sqlite";
+import type { Json } from "@mrstreamer/contracts/json";
 import { RawTitleRef, titleKey } from "@mrstreamer/contracts/ondemand";
 import { CONTINUE_OFFERED } from "@mrstreamer/contracts/viewing";
 import {
@@ -99,6 +100,52 @@ import { CUSTOM_LIST_MEMBERS_TABLE, prepareCustomLists } from "./custom-lists-st
 import { lazy } from "@mrstreamer/contracts/lazy";
 
 const RemovedAt = lazy(() => type("number | number.NaN"));
+
+const isRow = (raw: unknown): raw is Record<string, SQLOutputValue> =>
+  type.keywords.object.root.allows(raw);
+
+/**
+ * `stored`, for a row that keeps its columns `json` as JSON text: each is parsed before the row is
+ * checked, and one that can't be is missing. ArkType copies every row it parses a column of
+ * itself, which takes several times as long.
+ */
+const jsonRow =
+  <Stored extends type.Any>(stored: Stored, ...json: readonly (keyof Stored["infer"] & string)[]) =>
+  <Raw>(raw: Raw): Stored["infer"] | type.errors => {
+    if (!isRow(raw)) return stored(raw);
+    const row: Record<string, SQLOutputValue | Json | undefined> = { ...raw };
+
+    for (const column of json) {
+      const text = raw[column];
+
+      if (text !== null) row[column] = parsed(String(text));
+    }
+
+    return stored(row);
+  };
+
+function parsed(text: string): Json | undefined {
+  try {
+    return JSON.parse(text) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `value`, which nothing can change from here on, nor anything in it. */
+function frozen<Value>(value: Value): Value {
+  const found: unknown[] = [value];
+
+  // A loop, as a stored title may nest deeper than calls can.
+  for (const each of found) {
+    if (!type.keywords.object.root.allows(each)) continue;
+
+    for (const inner of Object.values(each)) found.push(inner);
+    Object.freeze(each);
+  }
+
+  return value;
+}
 
 const SCHEMA = `
   create table if not exists events (
@@ -248,46 +295,41 @@ const Mark = lazy(() =>
   }),
 );
 
-const MarkRow = lazy(() => type({ mark: type("string.json.parse").pipe(Mark()) }));
+const MarkRow = lazy(() => jsonRow(type({ mark: Mark() }), "mark"));
 
-const ListedRow = lazy(() =>
-  type({
-    series: "string",
-    versions: type("string.json.parse").pipe(type("string[]")),
-  }),
-);
+const ListedRow = lazy(() => jsonRow(type({ series: "string", versions: "string[]" }), "versions"));
 
 /** What a marked series keeps beside its episodes' marks. */
 const SeriesRow = lazy(() =>
-  type({
-    series: "string",
-    versions: type("string.json.parse").pipe(type("string[]")),
-    listing: type("string.json.parse").pipe(Listing()),
-    hidden: "number",
-    left_at: "number | null",
-    changed: "number",
-    undo: type("null").or(
-      type("string.json.parse").pipe(
-        type({
-          revision: "number",
-          prior: Mark().or("null"),
-          "priors?": Mark().array(),
-          hidden: "boolean",
-        }),
-      ),
-    ),
-  }),
+  jsonRow(
+    type({
+      series: "string",
+      versions: "string[]",
+      listing: Listing(),
+      hidden: "number",
+      left_at: "number | null",
+      changed: "number",
+      undo: type("null").or({
+        revision: "number",
+        prior: Mark().or("null"),
+        "priors?": Mark().array(),
+        hidden: "boolean",
+      }),
+    }),
+    "versions",
+    "listing",
+    "undo",
+  ),
 );
 
 /** A movie's mark as its row keeps it, with the one before while it can be taken back. */
 const FilmMarkRow = lazy(() => {
   const mark = type({ title: MovieTitle(), watched: "boolean", at: "number", revision: "number" });
 
-  return type({
-    mark: type("string.json.parse").pipe(
-      mark.and({ undo: type("null").or({ prior: mark.or("null") }) }),
-    ),
-  });
+  return jsonRow(
+    type({ mark: mark.and({ undo: type("null").or({ prior: mark.or("null") }) }) }),
+    "mark",
+  );
 });
 
 const StateRow = lazy(() => type({ favourites: "string", recent: "string", sequence: "number" }));
@@ -296,27 +338,28 @@ const PlacedRow = lazy(() =>
   type({ type: ChannelEventType(), channel_id: "string", sequence: "number" }),
 );
 
-/** One account's lists, titles and marks as stored, and how far its record has come. */
-interface AccountRecord {
-  readonly state: ViewingState;
+/** What an account's title rows and marks add up to: a few short lists. */
+interface Summary {
   readonly continueWatching: readonly RawProgress[];
   readonly recentTitles: readonly RawProgress[];
   /** Each marked series' latest mark and where the series goes on, most recent first. */
   readonly marked: readonly Omit<StoredViewing["marked"][number], "account">[];
-  readonly sequence: number;
 }
 
 const TitleRowSchema = lazy(() =>
-  type({
-    title: type("string.json.parse").pipe(RawTitleRef()),
-    position: "number",
-    duration: "number",
-    finished: "number",
-    at: "number",
-    hidden: "number",
-    "removed_at?": "number | null",
-    "since?": "number | null",
-  }),
+  jsonRow(
+    type({
+      title: RawTitleRef(),
+      position: "number",
+      duration: "number",
+      finished: "number",
+      at: "number",
+      hidden: "number",
+      "removed_at?": "number | null",
+      "since?": "number | null",
+    }),
+    "title",
+  ),
 );
 
 /** The viewing store, on the database the runtime keeps open. */
@@ -554,6 +597,7 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
   const statements = {
     commandEvents: db.prepare("select * from events where command_id = ? order by sequence"),
     state: db.prepare("select * from state where account = ?"),
+    version: db.prepare("pragma data_version"),
     event: db.prepare(
       "insert into events (account, type, version, channel_id, at, command_id, payload) values (?, ?, ?, ?, ?, ?, ?)",
     ),
@@ -564,6 +608,14 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     recentTitles: db.prepare("select * from titles where account = ? order by at desc limit ?"),
     seriesTitles: db.prepare("select * from titles where account = ? and series_id = ?"),
     title: db.prepare("select * from titles where account = ? and key = ?"),
+    // Every movie an account played and marked, and whether there are more of them than so many:
+    // what `moviesOf` picks many movies' rows from.
+    movieTitles: db.prepare("select * from titles where account = ? and series_id is null"),
+    movieMarks: db.prepare("select movie, mark from marked_movies where account = ?"),
+    moreTitles: db.prepare(
+      "select 1 from titles where account = ? and series_id is null limit 1 offset ?",
+    ),
+    moreMarks: db.prepare("select 1 from marked_movies where account = ? limit 1 offset ?"),
     hide: db.prepare("update titles set hidden = 1, removed_at = ? where account = ? and key = ?"),
     // The movie's row, or every row of the episode's series.
     removedAt: db.prepare(
@@ -583,9 +635,10 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     ),
     film: db.prepare("select mark from marked_movies where account = ? and movie = ?"),
     films: db.prepare("select mark from marked_movies where account = ?"),
-    // Every movie's row, and the latest of each series version's episodes.
+    // Every movie's row, and the latest of each series version's episodes, in the order of the
+    // index by series: History lists what played at the same moment in it.
     played: db.prepare(
-      "select * from titles where account = ? and (series_id is null or at = (select max(at) from titles as latest where latest.account = titles.account and latest.series_id = titles.series_id))",
+      "select * from titles where account = ?1 and (series_id is null or (series_id, at) in (select series_id, max(at) from titles where account = ?1 and series_id is not null group by series_id)) order by series_id, rowid",
     ),
   };
 
@@ -634,14 +687,47 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
   const progressOf = (rows: readonly unknown[]): RawProgress[] =>
     titleRows(rows).map(({ hidden: _hidden, removedAt: _removedAt, ...progress }) => progress);
 
+  /**
+   * The rows `account` keeps for the movies `asked`, in their order. A few are looked up one by
+   * one. The Watched filter asks about every movie listed, most of them never played: when the
+   * account has no more rows than it is asked about, they are read once and picked from by `column`.
+   */
+  const moviesOf = (
+    account: string,
+    asked: readonly string[],
+    { more, all, one, column }: Record<"more" | "all" | "one", StatementSync> & { column: string },
+  ) => {
+    const pick = (() => {
+      if (asked.length < 2 || more.get(account, asked.length)) return null;
+
+      try {
+        return new Map(all.all(account).map((row) => [row[column], row]));
+      } catch {
+        // One row SQLite can't hand over, of any movie, must not take the others with it.
+        return null;
+      }
+    })();
+
+    return asked.flatMap((key) => {
+      const row = pick ? pick.get(key) : one.get(account, key);
+
+      return row ? [row] : [];
+    });
+  };
+
   const titlesOf = (account: string, filter: RawTitleFilter): RawProgress[] =>
     progressOf([
       ...(filter.seriesIds ?? []).flatMap((id) => statements.seriesTitles.all(account, id)),
-      ...(filter.movieIds ?? []).flatMap((id) => {
-        const row = statements.title.get(account, `movie:${id}`);
-
-        return row ? [row] : [];
-      }),
+      ...moviesOf(
+        account,
+        (filter.movieIds ?? []).map((id) => `movie:${id}`),
+        {
+          more: statements.moreTitles,
+          all: statements.movieTitles,
+          one: statements.title,
+          column: "key",
+        },
+      ),
     ]);
 
   /** What `account` keeps under a series' key, or null when nothing was ever marked under it. */
@@ -678,7 +764,14 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     });
 
   const filmsOf = (account: string, movieIds: readonly string[]): StoredFilmMark[] =>
-    filmMarks(movieIds.map((id) => statements.film.get(account, id)));
+    filmMarks(
+      moviesOf(account, movieIds, {
+        more: statements.moreMarks,
+        all: statements.movieMarks,
+        one: statements.film,
+        column: "movie",
+      }),
+    );
 
   /** The keys of the series of `account` that listed one of these versions when last marked. */
   const seriesIn = (account: string, seriesIds: readonly string[]): string[] =>
@@ -731,17 +824,18 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
    * episodes it listed when it was last marked.
    */
   const nextOf = (account: string, key: string, state: SeriesMarks) => {
-    const keys = [...new Set([key, ...state.versions.map((id) => `id:${id}`)])];
+    const others = new Set(state.versions.map((id) => `id:${id}`));
+    others.delete(key);
 
     return goesOn(
       state.listing,
       titlesOf(account, { seriesIds: state.versions }),
-      standing(marksOf(account, keys)),
+      standing([state, ...marksOf(account, [...others])]),
     );
   };
 
   /** Each marked series of `account` that shows, most recently marked first. */
-  const markedOf = (account: string): AccountRecord["marked"] =>
+  const markedOf = (account: string): Summary["marked"] =>
     statements.shown.all(account, CONTINUE_OFFERED).flatMap((row) => {
       const key = row["series"];
       const state = type.keywords.string.root.allows(key) ? seriesOf(account, key) : null;
@@ -753,7 +847,7 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     });
 
   /** An account's lists as stored, and how far its record has come. */
-  const listsOf = (account: string): Pick<AccountRecord, "state" | "sequence"> => {
+  const listsOf = (account: string): { state: ViewingState; sequence: number } => {
     const row = StateRow()(statements.state.get(account));
 
     if (row instanceof type.errors) return { state: emptyState, sequence: 0 };
@@ -769,7 +863,8 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     };
   };
 
-  const readOne = (account: string): AccountRecord => {
+  /** Works out an account's summary, from up to `CONTINUE_WINDOW` titles and the marks that show. */
+  const summarise = (account: string): Summary => {
     const rows = titleRows(statements.recentTitles.all(account, CONTINUE_WINDOW));
 
     const films = new Map(
@@ -777,7 +872,6 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     );
 
     return {
-      ...listsOf(account),
       continueWatching: continueWatching(rows, (id) => films.get(id) ?? null),
       recentTitles: rows
         .filter((row) => !row.hidden && (row.finished || row.position >= STARTED_SECONDS))
@@ -787,9 +881,39 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     };
   };
 
+  /**
+   * Each account's summary, by account, while its titles and marks stand as they were read.
+   * `append` and `erase` drop an account's before they change either, so a write that fails leaves
+   * none behind, and a write of another connection (`data_version`) drops all. Later reads answer
+   * with the same objects, so they are frozen.
+   */
+  const summaries = new Map<string, Summary>();
+  let version: unknown;
+
+  /** `account`'s summary as its tables stand now. */
+  const summaryOf = (account: string): Summary => {
+    const now = statements.version.get()?.["data_version"];
+
+    if (now !== version) {
+      summaries.clear();
+      version = now;
+    }
+
+    let summary = summaries.get(account);
+
+    if (!summary) summaries.set(account, (summary = frozen(summarise(account))));
+
+    return summary;
+  };
+
   /** The records of `accounts` as one. One account's is its lists as they are stored. */
   const read = (accounts: readonly string[]): StoredViewing => {
-    const records = accounts.map((account) => ({ account, ...readOne(account) }));
+    const records = accounts.map((account) => ({
+      account,
+      ...listsOf(account),
+      ...summaryOf(account),
+    }));
+
     const several = records.length > 1;
 
     const list = (of: "favourites" | "recent"): StoredChannel[] =>
@@ -860,8 +984,12 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
       const sequence = Number(result.lastInsertRowid);
       last.set(account, sequence);
 
-      if (channel) written.push({ account, event, sequence });
-      else project(stored(account), event, at, sequence);
+      if (channel) {
+        written.push({ account, event, sequence });
+      } else {
+        summaries.delete(account);
+        project(stored(account), event, at, sequence);
+      }
     }
 
     for (const [account, sequence] of last) {
@@ -969,6 +1097,7 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     erase: (account) =>
       attempt(() => {
         places.delete(account);
+        summaries.delete(account);
         deleteForGood(
           db,
           [

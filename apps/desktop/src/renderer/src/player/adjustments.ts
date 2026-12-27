@@ -58,13 +58,9 @@ export interface AdjustmentsState {
   } | null;
 }
 
-const DEFAULT_SETTINGS: ResolvedSettings = {
+const store = createStore<AdjustmentsState>(() => ({
   adjustments: DEFAULT_PLAYBACK_ADJUSTMENTS,
   soundAdvanceMs: 0,
-};
-
-const store = createStore<AdjustmentsState>(() => ({
-  ...DEFAULT_SETTINGS,
   failed: null,
 }));
 

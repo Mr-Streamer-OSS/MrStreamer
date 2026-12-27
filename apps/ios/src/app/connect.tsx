@@ -4,7 +4,7 @@ import { Image, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "
 import { SafeAreaView } from "react-native-safe-area-context";
 import { retryRestore, useRoster } from "../account.ts";
 import { DownloadsLink } from "../downloads-screen.tsx";
-import { useDownloads } from "../downloads.ts";
+import { useDownloads, useDownloadsStorageStatus } from "../downloads.ts";
 import { t } from "../i18n/onboarding.ts";
 import { openLink } from "../open-link.ts";
 import { ProviderForm } from "../provider-form.tsx";
@@ -21,6 +21,7 @@ export default function Connect() {
   const { fontScale } = useWindowDimensions();
   const roster = useRoster();
   const downloads = useDownloads();
+  const downloadsStorage = useDownloadsStorageStatus();
   const [form, setForm] = useState(false);
   const failed = roster.kind === "failed" ? roster : null;
   const showForm = !failed && form;
@@ -116,7 +117,7 @@ export default function Connect() {
           label={t("Privacy policy")}
           onPress={() => openLink("https://mrstreamer.app/privacy")}
         />
-        {downloads.items.length > 0 ? (
+        {downloads.items.length > 0 || downloadsStorage.kind === "failed" ? (
           <View style={styles.downloads}>
             <DownloadsLink onPress={() => router.push("/offline")} />
           </View>

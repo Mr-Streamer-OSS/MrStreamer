@@ -14,19 +14,27 @@ final class GuideIndex {
     self.job = job; self.disk = disk; self.file = file
     self.connection = try GuideConnection(disk: disk, job: job)
     let flags = create ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY
-    guard sqlite3_open_v2(file.path, &db, flags | SQLITE_OPEN_NOMUTEX, connection.name) == SQLITE_OK else { sqlite3_close(db); db = nil; throw GuideFailure("disk") }
+    let openCode = sqlite3_open_v2(file.path, &db, flags | SQLITE_OPEN_NOMUTEX, connection.name)
+    guard openCode == SQLITE_OK else { sqlite3_close(db); db = nil; throw sqliteFailure(openCode) }
     sqlite3_progress_handler(db, 1000, { context in
       guard let context = context else { return 1 }
       let job = Unmanaged<GuideJob>.fromOpaque(context).takeUnretainedValue()
       return (try? job.check()) == nil ? 1 : 0
     }, Unmanaged.passUnretained(job).toOpaque())
-    try execute("PRAGMA mmap_size=0; PRAGMA cache_size=-2048; PRAGMA temp_store=FILE; PRAGMA threads=0;")
+    if !create { connection.clearReadError() }
+    try execute("PRAGMA mmap_size=0; PRAGMA cache_size=-2048; PRAGMA temp_store=FILE; PRAGMA threads=0;", validation: !create)
     if create {
       try execute("PRAGMA journal_mode=DELETE; PRAGMA temp_store=FILE; PRAGMA cache_size=-2048; PRAGMA page_size=4096; PRAGMA max_page_count=8192; PRAGMA user_version=1; CREATE TABLE raw(channel TEXT NOT NULL,start REAL NOT NULL,stop REAL,title TEXT NOT NULL,description TEXT,PRIMARY KEY(channel,start)); BEGIN IMMEDIATE;")
       insertStatement = try prepare("INSERT OR IGNORE INTO raw VALUES(?,?,?,?,?)")
     } else {
-      let schema = try prepare("PRAGMA user_version"); defer { sqlite3_finalize(schema) }
-      if sqlite3_step(schema) != SQLITE_ROW || sqlite3_column_int(schema, 0) != 1 { throw GuideFailure("disk") }
+      let schema = try prepare("PRAGMA user_version", validation: true); defer { sqlite3_finalize(schema) }
+      let step = sqlite3_step(schema)
+      if step != SQLITE_ROW {
+        if step == SQLITE_DONE && !connection.readError { throw GuideFailure("disk", corrupt: true) }
+        throw sqliteFailure(step, validation: true)
+      }
+      if connection.readError { throw GuideFailure("disk", corrupt: false) }
+      if sqlite3_column_int(schema, 0) != 1 { throw GuideFailure("disk", corrupt: true) }
     }
   }
   deinit { close() }
@@ -38,14 +46,22 @@ final class GuideIndex {
       self.db = nil; insertStatement = nil
     }
   }
-  private func prepare(_ sql: String) throws -> OpaquePointer {
+  private func sqliteFailure(_ code: Int32, validation: Bool = false) -> GuideFailure {
+    if connection.readError { return GuideFailure("disk", corrupt: false) }
+    let primary = code & 0xFF
+    let corrupt = primary == SQLITE_CORRUPT || primary == SQLITE_NOTADB || (validation && primary == SQLITE_ERROR)
+    return GuideFailure("disk", corrupt: corrupt)
+  }
+  private func prepare(_ sql: String, validation: Bool = false) throws -> OpaquePointer {
     var statement: OpaquePointer?
-    if sqlite3_prepare_v2(db, sql, -1, &statement, nil) != SQLITE_OK { throw GuideFailure("disk") }
+    let code = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+    if code != SQLITE_OK { throw sqliteFailure(code, validation: validation) }
     guard let statement = statement else { throw GuideFailure("disk") }; return statement
   }
-  func execute(_ sql: String) throws {
+  func execute(_ sql: String, validation: Bool = false) throws {
     try job.check()
-    if sqlite3_exec(db, sql, nil, nil, nil) != SQLITE_OK { try job.check(); throw GuideFailure("disk") }
+    let code = sqlite3_exec(db, sql, nil, nil, nil)
+    if code != SQLITE_OK { try job.check(); throw sqliteFailure(code, validation: validation) }
   }
   private func bind(_ statement: OpaquePointer, _ position: Int32, _ value: String?) throws {
     let result: Int32
@@ -61,7 +77,7 @@ final class GuideIndex {
     try bind(statement, 4, title); try bind(statement, 5, description)
     if sqlite3_step(statement) != SQLITE_DONE { try job.check(); throw GuideFailure("disk") }
     count += 1
-    if count % 512 == 0 { try job.check(); try execute("COMMIT; BEGIN IMMEDIATE;"); try disk.check() }
+    if count % 512 == 0 { try job.check(); try execute("COMMIT; BEGIN IMMEDIATE;") }
   }
   func finish(now: Double, from: Double, until: Double) throws -> Double {
     sqlite3_finalize(insertStatement); insertStatement = nil
@@ -101,12 +117,22 @@ final class GuideIndex {
       try verified.integrity()
     }()
     try disk.replace(compact, with: file)
-    try disk.check()
     return last
   }
   func integrity() throws {
-    let statement = try prepare("PRAGMA quick_check"); defer { sqlite3_finalize(statement) }
-    guard sqlite3_step(statement) == SQLITE_ROW, let value = sqlite3_column_text(statement, 0), String(cString: value) == "ok" else { throw GuideFailure("disk") }
+    connection.clearReadError()
+    let statement = try prepare("PRAGMA quick_check", validation: true); defer { sqlite3_finalize(statement) }
+    let step = sqlite3_step(statement)
+    guard step == SQLITE_ROW else {
+      if step == SQLITE_DONE && !connection.readError { throw GuideFailure("disk", corrupt: true) }
+      throw sqliteFailure(step, validation: true)
+    }
+    if connection.readError { throw GuideFailure("disk", corrupt: false) }
+    guard let value = sqlite3_column_text(statement, 0) else {
+      let err = sqlite3_errcode(db)
+      throw err != SQLITE_OK ? sqliteFailure(err, validation: true) : GuideFailure("disk", corrupt: true)
+    }
+    guard String(cString: value) == "ok" else { throw GuideFailure("disk", corrupt: true) }
   }
   func query(ids: [String], at: Double, mode: String, from: Double, until: Double, after: Double) throws -> [String: Any] {
     let started = ProcessInfo.processInfo.systemUptime

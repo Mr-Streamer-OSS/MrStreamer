@@ -263,9 +263,6 @@ async function load(
   try {
     if (file.size > FILE_BYTES) throw new RangeError("Too large");
 
-    // In this order: every schema, each built on its first use, before the text as it was when
-    // the rows were checked at once; the text; one parse; then the envelope and the rows.
-    for (const schema of [Envelopes, Category, Channel, Title]) schema();
     const json: unknown = JSON.parse(await file.text());
     const head = Envelopes()[kind === "live" ? "live" : "titles"](json);
 

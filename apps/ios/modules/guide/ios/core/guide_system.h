@@ -23,14 +23,17 @@ typedef struct {
 mr_guide_disk *mr_guide_disk_create(const char *root, uint64_t total,
                                   uint64_t floor, uint64_t database);
 void mr_guide_disk_destroy(mr_guide_disk *);
-int mr_guide_disk_check(mr_guide_disk *);
 int mr_guide_disk_open(mr_guide_disk *, const char *path);
 int mr_guide_disk_write(mr_guide_disk *, const char *path, int fd,
                         const void *, size_t);
 int mr_guide_disk_atomic(mr_guide_disk *, const char *path, const void *, size_t);
 int mr_guide_disk_replace(mr_guide_disk *, const char *source, const char *target);
 mr_guide_disk_stats mr_guide_disk_inspect(mr_guide_disk *);
+typedef int (*mr_guide_read_check)(void *, int flags, int64_t offset, int count);
 mr_guide_vfs *mr_guide_vfs_create(mr_guide_disk *, mr_guide_io_check, void *);
+void mr_guide_vfs_set_read_check(mr_guide_vfs *, mr_guide_read_check, void *);
+int mr_guide_vfs_read_error(mr_guide_vfs *);
+void mr_guide_vfs_clear_read_error(mr_guide_vfs *);
 const char *mr_guide_vfs_name(mr_guide_vfs *);
 /* Call only after every statement/connection using it is closed. Returns SQLITE_BUSY
    and retains the registration if files remain, rather than freeing live IO state. */

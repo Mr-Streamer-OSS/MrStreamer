@@ -1,11 +1,10 @@
-import { isCallable } from "../../../packages/contracts/src/callable.ts";
-import { JsonValue } from "@mrstreamer/contracts/json-value";
 import type { Json, JsonObject } from "@mrstreamer/contracts/json";
 import { type, type Type } from "arktype";
 import type { Download, DownloadList } from "@mrstreamer/contracts/downloads";
 import { AppFailure } from "@mrstreamer/contracts/errors";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import { RawTitleRef, type TitleRef } from "@mrstreamer/contracts/ondemand";
+import type { FileRead } from "@mrstreamer/contracts/persisted-file";
 import { t } from "@mrstreamer/core/i18n";
 import { episodeLabel } from "@mrstreamer/core/ondemand/names";
 import { nextEpisode } from "@mrstreamer/core/ondemand/details";
@@ -34,7 +33,14 @@ import {
   type Snapshot,
 } from "./download-task.ts";
 import { appError, describeError, statusFailure } from "./errors.ts";
-import { readJson, writeJson } from "./files.ts";
+import {
+  isJsonObject,
+  isNewerVersion,
+  readJsonResult,
+  writeJson,
+  type StorageFailure,
+  type StorageStatus,
+} from "./files.ts";
 import {
   onAdmission,
   play,
@@ -109,8 +115,6 @@ import { defined } from "@mrstreamer/core/defined";
 // server announced. A file left beside an unfinished record is deleted before it is authorized
 // again. Resume data an earlier build kept in `download:<id>` is handed to the native side at
 // launch, then removed.
-
-const DownloadEntry = lazy(() => JsonValue.and("object"));
 
 const FILE = "downloads.json";
 
@@ -287,6 +291,7 @@ interface Live {
 
 const EMPTY: DownloadList = { items: [], series: {}, bytes: 0, free: null, ended: 0 };
 const list = store<DownloadList>(EMPTY);
+const storageStatus = store<StorageStatus>({ kind: "ready" });
 
 /** Every download, the queue first in the order it goes, then the copies, newest first. */
 export const useDownloads = () => useStore(list);
@@ -296,6 +301,21 @@ export const downloadList = () => list.get();
 
 /** Calls `listener` whenever the list changes. */
 export const onDownloads = (listener: () => void) => list.subscribe(listener);
+
+/** Whether downloads.json read cleanly or failed and is keeping existing files untouched. */
+export const useDownloadsStorageStatus = () => useStore(storageStatus);
+
+/** The same, for owners outside React. */
+export const downloadsStorageStatus = () => storageStatus.get();
+
+const downloadsUnavailable = (reason: StorageFailure) =>
+  new AppFailure({
+    kind: "unexpected",
+    detail:
+      reason === "newer"
+        ? "Your downloads were saved by a newer version of Mr. Streamer. Nothing was changed."
+        : "Your downloads couldn't be read. Nothing was changed.",
+  });
 
 let doc: Doc = { items: [], forgetting: [], unreadable: [] };
 
@@ -396,8 +416,11 @@ const sameTitle = (record: Stored, ref: TitleRef) =>
 const standing = (record: Stored) =>
   removalOf(record) === undefined && transferOf(record) !== "bad";
 
-/** Writes `next` whole, then keeps it. Throws, keeping the last, when Documents won't take it. */
+/** Writes `next` whole, then keeps it. Throws, keeping the last, when Documents won't take it or downloads.json couldn't be read. */
 function commit(next: Doc) {
+  const current = storageStatus.get();
+
+  if (current.kind !== "ready") throw downloadsUnavailable(current.reason);
   writeJson(FILE, {
     version: 1,
     items: [...next.items, ...next.unreadable],
@@ -1324,41 +1347,89 @@ async function finishRemovals() {
 
 // Launch and the first foreground.
 
-/** Reads downloads.json; deletes what an earlier run listed to go. */
-function load() {
-  const read = readJson(FILE);
-  const parsed = read === null ? null : Document()(read);
-  const valid = parsed !== null && !(parsed instanceof type.errors);
+interface DecodedDoc {
+  readonly doc: Doc;
+  /** Every entry names its folder id safely: only then may `sweep()` delete unnamed folders. */
+  readonly sweepable: boolean;
+}
+
+function decodeDocument(
+  raw: Json,
+): Exclude<FileRead<DecodedDoc, StorageFailure>, { readonly kind: "missing" }> {
+  if (!isJsonObject(raw)) return { kind: "unreadable", error: "unreadable" };
+
+  if (isNewerVersion(raw)) return { kind: "newer", error: "newer" };
+  const parsed = Document()(raw);
+
+  if (parsed instanceof type.errors) return { kind: "unreadable", error: "unreadable" };
   const items: Stored[] = [];
   const unreadable: (JsonObject | readonly Json[])[] = [];
-
-  const entries =
-    valid &&
-    type.keywords.object.root.allows(read) &&
-    !isCallable(read) &&
-    !Array.isArray(read) &&
-    "items" in read &&
-    Array.isArray(read.items)
-      ? read.items
-      : [];
+  let hasUnidentified = false;
+  const entries = Array.isArray(raw["items"]) ? raw["items"] : [];
 
   for (const item of entries) {
-    if (!DownloadEntry().allows(item)) continue;
+    if (!isJsonObject(item)) {
+      return { kind: "unreadable", error: "unreadable" };
+    }
+
     const record = Stored()(item);
 
-    if (record instanceof type.errors) unreadable.push(item);
-    else items.push({ ...item, ...record });
+    if (record instanceof type.errors) {
+      if (!type.keywords.string.root.allows(item["id"]) || !ID.test(item["id"])) {
+        hasUnidentified = true;
+      }
+
+      unreadable.push(item);
+    } else {
+      items.push({ ...item, ...record });
+    }
   }
 
-  doc = { items, forgetting: valid ? parsed.forgetting : [], unreadable };
-  trusted = valid;
-  complete =
-    valid ||
-    (read === null &&
-      !new File(Paths.document, FILE).exists &&
-      !new File(Paths.document, `${FILE}.next`).exists);
+  // If the file holds unidentified malformed entries and no valid records (e.g. `items: [{}]`),
+  // refuse the read so writes and folder cleanup cannot wipe existing downloads.
+  if (hasUnidentified && items.length === 0) {
+    return { kind: "unreadable", error: "unreadable" };
+  }
+
+  return {
+    kind: "read",
+    value: {
+      doc: { items, forgetting: [...parsed.forgetting], unreadable },
+      sweepable: !hasUnidentified,
+    },
+  };
+}
+
+/** Reads downloads.json strictly; keeps existing data and folders untouched on read failure. */
+function load(): StorageStatus {
+  const result = readJsonResult(FILE, decodeDocument, () => "unreadable" as const);
+
+  if (result.kind === "unreadable" || result.kind === "newer") {
+    doc = { items: [], forgetting: [], unreadable: [] };
+    trusted = false;
+    complete = false;
+    const failed: StorageStatus = { kind: "failed", reason: result.kind };
+    storageStatus.set(failed);
+
+    return failed;
+  }
+
+  if (result.kind === "missing") {
+    doc = { items: [], forgetting: [], unreadable: [] };
+    trusted = false;
+    complete = true;
+  } else {
+    doc = result.value.doc;
+    trusted = result.value.sweepable;
+    complete = true;
+  }
+
+  const ready: StorageStatus = { kind: "ready" };
+  storageStatus.set(ready);
 
   for (const id of doc.forgetting) void forget(id);
+
+  return ready;
 }
 
 /** Deletes folders no entry names, left by a removal that couldn't finish. */
@@ -1904,15 +1975,11 @@ async function authorize(record: Stored): Promise<boolean> {
 export function startDownloads(): void {
   if (started) return;
   started = true;
-
-  try {
-    load();
-  } catch {
-    // Shown empty; nothing is cleaned up.
-  }
+  const loaded = load();
 
   connectDemoDownloads({ erase: eraseDownloads, ready });
-  look();
+
+  if (loaded.kind === "ready") look();
   onAdmission({
     acquire: async (subscriptionId, lease) => {
       if (!transfers.available()) return;
@@ -1944,6 +2011,13 @@ export function startDownloads(): void {
 
     // A transfer under way goes on in the background, and the native side starts the next.
     if (!foreground) return;
+
+    if (storageStatus.get().kind !== "ready") {
+      retryDownloads();
+
+      return;
+    }
+
     look();
     tell();
 
@@ -1966,14 +2040,72 @@ export function startDownloads(): void {
   // foreground; a refused binding is asked again only at the next sign-in or foreground.
   onSignedIn(() => void bindLogins());
   tell();
-  void prepareThenGo();
+
+  if (loaded.kind === "ready") void prepareThenGo();
+  else phase = "failed";
 }
 
-/** The download of exactly this movie or episode of this subscription, if there is one. */
-export function downloadOf(ref: TitleRef): Download | undefined {
-  const record = doc.items.find((each) => sameTitle(each, ref));
+/**
+ * Retries reading downloads.json after a read failure. Once readable, publishes the loaded
+ * downloads and runs startup reconciliation without touching disk while still unreadable.
+ */
+export function retryDownloads(): boolean {
+  if (!started) {
+    startDownloads();
 
-  return record && list.get().items.find((item) => item.id === record.id);
+    return storageStatus.get().kind === "ready";
+  }
+
+  if (storageStatus.get().kind === "ready") return true;
+  const next = load();
+
+  if (next.kind !== "ready") return false;
+  look();
+  tell();
+
+  if (phase !== "ready") void prepareThenGo();
+
+  return true;
+}
+
+/**
+ * Finds a list's rows by id, in the list's order. A list is walked once, however many ids are
+ * asked of it, and the next list is walked anew, so no answer is an earlier list's.
+ */
+function rowsById<Row>(idOf: (row: Row) => string) {
+  let last: { readonly rows: readonly Row[]; readonly byId: Map<string, Row[]> } | undefined;
+
+  return (rows: readonly Row[], id: string): readonly Row[] | undefined => {
+    if (last?.rows !== rows) {
+      const byId = new Map<string, Row[]>();
+
+      for (const row of rows) {
+        const own = idOf(row);
+        const same = byId.get(own);
+
+        if (same) same.push(row);
+        else byId.set(own, [row]);
+      }
+
+      last = { rows, byId };
+    }
+
+    return last.byId.get(id);
+  };
+}
+
+/** The records of a provider's title id, whichever its subscription and kind. */
+const recordsOf = rowsById((record: Stored) => record.title.id);
+const shownOf = rowsById((item: Download) => item.id);
+
+/**
+ * The download of exactly this movie or episode of this subscription, if there is one. A series'
+ * details ask it for each episode, several times over, whenever the list changes.
+ */
+export function downloadOf(ref: TitleRef): Download | undefined {
+  const record = recordsOf(doc.items, ref.id)?.find((each) => sameTitle(each, ref));
+
+  return record && shownOf(list.get().items, record.id)?.[0];
 }
 
 /** The same, rendering again as it changes. */
@@ -2032,6 +2164,9 @@ async function again(record: Stored, stands: Stands = always): Promise<Retried> 
  */
 export async function addDownload(ref: TitleRef): Promise<Download> {
   startDownloads();
+  const current = storageStatus.get();
+
+  if (current.kind !== "ready") throw downloadsUnavailable(current.reason);
   admitTitle(ref);
 
   const answer = async (known: Stored) => {

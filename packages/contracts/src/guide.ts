@@ -280,7 +280,7 @@ export interface ProgrammeMetadata {
   readonly premiere?: string;
 }
 
-export type { GuideQuery, SavedGuideQuery, GuideSearchPageInput } from "./guide-query.ts";
+export type { SavedGuideQuery, GuideSearchPageInput } from "./guide-query.ts";
 
 /** A page of `guide.searchPage`; `next` is the `after` of the page that follows, if one does. */
 export interface GuideSearchPage {

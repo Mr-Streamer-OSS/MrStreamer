@@ -1,5 +1,6 @@
 import type { SeriesDetails } from "@mrstreamer/contracts/ondemand";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
+import type { Scope } from "@mrstreamer/mobile/series-download";
 import { useEffect, useRef, useState } from "react";
 import { ActionSheetIOS, Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { useDownloads } from "./downloads.ts";
@@ -16,7 +17,6 @@ import {
   useSeriesRun,
   type Plan,
   type Result,
-  type Scope,
 } from "./series-download.ts";
 import { colors } from "./ui.tsx";
 

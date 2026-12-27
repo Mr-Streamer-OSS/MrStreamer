@@ -18,11 +18,13 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import {
   ANDROID_PACKAGE_ID,
   AndroidReleaseReceipt,
   evaluateUpdateCompatibility,
   hasDisposableSigner,
+  type CompatibilityCheck,
   type GateItem,
   type SigningClass,
 } from "./compatibility.ts";
@@ -57,11 +59,7 @@ export interface PreflightReport {
   readonly versionName: string;
   readonly versionCode: number;
   readonly configuredAbis: readonly string[];
-  readonly checks: readonly {
-    readonly id: string;
-    readonly passed: boolean;
-    readonly detail: string;
-  }[];
+  readonly checks: readonly CompatibilityCheck[];
   readonly failures: readonly string[];
 }
 
@@ -72,9 +70,16 @@ function readGradleProperty(propsText: string, key: string): string {
   return match?.[1]?.trim() ?? "";
 }
 
+function readAbis(gradleProps: string): string[] {
+  return readGradleProperty(gradleProps, "reactNativeArchitectures")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
 /** Secretless static preflight that runs in CI and locally without requiring the Android SDK. */
 export function runPreflight(appDir = APP_DIR, repoRoot = REPO_ROOT): PreflightReport {
-  const checks: { readonly id: string; readonly passed: boolean; readonly detail: string }[] = [];
+  const checks: CompatibilityCheck[] = [];
   const failures: string[] = [];
 
   const record = (id: string, passed: boolean, detail: string) => {
@@ -112,10 +117,7 @@ export function runPreflight(appDir = APP_DIR, repoRoot = REPO_ROOT): PreflightR
   const versionName = appJson.expo.version;
   const versionCode = appJson.expo.android.versionCode;
 
-  const configuredAbis = readGradleProperty(gradleProps, "reactNativeArchitectures")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+  const configuredAbis = readAbis(gradleProps);
 
   record(
     "package-identity-alignment",
@@ -312,10 +314,7 @@ function parseToolchain(appDir: string, tools: AndroidSdkTools) {
     minifyEnabled:
       readGradleProperty(gradleProps, "android.enableMinifyInReleaseBuilds") === "true",
     useLegacyPackaging: readGradleProperty(gradleProps, "expo.useLegacyPackaging") === "true",
-    configuredAbis: readGradleProperty(gradleProps, "reactNativeArchitectures")
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter(Boolean),
+    configuredAbis: readAbis(gradleProps),
   };
 }
 
@@ -434,48 +433,6 @@ function validateProductionEnvironment(env: NodeJS.ProcessEnv) {
   };
 }
 
-export function parseArgs(
-  argv: readonly string[],
-  allowedFlags: ReadonlySet<string>,
-): Map<string, string> {
-  const flags = new Map<string, string>();
-
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-
-    if (!arg.startsWith("--")) {
-      throw new Error(`Unexpected positional argument: ${arg}`);
-    }
-
-    const eq = arg.indexOf("=");
-    let key: string;
-    let value: string;
-
-    if (eq !== -1) {
-      key = arg.slice(2, eq);
-      value = arg.slice(eq + 1);
-    } else {
-      key = arg.slice(2);
-      const next = argv[i + 1];
-
-      if (!next || next.startsWith("--")) {
-        value = "true";
-      } else {
-        value = next;
-        i++;
-      }
-    }
-
-    if (!allowedFlags.has(key)) {
-      throw new Error(`Unknown CLI flag: --${key}.`);
-    }
-
-    flags.set(key, value);
-  }
-
-  return flags;
-}
-
 function buildGates(
   signingClass: SigningClass,
   dirty: boolean,
@@ -540,19 +497,27 @@ function buildGates(
   return { ownerGates, deviceGates };
 }
 
-const BUILD_FLAGS = new Set([
-  "mode",
-  "out",
-  "allow-dirty",
-  "version-code",
-  "version-name",
-  "ephemeral-keystore-path",
-  "ephemeral-keystore-pass-env",
-  "save-ephemeral-keystore",
-]);
+const BUILD_OPTIONS = {
+  mode: { type: "string" },
+  out: { type: "string" },
+  "allow-dirty": { type: "boolean", default: false },
+  "version-code": { type: "string" },
+  "version-name": { type: "string" },
+  "ephemeral-keystore-path": { type: "string" },
+  "ephemeral-keystore-pass-env": { type: "string" },
+  "save-ephemeral-keystore": { type: "string" },
+} as const;
 
-const VERIFY_FLAGS = new Set(["dir"]);
-const COMPAT_FLAGS = new Set(["previous", "next", "allow-same-version", "out"]);
+const VERIFY_OPTIONS = {
+  dir: { type: "string" },
+} as const;
+
+const COMPAT_OPTIONS = {
+  previous: { type: "string" },
+  next: { type: "string" },
+  "allow-same-version": { type: "boolean", default: false },
+  out: { type: "string" },
+} as const;
 
 interface EvaluatedArtifacts {
   readonly directAudit: ReturnType<typeof auditDirectApk>;
@@ -736,15 +701,20 @@ function evaluateCandidateArtifacts(
 }
 
 function buildCommand(argv: readonly string[]): void {
-  const flags = parseArgs(argv, BUILD_FLAGS);
-  const modeRaw = flags.get("mode") ?? "unsigned";
+  const { values } = parseArgs({ args: [...argv], options: BUILD_OPTIONS });
+
+  for (const [name, value] of Object.entries(values)) {
+    if (value === "") throw new Error(`Missing value for --${name}.`);
+  }
+
+  const modeRaw = values.mode ?? "unsigned";
 
   if (modeRaw !== "unsigned" && modeRaw !== "ephemeral-test" && modeRaw !== "release") {
     throw new Error(`Invalid --mode ${modeRaw}. Expected unsigned, ephemeral-test, or release.`);
   }
 
   const signingClass: SigningClass = modeRaw;
-  const outArg = flags.get("out");
+  const outArg = values.out;
 
   if (!outArg) {
     throw new Error("Missing required --out <empty-output-directory>.");
@@ -756,12 +726,13 @@ function buildCommand(argv: readonly string[]): void {
     throw new Error(`Output directory must be empty before building: ${outDir}.`);
   }
 
-  const allowDirty = flags.get("allow-dirty") === "true";
-  const versionCodeOverride = flags.get("version-code") ?? "";
-  const versionNameOverride = flags.get("version-name") ?? "";
-  const reuseKeystorePath = flags.get("ephemeral-keystore-path") ?? "";
-  const reuseKeystorePassEnv = flags.get("ephemeral-keystore-pass-env") ?? "";
-  const keepKeystorePath = flags.get("save-ephemeral-keystore") ?? "";
+  const allowDirty = values["allow-dirty"];
+  const versionCodeOverride = values["version-code"] ?? "";
+  const versionNameOverride = values["version-name"] ?? "";
+  const reuseKeystorePath = values["ephemeral-keystore-path"] ?? "";
+  const reuseKeystorePassEnv = values["ephemeral-keystore-pass-env"] ?? "";
+  const reuseKeystorePass = reuseKeystorePassEnv ? (process.env[reuseKeystorePassEnv] ?? "") : "";
+  const keepKeystorePath = values["save-ephemeral-keystore"] ?? "";
 
   if (signingClass === "release" && allowDirty) {
     throw new Error("Production release builds refuse --allow-dirty; commit all changes first.");
@@ -777,14 +748,10 @@ function buildCommand(argv: readonly string[]): void {
     throw new Error(`Invalid --version-code: ${versionCodeOverride}. Expected a positive integer.`);
   }
 
-  if (keepKeystorePath) {
-    const explicitPass = reuseKeystorePassEnv ? (process.env[reuseKeystorePassEnv] ?? "") : "";
-
-    if (!reuseKeystorePassEnv || !explicitPass) {
-      throw new Error(
-        "--save-ephemeral-keystore requires --ephemeral-keystore-pass-env naming a non-empty environment variable so a follow-up upgrade build can reuse the keystore.",
-      );
-    }
+  if (keepKeystorePath && !reuseKeystorePass) {
+    throw new Error(
+      "--save-ephemeral-keystore requires --ephemeral-keystore-pass-env naming a non-empty environment variable so a follow-up upgrade build can reuse the keystore.",
+    );
   }
 
   const preflight = runPreflight(APP_DIR, REPO_ROOT);
@@ -828,26 +795,22 @@ function buildCommand(argv: readonly string[]): void {
       delete gradleEnv["MR_STREAMER_ANDROID_KEY_PASSWORD"];
     } else if (signingClass === "ephemeral-test") {
       if (reuseKeystorePath) {
-        const pass = reuseKeystorePassEnv ? (process.env[reuseKeystorePassEnv] ?? "") : "";
-
-        if (!existsSync(reuseKeystorePath) || !pass) {
+        if (!existsSync(reuseKeystorePath) || !reuseKeystorePass) {
           throw new Error(
             "Reusing an ephemeral keystore requires an existing --ephemeral-keystore-path and non-empty --ephemeral-keystore-pass-env.",
           );
         }
 
         gradleEnv["MR_STREAMER_ANDROID_KEYSTORE_PATH"] = resolve(reuseKeystorePath);
-        gradleEnv["MR_STREAMER_ANDROID_KEYSTORE_PASSWORD"] = pass;
+        gradleEnv["MR_STREAMER_ANDROID_KEYSTORE_PASSWORD"] = reuseKeystorePass;
         gradleEnv["MR_STREAMER_ANDROID_KEY_ALIAS"] = "mrstreamer-ephemeral-test";
-        gradleEnv["MR_STREAMER_ANDROID_KEY_PASSWORD"] = pass;
+        gradleEnv["MR_STREAMER_ANDROID_KEY_PASSWORD"] = reuseKeystorePass;
       } else {
-        const explicitPass = reuseKeystorePassEnv ? (process.env[reuseKeystorePassEnv] ?? "") : "";
-
         ephemeral = createEphemeralKeystore(
           tools,
           sourceCommitBefore.slice(0, 12),
           keepKeystorePath || undefined,
-          explicitPass || undefined,
+          reuseKeystorePass || undefined,
         );
 
         gradleEnv["MR_STREAMER_ANDROID_KEYSTORE_PATH"] = ephemeral.path;
@@ -1132,8 +1095,8 @@ function buildCommand(argv: readonly string[]): void {
 }
 
 function verifyCommand(argv: readonly string[]): void {
-  const flags = parseArgs(argv, VERIFY_FLAGS);
-  const dirArg = flags.get("dir");
+  const { values } = parseArgs({ args: [...argv], options: VERIFY_OPTIONS });
+  const dirArg = values.dir;
 
   if (!dirArg) {
     throw new Error("Missing required --dir <candidate-directory>.");
@@ -1272,9 +1235,9 @@ function verifyCommand(argv: readonly string[]): void {
 }
 
 function checkCompatibilityCommand(argv: readonly string[]): void {
-  const flags = parseArgs(argv, COMPAT_FLAGS);
-  const prevArg = flags.get("previous");
-  const nextArg = flags.get("next");
+  const { values } = parseArgs({ args: [...argv], options: COMPAT_OPTIONS });
+  const prevArg = values.previous;
+  const nextArg = values.next;
 
   if (!prevArg || !nextArg) {
     throw new Error("Missing required --previous <receipt.json> and --next <receipt.json>.");
@@ -1284,10 +1247,10 @@ function checkCompatibilityCommand(argv: readonly string[]): void {
   const next = AndroidReleaseReceipt.assert(JSON.parse(readFileSync(resolve(nextArg), "utf8")));
 
   const report = evaluateUpdateCompatibility(previous, next, {
-    allowSameVersionCrossChannel: flags.get("allow-same-version") === "true",
+    allowSameVersionCrossChannel: values["allow-same-version"],
   });
 
-  const outArg = flags.get("out");
+  const outArg = values.out;
 
   if (outArg) {
     const outPath = resolve(outArg);

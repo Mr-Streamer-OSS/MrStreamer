@@ -26,7 +26,12 @@ import {
   searchPage,
   type IndexedCatalogue,
 } from "@mrstreamer/core/ondemand/catalogue";
-import type { HomeRecommendation, Title, TitleKind } from "@mrstreamer/contracts/ondemand";
+import type {
+  HomeRecommendation,
+  Title,
+  TitleKind,
+  TitleVersion,
+} from "@mrstreamer/contracts/ondemand";
 import { listedFileKey } from "@mrstreamer/core/ondemand/files";
 import {
   filterOptions,
@@ -34,7 +39,7 @@ import {
   type FilterFiles,
   type FilterFile,
 } from "@mrstreamer/core/ondemand/filters";
-import { ownedKey, type OwnedId } from "@mrstreamer/contracts/subscription";
+import { ownedKey, sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
 import { adultIn } from "@mrstreamer/core/adult";
 import { setLanguage, t } from "@mrstreamer/core/i18n";
 import type { OnDemandCatalogue, ProviderTitle } from "@mrstreamer/core/provider";
@@ -50,6 +55,7 @@ import {
   relatedProviderFacts,
   relatedTitles,
   type RelatedProviderFacts,
+  type RelatedSource,
 } from "@mrstreamer/core/ondemand/related";
 import {
   entriesOf,
@@ -156,35 +162,56 @@ interface Loaded {
 /** Each subscription's lists, by its id, once read from disk or fetched. */
 const loaded = new Map<string, Loaded>();
 
-/** Related facts follow raw list identity, so replacement or removal retains no stale snapshot. */
-const relatedFacts = new WeakMap<
-  readonly ProviderTitle[],
-  ReadonlyMap<string, RelatedProviderFacts>
->();
+/**
+ * What related titles needed to know of a provider's rows so far, by row id. It follows the raw
+ * list's identity, so replacement or removal retains no stale snapshot.
+ */
+const relatedFacts = new WeakMap<readonly ProviderTitle[], Map<string, RelatedProviderFacts>>();
 
-function relatedFactsOf(member: Loaded, kind: TitleKind, index: IndexedCatalogue) {
-  const rows = kind === "movie" ? member.catalogue.movies : member.catalogue.series;
-  let facts = relatedFacts.get(rows);
+/** Reads the facts of a subscription's rows, each when first asked for: most never are. */
+function relatedFactsOf(found: Shown, kind: TitleKind, subscriptionId: string) {
+  const own = found.members.find((member) => member.subscriptionId === subscriptionId);
+  const rows = (kind === "movie" ? own?.catalogue.movies : own?.catalogue.series) ?? [];
+  const facts = relatedFacts.get(rows) ?? new Map<string, RelatedProviderFacts>();
+  relatedFacts.set(rows, facts);
 
-  if (!facts) {
-    const names = new Map<string, string>();
+  return (version: TitleVersion): RelatedProviderFacts | null => {
+    // Category ids belong to this provider. No category from another owner can match it.
+    if (version.subscriptionId !== subscriptionId) return null;
+    const kept = facts.get(version.id);
 
-    for (const row of rows) {
-      const indexed = kindOf(index, kind).byId.get(
-        ownedKey({ subscriptionId: member.subscriptionId, id: row.id }),
-      );
+    if (kept) return kept;
+    const row = rows[version.listedOrder ?? -1];
 
-      // The index's display name belongs to its primary version, before TMDB naming.
-      if (indexed?.subscriptionId === member.subscriptionId && indexed.id === row.id) {
-        names.set(row.id, indexed.title);
-      }
-    }
+    if (!row) return null;
+    const title = kindOf(found.index, kind).byId.get(ownedKey(version));
+    // The index's display name belongs to its primary version, before TMDB naming.
+    const name = title && sameOwned(title, version) ? title.title : undefined;
+    const made = relatedProviderFacts(row, name);
+    facts.set(version.id, made);
 
-    facts = relatedProviderFacts(rows, names);
-    relatedFacts.set(rows, facts);
-  }
+    return made;
+  };
+}
 
-  return facts;
+/**
+ * What ranks titles like the one listed under `version` among `titles`, all of its kind as
+ * collections show them. Null when no list holds it now, or it is for adults.
+ */
+function relatedSourceOf(
+  found: Shown,
+  kind: TitleKind,
+  version: OwnedId,
+  titles: readonly Title[],
+): RelatedSource | null {
+  const key = kindOf(found.index, kind).byId.get(ownedKey(version))?.key;
+  const opened = titles.find((title) => title.key === key);
+  const listed = opened?.versions.find((each) => sameOwned(each, version));
+
+  if (!opened || !listed) return null;
+  const provider = relatedFactsOf(found, kind, version.subscriptionId);
+
+  return { opened, version: listed, titles, provider };
 }
 
 /** The refreshes in flight, by subscription, shared by calls with the same login. */
@@ -1040,46 +1067,39 @@ const handlers: {
   },
   recommendations: async ({ owners, language, seeds }) => {
     const found = await catalogueOf(owners, language);
-    const { members } = found;
-
-    const catalogues = {
-      movie: collectionsOf(found, "movie").list("all"),
-      series: collectionsOf(found, "series").list("all"),
-    };
 
     const recent = seeds.slice(0, 32).flatMap(({ kind, version }) => {
-      const title = catalogues[kind].find(
-        (title) =>
-          !title.adult && title.versions.some((each) => ownedKey(each) === ownedKey(version)),
-      );
+      const title = kindOf(found.index, kind).byId.get(ownedKey(version));
 
-      return title ? [{ title, version }] : [];
+      return title && !title.adult ? [{ kind, key: title.key, version }] : [];
     });
 
-    const excluded = new Set(recent.map(({ title }) => title.key));
+    // Read once for the whole request: what TMDB said of a title can expire while it runs.
+    const listed = new Map<TitleKind, readonly Title[]>();
+
+    const titlesOf = (kind: TitleKind) => {
+      const titles = listed.get(kind) ?? collectionsOf(found, kind).list("all");
+      listed.set(kind, titles);
+
+      return titles;
+    };
+
+    const excluded = new Set(recent.map(({ key }) => key));
     const used = new Set<string>();
     const results: HomeRecommendation[] = [];
 
-    for (const { title: seed, version } of recent) {
-      if (used.has(seed.key)) continue;
-      used.add(seed.key);
-      const own = members.find((member) => member.subscriptionId === version.subscriptionId);
-      const facts = own ? relatedFactsOf(own, seed.kind, found.index) : undefined;
+    for (const { kind, key, version } of recent) {
+      if (used.has(key)) continue;
+      used.add(key);
+      const source = relatedSourceOf(found, kind, version, titlesOf(kind));
 
-      const related = relatedTitles({
-        opened: seed,
-        version,
-        titles: catalogues[seed.kind],
-        provider: (each) =>
-          each.subscriptionId === version.subscriptionId ? (facts?.get(each.id) ?? null) : null,
-      });
-
+      if (!source) continue;
       let contributed = 0;
 
-      for (const { title, reason } of related.titles) {
+      for (const { title, reason } of relatedTitles(source).titles) {
         if (excluded.has(title.key)) continue;
         excluded.add(title.key);
-        results.push({ title, reason, seed: seed.title });
+        results.push({ title, reason, seed: source.opened.title });
 
         if (results.length === 12) return results;
 
@@ -1093,28 +1113,19 @@ const handlers: {
   },
   related: async ({ language, kind, version, owners, metadata: about }) => {
     const found = await catalogueOf(owners, language);
-    const { members } = found;
     const titles = collectionsOf(found, kind).list("all");
+    const source = relatedSourceOf(found, kind, version, titles);
 
-    const seed = titles.find((title) =>
-      title.versions.some((each) => ownedKey(each) === ownedKey(version)),
+    if (!source) return { basis: null, titles: [] };
+
+    return relatedTitles(
+      about
+        ? {
+            ...source,
+            opened: { ...source.opened, genres: about.genres, originalLanguage: about.language },
+          }
+        : source,
     );
-
-    if (!seed) return { basis: null, titles: [] };
-    // Category ids belong to this provider. No category from another owner can match it.
-    const own = members.find((member) => member.subscriptionId === version.subscriptionId);
-    const providerTitles = own ? relatedFactsOf(own, kind, found.index) : undefined;
-
-    return relatedTitles({
-      opened: about ? { ...seed, genres: about.genres, originalLanguage: about.language } : seed,
-      version,
-      titles,
-      provider: (each) => {
-        if (each.subscriptionId !== version.subscriptionId) return null;
-
-        return providerTitles?.get(each.id) ?? null;
-      },
-    });
   },
   linked: async ({ language, titles, owners }) => {
     speaking(language);

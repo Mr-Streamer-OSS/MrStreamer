@@ -1,9 +1,7 @@
 import type { FakeProvider } from "../../../../apps/desktop/test/fake-provider.ts";
 import { addBackup } from "./custom-lists.ts";
+import { byText, size } from "./helpers.ts";
 import type { Driver } from "./language.ts";
-
-const named = (text: string, selector = "header button") =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
 
 const posters = "document.querySelectorAll('[role=listitem][data-index] button[title]')";
 
@@ -19,32 +17,31 @@ export async function slowCatalogueScenario(
   try {
     await addBackup(d, healthy.url);
     await held.arrived;
-    await d.click("Open cold Movies while both providers wait", named("Movies"));
+    await d.click("Open cold Movies while both providers wait", byText("header button", "Movies"));
     await d.wait(() =>
-      d.evaluate<boolean>(`${named("Movies")}.getAttribute('aria-current') === 'page'`),
+      d.evaluate<boolean>(
+        `${byText("header button", "Movies")}.getAttribute('aria-current') === 'page'`,
+      ),
     );
     held.release();
-    await d.click("Open All movies", named("All movies", "nav button"));
+    await d.click("Open All movies", byText("nav button", "All movies"));
     await d.wait(() => d.evaluate<boolean>(`${posters}.length > 0`));
     d.observed["moviesBeforeSlowRelease"] = true;
 
     for (const width of [1280, 960]) {
-      await d.send("Emulation.setDeviceMetricsOverride", {
-        width,
-        height: 720,
-        deviceScaleFactor: 1,
-        mobile: false,
-      });
+      await size(d, width, 720);
 
       for (const tab of ["Movies", "Series"]) {
-        await d.click(`Open ${tab} at ${width}`, named(tab));
+        await d.click(`Open ${tab} at ${width}`, byText("header button", tab));
         await d.click(
           `Open All ${tab.toLowerCase()}`,
-          named(`All ${tab.toLowerCase()}`, "nav button"),
+          byText("nav button", `All ${tab.toLowerCase()}`),
         );
         await d.wait(() => d.evaluate<boolean>(`${posters}.length > 0`));
         await d.wait(() =>
-          d.evaluate<boolean>(`${named(tab)}.getAttribute('aria-current') === 'page'`),
+          d.evaluate<boolean>(
+            `${byText("header button", tab)}.getAttribute('aria-current') === 'page'`,
+          ),
         );
         await d.capture(`held-${tab.toLowerCase()}-${width}`);
 
@@ -77,7 +74,7 @@ export async function slowCatalogueScenario(
         }
       }
 
-      await d.click(`Open Home at ${width}`, named("Home"));
+      await d.click(`Open Home at ${width}`, byText("header button", "Home"));
       await d.wait(() =>
         d.evaluate<boolean>("document.querySelectorAll('[data-home-row] button').length > 0"),
       );
@@ -127,8 +124,11 @@ export async function slowCatalogueScenario(
     healthy.failTitles(503);
     await d.launch();
     await d.wait(loaded);
-    await d.click("Open warm Movies with both providers failing", named("Movies"));
-    await d.click("Open cached All movies", named("All movies", "nav button"));
+    await d.click(
+      "Open warm Movies with both providers failing",
+      byText("header button", "Movies"),
+    );
+    await d.click("Open cached All movies", byText("nav button", "All movies"));
     await d.wait(() => d.evaluate<boolean>(`${posters}.length > 0`));
     await d.capture("warm-offline-movies");
     d.observed["warmRequests"] = {

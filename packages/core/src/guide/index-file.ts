@@ -197,7 +197,7 @@ export async function buildGuideIndex(
 
       const key =
         found === Number(found)
-          ? Number(found)
+          ? found
           : Number(insertTitle.run(text, normalize(text)).lastInsertRowid);
 
       if (titles.size === TITLE_CACHE.titles || cachedBytes >= TITLE_CACHE.bytes) {
@@ -300,14 +300,12 @@ export async function buildGuideIndex(
 
     if (read === 0) throw failure({ kind: "empty" });
 
-    if (needsTimelineUpdate || needsTimelineDelete) {
-      timeline(db, cutoff, needsTimelineUpdate, needsTimelineDelete);
-    }
+    if (needsTimelineDelete) timeline(db, cutoff, needsTimelineUpdate);
 
     if (strict) {
       const last = db.prepare("select max(stop) as until from programme").get()?.["until"];
 
-      if (last !== Number(last) || Number(last) <= since) throw failure({ kind: "ended" });
+      if (last !== Number(last) || last <= since) throw failure({ kind: "ended" });
     }
 
     const insertChannel = db.prepare(
@@ -330,7 +328,7 @@ export async function buildGuideIndex(
     const result: GuideIndexSummary = {
       channels: Number(db.prepare("select count(*) as n from channel").get()?.["n"] ?? 0),
       programmes: Number(summary?.["programmes"] ?? 0),
-      until: summary?.["until"] === Number(summary?.["until"]) ? Number(summary["until"]) : null,
+      until: summary?.["until"] === Number(summary?.["until"]) ? summary["until"] : null,
     };
 
     db.close();
@@ -350,7 +348,7 @@ export async function buildGuideIndex(
  * short, and one without an end and nothing after it is dropped. Then drops what ended before
  * `cutoff`, and what is shorter than `GUIDE_KEPT.shortestMs`.
  */
-function timeline(db: DatabaseSync, cutoff: number, update: boolean, remove: boolean) {
+function timeline(db: DatabaseSync, cutoff: number, update: boolean) {
   db.exec("begin");
 
   if (update) {
@@ -367,12 +365,10 @@ function timeline(db: DatabaseSync, cutoff: number, update: boolean, remove: boo
     ).run();
   }
 
-  if (remove) {
-    db.prepare("delete from programme where stop is null or stop <= ? or stop - start < ?").run(
-      cutoff,
-      GUIDE_KEPT.shortestMs,
-    );
-  }
+  db.prepare("delete from programme where stop is null or stop <= ? or stop - start < ?").run(
+    cutoff,
+    GUIDE_KEPT.shortestMs,
+  );
 
   db.exec("commit");
 }
@@ -567,7 +563,7 @@ export async function openGuideIndex(path: string): Promise<GuideIndex | null> {
         id: String(row["id"]),
         name: String(row["name"]),
         folded: String(row["folded"]),
-        until: row["until"] === Number(row["until"]) ? Number(row["until"]) : null,
+        until: row["until"] === Number(row["until"]) ? row["until"] : null,
       };
 
       channels.set(channel.id, channel);
@@ -587,7 +583,7 @@ export async function openGuideIndex(path: string): Promise<GuideIndex | null> {
       ends: Float64Array.from(ends).sort(),
       byKey,
       programmes: Number(meta?.["programmes"] ?? 0),
-      until: meta?.["until"] === Number(meta?.["until"]) ? Number(meta["until"]) : null,
+      until: meta?.["until"] === Number(meta?.["until"]) ? meta["until"] : null,
     });
   } catch {
     db.close();
@@ -853,7 +849,7 @@ export function searchFirst(search: FirstSearch): FirstFound {
           start,
           stop,
           title,
-          description: description === String(description) ? String(description) : null,
+          description: description === String(description) ? description : null,
           ...metadataOf(row?.["metadata"]),
         },
       };
@@ -1098,8 +1094,7 @@ function programmeOf(row: Record<string, SQLOutputValue>): Programme {
   return {
     ...slotOf(row),
     ...metadataOf(row["metadata"]),
-    description:
-      row["description"] === String(row["description"]) ? String(row["description"]) : null,
+    description: row["description"] === String(row["description"]) ? row["description"] : null,
   };
 }
 

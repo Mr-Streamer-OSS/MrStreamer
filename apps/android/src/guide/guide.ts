@@ -1110,7 +1110,7 @@ export function createGuide(
               (value) => value.key === key && value.start === start && validToken(value),
             );
 
-      return captured && validToken(captured) ? status(captured.owner) : null;
+      return captured ? status(captured.owner) : null;
     },
     async programme(
       detail: string,

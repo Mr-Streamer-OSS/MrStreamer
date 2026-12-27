@@ -77,12 +77,6 @@ public class TitleFormatsModule: Module {
       made.whenClosed { promise.resolve(nil) }
     }
 
-    /// The session's requests to the provider so far, without their address, for the native
-    /// proof's record of timing; empty once it closed.
-    Function("trace") { (id: String) -> [[String: Any]] in
-      self.session(id)?.trace ?? []
-    }
-
     /// Why the session stopped serving, if it did.
     Function("failure") { (id: String) -> [String: Any]? in
       self.session(id)?.failure?.record

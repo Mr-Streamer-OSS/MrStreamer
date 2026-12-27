@@ -105,7 +105,7 @@ export async function startCapture(
     readonly until: number;
     readonly signal: AbortSignal;
     readonly changed: () => void;
-    readonly room?: () => boolean;
+    readonly room: () => boolean;
     readonly append?: boolean;
     readonly captures?: Sharing;
   },
@@ -178,7 +178,7 @@ export async function startCapture(
         bytes: () => written,
         lastWrite: () => wroteAt,
         source: index,
-        ended: run(opened, write, file, stop, deadline, { room: () => true, ...options }),
+        ended: run(opened, write, file, stop, deadline, options),
       };
     } catch (cause) {
       stop.abort();
