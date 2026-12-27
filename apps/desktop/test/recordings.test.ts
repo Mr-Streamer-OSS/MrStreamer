@@ -6683,6 +6683,7 @@ describe.skipIf(!hasTools)("recording schedules", () => {
 
     // Hold only `first`'s folder so scheduling order under load cannot stall `second` instead.
     const entered = Promise.withResolvers<number>();
+    void entered.promise.catch(() => {});
     const release = Promise.withResolvers<void>();
     const make = fs.mkdir;
     const prefix = join(dataDir, "recordings") + sep;
@@ -6694,11 +6695,28 @@ describe.skipIf(!hasTools)("recording schedules", () => {
 
       if (!held && target.startsWith(prefix)) {
         const id = target.slice(prefix.length).split(sep)[0];
-        const saved = await readRecordings(inventory);
+        let saved: Awaited<ReturnType<typeof readRecordings>>;
+
+        try {
+          saved = await readRecordings(inventory);
+        } catch (error) {
+          entered.reject(
+            new Error(`Could not inspect recordings inventory for ${target}: ${String(error)}`),
+          );
+          throw error;
+        }
+
+        if (saved.kind === "refused") {
+          const error = new Error(
+            `Recordings inventory was unreadable while matching ${target} against ${first.id}`,
+          );
+
+          entered.reject(error);
+          throw error;
+        }
 
         if (
           !held &&
-          saved.kind === "read" &&
           saved.items.some((each) => each.id === id && each.scheduled?.schedule === first.id)
         ) {
           held = true;

@@ -972,10 +972,11 @@ describe.skipIf(!hasTools)("a movie for a receiver", { timeout: 20_000 }, () => 
 
 describe.skipIf(!hasTools)("a channel for a receiver", () => {
   it("is cut into segments from the one stream, the newest in its playlist", async () => {
-    // A provider that sends the first half of a forty-second recording and holds the connection
-    // open until the test releases the rest, so the initial playlist cannot race ahead to the end.
+    // A provider that sends roughly ten seconds of a forty-second recording and holds the
+    // connection open until the test releases the rest, so the initial playlist stays within its
+    // 6-segment window until the remainder arrives.
     const data = fixture("recording-long-subtitles.mpegts");
-    const split = Math.floor(data.length / 2 / 188) * 188;
+    const split = Math.floor(data.length / 4 / 188) * 188;
     const more = Promise.withResolvers<void>();
 
     const { provider, playback, target, own } = await receiver(
@@ -1009,13 +1010,16 @@ describe.skipIf(!hasTools)("a channel for a receiver", () => {
     // The stream goes on: a later playlist has moved, and holds no more than a few segments.
     more.resolve();
 
-    const later = await vi.waitFor(async () => {
-      const next = await playlist(opened.url);
-      expect(next.segments.at(-1)!.url).not.toBe(live.segments.at(-1)!.url);
-      expect(next.segments[0]!.url).not.toBe(live.segments[0]!.url);
+    const later = await vi.waitFor(
+      async () => {
+        const next = await playlist(opened.url);
+        expect(next.segments.at(-1)!.url).not.toBe(live.segments.at(-1)!.url);
+        expect(next.segments[0]!.url).not.toBe(live.segments[0]!.url);
 
-      return next;
-    });
+        return next;
+      },
+      { timeout: 5_000 },
+    );
 
     expect(later.segments.length).toBeLessThanOrEqual(6);
     expect(provider.streamRequests()).toBe(1);

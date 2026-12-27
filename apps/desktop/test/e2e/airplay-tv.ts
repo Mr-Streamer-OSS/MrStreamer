@@ -168,6 +168,12 @@ try {
 
   app = activeApp;
 
+  // An app that can't start, as from a wrong path, rejects before connect waits on its inspector.
+  await new Promise<void>((resolve, reject) => {
+    activeApp.once("spawn", resolve);
+    activeApp.once("error", reject);
+  });
+
   const activeMain = await connect(port + 1, "node", { app: activeApp });
   main = activeMain;
 
@@ -438,8 +444,15 @@ try {
   opened?.close();
   main?.close();
   app?.kill("SIGKILL");
-  await helper?.close().catch(() => {});
-  await provider?.close().catch(() => {});
+  const cleanup = await Promise.allSettled([helper?.close(), provider?.close()]);
+
+  for (const result of cleanup) {
+    if (result.status === "rejected") {
+      console.error(`FAIL cleanup: ${String(result.reason)}`);
+      broke = true;
+    }
+  }
+
   await delay(1000);
   rmSync(work, { recursive: true, force: true, maxRetries: 5 });
 }
