@@ -1,6 +1,6 @@
 import { router, usePathname } from "expo-router";
 import type { Programme } from "@mrstreamer/contracts/guide";
-import type { Quality } from "@mrstreamer/contracts/library";
+import { QUALITY_NAMES } from "@mrstreamer/contracts/library";
 import {
   DEFAULT_SUBTITLE_TIMING,
   SUBTITLE_FRAME_RATES,
@@ -1094,13 +1094,6 @@ function Star({ item }: { item: Playing }) {
   );
 }
 
-const qualityNames: Readonly<Record<Quality, string>> = {
-  uhd: "4K",
-  fhd: "Full HD",
-  hd: "HD",
-  sd: "SD",
-};
-
 /** Quality stays available while connecting or failed, so Automatic can reset a broken pick. */
 function LiveQuality({ item }: { item: Playing }) {
   const catalogue = useCatalogue();
@@ -1147,7 +1140,7 @@ function LiveQuality({ item }: { item: Playing }) {
               choice.variantId === null
                 ? t("Automatic")
                 : choice.quality
-                  ? `${qualityNames[choice.quality]} · ${choice.name}`
+                  ? `${QUALITY_NAMES[choice.quality]} · ${choice.name}`
                   : choice.name;
 
             return `${choice.saved ? "✓ " : ""}${name}${choice.playing ? ` · ${t("Playing")}` : ""}`;

@@ -1,5 +1,5 @@
 import { COLLECTION_SORTS, type TitleKind } from "@mrstreamer/contracts/ondemand";
-import type { QualityHint } from "@mrstreamer/contracts/title-filters";
+import { QUALITY_HINT_NAMES, type QualityHint } from "@mrstreamer/contracts/title-filters";
 import { formatNumber } from "@mrstreamer/core/i18n";
 import { TITLE_LANGUAGES } from "@mrstreamer/core/ondemand/languages";
 import { languageName as trackLanguageName } from "@mrstreamer/core/ondemand/tracks";
@@ -18,15 +18,8 @@ const sorts = {
   title: "Title",
 } as const;
 
-const qualities: Record<Exclude<QualityHint, "unknown">, string> = {
-  "4k": "4K",
-  "full-hd": "Full HD",
-  hd: "HD",
-  sd: "SD",
-};
-
 const qualityName = (quality: QualityHint) =>
-  quality === "unknown" ? t("Unknown") : qualities[quality];
+  quality === "unknown" ? t("Unknown") : QUALITY_HINT_NAMES[quality];
 
 const languageName = (code: string) =>
   TITLE_LANGUAGES.find((language) => language.code === code)?.name ??

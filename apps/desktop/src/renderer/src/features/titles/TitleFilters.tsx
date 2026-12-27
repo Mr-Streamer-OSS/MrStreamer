@@ -16,8 +16,8 @@ import {
 } from "react";
 import type { TitleKind } from "@mrstreamer/contracts/ondemand";
 import {
+  QUALITY_HINT_NAMES,
   QUALITY_HINTS,
-  type QualityHint,
   type TitleFilters,
 } from "@mrstreamer/contracts/title-filters";
 import { TITLE_LANGUAGES } from "@mrstreamer/core/ondemand/languages";
@@ -28,14 +28,6 @@ import { ReadFailure } from "../../components/ui/read-failure.tsx";
 import { queries, subscriptionName, useSubscriptions } from "../../lib/queries.ts";
 import { appError, describeError } from "../../lib/errors.ts";
 import { cn } from "../../lib/utils.ts";
-
-const QUALITIES: Record<QualityHint, string> = {
-  "4k": "4K",
-  "full-hd": "Full HD",
-  hd: "HD",
-  sd: "SD",
-  unknown: "Unknown",
-};
 
 /** Each rule's name, in the order the bar shows them. */
 const RULE_NAMES = {
@@ -503,7 +495,10 @@ export function useRuleChoices(kind: TitleKind, filters: TitleFilters) {
     sources,
     qualities: QUALITY_HINTS.filter(
       (value) => options?.qualities.includes(value) || filters.quality === value,
-    ).map((value) => ({ value, label: value === "unknown" ? t("Unknown") : QUALITIES[value] })),
+    ).map((value) => ({
+      value,
+      label: value === "unknown" ? t("Unknown") : QUALITY_HINT_NAMES[value],
+    })),
     languages: [...TITLE_LANGUAGES.map((language) => language.code), "multi", "unknown"].flatMap(
       (value) => (languages.has(value) ? [{ value, label: hintName(value) }] : []),
     ),

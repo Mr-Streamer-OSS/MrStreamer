@@ -7,6 +7,14 @@ export const QUALITY_HINTS = ["4k", "full-hd", "hd", "sd", "unknown"] as const;
 
 export type QualityHint = (typeof QUALITY_HINTS)[number];
 
+/** Each known hint's name, the same in every interface language. Apps translate Unknown. */
+export const QUALITY_HINT_NAMES: Readonly<Record<Exclude<QualityHint, "unknown">, string>> = {
+  "4k": "4K",
+  "full-hd": "Full HD",
+  hd: "HD",
+  sd: "SD",
+};
+
 export const TitleFilters = lazy(() =>
   type({
     "genres?": "string[] > 0",
