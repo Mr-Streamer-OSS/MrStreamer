@@ -71,6 +71,19 @@ export const savedAs = (subscriptions: readonly { readonly id: string }[] | unde
 export const rosterOf = (client: QueryClient) =>
   savedAs(client.getQueryData(queries.subscriptions().queryKey));
 
+/**
+ * Gives a subscription's channels, which come in a row, one string for its id. Parsed from text
+ * each has a copy, and Live TV reads every one for its rows' keys each time it opens.
+ */
+function shareSubscriptionIds(channels: readonly { subscriptionId: string }[]): void {
+  let shared = "";
+
+  for (const channel of channels) {
+    if (channel.subscriptionId === shared) channel.subscriptionId = shared;
+    else shared = channel.subscriptionId;
+  }
+}
+
 export const queries = {
   /** Every saved subscription, in the order added. Changed only by what Settings does to them. */
   subscriptions: () =>
@@ -188,6 +201,7 @@ export const queries = {
       queryFn: async ({ signal }) => {
         const result = await call("library.browse", request);
         signal.throwIfAborted();
+        shareSubscriptionIds(result.channels);
 
         return result;
       },
