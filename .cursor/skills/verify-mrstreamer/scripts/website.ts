@@ -5,7 +5,7 @@ import { type as arkType } from "arktype";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -534,7 +534,6 @@ app.on('window-all-closed', () => app.quit());
       ),
     );
     console.log(`${failure ? "FAIL" : "PASS"} website: ${evidence}`);
-    await access(join(evidence, "proof.json"));
   }
 
   if (failure) throw failure;

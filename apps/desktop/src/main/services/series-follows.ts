@@ -212,6 +212,11 @@ function make() {
         } satisfies SeriesFacts;
       });
 
+    const keeping = <A, R>(effect: Effect.Effect<A, Failed, R>) =>
+      Effect.catchTag(effect, "Failed", (failed) =>
+        Effect.logWarning("[follows] followed series keep what they had", failed.error.kind),
+      );
+
     /**
      * Reads again the episodes of every follow whose list entry changed in `listsNow`, for lists
      * that are loaded. Failures are kept on the follow; the lists being unreadable changes none.
@@ -220,11 +225,11 @@ function make() {
       Effect.gen(function* () {
         const loaded = listsNow.filter((each) => each.fetchedAt !== null);
 
-        const found = (yield* saving).filter((source) =>
-          loaded.some((each) => each.subscriptionId === source.id),
+        const loadedSources = Effect.map(saving, (sources) =>
+          sources.filter((source) => loaded.some((each) => each.subscriptionId === source.id)),
         );
 
-        const follows = yield* followsOf(found);
+        const follows = yield* followsOf(yield* loadedSources);
 
         if (follows.length === 0) return;
 
@@ -273,11 +278,7 @@ function make() {
               Effect.gen(function* () {
                 let changed = false;
 
-                const current = (yield* saving).filter((source) =>
-                  loaded.some((each) => each.subscriptionId === source.id),
-                );
-
-                for (const { follow, source, series } of yield* followsOf(current)) {
+                for (const { follow, source, series } of yield* followsOf(yield* loadedSources)) {
                   const title = titleFor(series);
 
                   if (!title) continue;
@@ -317,20 +318,9 @@ function make() {
                 if (changed) yield* announce;
               }),
             )
-            .pipe(
-              Effect.catchTag("Failed", (failed) =>
-                Effect.logWarning(
-                  "[follows] followed series keep what they had",
-                  failed.error.kind,
-                ),
-              ),
-            ),
+            .pipe(keeping),
         );
-      }).pipe(
-        Effect.catchTag("Failed", (failed) =>
-          Effect.logWarning("[follows] followed series keep what they had", failed.error.kind),
-        ),
-      );
+      }).pipe(keeping);
 
     // After every change to the lists, and once for the lists as this profile's service starts.
     yield* Effect.forkScoped(Stream.runForEach(onDemand.changes, ({ lists }) => check(lists)));

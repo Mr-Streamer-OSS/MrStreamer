@@ -61,7 +61,12 @@ function start(dir: string, clock?: BigInt64Array) {
       };
 
       worker.on("message", receive);
-      worker.postMessage({ id, method, args, interfaceLanguage: "en" });
+      worker.postMessage({
+        id,
+        method,
+        args,
+        interfaceLanguage: { locale: "en-US", formats: "en-US" },
+      });
     });
   }
 

@@ -129,11 +129,15 @@ function createRuntime() {
 
     if (!title) throw new Error("title");
 
-    const details = await library().details({
-      ...title,
-      subscriptionId: media.sourceId,
-      id: media.titleId,
-    });
+    const details = await library().details(
+      {
+        ...title,
+        subscriptionId: media.sourceId,
+        id: media.titleId,
+      },
+      undefined,
+      { metadata: false },
+    );
 
     const episode =
       media.kind === "episode" && details.value?.kind === "series"

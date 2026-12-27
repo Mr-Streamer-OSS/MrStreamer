@@ -360,7 +360,7 @@ export interface Run<D> {
 
 /**
  * Runs `steps` as one owned verification run and writes its proof, failing it on any step or
- * cleanup error. Used by `runDownloads`, `runDownloadsQueue` and `runDownloadsSeries`.
+ * cleanup error.
  */
 export async function ownedRun<D>(
   options: {

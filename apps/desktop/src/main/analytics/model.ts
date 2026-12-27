@@ -264,6 +264,11 @@ export const CaptureEvent = lazy(() =>
 
 export type CaptureEvent = Infer<typeof CaptureEvent>;
 
+/** An event a retired .15 producer queued. */
+export function isLegacyLifecycle(event: CaptureEvent): boolean {
+  return event.event === "installation_observed" || event.event === "app_active_day";
+}
+
 export type CaptureName = CaptureEvent["event"];
 
 /** The capture a name selects. One schema can serve several names, so this isn't `Extract`. */

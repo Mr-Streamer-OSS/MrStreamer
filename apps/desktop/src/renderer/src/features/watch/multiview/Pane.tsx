@@ -13,6 +13,7 @@ import { queries } from "../../../lib/queries.ts";
 import { cn } from "../../../lib/utils.ts";
 import { Picture } from "../../../player/Picture.tsx";
 import type { LivePane } from "../../../player/player.ts";
+import { AttemptDots } from "../PlaybackState.tsx";
 import { canRetry, failureCopy, reconnectingCopy, triedStreams } from "../problems.ts";
 import { MenuNote } from "../TrackMenus.tsx";
 import { Pop } from "./Pop.tsx";
@@ -131,17 +132,7 @@ export function Pane({
             </p>
             {phase.kind === "reconnecting" && (
               <p className="flex items-center gap-2 text-[0.8125rem] leading-[1.125rem] text-muted-foreground">
-                <span aria-hidden className="flex gap-1">
-                  {Array.from({ length: phase.of }, (_, index) => (
-                    <span
-                      key={index}
-                      className={cn(
-                        "size-1.5 rounded-full",
-                        index < phase.attempt ? "bg-white" : "bg-white/25",
-                      )}
-                    />
-                  ))}
-                </span>
+                <AttemptDots phase={phase} className="flex" />
                 {t("attempt {attempt} of {of}", { attempt: phase.attempt, of: phase.of })}
               </p>
             )}

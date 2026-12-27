@@ -1,15 +1,8 @@
-// `moved-guide`: the first start after an upgrade from 0.0.12 of a profile whose subscription had
-// a guide address of the viewer's own. 0.0.13 moves that address to Settings > Guides with the
-// download 0.0.12 kept, and the docs promise it downloads again straight after the update.
-//
-// The address is added once through Settings > Guides, only to have the app's keychain seal it.
-// The app quits, and the profile is put back as 0.0.12 kept it: no sources, the subscription's
-// own guide and the address's download as XMLTV documents, the address's a large one, named by
-// guide-source.json with a channel mapped against it. Started again, the app indexes those
-// documents in the background. Pass means the guide host is asked for the address within
-// seconds of the start, while the periodic check comes only after 15 minutes, the row in Settings
-// > Guides then reads the new download, and the source's first download lets go of what 0.0.12
-// kept for the address.
+// `moved-guide`: first start after upgrading a 0.0.12 profile whose subscription had its own guide
+// address. See features/subscriptions.md.
+// The address is added once through Settings > Guides only so the app's keychain seals it, then the
+// profile is reset to 0.0.12's layout; pass proves the host is re-downloaded within seconds rather
+// than waiting for the 15-minute periodic check.
 import { randomUUID } from "node:crypto";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";

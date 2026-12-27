@@ -54,6 +54,7 @@ import {
   type Repeat,
   type ScheduleBasis,
 } from "./schedules.ts";
+import { missText } from "./recordings.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 type Props = {
@@ -467,13 +468,7 @@ function Standing({
     case "recording":
       return <p>{`${span} ${t("Recording now.")}`}</p>;
     case "retrying":
-      return (
-        <p>{`${span} ${
-          status.why === "stream"
-            ? t("The stream couldn't be opened.")
-            : t("It couldn't be written to this computer.")
-        }`}</p>
-      );
+      return <p>{`${span} ${missText(status.why)}`}</p>;
     case "changed":
       return <p>{t("The guide lists {title} at that time now.", { title: status.title })}</p>;
     case "gone":

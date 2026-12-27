@@ -6,11 +6,13 @@ import { formatBytes } from "@mrstreamer/core/i18n";
 import { sources } from "../bootstrap/sources.ts";
 import { currentLanguage, onLanguageChange } from "@mrstreamer/mobile/language";
 import { Artwork, Icon, Press } from "../library/parts.tsx";
-import { Dialog, FitSheet, RED, SheetRow, TextButton } from "../live/chrome.tsx";
+import { closeSheetLabel, Dialog, RED, SheetRow, TextButton } from "../live/chrome.tsx";
 import { Screen } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
+import { SectionLabel } from "../settings/parts.tsx";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import type { IconName } from "../ui/icon-button.tsx";
+import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import {
@@ -249,19 +251,7 @@ function Heading({ label, rule = false }: { label: string; rule?: boolean }) {
         borderColor: colors.hairline,
       }}
     >
-      <Text
-        accessibilityRole="header"
-        style={{
-          color: colors.secondary,
-          fontSize: 12,
-          lineHeight: 16,
-          fontWeight: "700",
-          letterSpacing: 0.72,
-          textTransform: "uppercase",
-        }}
-      >
-        {label}
-      </Text>
+      <SectionLabel>{label}</SectionLabel>
     </View>
   );
 }
@@ -419,7 +409,7 @@ function OverlayView({
       const subtitle = status.text ?? (row.total > 0 ? formatBytes(row.total) : null);
 
       return (
-        <FitSheet visible label={name} onClose={onClose}>
+        <Sheet visible label={name} closeLabel={closeSheetLabel(name)} onClose={onClose} fit padded>
           <View style={{ gap: 4, paddingHorizontal: 24, paddingTop: 4, paddingBottom: 12 }}>
             <Text
               accessibilityRole="header"
@@ -448,7 +438,7 @@ function OverlayView({
               onPress={() => onChoose(choice)}
             />
           ))}
-        </FitSheet>
+        </Sheet>
       );
     }
 

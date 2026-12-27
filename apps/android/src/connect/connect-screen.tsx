@@ -20,14 +20,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AppError } from "@mrstreamer/contracts/errors";
 import type { LoginInput } from "@mrstreamer/contracts/ipc";
 import { useLocale } from "../live/catalogue.ts";
+import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import { describeFailure } from "./failure.ts";
 import type { SourcesOwner } from "./sources.ts";
 
 type IconName = ComponentProps<typeof MaterialIcons>["name"];
-
-const SECONDARY = "#A3A3A3";
-const HAIRLINE = "#1C1C1C";
 
 /**
  * Adds a source: an Xtream server with its username and password, or an M3U link in the server
@@ -109,20 +107,20 @@ export function ConnectScreen({
         paddingLeft: 16,
         paddingRight: 16,
         borderBottomWidth: 1,
-        borderColor: HAIRLINE,
+        borderColor: colors.hairline,
       }}
     >
       <MaterialIcons
         importantForAccessibility="no-hide-descendants"
         name={icon}
         size={24}
-        color={SECONDARY}
+        color={colors.secondary}
       />
       <TextInput
         ref={(input) => void (inputs.current[key] = input)}
         accessibilityLabel={label}
         placeholder={label}
-        placeholderTextColor={SECONDARY}
+        placeholderTextColor={colors.secondary}
         value={input[key]}
         onChangeText={(text) => setInput((now) => ({ ...now, [key]: text }))}
         secureTextEntry={autoComplete === "password"}
@@ -134,7 +132,7 @@ export function ConnectScreen({
         autoCapitalize="none"
         autoCorrect={false}
         editable={!busy}
-        style={{ flex: 1, minHeight: 48, color: "#FFFFFF", fontSize: 16, padding: 0 }}
+        style={{ flex: 1, minHeight: 48, color: colors.text, fontSize: 16, padding: 0 }}
       />
     </View>
   );
@@ -158,12 +156,12 @@ export function ConnectScreen({
         importantForAccessibility="no-hide-descendants"
         name={icon}
         size={24}
-        color={busy ? SECONDARY : "#FFFFFF"}
+        color={busy ? colors.secondary : colors.text}
       />
       <Text
         style={{
           flex: 1,
-          color: busy ? SECONDARY : "#FFFFFF",
+          color: busy ? colors.secondary : colors.text,
           fontSize: 16,
           lineHeight: 20,
           fontWeight: primary ? "700" : "500",
@@ -199,7 +197,7 @@ export function ConnectScreen({
               importantForAccessibility="no-hide-descendants"
               name="close"
               size={24}
-              color="#FFFFFF"
+              color={colors.text}
             />
           </Pressable>
         ) : null}
@@ -207,7 +205,7 @@ export function ConnectScreen({
           accessibilityRole="header"
           style={{
             flex: 1,
-            color: "#FFFFFF",
+            color: colors.text,
             fontSize: 22,
             lineHeight: 28,
             fontWeight: "700",
@@ -234,10 +232,10 @@ export function ConnectScreen({
               importantForAccessibility="no-hide-descendants"
               name="error-outline"
               size={24}
-              color="#FFFFFF"
+              color={colors.text}
             />
             <Text
-              style={{ flex: 1, color: "#FFFFFF", fontSize: 14, lineHeight: 20, paddingTop: 2 }}
+              style={{ flex: 1, color: colors.text, fontSize: 14, lineHeight: 20, paddingTop: 2 }}
             >
               {describeFailure(failure.error)}
             </Text>

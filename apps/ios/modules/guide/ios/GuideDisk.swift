@@ -35,7 +35,6 @@ final class GuideDisk {
     policyLock.lock(); let current = readPolicy; policyLock.unlock()
     return current?(offset, count) ?? false
   }
-  func check() throws { if mr_guide_disk_check(raw) != SQLITE_OK { throw GuideFailure("disk") } }
   func open(_ file: URL) throws -> FileHandle {
     let fd = mr_guide_disk_open(raw, file.path)
     if fd < 0 { throw GuideFailure("disk") }

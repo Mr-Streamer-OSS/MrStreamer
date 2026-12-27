@@ -30,6 +30,11 @@ export function waitText(live: readonly Recording[]): string | null {
     : t("It installs when the last recording finishes at {time}.", { time });
 }
 
+/** Opens Settings at the update check and closes any update dialog. */
+export function showUpdateSettings(): void {
+  useUi.setState({ settings: "updates", settingsTarget: "update-check", updateDialog: null });
+}
+
 /**
  * The update status and the actions on it, shared by the top bar's notice and Settings: one
  * service state, whichever the viewer uses. Every action answers with the new status. While a
@@ -58,14 +63,11 @@ export function useUpdates() {
    * shows, or it was put off or replaced while it waited, which needs nothing shown.
    */
   const restart = () => {
-    const showSettings = () =>
-      useUi.setState({ settings: "updates", settingsTarget: "update-check", updateDialog: null });
-
     call("updates.restart")
       .then(() => call("updates.status"))
       .then((now) => {
-        if (now.update.kind === "failed") showSettings();
-      }, showSettings);
+        if (now.update.kind === "failed") showUpdateSettings();
+      }, showUpdateSettings);
   };
 
   const stopping = useMutation({

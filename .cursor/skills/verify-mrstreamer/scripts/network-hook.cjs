@@ -1,14 +1,3 @@
-/** Recognizes callable capabilities across realms without executing the candidate. */
-function isCallable(value) {
-  try {
-    Function.prototype.toString.call(value);
-
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // Socket paths, host names and fetch URLs use primitive strings, not boxed values.
 function isAddress(value) {
   try {
@@ -49,7 +38,7 @@ const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (...args) {
   const first = Array.isArray(args[0]) ? args[0][0] : args[0];
 
-  if (first && first === Object(first) && !isCallable(first)) {
+  if (first && first === Object(first)) {
     if (first.path) write({ kind: "ipc", path: String(first.path) });
     else write({ kind: "tcp", host: first.host ?? "localhost", port: Number(first.port) });
   } else if (isAddress(first) && Number.isNaN(Number(first))) {

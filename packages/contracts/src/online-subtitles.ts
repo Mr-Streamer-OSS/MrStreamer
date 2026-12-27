@@ -22,7 +22,7 @@ export const OnlineSubtitlePreferences = lazy(() =>
   type({
     enabled: "boolean",
     languages: "string[] <= 10",
-    service: "'both' | 'subdl' | 'opensubtitles'",
+    service: type.enumerated("both", ...SUBTITLE_SERVICES),
   }),
 );
 
@@ -31,15 +31,6 @@ export type OnlineSubtitlePreferences = Infer<typeof OnlineSubtitlePreferences>;
 export interface OnlineSubtitleSettings extends OnlineSubtitlePreferences {
   /** Presence only. Secrets are entered again to replace them, never echoed. */
   readonly configured: Readonly<Record<SubtitleService, boolean>>;
-}
-
-export interface SubtitleCredentials {
-  readonly subdl?: { readonly apiKey: string } | null;
-  readonly opensubtitles?: {
-    readonly apiKey: string;
-    readonly username: string;
-    readonly password: string;
-  } | null;
 }
 
 /** Input only. Settings responses expose presence, never the saved secrets. */
@@ -53,6 +44,8 @@ export const SubtitleCredentialInput = lazy(() =>
     }).or("null"),
   }),
 );
+
+export type SubtitleCredentials = Infer<typeof SubtitleCredentialInput>;
 
 export interface OnlineSubtitleResult {
   /** Opaque main-owned search result. Choosing it explicitly may consume a service download. */
@@ -89,7 +82,7 @@ export interface OnlineSubtitleChoice {
 
 export const DownloadedSubtitle = lazy(() =>
   type({
-    service: "'subdl' | 'opensubtitles'",
+    service: type.enumerated(...SUBTITLE_SERVICES),
     language: "string <= 64",
     release: "string <= 1024",
     "hearingImpaired?": "boolean",

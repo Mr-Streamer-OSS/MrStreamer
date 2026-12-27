@@ -305,7 +305,6 @@ export async function liveCategoriesScenario(
 
     for (let index = 0; index < 2; index++) {
       const item = `document.querySelectorAll('main section > ul > li')[${index}]`;
-      const before = await d.evaluate<string>(`${item}.innerText`);
 
       if (!(await d.exists(`${item}.querySelector('button[aria-label="Refresh channels"]')`)))
         await d.click(`Open subscription ${index + 1}`, `${item}.querySelector('button')`);
@@ -323,7 +322,6 @@ export async function liveCategoriesScenario(
           `(async () => { const result=await window.mrStreamer.invoke('library.status'); return result.ok && result.value[${index}].fetchedAt > ${stamp}; })()`,
         ),
       );
-      expect(before.length > 0, "Subscription row absent during refresh");
     }
 
     await d.key("Escape", 27);

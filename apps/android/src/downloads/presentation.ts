@@ -7,18 +7,11 @@ import { t } from "./copy.ts";
 // one state line, red only for a failure or a missing or changed file, one trailing action, and the
 // rest in the long-press sheet.
 
+/** What a row's trailing button offers. */
+export type TrailingChoice = "replace" | "pause" | "resume" | "retry" | "play" | "remove";
+
 /** What a row offers. `delete` and `cancel` ask first; the rest happen at once. */
-export type RowChoice =
-  | "replace"
-  | "pause"
-  | "resume"
-  | "retry"
-  | "play"
-  | "delete"
-  | "up"
-  | "down"
-  | "cancel"
-  | "remove";
+export type RowChoice = TrailingChoice | "delete" | "up" | "down" | "cancel";
 
 export interface RowStatus {
   /** The one state line, or null for a copy with nothing more to say. */
@@ -36,9 +29,14 @@ export function isCopy(row: DownloadRow) {
   return row.state === "complete" || (row.state === "failed" && replaceable(row));
 }
 
+/** Whether a failed row's file went missing or changed size, or null for any other reason. */
+export const fileProblem = (
+  row: Pick<DownloadRow, "reason"> | undefined,
+): "missing" | "changed" | null =>
+  row?.reason === "file-changed" ? "changed" : row?.reason === "missing" ? "missing" : null;
+
 /** A failed copy whose file went missing or changed size, which Replace downloads anew. */
-export const replaceable = (row: DownloadRow) =>
-  row.reason === "missing" || row.reason === "file-changed";
+export const replaceable = (row: DownloadRow) => fileProblem(row) !== null;
 
 /** "1.2 GB of 2.8 GB", or null before anything arrived. */
 function received(row: DownloadRow) {
@@ -106,7 +104,7 @@ export function rowStatus(row: DownloadRow, providerRemoved: boolean): RowStatus
 }
 
 /** The row's one 48dp action, or null while it is being removed. */
-export function trailingChoice(row: DownloadRow): RowChoice | null {
+export function trailingChoice(row: DownloadRow): TrailingChoice | null {
   switch (row.state) {
     case "complete":
       return "play";

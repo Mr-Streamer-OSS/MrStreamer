@@ -53,9 +53,6 @@ export const DEFAULT_TITLE_LANGUAGE: TitleLanguage = "en";
 
 const WORD_END = /[\s-]/;
 
-/** Provider conventions used by existing catalogue suitability ranking. */
-const MULTI = new Set(["MULTI", "MULTI AUDIO", "MULTISUB", "MULTI SUB", "VO"]);
-
 /** Only these name marks hint at several audio languages in a filter. */
 const MULTI_AUDIO = new Set(["MULTI", "MULTI AUDIO"]);
 
@@ -118,7 +115,7 @@ export function suitability(tags: readonly string[], language: string): number {
 
     if (marked?.code === language) return 4;
 
-    if (MULTI.has(mark)) multi = true;
+    if (Object.hasOwn(MULTI_NAMES, mark)) multi = true;
     else if (marked && subtitles) subtitled = true;
     else if (marked) dubbed = true;
   }

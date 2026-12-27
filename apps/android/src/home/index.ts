@@ -413,7 +413,7 @@ export function startViewing(): () => void {
 
               if (!title) continue;
               void library()
-                .details({ ...title, ...media.version })
+                .details({ ...title, ...media.version }, undefined, { metadata: false })
                 .then((details) => {
                   const current = player.state.get();
 
@@ -496,7 +496,10 @@ export async function resumeEntry(entry: Continuing) {
     const reader = version && model.reader(version.subscriptionId);
 
     if (!version || !reader) return "details" as const;
-    const details = await model.details({ ...entry.title, ...version });
+
+    const details = await model.details({ ...entry.title, ...version }, undefined, {
+      metadata: false,
+    });
 
     if (superseded()) return "superseded" as const;
 

@@ -224,8 +224,8 @@ export function matchesRecording(recording: Recording, query: string): boolean {
   );
 }
 
-export function useRecordings() {
-  return useQuery(recordingsQuery());
+export function useRecordings(options?: { readonly refetchOnMount?: "always" }) {
+  return useQuery({ ...recordingsQuery(), ...options });
 }
 
 const storageQuery = () =>
@@ -268,7 +268,7 @@ export function confirmQuit(): Promise<null> {
 }
 
 /** Whether `recording`'s time goes on: it records, or waits paused to record the rest. */
-export const isLive = (recording: Recording) =>
+export const isLive = (recording: Pick<Recording, "status">) =>
   recording.status.kind === "recording" || recording.status.kind === "paused";
 
 /** The recordings whose time goes on, the one that stops last first. */
@@ -316,13 +316,7 @@ export function useAnyRecording(): boolean {
 export function useRecordingOf(channel: OwnedId): Recording | null {
   const { data } = useRecordings();
 
-  return (
-    data?.find(
-      (each) =>
-        (each.status.kind === "recording" || each.status.kind === "paused") &&
-        sameOwned(each.channel, channel),
-    ) ?? null
-  );
+  return data?.find((each) => isLive(each) && sameOwned(each.channel, channel)) ?? null;
 }
 
 /**
@@ -486,7 +480,7 @@ function pausedText(why: RecordingGapReason, since: string): string {
 }
 
 /** Why a schedule recorded late, or not at all. */
-function missText(why: ScheduleMiss): string {
+export function missText(why: ScheduleMiss): string {
   switch (why) {
     case "away":
       return t("Mr. Streamer wasn't open, or the computer slept.");

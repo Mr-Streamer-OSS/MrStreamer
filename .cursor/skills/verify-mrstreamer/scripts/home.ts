@@ -49,7 +49,6 @@ export async function homeScenario(d: Driver, counts: () => Record<string, numbe
   await d.wait(async () => !(await d.exists(byText("header button", "Watchlist"))));
   await d.capture("home-no-history");
   await customize();
-  await d.wait(() => d.exists(controls));
   expect(
     (await d.evaluate<number>(`${controls}.querySelectorAll('li').length`)) === 8,
     "Empty rows unavailable to edit",
@@ -98,8 +97,8 @@ export async function homeScenario(d: Driver, counts: () => Record<string, numbe
   await d.quit();
   await d.launch();
   await d.wait(() => d.exists(byText("header button", "Home")));
-  expect(JSON.stringify(await prefs()) === JSON.stringify(kept), "Home changes lost after restart");
   const afterRestart = await prefs();
+  expect(JSON.stringify(afterRestart) === JSON.stringify(kept), "Home changes lost after restart");
   expect(
     afterRestart[1]?.id === "watchlist" && afterRestart[1].visible === false,
     "Hidden reordered Watchlist returned after restart",
@@ -291,7 +290,7 @@ export async function homeScenario(d: Driver, counts: () => Record<string, numbe
     hiddenFullWatchlist: true,
     hiddenAfterMove: afterHiddenMove,
     hiddenAfterRestart: afterRestart,
-    restartPreferences: kept,
+    restartPreferences: afterRestart,
     reset: true,
     recommendations: recs,
     timing,

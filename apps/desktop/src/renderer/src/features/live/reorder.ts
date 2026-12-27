@@ -65,9 +65,9 @@ interface Draft {
    * `saving` until the main process answered and the list it names is read, and nothing moves
    * meanwhile. `failed` keeps the draft to send again. `changed` when the favourites or the list
    * are no longer the ones read: the draft can't be saved, only read again, which `reading` waits
-   * for.
+   * for, and `reload-failed` keeps the editor open so Reload can be tried again.
    */
-  readonly status: "editing" | "saving" | "failed" | "changed" | "reading";
+  readonly status: "editing" | "saving" | "failed" | "changed" | "reading" | "reload-failed";
   /**
    * The id the order is sent under: again for a retry, another once the order changed. While
    * the favourites are read again, what names that read.
@@ -366,7 +366,10 @@ export function useListOrder(
 
   /**
    * Starts over from the favourites or the list as the main process has them, which refused the
-   * order: what this page holds of them may be as old as the draft.
+   * order: what this page holds of them may be as old as the draft. Reads go directly to IPC first
+   * and only update the cache once both the list and its channels succeed without newer cache
+   * updates arriving in flight, so a failed reload keeps the existing list data and leaves the
+   * editor open for Retry/Reload.
    */
   const reload = (from: Draft) => {
     const token = crypto.randomUUID();
@@ -374,28 +377,174 @@ export function useListOrder(
     void (async (): Promise<Draft | null> => {
       const { channel, asked } = from.focus;
       const kept = from.ordered;
+      const viewingKey = queries.viewing().queryKey;
+      const listsKey = queries.customLists().queryKey;
 
-      // Only what the draft orders is read again, then the channels it shows.
+      const snapshot = (queryKey: readonly unknown[]) => {
+        const state = client.getQueryState(queryKey);
+
+        return { data: state?.data, updatedAt: state?.dataUpdatedAt ?? 0 };
+      };
+
+      const changedSince = (
+        queryKey: readonly unknown[],
+        before: { readonly data: unknown; readonly updatedAt: number },
+      ) => {
+        const now = client.getQueryState(queryKey);
+
+        return now?.data !== before.data || (now?.dataUpdatedAt ?? 0) !== before.updatedAt;
+      };
+
+      const browseFor = async (
+        viewing: Viewing | undefined,
+        customLists: readonly CustomList[] | undefined,
+      ) => {
+        const request = browseQuery(
+          useUi.getState().list,
+          viewing,
+          "viewer",
+          currentPreferences(client),
+          customLists,
+        );
+
+        if (request.scope.kind === "channels" && request.scope.channels.length === 0)
+          return { key: null, result: null, before: null };
+
+        const queryKey = queries.browse(request).queryKey;
+        const before = snapshot(queryKey);
+
+        return {
+          key: queryKey,
+          before,
+          result: await call("library.browse", request),
+        };
+      };
+
+      // Only what the draft orders is read again, then the channels it shows. If a newer update
+      // lands in the cache while channels are in flight, preserve it and reread its channels once.
       if (kept.kind === "favourites") {
-        const viewing = await client.fetchQuery({ ...queries.viewing(), staleTime: 0 });
-        const listed = await read(viewing, client.getQueryData(queries.customLists().queryKey));
+        let viewingBefore = snapshot(viewingKey);
+        let viewing = await call("viewing.get");
 
-        if (!listed || !connected(from.saved)) return null;
-        const ordered = { kind: "favourites", original: viewing.favourites } as const;
+        if (!connected(from.saved)) return null;
 
-        return drafted(from.saved, ordered, listed, channel, asked + 1);
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (changedSince(viewingKey, viewingBefore)) {
+            const newer = client.getQueryData(viewingKey);
+
+            if (newer) {
+              viewing = newer;
+              viewingBefore = snapshot(viewingKey);
+            }
+          }
+
+          const browsed = await browseFor(viewing, client.getQueryData(listsKey));
+
+          if (!connected(from.saved)) return null;
+
+          if (changedSince(viewingKey, viewingBefore)) {
+            const newer = client.getQueryData(viewingKey);
+
+            if (newer && attempt < 2) {
+              viewing = newer;
+              viewingBefore = snapshot(viewingKey);
+              continue;
+            }
+
+            throw new Error("Reload interrupted by concurrent updates");
+          }
+
+          if (
+            browsed.key &&
+            browsed.result &&
+            browsed.before &&
+            !changedSince(browsed.key, browsed.before)
+          )
+            client.setQueryData(browsed.key, browsed.result);
+          client.setQueryData(viewingKey, viewing);
+
+          const latestViewing = client.getQueryData(viewingKey) ?? viewing;
+          const listed = browsed.key ? client.getQueryData(browsed.key)?.channels : [];
+
+          if (!listed) return null;
+          const ordered = { kind: "favourites", original: latestViewing.favourites } as const;
+
+          return drafted(from.saved, ordered, listed, channel, asked + 1);
+        }
+
+        throw new Error("Reload interrupted by concurrent updates");
       }
 
-      const lists = await client.fetchQuery({ ...queries.customLists(), staleTime: 0 });
-      const own = lists.find((each) => each.id === kept.list.id);
-      const listed = await read(client.getQueryData(queries.viewing().queryKey), lists);
+      let listsBefore = snapshot(listsKey);
+      let lists = await call("customLists.get");
 
-      if (!own || !listed || !connected(from.saved)) return null;
+      if (!connected(from.saved)) return null;
 
-      return drafted(from.saved, { kind: "custom", list: own }, listed, channel, asked + 1);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (changedSince(listsKey, listsBefore)) {
+          const newer = client.getQueryData(listsKey);
+
+          if (newer) {
+            lists = newer;
+            listsBefore = snapshot(listsKey);
+          }
+        }
+
+        const own = lists.find((each) => each.id === kept.list.id);
+
+        if (!own) {
+          if (!changedSince(listsKey, listsBefore)) client.setQueryData(listsKey, lists);
+
+          return null;
+        }
+
+        const browsed = await browseFor(client.getQueryData(viewingKey), lists);
+
+        if (!connected(from.saved)) return null;
+
+        if (changedSince(listsKey, listsBefore)) {
+          const newer = client.getQueryData(listsKey);
+
+          if (newer && attempt < 2) {
+            lists = newer;
+            listsBefore = snapshot(listsKey);
+            continue;
+          }
+
+          throw new Error("Reload interrupted by concurrent updates");
+        }
+
+        if (
+          browsed.key &&
+          browsed.result &&
+          browsed.before &&
+          !changedSince(browsed.key, browsed.before)
+        )
+          client.setQueryData(browsed.key, browsed.result);
+        client.setQueryData(listsKey, lists);
+
+        const latestLists = client.getQueryData(listsKey) ?? lists;
+        const latestOwn = latestLists.find((each) => each.id === kept.list.id);
+        const listed = browsed.key ? client.getQueryData(browsed.key)?.channels : [];
+
+        if (!latestOwn || !listed) return null;
+
+        return drafted(from.saved, { kind: "custom", list: latestOwn }, listed, channel, asked + 1);
+      }
+
+      throw new Error("Reload interrupted by concurrent updates");
     })().then(
       (fresh) => answer(token, () => fresh),
-      () => answer(token, () => null),
+      () =>
+        answer(token, (sent) =>
+          connected(sent.saved)
+            ? {
+                ...sent,
+                status: "reload-failed",
+                focus: { ...sent.focus, asked: sent.focus.asked + 1 },
+              }
+            : null,
+        ),
     );
   };
 
@@ -445,7 +594,7 @@ export function useListOrder(
     confirm: () => {
       if (!draft || waiting) return;
 
-      if (draft.status === "changed") reload(draft);
+      if (draft.status === "changed" || draft.status === "reload-failed") reload(draft);
       else save(draft);
     },
     cancel: () => {

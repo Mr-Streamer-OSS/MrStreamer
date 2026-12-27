@@ -10,6 +10,7 @@ import type {
   IpcInput,
   IpcMethod,
   IpcOutput,
+  IpcReply,
 } from "@mrstreamer/contracts/ipc";
 
 let selectedProfile: ActiveProfile | null = null;
@@ -67,6 +68,13 @@ export function callForProfile<M extends IpcMethod>(
   return currentProfile(owner) ? call(method, ...args) : Promise.reject(profileChanged());
 }
 
+/** What the main process answered, or throws `AppFailure` carrying its typed error. */
+function valueOf<Value>(reply: IpcReply<Value>): Value {
+  if (!reply.ok) throw new AppFailure(reply.error);
+
+  return "json" in reply ? (JSON.parse(reply.json) as Value) : reply.value;
+}
+
 /** Calls the main process. Resolves with the result or throws `AppFailure` carrying a typed error. */
 export async function call<M extends IpcMethod>(
   method: M,
@@ -78,17 +86,16 @@ export async function call<M extends IpcMethod>(
   const transport: IpcArgs<M> =
     owner && ownedByProfile(method) ? [{ __profile: owner, input: args[0] }] : args;
 
-  const result = await window.mrStreamer.invoke(method, ...transport);
+  const reply = await window.mrStreamer.invoke(method, ...transport);
 
   if (ownedByProfile(method) && (!currentProfile(owner) || generation !== profileGeneration))
     throw profileChanged();
 
-  if (!result.ok) throw new AppFailure(result.error);
+  const value = valueOf(reply);
 
-  if (type.keywords.object.root.allows(result.value))
-    replyOwners.set(result.value, { owner, generation });
+  if (type.keywords.object.root.allows(value)) replyOwners.set(value, { owner, generation });
 
-  return result.value;
+  return value;
 }
 
 /** Subscribes to an event from the main process. Returns the unsubscribe function. */
@@ -116,19 +123,18 @@ export async function searchCall<
   signal.addEventListener("abort", cancel, { once: true });
 
   try {
-    const result = await window.mrStreamer.invoke(method, {
+    const reply = await window.mrStreamer.invoke(method, {
       __profile: owner ?? undefined,
       input: { ...input, request },
     });
 
     if (!currentProfile(owner) || generation !== profileGeneration) throw profileChanged();
 
-    if (!result.ok) throw new AppFailure(result.error);
+    const value = valueOf(reply);
 
-    if (type.keywords.object.root.allows(result.value))
-      replyOwners.set(result.value, { owner, generation });
+    if (type.keywords.object.root.allows(value)) replyOwners.set(value, { owner, generation });
 
-    return result.value;
+    return value;
   } finally {
     signal.removeEventListener("abort", cancel);
   }

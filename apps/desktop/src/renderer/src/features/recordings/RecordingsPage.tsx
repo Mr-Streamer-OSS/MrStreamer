@@ -63,6 +63,7 @@ import {
   formatLimit,
   isLive,
   matchesRecording,
+  missText,
   outcome,
   placeText,
   playRecording,
@@ -185,7 +186,7 @@ export function RecordingsPage({ standalone = false }: { standalone?: boolean })
                 : { title: t("Recordings"), count };
 
   // Standing alone, nothing is scheduled and nothing follows a rule.
-  const shelves: { id: RecordingsShelf; label: string; count: number | null }[] = [
+  const shelves: Shelf[] = [
     { id: "overview", label: t("Overview"), count: null },
     { id: "recorded", label: t("Recorded"), count: recordedCount },
     ...(standalone
@@ -209,6 +210,16 @@ export function RecordingsPage({ standalone = false }: { standalone?: boolean })
       ? [{ id: "other" as const, label: t("Other"), count: other.length }]
       : []),
   ];
+
+  const shelfButton = (each: Shelf) => (
+    <ShelfButton
+      key={each.id}
+      label={each.label}
+      count={each.count}
+      current={!searching && showing === each.id}
+      onClick={() => show(each.id)}
+    />
+  );
 
   // Where this viewer got to, and why that can't be said while the read fails.
   const places = resume.data?.places;
@@ -262,27 +273,11 @@ export function RecordingsPage({ standalone = false }: { standalone?: boolean })
               className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
             />
           </label>
-          {shelves.map((each) => (
-            <ShelfButton
-              key={each.id}
-              label={each.label}
-              count={each.count}
-              current={!searching && showing === each.id}
-              onClick={() => show(each.id)}
-            />
-          ))}
+          {shelves.map(shelfButton)}
           {groupShelves.length > 0 && (
             <span aria-hidden className="my-2.5 h-px flex-none bg-border" />
           )}
-          {groupShelves.map((each) => (
-            <ShelfButton
-              key={each.id}
-              label={each.label}
-              count={each.count}
-              current={!searching && showing === each.id}
-              onClick={() => show(each.id)}
-            />
-          ))}
+          {groupShelves.map(shelfButton)}
           <span className="flex-1" />
           {storage && <StorageLine storage={storage} settings={!standalone} />}
         </nav>
@@ -402,7 +397,14 @@ export function RecordingsPage({ standalone = false }: { standalone?: boolean })
   );
 }
 
-/** One place on the side: its name and how many it holds, marked while it shows. */
+/** One place on the side: its name and how many it holds. */
+interface Shelf {
+  readonly id: RecordingsShelf;
+  readonly label: string;
+  readonly count: number | null;
+}
+
+/** A place on the side, marked while it shows. */
 function ShelfButton({
   label,
   count,
@@ -1431,10 +1433,7 @@ function standing(
     case "retrying":
       return {
         word: t("Trying again"),
-        reason:
-          status.why === "stream"
-            ? t("The stream couldn't be opened.")
-            : t("It couldn't be written to this computer."),
+        reason: missText(status.why),
       };
     case "recording":
       return {

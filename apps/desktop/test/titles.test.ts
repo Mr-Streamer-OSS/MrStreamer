@@ -706,10 +706,9 @@ describe.skipIf(!hasTools)("movies and episodes", { timeout: 20_000 }, () => {
 
     const run = await play(`${session.url}?start=12&audio=1`);
 
-    // Keyframes every 5 seconds: a start at 12 shows the picture from 10, counted from its first
-    // frame's decoding time, a few frames earlier.
-    expect(Number(run.response.headers.get("x-start"))).toBeGreaterThan(9.8);
-    expect(Number(run.response.headers.get("x-start"))).toBeLessThanOrEqual(10);
+    // Keyframes every 5 seconds: a start at 12 shows the picture from the 10 s keyframe's
+    // presentation time (FFmpeg 6 reports -0.021 s audio preroll as origin, so x-start is ~10.02).
+    expect(Number(run.response.headers.get("x-start"))).toBeCloseTo(10, 1);
     expect(run.body.subarray(4, 8).toString()).toBe("ftyp");
     // E-AC-3 becomes AAC here, because the player decodes no E-AC-3; H.264 stays as it is.
     expect(run.streams.map((stream) => stream.codec_name)).toEqual(["h264", "aac"]);
@@ -732,9 +731,8 @@ describe.skipIf(!hasTools)("movies and episodes", { timeout: 20_000 }, () => {
     expect(text.before.lines.map(tenths)).toEqual([["17.0", "19.0", "Seventeen"]]);
     const run = await text.run("&audio=1");
 
-    // With subtitles on, the picture starts at the keyframe before the position all the same.
-    expect(Number(run.response.headers.get("x-start"))).toBeGreaterThan(14.8);
-    expect(Number(run.response.headers.get("x-start"))).toBeLessThanOrEqual(15);
+    // With subtitles on, the picture starts at the 15 s keyframe's presentation time all the same.
+    expect(Number(run.response.headers.get("x-start"))).toBeCloseTo(15, 1);
     // The run sends nothing that began before its position again.
     expect(text.lines).toEqual(text.before.lines);
     await dispose();
@@ -1965,7 +1963,8 @@ describe.skipIf(!hasTools)("movies and episodes", { timeout: 20_000 }, () => {
       expect(performance.now() - began).toBeGreaterThan(timeout);
 
       // FFmpeg 6 includes 46 ms of audio preroll in this file's origin; newer versions don't.
-      // The copied picture must still begin at the fixture's 29.2-second keyframe.
+      // The copied picture must still begin at the fixture's 29.4-second keyframe presentation time
+      // (its decoding time is 29.2 s, one frame earlier at 5 fps).
       const origin = spawnSync(
         FFPROBE,
         [
@@ -1982,7 +1981,7 @@ describe.skipIf(!hasTools)("movies and episodes", { timeout: 20_000 }, () => {
 
       expect(origin.status).toBe(0);
       expect(Number(run.response.headers.get("x-start")) + Number(origin.stdout)).toBeCloseTo(
-        29.2,
+        29.4,
         2,
       );
       expect(picturesOf(run.body).decoded).toBeGreaterThan(0);

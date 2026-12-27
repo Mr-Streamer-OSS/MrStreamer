@@ -1,9 +1,9 @@
-import type { PaneRefusal } from "@mrstreamer/contracts/playback";
+import type { PaneId, PaneRefusal } from "@mrstreamer/contracts/playback";
 import { sameProfile, type ActiveProfile } from "@mrstreamer/contracts/profiles";
 import type { ProfileAdmission } from "../services/profiles.ts";
 import { allowsApproval } from "../services/profile-policy.ts";
 import type { Profiles } from "../platform/profile-store.ts";
-import { ownedId } from "@mrstreamer/contracts/subscription";
+import { ownedId, type OwnedId } from "@mrstreamer/contracts/subscription";
 import { Failed } from "@mrstreamer/core/failure";
 import { t } from "@mrstreamer/core/i18n";
 import { observeOpen } from "../analytics/playback.ts";
@@ -103,6 +103,24 @@ export function playbackHandlers({
   const paneResult = <A>(work: Effect.Effect<A, Failed | PaneRefusal>) =>
     Effect.catchTag(work, "PaneRefused", (refusal) => Effect.succeed(refusal));
 
+  /** Runs `read` for a pane whose session is still the active owner's. */
+  const paneRead = <A>(
+    {
+      paneId,
+      channel,
+      sessionId,
+    }: { readonly paneId: PaneId; readonly channel: OwnedId; readonly sessionId: string },
+    read: () => Effect.Effect<A, Failed | PaneRefusal>,
+  ) =>
+    paneResult(
+      Effect.gen(function* () {
+        const owner = yield* profiles.active;
+        yield* playback.paneSession(paneId, owner, channel, sessionId, "existing");
+
+        return yield* read();
+      }),
+    );
+
   const arrived = Effect.gen(function* () {
     const arrival = yield* Effect.serviceOption(CurrentPaneArrival);
 
@@ -189,96 +207,15 @@ export function playbackHandlers({
           return null;
         }),
       ),
-    "playback.paneTimeline": (input) =>
-      paneResult(
-        Effect.gen(function* () {
-          const owner = yield* profiles.active;
-          yield* playback.paneSession(
-            input.paneId,
-            owner,
-            input.channel,
-            input.sessionId,
-            "existing",
-          );
-
-          return yield* playback.timeline(input.sessionId);
-        }),
-      ),
+    "playback.paneTimeline": (input) => paneRead(input, () => playback.timeline(input.sessionId)),
     "playback.paneSeek": (input) =>
-      paneResult(
-        Effect.gen(function* () {
-          const owner = yield* profiles.active;
-          yield* playback.paneSession(
-            input.paneId,
-            owner,
-            input.channel,
-            input.sessionId,
-            "existing",
-          );
-
-          return yield* playback.seekLive(input.sessionId, input.at, input.audio);
-        }),
-      ),
-    "playback.paneTracks": (input) =>
-      paneResult(
-        Effect.gen(function* () {
-          const owner = yield* profiles.active;
-          yield* playback.paneSession(
-            input.paneId,
-            owner,
-            input.channel,
-            input.sessionId,
-            "existing",
-          );
-
-          return yield* playback.tracks(input.sessionId);
-        }),
-      ),
-    "playback.panePlaying": (input) =>
-      paneResult(
-        Effect.gen(function* () {
-          const owner = yield* profiles.active;
-          yield* playback.paneSession(
-            input.paneId,
-            owner,
-            input.channel,
-            input.sessionId,
-            "existing",
-          );
-
-          return yield* playback.playing(input.sessionId);
-        }),
-      ),
+      paneRead(input, () => playback.seekLive(input.sessionId, input.at, input.audio)),
+    "playback.paneTracks": (input) => paneRead(input, () => playback.tracks(input.sessionId)),
+    "playback.panePlaying": (input) => paneRead(input, () => playback.playing(input.sessionId)),
     "playback.paneFailure": (input) =>
-      paneResult(
-        Effect.gen(function* () {
-          const owner = yield* profiles.active;
-          yield* playback.paneSession(
-            input.paneId,
-            owner,
-            input.channel,
-            input.sessionId,
-            "existing",
-          );
-
-          return yield* playback.failure(input.sessionId, input.selector);
-        }),
-      ),
+      paneRead(input, () => playback.failure(input.sessionId, input.selector)),
     "playback.paneDiagnostic": (input) =>
-      paneResult(
-        Effect.gen(function* () {
-          const owner = yield* profiles.active;
-          yield* playback.paneSession(
-            input.paneId,
-            owner,
-            input.channel,
-            input.sessionId,
-            "existing",
-          );
-
-          return yield* playback.diagnostic(input.sessionId);
-        }),
-      ),
+      paneRead(input, () => playback.diagnostic(input.sessionId)),
     "playback.paneCapacity": ({ channel }) =>
       Effect.andThen(library.channel(channel), playback.paneCapacity(channel)),
     "playback.open": (

@@ -122,8 +122,15 @@ vi.mock("../src/live/chrome.tsx", () => ({
     trailing?: ReactNode;
     leading: { onPress: () => void };
   }) => h("header", {}, h("button", { onClick: leading.onPress }, "Back"), title, trailing),
-  TextButton: ({ label, onPress }: { label: string; onPress: () => void }) =>
-    h("button", { onClick: onPress }, label),
+  TextButton: ({
+    label,
+    accessibilityLabel,
+    onPress,
+  }: {
+    label: string;
+    accessibilityLabel?: string;
+    onPress: () => void;
+  }) => h("button", { onClick: onPress, "aria-label": accessibilityLabel }, label),
 }));
 
 vi.mock("react-native", () => ({

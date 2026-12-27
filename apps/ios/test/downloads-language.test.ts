@@ -139,6 +139,8 @@ vi.mock("../src/downloads.ts", async () => {
         () => scenario.list,
       ),
     downloadList: () => scenario.list,
+    useDownloadsStorageStatus: () => ({ kind: "ready" }),
+    retryDownloads: () => true,
     useDownloadOf: () => undefined,
     addDownload: async () => undefined,
     playDownload: (id: string) => scenario.asked.push(`play ${id}`),

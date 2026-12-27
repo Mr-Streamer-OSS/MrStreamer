@@ -342,7 +342,6 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
   );
 
   await search("Weekly 49");
-  await d.wait(async () => (await d.evaluate<number>(rows)) > 0);
   await d.click(
     "Open future programme",
     "[...document.querySelectorAll('[data-guide-row]')].find(e => /, Weekly 49(?:,|$)/.test(e.getAttribute('aria-label')))",
@@ -383,7 +382,6 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
   );
   d.observed.searchReminderPersistedAndRemoved = true;
   await search("Weekly 48");
-  await d.wait(async () => (await d.evaluate<number>(rows)) > 0);
   await d.click(
     "Open on-now programme",
     "[...document.querySelectorAll('[data-guide-row]')].find(e => /, Weekly 48(?:,|$)/.test(e.getAttribute('aria-label')))",

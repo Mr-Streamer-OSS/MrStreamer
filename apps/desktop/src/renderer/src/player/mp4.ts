@@ -124,15 +124,8 @@ export function createMp4VideoShift(advanceMs: number) {
 
         const type = fourCC(view, 4);
 
-        // Size 0 means box extends to EOF; pass straight through.
-        if (size === 0) {
-          out.push(data.subarray(offset));
-          passRemaining = -1;
-          offset = data.length;
-          break;
-        }
-
-        // Malformed box header: pass remaining bytes through untouched so MSE reports its own error.
+        // Size 0 means the box runs to the end of the file; any other size here is malformed. Pass the
+        // remaining bytes through untouched either way, so MSE reports its own error.
         if (!Number.isSafeInteger(size) || size < header) {
           out.push(data.subarray(offset));
           passRemaining = -1;

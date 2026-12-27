@@ -142,11 +142,6 @@ void mr_guide_disk_destroy(mr_guide_disk *disk) {
   pthread_mutex_unlock(&disk->lock);
   if (!remaining) { pthread_mutex_destroy(&disk->lock); free(disk->root); free(disk); }
 }
-int mr_guide_disk_check(mr_guide_disk *disk) {
-  pthread_mutex_lock(&disk->lock);
-  int code = capacity(disk, 0, 0, NULL, NULL);
-  pthread_mutex_unlock(&disk->lock); return code;
-}
 mr_guide_disk_stats mr_guide_disk_inspect(mr_guide_disk *disk) {
   pthread_mutex_lock(&disk->lock); mr_guide_disk_stats stats = disk->stats;
   pthread_mutex_unlock(&disk->lock); return stats;
@@ -177,7 +172,7 @@ int mr_guide_disk_write(mr_guide_disk *disk, const char *path, int fd, const voi
 int mr_guide_disk_open(mr_guide_disk *disk, const char *path) {
   pthread_mutex_lock(&disk->lock);
   int fd = -1;
-  if (owned(disk, path) && capacity(disk, 0, 0, NULL, NULL) == SQLITE_OK) fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+  if (owned(disk, path)) fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
   pthread_mutex_unlock(&disk->lock);
   return fd;
 }
@@ -214,8 +209,7 @@ int mr_guide_disk_replace(mr_guide_disk *disk, const char *source, const char *t
   pthread_mutex_lock(&disk->lock);
   int code = SQLITE_CANTOPEN;
   if (owned(disk, source) && owned(disk, target)) {
-    code = capacity(disk, 0, 0, NULL, NULL);
-    if (code == SQLITE_OK && rename(source, target)) code = SQLITE_IOERR_WRITE;
+    code = rename(source, target) ? SQLITE_IOERR_WRITE : SQLITE_OK;
   }
   pthread_mutex_unlock(&disk->lock); return code;
 }

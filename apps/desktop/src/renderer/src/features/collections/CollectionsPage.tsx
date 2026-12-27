@@ -29,6 +29,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { menuItem, menuSurface } from "../../components/ui/menu.ts";
 import { appError, describeError } from "../../lib/errors.ts";
 import { profileOwner } from "../../lib/ipc.ts";
+import { titlePrivacyGeneration } from "../../lib/preferences.ts";
 import { useSourceOf } from "../../lib/queries.ts";
 import { cn } from "../../lib/utils.ts";
 import { kindLabel } from "../../lib/watchlist.ts";
@@ -178,7 +179,10 @@ function Members({
   collection: CollectionSummary | null;
   others: readonly CollectionSummary[];
   active: boolean;
-  commit: (change: CollectionChange | readonly CollectionChange[]) => Promise<void>;
+  commit: (
+    change: CollectionChange | readonly CollectionChange[],
+    onApplied?: (change: CollectionChange) => void,
+  ) => Promise<void>;
 }) {
   const { pages, load } = usePages(id);
 
@@ -189,9 +193,17 @@ function Members({
   const byPage = new Map(pages.map((page, index) => [page, loaded[index]?.data]));
   const total = byPage.get(0)?.total ?? null;
   const error = loaded.find((each) => each.error)?.error ?? null;
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
 
-  const complete = !!collection && loaded.every((each) => each.isSuccess);
+  const [picked, setPicked] = useState<
+    ReadonlyMap<string, { readonly member: CollectionMember; readonly privacy: number }>
+  >(new Map());
+
+  // Increments only on explicit user pick/unpick so partial removals keep the failure bar mounted.
+  const [selectionRevision, setSelectionRevision] = useState(0);
+  const [savingPicked, setSavingPicked] = useState(false);
+  const privacy = titlePrivacyGeneration();
+
+  const completePages = !!collection && loaded.every((each) => each.isSuccess && !each.isFetching);
 
   // Keep only current admitted page members, including their latest display facts.
   const admitted = new Map(
@@ -200,26 +212,84 @@ function Members({
       .map((member) => [collectionKey(member), member]),
   );
 
-  const selected = [...picked].flatMap((key) => {
-    const member = admitted.get(key);
+  const pageCount = total === null ? 0 : Math.ceil(total / PAGE);
 
-    return member ? [member] : [];
+  const allPagesLoaded =
+    total !== null &&
+    Array.from({ length: pageCount }, (_, index) => index).every(
+      (page) => byPage.get(page) !== undefined,
+    );
+
+  const manual = !!collection && isManual(collection);
+
+  // When a manual collection has unloaded pages, verify any picked member missing from loaded pages
+  // authoritatively via `collections.memberships` before pruning so items shifted onto an unloaded
+  // page stay retryable. Smart collections are skipped by `collections.memberships`, so keep each
+  // unloaded pick only while its own privacy generation matches the current one.
+  const missing =
+    completePages && !allPagesLoaded && manual
+      ? [...picked.entries()].flatMap(([key, entry]) =>
+          admitted.has(key) ? [] : [[key, entry] as const],
+        )
+      : [];
+
+  const verified = useQueries({
+    queries: missing.map(([, entry]) => collectionQueries.memberships(entry.member)),
   });
+
+  // Retain unloaded picks when confirmed by `memberships` (authoritative under current privacy),
+  // when `memberships` fails without a privacy reset since that item was picked, or on unloaded
+  // smart-collection pages whose own pick generation matches current privacy.
+  const retainedUnloaded = new Map<
+    string,
+    { readonly member: CollectionMember; readonly privacy: number }
+  >(
+    completePages && !allPagesLoaded && !manual
+      ? [...picked.entries()].filter(
+          ([key, entry]) => !admitted.has(key) && entry.privacy === privacy,
+        )
+      : missing.flatMap(([key, entry], index) => {
+          const query = verified[index];
+
+          if (query?.isSuccess && query.data.includes(id))
+            return [[key, { member: entry.member, privacy }] as const];
+
+          if (query?.isError && entry.privacy === privacy) return [[key, entry] as const];
+
+          return [];
+        }),
+  );
+
+  const complete =
+    completePages && verified.every((each) => (each.isSuccess || each.isError) && !each.isFetching);
+
+  const selectedEntries = [...picked.keys()].flatMap((key) => {
+    const fresh = admitted.get(key);
+
+    if (fresh) return [[key, { member: fresh, privacy }] as const];
+    const retained = retainedUnloaded.get(key);
+
+    return retained ? [[key, retained] as const] : [];
+  });
+
+  const selected = selectedEntries.map(([, entry]) => entry.member);
 
   useEffect(() => {
-    if (complete && selected.length !== picked.size)
-      setPicked(new Set(selected.map(collectionKey)));
+    if (complete && selectedEntries.length !== picked.size) setPicked(new Map(selectedEntries));
   });
 
-  const pick = (member: CollectionMember) =>
+  const pick = (member: CollectionMember) => {
+    if (savingPicked) return;
+    setSelectionRevision((current) => current + 1);
     setPicked((now) => {
-      const next = new Set(now);
+      const next = new Map(now);
       const key = collectionKey(member);
 
-      if (!next.delete(key)) next.add(key);
+      if (!next.delete(key)) next.set(key, { member, privacy });
 
       return next;
     });
+  };
 
   const rules = collection?.rules;
   // Matches already shown stay while a later read of them fails; they were admitted when read.
@@ -261,13 +331,17 @@ function Members({
     <>
       {picked.size > 0 && (
         <Picked
-          key={JSON.stringify([...picked])}
+          key={selectionRevision}
           collection={collection}
           ready={!!collection && selected.length === picked.size}
           others={others}
           picked={selected}
           commit={commit}
-          onDone={() => setPicked(new Set())}
+          onSaving={setSavingPicked}
+          onDone={() => {
+            setSavingPicked(false);
+            setPicked(new Map());
+          }}
         />
       )}
       {!collection ? null : stale ? (
@@ -404,8 +478,8 @@ function MemberTile({
 
 /**
  * "3 selected", with Add to collection, Remove from this one (unless rules pick its members) and
- * Done. Each sends one change per title, in order; a refused one says so, and Retry sends them all
- * again, which stores each once.
+ * Done. Each sends one change per title, in order; a refused one says so, and Retry sends the
+ * remaining unapplied changes again while keeping any already-completed removals in view.
  */
 function Picked({
   collection,
@@ -413,57 +487,91 @@ function Picked({
   others,
   picked,
   commit,
+  onSaving,
   onDone,
 }: {
   collection: CollectionSummary | null;
   ready: boolean;
   others: readonly CollectionSummary[];
   picked: readonly CollectionMember[];
-  commit: (changes: readonly CollectionChange[]) => Promise<void>;
+  commit: (
+    changes: readonly CollectionChange[],
+    onApplied?: (change: CollectionChange) => void,
+  ) => Promise<void>;
+  onSaving: (saving: boolean) => void;
   onDone: () => void;
 }) {
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+      onSaving(false);
+    };
+  }, [onSaving]);
 
   const [failed, setFailed] = useState<{
     readonly targets: readonly { id: string; present: boolean; key: string }[];
+    readonly completed: number;
+    readonly total: number;
+    readonly removing: boolean;
     readonly problem: CollectionProblem;
     readonly then: () => void;
   } | null>(null);
+
+  const pickedByKey = new Map(picked.map((each) => [collectionKey(each), each]));
+
+  const remainingTargets = failed
+    ? failed.targets.filter((target) => pickedByKey.has(target.key))
+    : [];
+
+  // Drop obsolete retry payloads only once no pending targets remain in the admitted selection.
+  useEffect(() => {
+    if (ready && failed && remainingTargets.length === 0) setFailed(null);
+  }, [ready, failed, remainingTargets.length]);
 
   // `then` follows once they are all stored, after Retry too.
   const send = async (changes: readonly CollectionChange[], then = () => {}) => {
     if (busy.current) return;
     busy.current = true;
     setSaving(true);
+    onSaving(true);
     setFailed(null);
+    const applied = new Set<string>();
 
     try {
-      await commit(changes);
+      await commit(changes, (change) => {
+        if (change.kind === "member") applied.add(collectionKey(change.title));
+      });
 
       if (mounted.current) then();
     } catch (cause) {
       if (!mounted.current) return;
 
+      const unapplied = changes.flatMap((change) =>
+        change.kind === "member" && !applied.has(collectionKey(change.title))
+          ? [{ id: change.id, present: change.present, key: collectionKey(change.title) }]
+          : [],
+      );
+
       setFailed({
-        targets: changes.flatMap((change) =>
-          change.kind === "member"
-            ? [{ id: change.id, present: change.present, key: collectionKey(change.title) }]
-            : [],
-        ),
+        targets: unapplied,
+        completed: applied.size,
+        total: changes.length,
+        removing: changes.every((change) => change.kind === "member" && !change.present),
         problem: problemOf(cause),
         then,
       });
     } finally {
       busy.current = false;
-      setSaving(false);
+
+      if (mounted.current) {
+        setSaving(false);
+        onSaving(false);
+      }
     }
   };
 
@@ -530,24 +638,29 @@ function Picked({
             {t("Remove from {name}", { name: collection.name })}
           </Button>
         )}
-        <Button variant="ghost" size="sm" onClick={onDone}>
+        <Button variant="ghost" size="sm" disabled={saving} onClick={onDone}>
           {t("Done")}
         </Button>
       </div>
-      {failed && (
+      {failed && remainingTargets.length > 0 && (
         <p role="alert" className="flex items-baseline gap-3 pt-1 text-xs">
-          <span className="text-destructive">{failed.problem.text}</span>
+          <span className="text-destructive">
+            {failed.removing && failed.completed > 0 && failed.problem.retry
+              ? t("Removed {count} of {total}. Couldn't remove the rest.", {
+                  count: failed.completed,
+                  total: failed.total,
+                })
+              : failed.problem.text}
+          </span>
           <button
             onClick={() =>
               failed.problem.retry
                 ? void send(
-                    failed.targets.map((target) =>
-                      member(
-                        target.id,
-                        picked.find((each) => collectionKey(each) === target.key)!,
-                        target.present,
-                      ),
-                    ),
+                    remainingTargets.flatMap((target) => {
+                      const found = pickedByKey.get(target.key);
+
+                      return found ? [member(target.id, found, target.present)] : [];
+                    }),
                     failed.then,
                   )
                 : setFailed(null)

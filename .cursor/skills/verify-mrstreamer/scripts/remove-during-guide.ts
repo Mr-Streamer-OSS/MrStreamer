@@ -1,10 +1,5 @@
-// `remove-during-guide`: the only subscription removed in Settings while its guide takes its time,
-// as the installed upgrade check's last start does after an upgrade from 0.0.12. The app quits,
-// its guide goes back to the document 0.0.12 kept, a large one, and the provider stops answering
-// for its guide. Started again, the app indexes that document in the background while the
-// subscription is removed through Settings > Subscriptions. Pass means Connect is back within
-// seconds while the indexing was under way, no guide was asked for after the removal began, and
-// nothing of the guide is left in the profile.
+// `remove-during-guide`: removing the only subscription while a large 0.0.12-style guide indexes
+// in the background and the provider hangs on guide requests. See features/subscriptions.md.
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { byText, minuteGuide, openRow } from "./helpers.ts";

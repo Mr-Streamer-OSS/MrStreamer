@@ -25,9 +25,10 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sources } from "../bootstrap/sources.ts";
+import { Icon } from "../library/parts.tsx";
 import { t as liveText } from "../live/copy.ts";
 import { IconButton } from "../ui/icon-button.tsx";
-import { LARGE_TEXT_SCALE } from "../ui/theme.ts";
+import { useLargeText } from "../ui/theme.ts";
 import { discover } from "../live/discovery.ts";
 import { destinationIn, useOpenShared } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
@@ -42,7 +43,7 @@ import { BESIDE, param, programmeHref, scheduleHref, type ChannelIdentity } from
 import { catalogueFailures, retryGuideChannels, guide, useGuideStatus } from "./runtime.ts";
 import { ProgrammeDetails } from "./schedule-screen.tsx";
 import { t as guideText } from "./strings.ts";
-import { Button, Icon, OutOfDate, Press, Still, guideColors, text } from "./ui.tsx";
+import { Button, OutOfDate, Press, Still, guideColors, text } from "./ui.tsx";
 
 const HALF = 30 * 60_000;
 const QUARTER = HALF / 2;
@@ -308,7 +309,7 @@ function GuideGridView({
   useEffect(() => {
     restore();
   }, [country]);
-  const large = fontScale >= LARGE_TEXT_SCALE;
+  const large = useLargeText();
   const day = localDay(chosen ?? now);
   const span = (large ? 45 : width >= BESIDE ? 120 : 60) * 60_000;
   const latest = day.until - day.from - span;
@@ -656,7 +657,7 @@ function Target({
   onPress: () => void;
   box?: number;
 }) {
-  const { fontScale } = useWindowDimensions();
+  const large = useLargeText();
 
   return (
     <Press
@@ -671,7 +672,7 @@ function Target({
         overflow: "hidden",
       }}
     >
-      <Icon name={icon} size={fontScale >= LARGE_TEXT_SCALE ? 32 : 24} />
+      <Icon name={icon} size={large ? 32 : 24} />
     </Press>
   );
 }

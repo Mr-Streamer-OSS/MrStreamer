@@ -41,15 +41,21 @@ export const collectionQueries = {
  */
 export function useCommitCollection(): (
   changes: CollectionChange | readonly CollectionChange[],
+  onApplied?: (change: CollectionChange) => void,
 ) => Promise<void> {
   const client = useQueryClient();
   const [owner] = useState(profileOwner);
 
   return useCallback(
-    async (changes: CollectionChange | readonly CollectionChange[]) => {
+    async (
+      changes: CollectionChange | readonly CollectionChange[],
+      onApplied?: (change: CollectionChange) => void,
+    ) => {
       try {
-        for (const change of "kind" in changes ? [changes] : changes)
+        for (const change of "kind" in changes ? [changes] : changes) {
           await callForProfile(owner, "collections.change", change);
+          onApplied?.(change);
+        }
       } finally {
         if (currentProfile(owner)) await client.invalidateQueries({ queryKey: ["collections"] });
       }

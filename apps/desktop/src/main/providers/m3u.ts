@@ -37,6 +37,21 @@ const GUIDE_TIMEOUT_MS = 15 * 60_000;
 
 /** Mapping is bounded; existing unmapped Live playlists keep their original load limits. */
 const MAPPING_BYTES = 64 * 1024 * 1024;
+const MAPPING_ENTRIES = 100_000;
+
+const tooManyBytes = () =>
+  new AppFailure({
+    kind: "unexpected",
+    detail: t("Playlist exceeds the {size} MiB mapping limit.", {
+      size: MAPPING_BYTES / (1024 * 1024),
+    }),
+  });
+
+const tooManyEntries = () =>
+  new AppFailure({
+    kind: "unexpected",
+    detail: t("Playlist exceeds the {count} entry mapping limit.", { count: MAPPING_ENTRIES }),
+  });
 
 /** A playlist download shared by every call waiting on it; `stop` ends it once none are left. */
 interface Reading {
@@ -197,20 +212,14 @@ export function playlistProvider(account: PlaylistAccount, options: ProviderOpti
           bytes += Buffer.byteLength(piece);
 
           if ((account.mapping || inspecting) && bytes > MAPPING_BYTES) {
-            throw new AppFailure({
-              kind: "unexpected",
-              detail: t("Playlist exceeds the {size} MiB mapping limit.", { size: 64 }),
-            });
+            throw tooManyBytes();
           }
 
           for (const entry of reader.push(piece)) {
             entries.push(entry);
 
-            if ((account.mapping || inspecting) && entries.length > 100_000)
-              throw new AppFailure({
-                kind: "unexpected",
-                detail: t("Playlist exceeds the {count} entry mapping limit.", { count: 100_000 }),
-              });
+            if ((account.mapping || inspecting) && entries.length > MAPPING_ENTRIES)
+              throw tooManyEntries();
           }
 
           if (reader.playlist === false) {
@@ -233,17 +242,9 @@ export function playlistProvider(account: PlaylistAccount, options: ProviderOpti
 
         const limit =
           bytes > MAPPING_BYTES
-            ? new AppFailure({
-                kind: "unexpected",
-                detail: t("Playlist exceeds the {size} MiB mapping limit.", { size: 64 }),
-              })
-            : entries.length > 100_000
-              ? new AppFailure({
-                  kind: "unexpected",
-                  detail: t("Playlist exceeds the {count} entry mapping limit.", {
-                    count: 100_000,
-                  }),
-                })
+            ? tooManyBytes()
+            : entries.length > MAPPING_ENTRIES
+              ? tooManyEntries()
               : undefined;
 
         last = playlistRead(

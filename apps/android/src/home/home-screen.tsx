@@ -3,6 +3,7 @@ import { router, useIsFocused } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import type { Programme } from "@mrstreamer/contracts/guide";
+import type { Title } from "@mrstreamer/contracts/ondemand";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { formatDate, formatList } from "@mrstreamer/core/i18n";
 import { sources } from "../bootstrap/sources.ts";
@@ -10,6 +11,7 @@ import type { ChannelRow, Sources } from "../connect/sources.ts";
 import { libraryIntents } from "../library/intents.ts";
 import { Poster, TextButton, typeScale } from "../library/parts.tsx";
 import { library } from "../library/runtime.ts";
+import { readableFallbackVersion, versionMemory } from "../library/versions.ts";
 import { FitSheet, Snackbar, useGaps, useLargeText } from "../live/chrome.tsx";
 import { t as live } from "../live/copy.ts";
 import { identity, playIntent, resolve, type Entry } from "../live/model.ts";
@@ -18,6 +20,7 @@ import { FAVOURITES } from "../live/store.ts";
 import { Empty, ListsSheet, providerOf, reason } from "../live/ui.tsx";
 import { layoutFor } from "../navigation/destinations.ts";
 import { Screen } from "../navigation/screen.tsx";
+import * as storage from "../platform/storage.ts";
 import { useStore } from "../platform/store.ts";
 import { player } from "../player/instance.ts";
 import { intentKey, watchHref, type PlayIntent } from "../player/intent.ts";
@@ -84,6 +87,28 @@ function openDetails(
   });
 }
 
+/**
+ * Opens a Home movie's Details, preserving a readable remembered choice and falling back to an
+ * eligible readable version whenever the default or remembered provider is unavailable.
+ */
+function openMovie(title: Title) {
+  const active = library();
+  const listed = active.title("movie", title.key) ?? title;
+
+  const rememberedKey = versionMemory({
+    readJson: storage.readJsonResult,
+    writeJson: storage.writeJson,
+  }).get(title.key);
+
+  const fallback = readableFallbackVersion(
+    listed,
+    (id) => active.reader(id) !== undefined,
+    rememberedKey,
+  );
+
+  openDetails(title, fallback);
+}
+
 /** Retries every provider whose channels or lists failed, except those waiting on a password. */
 function retryProviders() {
   const state = sources.state.get();
@@ -92,7 +117,10 @@ function retryProviders() {
     for (const source of state.sources)
       if (source.channels.kind === "failed" && source.channels.error.kind !== "needs-secret")
         sources.retry(source.id);
-  void library().refresh();
+  const active = library();
+  void active.refresh();
+
+  if (active.metadata?.lookupState?.() === "failed") active.metadata.retry?.();
 }
 
 /** Favourites' footer, as Live's: the channels it can't show yet, by provider and reason. */
@@ -615,6 +643,18 @@ export function HomeScreen() {
       </View>
     );
 
+  const metadataNotice =
+    home.metadataStatus === "failed" ? (
+      <Notice
+        message={t("TMDB isn't answering.")}
+        actions={
+          <TextButton label={t("Try again")} onPress={() => library().metadata?.retry?.()} />
+        }
+      />
+    ) : home.metadataStatus === "refused" ? (
+      <Notice message={t("TMDB refused the key.")} actions={null} />
+    ) : null;
+
   const moviesSection = home.movies.length ? (
     <View style={{ paddingTop: 12 }}>
       <ShelfHeading
@@ -630,6 +670,7 @@ export function HomeScreen() {
           })
         }
       />
+      {metadataNotice}
       {large ? (
         home.movies
           .slice(0, 10)
@@ -640,13 +681,13 @@ export function HomeScreen() {
               url={title.posterUrl}
               line={title.year ? String(title.year) : ""}
               label={title.title}
-              onPress={() => openDetails(title)}
+              onPress={() => openMovie(title)}
             />
           ))
       ) : (
         <Shelf inset={inset}>
           {home.movies.slice(0, 20).map((title) => (
-            <Poster key={title.key} title={title} width={TILE} onPress={() => openDetails(title)} />
+            <Poster key={title.key} title={title} width={TILE} onPress={() => openMovie(title)} />
           ))}
         </Shelf>
       )}

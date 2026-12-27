@@ -105,6 +105,7 @@ vi.mock("../src/download-status.tsx", () => ({ DownloadStatusButton: () => null 
 
 vi.mock("../src/downloads.ts", () => ({
   useDownloads: () => ({ items: [], series: {}, bytes: 0, free: null, ended: 0 }),
+  useDownloadsStorageStatus: () => ({ kind: "ready" }),
 }));
 
 vi.mock("../src/titles.ts", () => ({

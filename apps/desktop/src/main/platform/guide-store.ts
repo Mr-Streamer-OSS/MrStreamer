@@ -49,7 +49,7 @@ import {
 import { type } from "arktype";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { removeFile } from "./json-file.ts";
+import { isMissing, removeFile } from "./json-file.ts";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import { defined } from "@mrstreamer/core/defined";
 
@@ -180,9 +180,6 @@ async function exists(path: string): Promise<boolean> {
     throw cause;
   }
 }
-
-const isMissing = (cause: unknown) =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
 /**
  * Writes `text` to `path` whole or not at all, in a folder that is there: unlike `writeJsonFile`

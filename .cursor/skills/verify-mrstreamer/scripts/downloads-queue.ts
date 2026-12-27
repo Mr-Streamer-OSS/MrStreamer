@@ -1,20 +1,9 @@
 import type { Json } from "../../../../packages/contracts/src/json.ts";
 import type { preflight } from "./control.ts";
-// The downloads-queue scenario of `pnpm verify:desktop`: Pause, Resume, Up and Down on the
-// Downloads page's rows and Pause all in its heading, driven through the built app's window with
-// pointer and key input, on one profile started twice. Four movies are queued from their details,
-// the first failing at once. The transfer is paused from the keyboard, a queued one moved up from
-// the keyboard, the queue paused whole with the pointer and one resumed, then a title of the same
-// subscription plays: what was resumed waits for it, what the viewer paused stays paused. The next
-// start must find the pauses and the order kept; a paused file the provider replaced starts again
-// and says so, Cancel takes a partial file with it. The fake provider counts files sent at once.
-//   With `--previous <executable>`, a build from before pauses existed (stable 0.0.19's, as its
-// AppImage unpacks) starts on the same profile between the two: it must read every download,
-// transfer the paused ones in the order they were added, which is the limit of going back, and
-// keep what this build wrote through its own transfer, retry and progress writes, so the next
-// start finds the unfinished ones paused and in their places again.
-//   Main's connections are recorded by network-hook.cjs for this build's starts; the window of
-// either build resolves no host but loopback. Proof stays in `.local/verification/`.
+// `downloads-queue`: pause, resume, reorder, pause-all, playback priority, restart persistence and
+// file-replacement recovery on the Downloads page. See features/downloads/queue.md.
+// With `--previous <executable>` (e.g. unpacked stable 0.0.19 AppImage), verifies round-trip on
+// the same profile; `network-hook.cjs` records main's connections for this build's starts only.
 import { createHash } from "node:crypto";
 import { access, readFile, readdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -75,11 +64,10 @@ export async function runDownloadsQueue(
     quit,
     action,
     observed,
-    provider,
+    provider: ownedProvider,
     profile,
     abort,
   }: Run<Driver>) => {
-    const ownedProvider = provider;
     const hold = (id: string) => `(${row(id)})?.querySelector('[data-hold]')`;
     const arrow = (id: string, by: -1 | 1) => `(${row(id)})?.querySelector('[data-move="${by}"]')`;
 
@@ -117,7 +105,7 @@ export async function runDownloadsQueue(
 
     /** A copy's file in the run's profile, by its SHA-256: an observation of the disk. */
     const copyDigest = async (id: string) => {
-      const folder = join(profile!, "downloads", id);
+      const folder = join(profile, "downloads", id);
 
       const media = (await readdir(folder)).find(
         (name) => name.startsWith("media.") && !name.endsWith(".part"),
@@ -420,12 +408,14 @@ export async function runDownloadsQueue(
     );
     await again.capture("resumed-file-changed");
     await again.wait(async () => (await statusOf(again, b))?.kind === "complete", 60_000);
+    const changedCopy = await copyDigest(b);
+    const expectedReplacement = digest(replacement);
     observed["changedFile"] = {
-      copy: await copyDigest(b),
-      replacement: digest(replacement),
+      copy: changedCopy,
+      replacement: expectedReplacement,
     };
 
-    if ((observed["changedFile"] as { copy: string | null }).copy !== digest(replacement))
+    if (changedCopy !== expectedReplacement)
       throw new Error("The resumed copy isn't the provider's new file.");
 
     // 9. What is left: the first one resumed when still paused, the failed one deleted.
@@ -438,19 +428,17 @@ export async function runDownloadsQueue(
     await again.wait(async () => (await statusOf(again, d))?.kind === "failed", 60_000);
     await again.click("Delete the failed one", inRow(d, t("Delete")));
     await again.wait(async () => !(await again.exists(row(d))));
+    const firstCopy = await copyDigest(a);
+    const firstFile = digest(fixture(first.fixture!));
     observed["final"] = {
       statuses: await statuses(again),
-      firstCopy: await copyDigest(a),
-      firstFile: digest(fixture(first.fixture!)),
+      firstCopy,
+      firstFile,
       mostFilesAtOnce: ownedProvider.mostFilesAtOnce(),
     };
     await again.capture("final");
 
-    if (
-      (observed["final"] as { firstCopy: string | null }).firstCopy !==
-      digest(fixture(first.fixture!))
-    )
-      throw new Error("The first copy isn't the provider's file.");
+    if (firstCopy !== firstFile) throw new Error("The first copy isn't the provider's file.");
 
     if (ownedProvider.mostFilesAtOnce() !== 1)
       throw new Error("The provider sent two files at once.");
@@ -478,11 +466,10 @@ export async function runDownloadsQueue(
       }),
       prepare: async (observed) => {
         if (previous) {
-          const executable = previous;
-          await access(executable);
-          const asar = await readFile(join(dirname(executable), "resources/app.asar"));
+          await access(previous);
+          const asar = await readFile(join(dirname(previous), "resources/app.asar"));
           observed["previous"] = {
-            executable,
+            executable: previous,
             appAsarSha256: createHash("sha256").update(asar).digest("hex"),
             // What the earlier build's record knows: no pause or place among its keys.
             declaresPausedAt: asar.includes("pausedAt"),

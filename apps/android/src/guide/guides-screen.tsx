@@ -4,10 +4,13 @@ import { useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sources } from "../bootstrap/sources.ts";
+import { Icon } from "../library/parts.tsx";
+import { Dialog, SheetRow, SheetTitle, TextButton } from "../live/chrome.tsx";
 import { destinationIn } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
 import { IconButton, type IconName } from "../ui/icon-button.tsx";
+import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
 import { guides, type GuideLink, type GuideRefusal } from "./guide-sources.ts";
 import { useGuideStart } from "./hooks.ts";
@@ -17,16 +20,7 @@ import { guide, useGuideStatus } from "./runtime.ts";
 import { statusLines } from "./status.ts";
 import { useLocale } from "./catalogue.ts";
 import { t } from "./strings.ts";
-import {
-  ActionSheet,
-  ConfirmDialog,
-  Field,
-  guideColors,
-  Icon,
-  Press,
-  text,
-  type Action,
-} from "./ui.tsx";
+import { Field, guideColors, Press, text } from "./ui.tsx";
 
 // Settings > Guides: each provider's own guide first, read only with how it stands, then the
 // XMLTV guides added apart from them (guide-sources.ts) in the order channels read them, each
@@ -97,7 +91,12 @@ export function GuidesScreen() {
   const [replacing, setReplacing] = useState<GuideLink | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
 
-  const actions: readonly Action[] = menu
+  const actions: readonly {
+    readonly label: string;
+    readonly icon: IconName;
+    readonly run: () => void;
+    readonly danger?: true;
+  }[] = menu
     ? [
         ...(menu.locked
           ? [{ label: sharedT("Enter link"), icon: "edit" as const, run: () => setReplacing(menu) }]
@@ -113,7 +112,7 @@ export function GuidesScreen() {
           label: sharedT("Remove"),
           icon: "delete-outline",
           run: () => setRemoving(menu),
-          destructive: true,
+          danger: true,
         },
       ]
     : [];
@@ -222,19 +221,68 @@ export function GuidesScreen() {
           onDone={() => setReplacing(null)}
         />
       </ScrollView>
-      <ActionSheet
-        title={menu ? labelOf(menu) : null}
-        actions={actions}
+      <Sheet
+        visible={menu !== null}
+        label={menu ? labelOf(menu) : ""}
+        closeLabel={sharedT("Close")}
         onClose={() => setMenu(null)}
-      />
-      <ConfirmDialog
-        title={removing ? t("Remove {name}?", { name: labelOf(removing) }) : null}
+        fit
+        padded="compact"
+      >
+        {menu ? (
+          <>
+            <SheetTitle numberOfLines={3}>{labelOf(menu)}</SheetTitle>
+            {actions.map((action) => (
+              <SheetRow
+                key={action.label}
+                icon={action.icon}
+                label={action.label}
+                selected
+                color={action.danger ? colors.failure : colors.text}
+                onPress={() => {
+                  setMenu(null);
+                  action.run();
+                }}
+              />
+            ))}
+          </>
+        ) : null}
+      </Sheet>
+      <Dialog
+        visible={removing !== null}
+        title={removing ? t("Remove {name}?", { name: labelOf(removing) }) : ""}
         body={t(
           "Its programmes go from the guide and its link from this phone. Channels mapped to its ids keep their mapping.",
         )}
-        confirm={sharedT("Remove")}
-        onConfirm={() => removing && remove(removing)}
+        dismissOnScrim={false}
+        paddingHorizontal={48}
+        paddingBottom={16}
         onClose={() => setRemoving(null)}
+        actions={
+          <>
+            <TextButton
+              label={sharedT("Cancel")}
+              accessibilityLabel={sharedT("Cancel")}
+              fontSize={15}
+              clipRipple
+              onPress={() => setRemoving(null)}
+            />
+            <TextButton
+              label={sharedT("Remove")}
+              accessibilityLabel={sharedT("Remove")}
+              strong
+              color={colors.failure}
+              fontSize={15}
+              clipRipple
+              onPress={() => {
+                const target = removing;
+                setRemoving(null);
+
+                if (target) remove(target);
+              }}
+            />
+          </>
+        }
       />
     </Screen>
   );

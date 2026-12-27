@@ -62,6 +62,7 @@ import {
 } from "../../player/title-player.ts";
 import { CloseMessage, useClosed, type Closable } from "../watch/CloseMessage.tsx";
 import { openDownloads } from "../downloads/DownloadsNotice.tsx";
+import { isLive } from "../recordings/recordings.ts";
 import { Flash, flash, flashNote } from "../watch/Flash.tsx";
 import { useFullscreen, useWake } from "../watch/layout.ts";
 import { MINI_NEEDS_PICTURE, MiniControls, MiniPlayerButton } from "../watch/MiniPlayer.tsx";
@@ -691,7 +692,7 @@ function RecordingActions() {
   const latest = useTitlePlayer(recordingLatest);
 
   if (!recording) return null;
-  const live = recording.status.kind === "recording" || recording.status.kind === "paused";
+  const live = isLive(recording);
 
   return (
     <>

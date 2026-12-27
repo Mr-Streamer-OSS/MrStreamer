@@ -456,9 +456,22 @@ export function titlePlan(
     if (sound.codec === "aac") args.push("-bsf:a", "aac_adtstoasc");
   } else if (sound) args.push(...AAC_STEREO_ARGUMENTS);
   args.push(
+    // Keep both tracks on one shared non-negative timeline so `tfdt` preserves their real relative
+    // start times under `frag_discont` without shifting positive clocks or underflowing negative
+    // priming DTS. Without `frag_discont`, ffmpeg resets each track's `tfdt` to 0 and records
+    // start skew in leading empty `moov/elst` edits (`media_time = -1`), which Chromium MSE
+    // ignores; under `frag_discont`, ffmpeg keeps only a single positive `media_time` edit for
+    // B-frame reorder delay, which Chromium applies (do not add `-use_editlist 0`). Scoped to this
+    // MP4 output so the `-copyts` subtitle and `framecrc` outputs keep the file's original clock.
+    ...["-avoid_negative_ts", "make_non_negative"],
     // delay_moov waits for the first packets before describing the tracks, which copied AC-3 and
     // E-AC-3 need.
-    ...["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+delay_moov+default_base_moof"],
+    ...[
+      "-f",
+      "mp4",
+      "-movflags",
+      "frag_keyframe+empty_moov+delay_moov+default_base_moof+frag_discont",
+    ],
     // Short fragments reach the player sooner, and let it hold back reading while paused.
     ...["-frag_duration", "1000000", "pipe:1"],
   );
@@ -662,14 +675,18 @@ function subtitleSide(
 }
 
 /**
- * The first packet's decoding time in seconds on the file's clock, from ffmpeg's framecrc report:
- * "#tb 0: 1/1000" then "0,      80040,      80040,       40, ...". Null until a packet line.
+ * The first packet's presentation time in seconds on the file's clock (falling back to decoding
+ * time when PTS is absent), from ffmpeg's framecrc report:
+ * "#tb 0: 1/1000" then "0,      80000,      80080,       40, ...". Null until a packet line.
  */
 export function firstPacketTime(report: string): number | null {
   const base = /^#tb 0: (\d+)\/(\d+)/m.exec(report);
-  const packet = /^0,\s*(-?\d+),/m.exec(report);
+  const packet = /^0,\s*(-?\d+|AV_NOPTS_VALUE),\s*(-?\d+|AV_NOPTS_VALUE),/m.exec(report);
 
   if (!base || !packet) return null;
+  const raw = packet[2] !== "AV_NOPTS_VALUE" ? packet[2] : packet[1];
 
-  return (Number(packet[1]) * Number(base[1])) / Number(base[2]);
+  if (raw === "AV_NOPTS_VALUE") return null;
+
+  return (Number(raw) * Number(base[1])) / Number(base[2]);
 }

@@ -41,7 +41,7 @@ import { cn } from "../../lib/utils.ts";
 import { player, receiverState, usePlayer, type PlaybackProblem } from "../../player/player.ts";
 import { flashNote } from "./flash-state.ts";
 import { CloseMessage, useClosed } from "./CloseMessage.tsx";
-import { PlayHere, ReceiverLine } from "./Output.tsx";
+import { PlayHere, ReceiverLine, useSecondNow } from "./Output.tsx";
 import {
   canRetry,
   failureCopy,
@@ -590,6 +590,29 @@ function Evidence({ children }: { children: ReactNode }) {
   return <p className="mt-2 text-[0.8125rem] text-muted-foreground tabular-nums">{children}</p>;
 }
 
+/** One dot per reconnect attempt, filled up to the current one. */
+export function AttemptDots({
+  phase,
+  className,
+}: {
+  phase: ReconnectingPhase;
+  className?: string;
+}) {
+  return (
+    <span aria-hidden className={cn("gap-1", className)}>
+      {Array.from({ length: phase.of }, (_, index) => (
+        <span
+          key={index}
+          className={cn(
+            "size-1.5 rounded-full",
+            index < phase.attempt ? "bg-white" : "bg-white/25",
+          )}
+        />
+      ))}
+    </span>
+  );
+}
+
 /**
  * Which reconnect a channel is at, of how many, with a dot for each, and the seconds until it
  * starts while it waits. The dots stand still: one fills per attempt.
@@ -597,17 +620,7 @@ function Evidence({ children }: { children: ReactNode }) {
 function Attempts({ phase }: { phase: ReconnectingPhase }) {
   return (
     <>
-      <span aria-hidden className="mr-2 inline-flex gap-1 align-middle">
-        {Array.from({ length: phase.of }, (_, index) => (
-          <span
-            key={index}
-            className={cn(
-              "size-1.5 rounded-full",
-              index < phase.attempt ? "bg-white" : "bg-white/25",
-            )}
-          />
-        ))}
-      </span>
+      <AttemptDots phase={phase} className="mr-2 inline-flex align-middle" />
       {phase.until === null ? (
         t("attempt {attempt} of {of}", { attempt: phase.attempt, of: phase.of })
       ) : (
@@ -619,13 +632,7 @@ function Attempts({ phase }: { phase: ReconnectingPhase }) {
 
 /** "attempt 2 of 4 in 4 s", counted down once a second until `until`. */
 function Remaining({ attempt, of, until }: { attempt: number; of: number; until: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-
-    return () => clearInterval(timer);
-  }, [until]);
+  const now = useSecondNow(until);
 
   return t("attempt {attempt} of {of} in {seconds} s", {
     attempt,
@@ -636,12 +643,7 @@ function Remaining({ attempt, of, until }: { attempt: number; of: number; until:
 
 /** "Tuning · 3 s", updated once a second. */
 function Elapsed({ since, what = t("Tuning") }: { since: number; what?: string }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-
-    return () => clearInterval(timer);
-  }, []);
+  const now = useSecondNow();
 
   return (
     <>

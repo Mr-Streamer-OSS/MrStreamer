@@ -1,16 +1,8 @@
-// Catch-up through Live TV's rest of the day.
-//
-// `catch-up`: a programme that aired plays from the fake panel's timeshift archive in Watch,
-// which says it aired earlier. The panel breaks the connection two seconds in and the player
-// reconnects to the recording; it ends, and Watch then plays the channel live. The panel's record
-// of the timeshift addresses is the proof of the windows asked for.
-//
-// `catch-up-hls`: the same from a playlist's Flussonic catch-up, whose recording is an HLS
-// playlist that names no end yet. The playlist host's record of the parts asked for is the proof
-// that it plays from its first part, not from near its newest as a live playlist would.
-//
-// Both run on the real clock: the fake guides list half hours from a couple of hours back, and the
-// guide keeps what aired, so the rest of the day lists programmes that have ended.
+// `catch-up` (Xtream timeshift) and `catch-up-hls` (playlist Flussonic HLS) through Live TV's rest
+// of the day. See features/live-tv/catch-up.md.
+// For `catch-up-hls`, the playlist host's record of the parts asked for proves playback starts from
+// its first part rather than near the live edge. Both run on the real clock so the guide lists
+// programmes that have ended.
 import type { ArchiveRequest } from "../../../../apps/desktop/test/fake-provider.ts";
 import { byText, expect } from "./helpers.ts";
 import type { Driver } from "./language.ts";

@@ -203,6 +203,97 @@ describe("catch-up in the rest of the day", () => {
     expect(canRetry(phase.problem)).toBe(false);
     expect(ipc.argsOf("playback.open")).toHaveLength(1);
   });
+
+  it("shows an error with Try again when reading later programmes fails, and keeps cached programmes on a failed refresh", async () => {
+    const een = channel("1", "Één", 2);
+    ipc.reset();
+    useUi.setState({ view: "live", list: { kind: "all" }, watching: false, searchOpen: false });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queries.categories().queryKey, [
+      {
+        ...own("uk"),
+        members: [own("uk")],
+        name: "UK | NEWS",
+        group: null,
+        title: "News",
+        channelCount: 1,
+      },
+    ]);
+    client.setQueryData(browseChannels(null).queryKey, browseResult([een]));
+    client.setQueryData(browseChannels(own("uk")).queryKey, browseResult([een]));
+    ipc.always("library.searchGroups", []);
+    client.setQueryData(
+      ["library", "status"],
+      [
+        {
+          subscriptionId: SUBSCRIPTION,
+          channelCount: 1,
+          fetchedAt: 1,
+          failure: null,
+          failedAt: null,
+        },
+      ],
+    );
+    client.setQueryData(queries.viewing().queryKey, {
+      favourites: [],
+      recent: [],
+      continueWatching: [],
+      marked: [],
+      sequence: 1,
+    });
+    ipc.always("guide.listings", {
+      [`${SUBSCRIPTION}:1`]: {
+        now: at(now - 0.5 * HOUR, "Afternoon"),
+        next: at(now + 0.5 * HOUR, "Evening"),
+      },
+    });
+    ipc.refuse("guide.schedule", { kind: "unexpected", detail: "guide index damaged" });
+
+    const view = queryView(client);
+    const { container } = view;
+    await view.render(createElement(GuidePage, { active: true }));
+    unmount = view.unmount;
+    await ready(() =>
+      expect(
+        container.querySelector<HTMLButtonElement>('button[aria-label="Later programmes"]'),
+      ).not.toBeNull(),
+    );
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Later programmes"]')!.click();
+    });
+
+    const schedulePanel = () => container.querySelector("[data-index] .rounded-b-lg");
+
+    await ready(() => {
+      const alert = schedulePanel()?.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain("Later programmes couldn't be read.");
+      expect(alert?.textContent).toContain("guide index damaged");
+      expect(alert?.querySelector("button")?.textContent).toBe("Try again");
+    });
+
+    ipc.always("guide.schedule", day);
+    await act(async () => {
+      schedulePanel()?.querySelector<HTMLButtonElement>('[role="alert"] button')?.click();
+    });
+    await ready(() => {
+      expect(schedulePanel()?.querySelector('[role="alert"]')).toBeNull();
+      expect(schedulePanel()?.textContent).toContain("Breakfast");
+      expect(schedulePanel()?.textContent).toContain("Lunch");
+    });
+
+    // A later refresh failure keeps cached schedule-only programmes visible inside the expanded panel.
+    ipc.refuse("guide.schedule", { kind: "unexpected", detail: "damaged programme page" });
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["guide", "schedule"] });
+    });
+    await ready(() => {
+      const alert = schedulePanel()?.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain("damaged programme page");
+      expect(alert?.querySelector("button")?.textContent).toBe("Try again");
+      expect(schedulePanel()?.textContent).toContain("Breakfast");
+      expect(schedulePanel()?.textContent).toContain("Lunch");
+    });
+  });
 });
 
 describe("a recording that plays", () => {
