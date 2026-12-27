@@ -2,7 +2,7 @@
 // far it got as it goes (see ../platform/guide-indexer.ts). It ends once the index is written,
 // or with why it can't be.
 import { parentPort, workerData } from "node:worker_threads";
-import { AppFailure } from "@mrstreamer/contracts/errors";
+import { appError } from "@mrstreamer/contracts/errors";
 import { buildGuideIndex, type GuideBuild } from "@mrstreamer/core/guide/index-file";
 import type { GuideIndexMessage } from "../platform/guide-indexer.ts";
 
@@ -18,9 +18,6 @@ try {
 } catch (cause) {
   tell({
     kind: "failed",
-    error:
-      cause instanceof AppFailure
-        ? cause.error
-        : { kind: "unexpected", detail: cause instanceof Error ? cause.message : String(cause) },
+    error: appError(cause),
   });
 }

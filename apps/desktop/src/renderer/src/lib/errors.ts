@@ -1,12 +1,12 @@
 import type { AppError } from "@mrstreamer/contracts/errors";
 import type { GuideFailure } from "@mrstreamer/contracts/guide";
 import type { OutputFailure } from "@mrstreamer/contracts/output";
-import { appError, describeCommonError, describeStreamFailure } from "@mrstreamer/core/errors";
+import { describeCommonError, describeStreamFailure } from "@mrstreamer/core/errors";
 import { GUIDE_LIMITS } from "@mrstreamer/core/guide/limits";
 import { formatMebibytes, t } from "@mrstreamer/core/i18n";
 import { isMac } from "../app/platform.ts";
 
-export { appError };
+export { appError } from "@mrstreamer/contracts/errors";
 
 /** One sentence the UI can show for an error. */
 export function describeError(error: AppError): string {

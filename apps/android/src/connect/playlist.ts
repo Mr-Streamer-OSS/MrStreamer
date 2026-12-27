@@ -9,9 +9,7 @@ import type { CatalogueReader } from "./sources.ts";
 
 // An M3U playlist link as a catalogue reader: checked and read under the iOS app's limits
 // (apps/ios/src/playlist.ts), so a playlist too large for the phone fails saying so instead of
-// exhausting its memory. Parsing and channel import are core's. Temporary: the card "Share mobile
-// account and catalogue behavior without changing iOS outcomes" owns one shared playlist adapter
-// for both apps, which replaces this reader and its login rules.
+// exhausting its memory. Parsing and channel import are core's.
 
 const CHECK_TIMEOUT_MS = 15_000;
 const PLAYLIST_TIMEOUT_MS = 90_000;

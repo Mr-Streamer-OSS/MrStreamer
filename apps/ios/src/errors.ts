@@ -1,11 +1,11 @@
 import type { AppError } from "@mrstreamer/contracts/errors";
 import type { StreamFailure } from "@mrstreamer/contracts/playback";
-import { appError, describeCommonError } from "@mrstreamer/core/errors";
+import { describeCommonError } from "@mrstreamer/core/errors";
 import { formatDate, t } from "@mrstreamer/core/i18n";
 import { withoutAddresses } from "@mrstreamer/core/provider";
 import { t as failure } from "./i18n/failures.ts";
 
-export { appError };
+export { appError } from "@mrstreamer/contracts/errors";
 
 /**
  * One sentence for the errors the iOS app meets so far: core's where the desktop says the same,

@@ -111,3 +111,10 @@ export class AppFailure extends Error {
     this.error = error;
   }
 }
+
+/** The typed error behind a failed call, or an `unexpected` error for anything else. */
+export function appError(cause: unknown): AppError {
+  if (cause instanceof AppFailure) return cause.error;
+
+  return { kind: "unexpected", detail: cause instanceof Error ? cause.message : String(cause) };
+}

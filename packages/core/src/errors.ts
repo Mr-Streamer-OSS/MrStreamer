@@ -1,6 +1,6 @@
 // What the desktop and iOS apps say the same way when something fails, so both share the wording
 // and its translations. Each app's own errors.ts words the other kinds.
-import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
+import type { AppError } from "@mrstreamer/contracts/errors";
 import type { StreamFailure } from "@mrstreamer/contracts/playback";
 import { formatDate, t } from "./i18n.ts";
 
@@ -22,13 +22,6 @@ type CommonError = Extract<
       | "stream";
   }
 >;
-
-/** The typed error behind a failed call, or an `unexpected` error for anything else. */
-export function appError(cause: unknown): AppError {
-  if (cause instanceof AppFailure) return cause.error;
-
-  return { kind: "unexpected", detail: cause instanceof Error ? cause.message : String(cause) };
-}
 
 /** One sentence for an error both apps word alike, or null for a kind each app words itself. */
 export function describeCommonError(error: CommonError): string;

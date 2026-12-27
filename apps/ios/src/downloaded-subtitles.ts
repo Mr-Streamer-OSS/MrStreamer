@@ -5,6 +5,7 @@ import {
   SubtitleTiming,
   type DownloadedSubtitle,
 } from "@mrstreamer/contracts/online-subtitles";
+import { tmdbIdOf } from "@mrstreamer/core/playlist/import";
 import type { SubDLQuery } from "@mrstreamer/core/subtitles/subdl";
 import { type } from "arktype";
 import { Directory, File, Paths } from "expo-file-system";
@@ -39,11 +40,10 @@ export function subtitleTitle(version: {
   readonly year: number | null;
   readonly episode?: { readonly season: number; readonly number: number };
 }): SubtitleTitle {
-  const tmdbId =
-    version.tmdbId && /^[1-9]\d{0,9}$/.test(version.tmdbId) ? Number(version.tmdbId) : null;
+  const tmdbId = tmdbIdOf(version.tmdbId);
 
   const known = {
-    ...(tmdbId !== null ? { tmdbId } : { title: version.title }),
+    ...(tmdbId !== undefined ? { tmdbId } : { title: version.title }),
     // A series' year is when it began, which no episode search needs.
     ...defined({ year: version.year !== null && !version.episode ? version.year : undefined }),
   };

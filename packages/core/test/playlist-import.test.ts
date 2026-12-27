@@ -6,6 +6,7 @@ import {
   mapPlaylistGroup,
   playlistDetails,
   playlistGroupId,
+  tmdbIdOf,
 } from "../src/playlist/import.ts";
 import { m3uReader } from "../src/playlist/m3u.ts";
 
@@ -25,6 +26,25 @@ const mapping = mapPlaylistGroup(
   playlistGroupId("Films"),
   "movie",
 );
+
+it.each([
+  ["1", 1],
+  ["603", 603],
+  ["9999999999", 9999999999],
+  ["10000000000", undefined],
+  ["0", undefined],
+  ["0603", undefined],
+  ["-603", undefined],
+  ["6.3", undefined],
+  [" 603", undefined],
+  ["603\n", undefined],
+  ["tt0133093", undefined],
+  ["", undefined],
+  [null, undefined],
+  [undefined, undefined],
+])("reads %j as the TMDB id %s", (value, id) => {
+  expect(tmdbIdOf(value)).toBe(id);
+});
 
 describe("mixed playlist imports", () => {
   it("names groups as releases that hashed with Node's crypto did, on any runtime", () => {

@@ -1,7 +1,7 @@
 import { type } from "arktype";
 import type { Json } from "@mrstreamer/contracts/json";
 import type { Decode, FileRead } from "@mrstreamer/contracts/persisted-file";
-import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
+import { appError, AppFailure, type AppError } from "@mrstreamer/contracts/errors";
 import type { LoginInput } from "@mrstreamer/contracts/ipc";
 import { isAdultCategory } from "@mrstreamer/core/adult";
 import type { PlaylistCatalogue, PlaylistStream } from "@mrstreamer/core/playlist/catalogue";
@@ -25,17 +25,11 @@ import { playlistReader } from "./playlist.ts";
 // together. A source's authority lives only in the protected credentials; the registry file holds
 // its id, kind and host, so nothing written to app storage, state or a failure carries a login.
 //
-// connect() checks a login with its provider before saving anything. restore() reads the committed
-// registry and signs every saved source in again at launch, from the credentials alone, checking
-// each login before listing its channels; a source whose authority can't be read stays listed as
-// needing its login again. Only an authoritative read (the committed registry, or a genuinely
-// absent file on first launch) erases orphaned authorities; an unreadable, malformed, newer or
-// uncommitted temporary file keeps bytes and credentials untouched and stays retryable. remove()
-// erases the source's authority, then stops its reads and forgets it; a refused erase keeps it
-// listed so nothing claims a deletion that didn't happen. Which reader each source is signed in
-// with, and whether a channel list's answer still counts, is kept as the iOS app keeps it
-// (@mrstreamer/mobile/accounts/sign-ins): an answer for a login replaced, removed or read again
-// since is dropped.
+// Only an authoritative read (the committed registry, or a genuinely absent file on first launch)
+// erases orphaned authorities; an unreadable, malformed, newer or uncommitted temporary file keeps
+// bytes and credentials untouched and stays retryable. A refused erase keeps its source listed, so
+// nothing claims a deletion that didn't happen. An answer for a login replaced, removed or read
+// again since is dropped (@mrstreamer/mobile/accounts/sign-ins).
 
 /** What a source answers for: checking its login and listing its channels. */
 export interface CatalogueReader {
@@ -164,11 +158,6 @@ function savedOf(authority: Authority): SavedSource {
     label: hostOf(authority.kind === "xtream" ? authority.server : authority.link),
   };
 }
-
-const failureOf = (cause: unknown): AppError =>
-  cause instanceof AppFailure
-    ? cause.error
-    : { kind: "unexpected", detail: cause instanceof Error ? cause.message : String(cause) };
 
 /**
  * Channels to show, worked out a few slices per task so taps and Back go on (null once `wanted`
@@ -303,7 +292,7 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & Playlist
         },
         (cause: unknown) => {
           if (stands()) {
-            const error = failureOf(cause);
+            const error = appError(cause);
 
             // The link is refused: so may be every address it gave.
             if (error.kind === "incomplete-login") playlists.delete(reader);
@@ -326,13 +315,7 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & Playlist
   const onDemandReaders = new WeakMap<CatalogueReader, OnDemandReader>();
 
   async function runRestore() {
-    let read: FileRead<RegistryFile, RegistryFailure>;
-
-    try {
-      read = platform.readJson(REGISTRY, decodeRegistry, () => "unreadable");
-    } catch {
-      read = { kind: "unreadable", error: "unreadable" };
-    }
+    const read = platform.readJson(REGISTRY, decodeRegistry, () => "unreadable" as const);
 
     if (read.kind === "unreadable" || read.kind === "newer") {
       state.set({ kind: "failed", reason: read.kind });
@@ -443,7 +426,7 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & Playlist
       try {
         parsed = parseLogin(input);
       } catch (cause) {
-        return { kind: "failed", error: failureOf(cause), http: null };
+        return { kind: "failed", error: appError(cause), http: null };
       }
 
       const { account: authority, schemeless } = parsed;
@@ -453,7 +436,7 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & Playlist
         await reader.authenticate(signal);
       } catch (cause) {
         if (signal?.aborted) return { kind: "cancelled" };
-        const error = failureOf(cause);
+        const error = appError(cause);
 
         const http =
           schemeless && httpsUnavailable(error)
@@ -499,7 +482,7 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & Playlist
       try {
         await platform.credentials.write(saved.id, authority);
       } catch (cause) {
-        return { kind: "failed", error: failureOf(cause), http: null };
+        return { kind: "failed", error: appError(cause), http: null };
       }
 
       if (!replacementStands()) {
@@ -523,7 +506,7 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & Playlist
       } catch (cause) {
         await undo();
 
-        return { kind: "failed", error: failureOf(cause), http: null };
+        return { kind: "failed", error: appError(cause), http: null };
       }
 
       readers.set(saved.id, reader);
