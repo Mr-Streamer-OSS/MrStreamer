@@ -15,10 +15,10 @@
 //   clock starts at zero and its first picture shows a frame later, as MP4 files have it.
 //
 // The tests make the Matroska clip's index sparser or wrong themselves (test/matroska-index.ts).
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ffmpeg } from "./ffmpeg.ts";
 
 const fixtures = join(import.meta.dirname, "../test/fixtures");
 const work = mkdtempSync(join(tmpdir(), "mr-streamer-receiver-"));
@@ -46,12 +46,6 @@ Across thirty
 00:00:50,000 --> 00:00:58,000
 Fifty to fifty-eight
 `;
-
-function ffmpeg(...args: string[]): void {
-  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], {
-    stdio: "inherit",
-  });
-}
 
 const subtitles = join(work, "english.srt");
 
