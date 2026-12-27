@@ -74,7 +74,7 @@ object PlayerPip {
   }
   fun enter(): Boolean {
     val host = activity.get() ?: return false
-    if (!supported(host) || !watch || PlayerHost.existing()?.takeUnless { it.preview }?.attempt == null) return false
+    if (!supported(host) || !watch || PlayerHost.existing()?.takeUnless { it.preview || it.trying }?.attempt == null) return false
     return try { host.enterPictureInPictureMode(params(host)) } catch (_: IllegalStateException) { false }
   }
   fun home() {

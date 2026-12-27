@@ -28,6 +28,8 @@ import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.SingleSampleMediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.ParsingLoadable
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
@@ -61,7 +63,20 @@ data class Admission(
   val preview: Boolean = false,
   /** Trusted catch-up window end, measured from the provider recording start; never a playlist estimate. */
   val archiveDurationMs: Long? = null,
+  /** Whether [url] is a first try, from a list loaded before: the app plays the channel anew when it fails. */
+  val listed: Boolean = false,
 )
+
+/**
+ * Media3's own retries, except that [address] is asked for once until it [played]: the app then plays
+ * the channel anew, with every retry. The timeouts are as ever, so a slow answer is waited for.
+ */
+@UnstableApi
+private class ListedLoads(private val address: Uri, private val played: () -> Boolean) : DefaultLoadErrorHandlingPolicy() {
+  override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+    if (!played() && loadErrorInfo.loadEventInfo.dataSpec.uri == address) C.TIME_UNSET
+    else super.getRetryDelayMsFor(loadErrorInfo)
+}
 
 /** Seals only archive snapshots that actually contain the provider-relative requested end. */
 @UnstableApi
@@ -151,6 +166,8 @@ class PlayerOwner(
     var outputLease = false
     var outputEnd: (() -> Unit)? = null
     var stopped = false
+    /** Read by loads on the playback thread. */
+    @Volatile var played = false
     /** Why it failed, until it plays again. */
     var failure: Failure? = null
   }
@@ -166,6 +183,8 @@ class PlayerOwner(
   val preview: Boolean get() = current?.admission?.preview == true
   val attempt: String? get() = current?.admission?.attempt
   val live: Boolean get() = current?.admission?.mode == "live"
+  /** Whether this is a first try that hasn't played: the app may still play the channel anew. */
+  val trying: Boolean get() = current?.let { it.admission.listed && !it.played } == true
   val isPlaying: Boolean get() = player.isPlaying
   fun reconcile() { observe(); reportTracks() }
   fun mediaCommand(command: String) { attempt?.let { events?.mediaCommand(it, command) } }
@@ -217,7 +236,10 @@ class PlayerOwner(
           }
           if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
             main.removeCallbacks(tick)
-            if (player.isPlaying) main.postDelayed(tick, TICK_MS)
+            if (player.isPlaying) {
+              current?.played = true
+              main.postDelayed(tick, TICK_MS)
+            }
             views.lastOrNull()?.keepScreenOn = player.isPlaying
           }
           if (player.playbackState == Player.STATE_READY) current?.audioFormat = null
@@ -415,12 +437,14 @@ class PlayerOwner(
     current?.noRangeTs = noRangeTs
     val upstream = if (local != null) FileDataSource.Factory() else noRangeTs?.readers ?: http
     val readers = hold.factory(upstream) { allows(admission, it) }
+    val loads = current?.takeIf { admission.listed }?.let { now -> ListedLoads(Uri.parse(admission.url)) { now.played } }
+      ?: DefaultLoadErrorHandlingPolicy()
     val source = if (archiveDuration == null) {
-      DefaultMediaSourceFactory(readers, noRangeTs?.factory ?: extractors).createMediaSource(item)
+      DefaultMediaSourceFactory(readers, noRangeTs?.factory ?: extractors).setLoadErrorHandlingPolicy(loads).createMediaSource(item)
     } else {
       // Only a trusted recording end can seal an unended snapshot. Short snapshots keep loading;
       // neither a repeated snapshot nor a network failure establishes the missing media.
-      val hls = HlsMediaSource.Factory(readers)
+      val hls = HlsMediaSource.Factory(readers).setLoadErrorHandlingPolicy(loads)
         .setPlaylistParserFactory(ArchivePlaylistParsers(archiveDuration)).createMediaSource(item)
       ClippingMediaSource.Builder(hls)
         .setEndPositionUs(archiveDuration * 1000).setAllowDynamicClippingUpdates(true).build()
