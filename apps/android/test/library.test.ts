@@ -129,7 +129,18 @@ describe("Android library public behavior", () => {
     const matching = browseCollection(made, "all", { filters: { quality: "4k", language: "nl" } });
     expect(matching.titles[0]?.id).toBe("nl");
     expect(matching.total).toBe(1);
-    expect(browseCollection(made, "4k", { filters: { language: "en" } }).titles).toHaveLength(0);
+    expect(matching.qualities).toEqual([
+      { value: "4k", count: 1 },
+      { value: "hd", count: 0 },
+    ]);
+    expect(matching.languages).toEqual([
+      { value: "en", count: 0 },
+      { value: "nl", count: 1 },
+    ]);
+    const only4K = browseCollection(made, "4k", { filters: { language: "en" } });
+    expect(only4K.titles).toHaveLength(0);
+    expect(only4K.qualities).toEqual([{ value: "4k", count: 0 }]);
+    expect(only4K.languages).toEqual([{ value: "nl", count: 1 }]);
 
     const files = new Map([
       [
