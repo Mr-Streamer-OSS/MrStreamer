@@ -102,7 +102,7 @@ export type ShippedBytesAuditSummary = typeof ShippedBytesAuditSummary.infer;
 
 export const GateItem = type({
   id: "string",
-  status: "'pending-owner' | 'pending-device' | 'satisfied-ephemeral-only' | 'satisfied'",
+  status: "'pending-owner' | 'pending-device' | 'satisfied'",
   summary: "string",
 });
 
@@ -348,9 +348,7 @@ export function evaluateUpdateCompatibility(
       : "upgrade";
 
   const versionOk =
-    relation === "same-version-cross-channel"
-      ? next.versionCode === previous.versionCode
-      : next.versionCode > previous.versionCode;
+    relation === "same-version-cross-channel" || next.versionCode > previous.versionCode;
 
   record(
     "version-code",
