@@ -1,22 +1,9 @@
 import type { Observations } from "./language.ts";
 import type { preflight } from "./control.ts";
-// The downloads-series scenario of `pnpm verify:desktop`: downloaded episodes of a series grouped on
-// the Downloads page and played on, copy after copy, in the offline player, driven through the
-// built app's window with pointer and key input on one profile started several times. Episodes of
-// the two-season Dutch "Formats" version are downloaded from its details; the provider, TMDB and
-// the picture server then stop. With the subscription still saved, autoplay off offers the next
-// copy without a countdown and Settings holds a countdown. The subscription is removed; with none
-// saved, the countdown opens the next copy, a next episode with no copy stops it, Cancel keeps the
-// copy, Next mid-play saves where it got to first, a save main refuses while another connection
-// holds the database keeps the copy until Next is pressed once the lock goes, and a next copy whose
-// file is removed during the countdown stops it on the copy before. A last start finds the
-// progress and the missing file.
-//   With `--previous <executable>`, stable 0.0.19's build (as its AppImage unpacks) starts on the
-// same profile after the first start: it finishes an episode this build queued, plays one of this
-// build's copies and downloads an episode itself. This build must find its series kept through
-// those writes, and 0.0.19's own copy alone, playing with nothing next.
-//   Main's connections are recorded by network-hook.cjs for this build's starts; the window of
-// either build resolves no host but loopback. Proof stays in `.local/verification/`.
+// `downloads-series`: downloaded episodes of a series grouped on Downloads and played on offline,
+// with autoplay/countdown, lock refusal and missing-file handling. See features/downloads/series.md.
+// With `--previous <executable>` (e.g. unpacked stable 0.0.19 AppImage), verifies round-trip on
+// the same profile; `network-hook.cjs` records main's connections for this build's starts only.
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { access, readFile, readdir, rm } from "node:fs/promises";
@@ -90,9 +77,7 @@ export async function runDownloadsSeries(
     networkLog,
     windowRequests,
   }: Run<Driver>) => {
-    const ownedProvider = provider;
-
-    const formats = ownedProvider.titles.series.find((each) => each.name === "TEST | Formats (NL)");
+    const formats = provider.titles.series.find((each) => each.name === "TEST | Formats (NL)");
 
     if (!formats) throw new Error("No Dutch Formats series in the fixture.");
 
@@ -196,7 +181,7 @@ export async function runDownloadsSeries(
     // 1. Online: connect, save a short delay, and download S1 E2, S1 E3 and S2 E2 of the Dutch
     // version from its rows. S2 E2 is held by the provider when the earlier build follows.
     const online = await start("online", { kind: "candidate" });
-    await connectFixture(online, ownedProvider.url);
+    await connectFixture(online, provider.url);
     injectedFailure("downloads-series");
     await openSettings(online);
     const delayField = labelled(t("Next episode delay"));
@@ -246,7 +231,7 @@ export async function runDownloadsSeries(
     await downloaded(1, 2);
     await downloaded(1, 3);
 
-    if (previous) ownedProvider.stallEpisodeFile(fileOf(2, 2).id, 30_000, 120_000);
+    if (previous) provider.stallEpisodeFile(fileOf(2, 2).id, 30_000, 120_000);
     await online.click("Open season 2", byText("[role=dialog] button", "Season 2"));
     await downloadEpisode(2, 2);
 
@@ -278,7 +263,7 @@ export async function runDownloadsSeries(
     // 2. Optional: stable 0.0.19 on the same profile. It finishes S2 E2 (its transfer and settle
     // writes), plays this build's S1 E2 (its progress write) and downloads S1 E1 itself.
     if (previous) {
-      ownedProvider.stallEpisodeFile(fileOf(2, 2).id, Number.MAX_SAFE_INTEGER, 0);
+      provider.stallEpisodeFile(fileOf(2, 2).id, Number.MAX_SAFE_INTEGER, 0);
       const older = await start("previous", { kind: "previous", executable: previous });
       await older.wait(() => older.exists("document.querySelector('header')"), 60_000);
       await openDownloads(older);
@@ -326,9 +311,9 @@ export async function runDownloadsSeries(
 
     // 3. The provider, TMDB and pictures stop. With the subscription saved, the copies are one
     // series, 0.0.19's own copy alone; autoplay off offers the next copy, Settings holds one.
-    await ownedProvider.close();
+    await provider.close();
     await tmdb.close();
-    await new Promise<void>((resolve) => pictures!.close(() => resolve()));
+    await new Promise<void>((resolve) => pictures.close(() => resolve()));
     action("Stop the fake provider, TMDB and picture server");
     const stopped = await start("provider stopped", { kind: "candidate" });
     await stopped.wait(() => stopped.exists("document.querySelector('header')"));
@@ -527,7 +512,7 @@ export async function runDownloadsSeries(
       ).progress;
 
     const lock = () => {
-      locked = new DatabaseSync(join(profile!, "mrstreamer.db"), { timeout: 5000 });
+      locked = new DatabaseSync(join(profile, "mrstreamer.db"), { timeout: 5000 });
       locked.exec("begin immediate");
       action("Hold the profile database's write lock from another connection");
     };
@@ -776,8 +761,6 @@ export async function runDownloadsSeries(
           });
           locked = undefined;
         }
-
-        observed["lockReleased"] = locked === undefined;
       },
       proof: { scenario: "downloads-series", build, previous: previous ?? null },
       limits: [

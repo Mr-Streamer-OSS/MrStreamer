@@ -1,12 +1,7 @@
 import type { Json } from "../../../../packages/contracts/src/json.ts";
-// Live TV's guide grid through the built window, on the real clock: Guide beside Watch opens it,
-// the keys move between programmes and channels and open a programme's details, an aired
-// programme on a channel without catch-up only watches live, and one on "TEST | H.264 + AAC",
-// which keeps three days, plays from the panel's archive with Enter, and the preview then names
-// that recording in the grid, the list and Home. Watch live watches, Escape goes back to the
-// list, the grid is still the view after a restart, and it fits 1280 and 900 px.
-// `guideGridScrollScenario` scrolls a catalogue of 20,000 channels and a guide of two days, in
-// the list and then in the grid, and records frames.
+// Live TV's guide grid on the real clock, comparing a channel without catch-up against
+// "TEST | H.264 + AAC" (three-day archive), plus `guideGridScrollScenario` (20,000 channels, two
+// days of guide, frame recording). See features/live-tv/guide-grid.md.
 import type { ArchiveRequest } from "../../../../apps/desktop/test/fake-provider.ts";
 import { byText, expect, searchChannel, size } from "./helpers.ts";
 import type { Driver } from "./language.ts";
@@ -339,7 +334,7 @@ export async function guideGridScenario(d: Driver, fixture: GridFixture) {
   d.observed["listRows"] = await d.evaluate<number>(
     "document.querySelectorAll('main [data-index]').length",
   );
-  expect((d.observed["listRows"] as number) > 0, "The list didn't come back");
+  expect(d.observed["listRows"] > 0, "The list didn't come back");
   await d.capture("list-after-grid");
 
   // The view is kept: G shows the grid, and after a restart Live TV opens on it.

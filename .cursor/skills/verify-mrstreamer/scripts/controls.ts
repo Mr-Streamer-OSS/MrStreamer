@@ -1,10 +1,5 @@
-// Shared controls and menus through the real built window: Settings fields at 1440 and 960, its
-// rail search, Subscriptions, Guides and Licences, the title filter, version and both download
-// menus, Live TV's rail, rows, schedule and filter menu, Watch's channel list and a playing
-// title's CC panel. Every surface is captured for before/after comparison with its computed
-// shape recorded beside it. Assertions cover public behavior only: each menu opens from its
-// trigger, Down highlights a row, another than before where more than one is enabled, and Escape
-// closes it, leaving the view under it open.
+// Shared controls and menus across Settings, titles, Live TV and Watch through the built window,
+// capturing each surface and checking public keyboard/focus behavior. See features/settings.md.
 import { byText, expect, playChannel, size } from "./helpers.ts";
 import { poster } from "./journey.ts";
 import type { Driver } from "./language.ts";

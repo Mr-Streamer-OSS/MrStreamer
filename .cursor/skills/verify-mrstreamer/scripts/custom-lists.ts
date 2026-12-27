@@ -1,14 +1,8 @@
 import type { Json } from "../../../../packages/contracts/src/json.ts";
-// The viewer's channel lists through the built window, with two fake providers that number their
-// channels alike: made with New list by pointer and by keyboard, channels of both subscriptions
-// put in from rows' lists menus, the same channels in the list, the guide grid, Watch's channel
-// list and Home's row, an order saved and kept through a restart, renamed, moved and deleted from
-// the header, a write refused while the harness holds the database's write lock, then sent
-// again with Retry, a new order that ends when another list showing the same channels, or
-// Favourites, is chosen, and New list from a row's lists menu while a provider's category is
-// chosen or the lists' Find holds text. `custom-lists-sources` covers what the providers and the
-// subscriptions do to a list: a lost canonical stream, a dropped channel, removal with and
-// without Also delete, and channels for adults.
+// Custom channel lists across two fake providers through the built window, including write-lock
+// retry and restart persistence. `custom-lists-sources` covers provider and subscription changes
+// to a list (lost canonical stream, dropped channel, removal, adult channels). See
+// features/live-tv/custom-lists.md.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { LANGUAGE_NAMES, type Locale } from "../../../../packages/contracts/src/language.ts";

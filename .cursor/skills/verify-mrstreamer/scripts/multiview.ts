@@ -285,7 +285,6 @@ export async function multiviewScenario(
     requests: streams().requests,
     cursor,
     singleCursor,
-    nonempty: true,
   };
   await d.capture("single-paused-continuity");
 
