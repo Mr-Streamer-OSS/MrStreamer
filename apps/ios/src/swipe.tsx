@@ -29,9 +29,6 @@ export function Swipe({
     Animated.timing(x, { toValue: to, duration: 180, useNativeDriver: true }).start();
   };
 
-  const settleRef = useRef(settle);
-  settleRef.current = settle;
-
   const pan = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_, move) =>
@@ -40,8 +37,8 @@ export function Swipe({
       onPanResponderMove: (_, move) =>
         x.setValue(Math.min(0, Math.max(-REVEAL * 1.3, (open.current ? -REVEAL : 0) + move.dx))),
       onPanResponderRelease: (_, move) =>
-        settleRef.current((open.current ? -REVEAL : 0) + move.dx < -REVEAL / 2 ? -REVEAL : 0),
-      onPanResponderTerminate: () => settleRef.current(open.current ? -REVEAL : 0),
+        settle((open.current ? -REVEAL : 0) + move.dx < -REVEAL / 2 ? -REVEAL : 0),
+      onPanResponderTerminate: () => settle(open.current ? -REVEAL : 0),
     }),
   ).current;
 
@@ -51,7 +48,6 @@ export function Swipe({
     <View style={styles.swipe}>
       <Pressable
         accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
         onPress={() => {
           settle(0);
           action.run();
