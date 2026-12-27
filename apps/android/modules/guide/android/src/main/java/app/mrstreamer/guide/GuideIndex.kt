@@ -130,4 +130,39 @@ class GuideIndex(file: File, private val job: GuideJob, private val disk: GuideD
     return bounded(mapOf("rows" to best.map { mapOf("guideId" to it.id, "start" to it.start, "stop" to it.stop, "title" to it.title) }))
   }
 }
-private fun fold(value: String) = Normalizer.normalize(value, Normalizer.Form.NFKD).replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+/** Runs [work] on each code point of a text. */
+private inline fun eachPoint(text: String, work: (Int) -> Unit) {
+  var at = 0
+  while (at < text.length) { val point = text.codePointAt(at); at += Character.charCount(point); work(point) }
+}
+/** What a pattern's \p{M} matches. */
+private fun isMark(point: Int) = when (Character.getType(point).toByte()) {
+  Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK -> true
+  else -> false
+}
+/** What a pattern's [\p{L}\p{N}] matches; a to z need no look-up. */
+private fun isWord(point: Int) = point in 'a'.code..'z'.code || when (Character.getType(point).toByte()) {
+  Character.UPPERCASE_LETTER, Character.LOWERCASE_LETTER, Character.TITLECASE_LETTER, Character.MODIFIER_LETTER, Character.OTHER_LETTER,
+  Character.DECIMAL_DIGIT_NUMBER, Character.LETTER_NUMBER, Character.OTHER_NUMBER -> true
+  else -> false
+}
+/** Lowercase, accent-free and with punctuation as single spaces, as core's `normalize` folds text.
+ * A search folds every title still to come and has two seconds, so no pattern runs here: on Android,
+ * compiling them for each title takes longer than that, and compiled once they double a search of
+ * titles beyond ASCII. */
+private fun fold(value: String): String {
+  // Plain ASCII, as most titles are, has no marks or compatibility forms to take apart.
+  val bare = if (value.all { it.code < 128 }) value else buildString(value.length) {
+    eachPoint(Normalizer.normalize(value, Normalizer.Form.NFKD)) { if (!isMark(it)) appendCodePoint(it) }
+  }
+  return buildString(bare.length) {
+    var parted = false
+    eachPoint(bare.lowercase(Locale.ROOT)) {
+      if (!isWord(it)) parted = true
+      else {
+        if (parted && isNotEmpty()) append(' ')
+        parted = false; appendCodePoint(it)
+      }
+    }
+  }
+}

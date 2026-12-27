@@ -140,6 +140,62 @@ class GuideTest {
       assertNull(it.query(listOf("BBCOne.uk"), at + 86400000, "listing", 0, 0, -1)["guideId"])
     }
   }
+  /** The index of [rows] (channel, hours from noon, title), an hour each, open for a search as [job]. */
+  private fun searched(root: File, job: GuideJob, rows: List<Triple<String, Int, String>>, work: (GuideIndex) -> Unit) {
+    val at = guideTime("20261103120000 +0000")!!; val hour = 3600000L; val disk = GuideDisk(root)
+    val time = java.time.format.DateTimeFormatter.ofPattern("uuuuMMddHHmmss Z").withZone(java.time.ZoneOffset.UTC)
+    val file = File(root, "guide.xml").apply {
+      writeText("<tv>" + rows.joinToString("") { (channel, hours, title) ->
+        val start = at + hours * hour
+        "<programme channel='$channel' start='${time.format(java.time.Instant.ofEpochMilli(start))}' stop='${time.format(java.time.Instant.ofEpochMilli(start + hour))}'><title>$title</title></programme>"
+      } + "</tv>")
+    }
+    val db = File(root, "guide.db")
+    GuideIndex(db, GuideJob("lease"), disk, true).use { it.ingest(file, emptyList(), emptyList(), at, at - 86400000, at + 86400000) }
+    GuideIndex(db, job, disk).use(work)
+  }
+  private fun titles(answer: Map<String, Any?>) = (answer["rows"] as List<*>).map { (it as Map<*, *>)["title"] }
+  @Test fun searchReadsTitlesWithoutAccentsFormsCaseOrPunctuation() = fixture { root ->
+    val at = guideTime("20261103120000 +0000")!!
+    val folded = mapOf(
+      "THE NEWS at 10" to "the news at 10",
+      "(UK): Late--Show!" to "uk late show",
+      "Één Crème Brûlée" to "een creme brulee",
+      "ﬁlm ２４ Ⅷ" to "film 24 viii",
+      "İstanbul'da" to "istanbul da",
+      "Новости: Ёлка" to "новости елка",
+      "ΟΔΟΣ ΟΝΕΙΡΩΝ" to "οδος ονειρων",
+      "أَخْبَار اليوم" to "اخبار اليوم",
+      "ニュース「夜」" to "ニュース 夜",
+      "한국어 뉴스" to "한국어 뉴스",
+      "𝔘𝔫𝔦 𐐀𐐁" to "uni 𐐨𐐩",
+      "፲ minutes" to "፲ minutes",
+    )
+    searched(root, GuideJob("lease"), folded.keys.mapIndexed { n, title -> Triple("ch$n", 0, title) }) { index ->
+      val ids = folded.keys.indices.map { "ch$it" }
+      for ((title, words) in folded) {
+        assertEquals(title, listOf(title), titles(index.search(ids, listOf(words), at, 20)))
+        assertEquals(title, listOf(title), titles(index.search(ids, title.split(" "), at, 20)))
+      }
+      // Every word has to be there, letters and numbers of any script count, and words stay apart.
+      for (words in listOf(listOf("the", "uk"), listOf("𐐨𐐨"), listOf("፳"), listOf("klate")))
+        assertEquals("$words", emptyList<Any>(), titles(index.search(ids, words, at, 20)))
+    }
+  }
+  @Test fun searchListsWhatIsOnFirstOfTheChannelsAskedAndStopsWithItsJob() = fixture { root ->
+    val at = guideTime("20261103120000 +0000")!!; val job = GuideJob("lease")
+    val rows = listOf(
+      Triple("a", 3, "News late"), Triple("a", 0, "News on a"), Triple("b", 0, "News on b"), Triple("b", 1, "News next b"),
+      Triple("a", 1, "News next a"), Triple("a", -2, "News ended"), Triple("c", 0, "News elsewhere"), Triple("b", 2, "Film"),
+    )
+    searched(root, job, rows) { index ->
+      val all = listOf("News on a", "News on b", "News next a", "News next b", "News late")
+      assertEquals(all, titles(index.search(listOf("b", "a"), listOf("news"), at + 1, 20)))
+      for (limit in 1..4) assertEquals(all.take(limit), titles(index.search(listOf("b", "a"), listOf("news"), at + 1, limit)))
+      job.deadline = 0; refused("time") { index.search(listOf("a"), listOf("news"), at, 20) }
+      job.cancel(); refused("cancelled") { index.search(listOf("a"), listOf("news"), at, 20) }
+    }
+  }
   @Test fun repeatedPublicationsRetireOldDatabasesAndRevocationKeepsLastGood() = fixture { root ->
     val owner = GuideOwner(root); val lease = owner.attach("source", 1)["lease"] as String
     var good = ""
