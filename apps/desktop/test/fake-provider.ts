@@ -1878,7 +1878,7 @@ export function u32(value: number): number[] {
 }
 
 /** CRC-32/MPEG-2, the checksum of every PSI section. */
-export function crc32(bytes: readonly number[]): number {
+export function crc32(bytes: Iterable<number>): number {
   let crc = 0xffffffff;
 
   for (const byte of bytes) {

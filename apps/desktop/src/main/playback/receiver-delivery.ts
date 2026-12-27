@@ -10,7 +10,7 @@ import { languageCode, subtitleTracks } from "@mrstreamer/core/ondemand/tracks";
 import { t } from "@mrstreamer/core/i18n";
 import type { SubtitlesUnavailable } from "@mrstreamer/core/subtitles/feed";
 import { createCleanStart } from "./clean-start.ts";
-import { lastLine, liveDiagnostic, titleDiagnostic } from "./diagnostic.ts";
+import { lastLine, errorTail, liveDiagnostic, titleDiagnostic } from "./diagnostic.ts";
 import type { StreamLayout } from "./inspect.ts";
 import { CLEAN_START_CODECS, cleanStart, liveAudio, replay, type Opened } from "./live-start.ts";
 import type { Layout, ReadFile } from "./matroska.ts";
@@ -504,10 +504,7 @@ export function liveReceiverDelivery(
       source.child(ended);
     }
 
-    let errors = "";
-    child.stderr.on("data", (chunk: Buffer) => {
-      errors = (errors + chunk.toString()).slice(-2000);
-    });
+    const errors = errorTail(child.stderr);
     const stop = () => child.kill("SIGKILL");
     signal.addEventListener("abort", stop, { once: true });
     const body = Readable.from(cleaned);
@@ -546,7 +543,7 @@ export function liveReceiverDelivery(
           ? { kind: "network", detail: t("The provider's stream ended.") }
           : {
               kind: "unsupported",
-              detail: `${t("The stream could not be made into one a receiver plays.")} ${lastLine(errors, code, child.signalCode)}`,
+              detail: `${t("The stream could not be made into one a receiver plays.")} ${lastLine(errors(), code, child.signalCode)}`,
               diagnostic: {
                 ...source.diagnostic(),
                 diagnostic_stage: "convert",
@@ -904,11 +901,8 @@ export async function titleReceiverDelivery(
     };
 
     const child = spawn(ffmpeg, planned.args, { stdio: ["ignore", "ignore", "pipe"] });
-    let errors = "";
+    let errors = errorTail(child.stderr);
     let spawnFailed = false;
-    child.stderr.on("data", (chunk: Buffer) => {
-      errors = (errors + chunk.toString()).slice(-2000);
-    });
 
     const stop = () => {
       child.kill("SIGKILL");
@@ -920,7 +914,7 @@ export async function titleReceiverDelivery(
     const exited = new Promise<number | null>((resolve) => {
       child.on("close", resolve);
       child.on("error", (cause) => {
-        errors = String(cause);
+        errors = () => String(cause);
         spawnFailed = true;
         resolve(null);
       });
@@ -989,7 +983,7 @@ export async function titleReceiverDelivery(
       if (code !== 0 || source.failure()) {
         const failure = source.fail({
           kind: "unsupported",
-          detail: `${t("The file could not be played.")} ${lastLine(errors, code, child.signalCode)}`,
+          detail: `${t("The file could not be played.")} ${lastLine(errors(), code, child.signalCode)}`,
           diagnostic: {
             ...source.diagnostic(),
             diagnostic_stage: "convert",

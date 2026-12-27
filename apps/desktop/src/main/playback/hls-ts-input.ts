@@ -2,6 +2,7 @@
 // cancellation. This owner resolves playlists, orders segments and exposes every new layout.
 import { H264_CODECS, type StreamFailure } from "@mrstreamer/contracts/playback";
 import { createInspector, type StreamLayout } from "./inspect.ts";
+import { pause } from "./signals.ts";
 
 export const PLAYLIST_BYTES = 4 * 1024 * 1024;
 const PREFIX_BYTES = 2 * 1024 * 1024;
@@ -358,16 +359,7 @@ export async function openHlsTsInput(
           lastRefresh + Math.max(250, list.target * 500) - performance.now(),
         );
 
-        await new Promise<void>((resolve) => {
-          const finish = () => {
-            clearTimeout(timer);
-            lifetime.removeEventListener("abort", finish);
-            resolve();
-          };
-
-          const timer = setTimeout(finish, delay);
-          lifetime.addEventListener("abort", finish, { once: true });
-        });
+        await pause(delay, lifetime);
         lifetime.throwIfAborted();
         list = media(await playlist(await open(selected, lifetime), lifetime), selected);
         lastRefresh = performance.now();

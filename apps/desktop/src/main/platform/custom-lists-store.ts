@@ -28,7 +28,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { exactOrder } from "./collections-store.ts";
-import { attempt, Database, transaction, unavailable } from "./database.ts";
+import { attempt, Database, hasTable, transaction, unavailable } from "./database.ts";
 
 /** The table that holds an account's channels of every list, with an `account` column. */
 export const CUSTOM_LIST_MEMBERS_TABLE = "custom_list_members";
@@ -75,9 +75,8 @@ const ERASED = `from custom_list_members as kept where not exists (
  */
 export function prepareCustomLists(db: DatabaseSync): void {
   db.exec(SCHEMA);
-  const record = db.prepare("select 1 from sqlite_master where type = 'table' and name = 'events'");
 
-  if (!record.get() || !db.prepare(`select 1 ${ERASED} limit 1`).get()) return;
+  if (!hasTable(db, "events") || !db.prepare(`select 1 ${ERASED} limit 1`).get()) return;
   // As an erase deletes: SQLite zeroes what it deletes, and the checkpoint moves it out of the
   // write-ahead log.
   db.exec("pragma secure_delete = on");

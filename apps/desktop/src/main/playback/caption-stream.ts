@@ -5,6 +5,7 @@
 // time, in display order, and the program table lists that stream from the first picture with
 // captions on. A channel without captions passes unchanged.
 import { captionsInPicture } from "@mrstreamer/core/subtitles/captions";
+import { presentationTime } from "./clean-start.ts";
 import { crc32 } from "./program-table.ts";
 
 const PACKET = 188;
@@ -360,7 +361,8 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
                 pendingDiscontinuity = false;
               }
 
-              const pts = payload ? pesTime(payload) : null;
+              // A header too short for a PTS has none, whatever its flags say.
+              const pts = payload && payload[8]! >= 5 ? presentationTime(payload) : null;
 
               // Update PCR tracking before assigning the new picture's epoch, matching mpegts.js
               // (adaptation-field PCR is parsed before PES PTS on the same packet), while keeping
@@ -571,28 +573,6 @@ function pcrOf(data: Uint8Array, offset: number): number | null {
     (data[offset + 8]! << 9) +
     (data[offset + 9]! << 1) +
     (data[offset + 10]! >> 7)
-  );
-}
-
-/** A PES packet's presentation time, in 90 kHz units, or null. */
-function pesTime(payload: Uint8Array): number | null {
-  if (
-    payload.length < 14 ||
-    payload[0] !== 0 ||
-    payload[1] !== 0 ||
-    payload[2] !== 1 ||
-    !(payload[7]! & 0x80) ||
-    payload[8]! < 5
-  ) {
-    return null;
-  }
-
-  return (
-    ((payload[9]! >> 1) & 0x07) * 2 ** 30 +
-    (payload[10]! << 22) +
-    ((payload[11]! >> 1) << 15) +
-    (payload[12]! << 7) +
-    (payload[13]! >> 1)
   );
 }
 

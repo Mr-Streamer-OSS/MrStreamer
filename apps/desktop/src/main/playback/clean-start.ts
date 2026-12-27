@@ -10,6 +10,7 @@
 // Other tracks are never touched.
 import type { Codec } from "@mrstreamer/contracts/playback";
 import { bitReader } from "@mrstreamer/core/bitstream";
+import { readPts } from "@mrstreamer/core/subtitles/transport";
 
 const PACKET = 188;
 const PTS_WRAP = 2 ** 33;
@@ -158,18 +159,12 @@ function payload(packet: Uint8Array): Uint8Array {
 }
 
 /** The PTS of a PES packet that starts with its header, or null. */
-function presentationTime(pes: Uint8Array): number | null {
+export function presentationTime(pes: Uint8Array): number | null {
   if (pes.length < 14 || pes[0] !== 0 || pes[1] !== 0 || pes[2] !== 1) return null;
 
   if ((pes[7]! & 0x80) === 0) return null;
 
-  return (
-    ((pes[9]! >> 1) & 0x07) * 2 ** 30 +
-    (pes[10]! << 22) +
-    ((pes[11]! >> 1) << 15) +
-    (pes[12]! << 7) +
-    (pes[13]! >> 1)
-  );
+  return readPts(pes, 9);
 }
 
 function signedDifference(a: number, b: number): number {

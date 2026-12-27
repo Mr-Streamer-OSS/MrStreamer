@@ -25,6 +25,7 @@ import { failedWith } from "@mrstreamer/core/failure";
 import type { Provider } from "@mrstreamer/core/provider";
 import { t } from "@mrstreamer/core/i18n";
 import type { PartIdentity } from "../platform/downloads-store.ts";
+import { pause } from "../playback/signals.ts";
 import { resourceKey, strongMark } from "../playback/source-identity.ts";
 import { classify } from "../services/playback.ts";
 
@@ -220,19 +221,9 @@ async function connect(
 
   if (failure.kind !== "refused" || wait === undefined) return failed(failure);
 
-  const waited = await new Promise<boolean>((resolve) => {
-    const done = (went: boolean) => {
-      clearTimeout(timer);
-      asked.signal.removeEventListener("abort", stopped);
-      resolve(went);
-    };
+  await pause(wait, asked.signal);
 
-    const stopped = () => done(false);
-    const timer = setTimeout(() => done(true), wait);
-    asked.signal.addEventListener("abort", stopped, { once: true });
-  });
-
-  return waited ? connect(asked, resume, attempt + 1) : { kind: "stopped" };
+  return asked.signal.aborted ? { kind: "stopped" } : connect(asked, resume, attempt + 1);
 }
 
 /** Writes the answer's bytes into the partial from byte `from` on, until it ends or stops. */

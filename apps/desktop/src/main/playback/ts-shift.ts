@@ -3,6 +3,7 @@
 // ~95,443 s on streams starting near 0, such as converted streams with -muxdelay 0). Audio PES and
 // PCR are left untouched; mpegts.js rebases its timeline against the earliest track so shifted
 // video and subtitle/teletext/caption private data stay locked together while audio plays earlier.
+import { readPts } from "@mrstreamer/core/subtitles/transport";
 import { CAPTION_PID } from "./caption-stream.ts";
 
 const PACKET = 188;
@@ -117,11 +118,11 @@ export function createTimestampShift(advanceMs: number, initial?: InitialShiftPi
 
         if (flags === 2 && headerLen >= 5) {
           const copy = ensureCopy();
-          write33(copy, pStart + 9, read33(copy, pStart + 9) + ticks, 0x2);
+          write33(copy, pStart + 9, readPts(copy, pStart + 9) + ticks, 0x2);
         } else if (flags === 3 && headerLen >= 10 && pStart + 19 <= packetEnd) {
           const copy = ensureCopy();
-          write33(copy, pStart + 9, read33(copy, pStart + 9) + ticks, 0x3);
-          write33(copy, pStart + 14, read33(copy, pStart + 14) + ticks, 0x1);
+          write33(copy, pStart + 9, readPts(copy, pStart + 9) + ticks, 0x3);
+          write33(copy, pStart + 14, readPts(copy, pStart + 14) + ticks, 0x1);
         }
       }
 
@@ -137,16 +138,6 @@ function payloadStart(buf: Uint8Array, offset: number): number {
   const start = afc === 3 ? offset + 5 + buf[offset + 4]! : offset + 4;
 
   return start < offset + PACKET ? start : -1;
-}
-
-function read33(buf: Uint8Array, offset: number): number {
-  return (
-    ((buf[offset]! >> 1) & 0x07) * 2 ** 30 +
-    (buf[offset + 1]! << 22) +
-    ((buf[offset + 2]! >> 1) << 15) +
-    (buf[offset + 3]! << 7) +
-    (buf[offset + 4]! >> 1)
-  );
 }
 
 function write33(buf: Uint8Array, offset: number, value: number, prefixNibble: number): void {

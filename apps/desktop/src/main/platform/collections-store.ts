@@ -19,7 +19,7 @@ import {
   StrictSmartCollectionRules,
   savedRules,
 } from "@mrstreamer/contracts/collections";
-import { attempt, Database, transaction, unavailable } from "./database.ts";
+import { attempt, Database, hasTable, transaction, unavailable } from "./database.ts";
 
 export interface StoredTitle extends Omit<CollectionTitle, "sourceId"> {
   readonly account: string;
@@ -104,8 +104,7 @@ function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
     );
   `);
 
-  const hasEvents = () =>
-    !!db.prepare("select 1 from sqlite_master where type = 'table' and name = 'events'").get();
+  const hasEvents = () => hasTable(db, "events");
 
   const anchor = (account: string) => {
     // Standalone stores can precede the viewing record's initialization. The next read adopts

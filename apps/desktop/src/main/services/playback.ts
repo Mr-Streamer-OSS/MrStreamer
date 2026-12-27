@@ -75,16 +75,16 @@ import type { Json } from "@mrstreamer/contracts/json";
 // service.
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { arrives } from "../playback/signals.ts";
+import { arrives, pause } from "../playback/signals.ts";
 import type { PlaybackDiagnostic } from "@mrstreamer/contracts/analytics";
-import { liveDiagnostic, titleDiagnostic, lastLine } from "../playback/diagnostic.ts";
+import { liveDiagnostic, titleDiagnostic, lastLine, errorTail } from "../playback/diagnostic.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { Readable, Transform, type Writable } from "node:stream";
 import type { CopySession, CopyState } from "@mrstreamer/contracts/downloads";
 import type { RawTitleRef, TitleRef } from "@mrstreamer/contracts/ondemand";
 import type { PlaybackFailureSelector } from "@mrstreamer/contracts/ipc";
-import type { OwnedId } from "@mrstreamer/contracts/subscription";
+import { sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
 import type {
   ArchiveWindow,
   AudioTrack,
@@ -1832,7 +1832,7 @@ function make(deps: PlaybackDeps) {
         { stdio: ["pipe", "pipe", "pipe"] },
       );
 
-      let errors = "";
+      const errors = errorTail(child.stderr);
       let inputFailure: unknown;
       let spawnFailure: unknown;
 
@@ -1845,9 +1845,6 @@ function make(deps: PlaybackDeps) {
 
       session.hlsChildren.add(done);
       void done.finally(() => session.hlsChildren.delete(done));
-      child.stderr.on("data", (chunk: Buffer) => {
-        errors = (errors + chunk.toString()).slice(-2000);
-      });
       child.stdin.on("error", () => {});
       const body = Readable.from(epoch.chunks, { highWaterMark: 1 });
       body.on("error", (cause) => {
@@ -1890,7 +1887,7 @@ function make(deps: PlaybackDeps) {
             detail:
               t("The stream could not be converted.") +
               " " +
-              lastLine(errors, code, child.signalCode),
+              lastLine(errors(), code, child.signalCode),
             diagnostic: {
               ...session.diagnostic,
               diagnostic_stage: "convert",
@@ -2242,10 +2239,7 @@ function make(deps: PlaybackDeps) {
       report: (outcome: "ok" | "unsupported") => void,
     ): void {
       const child = spawn(ffmpeg, ffmpegArguments(conversion), { stdio: ["pipe", "pipe", "pipe"] });
-      let errors = "";
-      child.stderr.on("data", (chunk: Buffer) => {
-        errors = (errors + chunk.toString()).slice(-2000);
-      });
+      const errors = errorTail(child.stderr);
       const stop = () => child.kill("SIGKILL");
       signal.addEventListener("abort", stop, { once: true });
       child.on("error", (cause) => {
@@ -2273,7 +2267,7 @@ function make(deps: PlaybackDeps) {
         if (code === 0 || signal.aborted) return;
 
         if (!session.failure) {
-          const detail = errors.trim().split("\n").at(-1) ?? `ffmpeg exited with ${code}`;
+          const detail = lastLine(errors(), code, child.signalCode);
           session.failure = {
             kind: "unsupported",
             detail: `${t("The stream could not be converted.")} ${detail}`,
@@ -3014,7 +3008,7 @@ function make(deps: PlaybackDeps) {
         ? spawn(deps.ffmpeg, plan.args, { stdio: ["pipe", "pipe", "pipe"] })
         : spawn(deps.ffmpeg, plan.args, { stdio: ["ignore", "pipe", "pipe"] });
 
-      let errors = "";
+      let errors = errorTail(child.stderr);
       let spawnFailed = false;
 
       if (landing && child.stdin) {
@@ -3028,10 +3022,6 @@ function make(deps: PlaybackDeps) {
           if (!signal.aborted) child.kill("SIGKILL");
         });
       }
-
-      child.stderr.on("data", (chunk: Buffer) => {
-        errors = (errors + chunk.toString()).slice(-2000);
-      });
 
       const stop = () => {
         child.kill("SIGKILL");
@@ -3068,7 +3058,7 @@ function make(deps: PlaybackDeps) {
       });
 
       child.on("error", (cause) => {
-        errors = String(cause);
+        errors = () => String(cause);
         spawnFailed = true;
       });
 
@@ -3211,7 +3201,7 @@ function make(deps: PlaybackDeps) {
 
         const failure: StreamFailure = session.failure ?? {
           kind: "unsupported",
-          detail: `${t("The file could not be played.")} ${lastLine(errors, child.exitCode, child.signalCode, pictureStart)}`,
+          detail: `${t("The file could not be played.")} ${lastLine(errors(), child.exitCode, child.signalCode, pictureStart)}`,
           diagnostic: {
             ...session.diagnostic,
             diagnostic_stage: "convert",
@@ -3265,7 +3255,7 @@ function make(deps: PlaybackDeps) {
         if (!signal.aborted && !session.failure) {
           session.failure = {
             kind: "unsupported",
-            detail: `${t("The file could not be played.")} ${lastLine(errors, code, child.signalCode)}`,
+            detail: `${t("The file could not be played.")} ${lastLine(errors(), code, child.signalCode)}`,
             diagnostic: {
               ...session.diagnostic,
               diagnostic_stage: "convert",
@@ -4107,16 +4097,7 @@ function make(deps: PlaybackDeps) {
           return { ok: false, failure };
         // The wait ends with whoever asked: a turn at the provider that was taken away is given
         // back at once.
-        await new Promise<void>((resolve) => {
-          const done = () => {
-            clearTimeout(timer);
-            signal.removeEventListener("abort", done);
-            resolve();
-          };
-
-          const timer = setTimeout(done, delay);
-          signal.addEventListener("abort", done, { once: true });
-        });
+        await pause(delay, signal);
 
         if (signal.aborted) return { ok: false, failure };
       }
@@ -5024,8 +5005,7 @@ function make(deps: PlaybackDeps) {
             session?.kind !== "live" ||
             !session.owner ||
             !sameProfile(session.owner, owner) ||
-            session.channel.subscriptionId !== channel.subscriptionId ||
-            session.channel.id !== channel.id ||
+            !sameOwned(session.channel, channel) ||
             (!session.pane && intent === "existing") ||
             (session.pane && session.pane.paneId !== paneId) ||
             session.lan !== null ||
@@ -5131,11 +5111,7 @@ function make(deps: PlaybackDeps) {
             if (!session.owner || !sameProfile(session.owner, request.owner))
               return yield* paneFailure("profile");
 
-            if (
-              session.channel.subscriptionId !== request.channel.subscriptionId ||
-              session.channel.id !== request.channel.id
-            )
-              return yield* paneFailure("stale");
+            if (!sameOwned(session.channel, request.channel)) return yield* paneFailure("stale");
             const saved = yield* subscriptions.list;
 
             if (
@@ -5196,11 +5172,7 @@ function make(deps: PlaybackDeps) {
         } = {},
       ) =>
         Effect.suspend(() => {
-          if (
-            request.channel.subscriptionId !== channel.subscriptionId ||
-            request.channel.id !== channel.id
-          )
-            return paneFailure("stale");
+          if (!sameOwned(request.channel, channel)) return paneFailure("stale");
           const admittedChannel = request.channel;
 
           return coordination.exclusive(
@@ -5298,11 +5270,7 @@ function make(deps: PlaybackDeps) {
         arrival?: PaneArrival,
       ) =>
         Effect.suspend(() => {
-          if (
-            request.channel.subscriptionId !== channel.subscriptionId ||
-            request.channel.id !== channel.id
-          )
-            return Effect.void;
+          if (!sameOwned(request.channel, channel)) return Effect.void;
 
           // Invalidate before waiting for admission; the exact request owns its whole lifecycle.
           if (sessionId === undefined && paneRequests.get(request.paneId) === request)
@@ -5327,8 +5295,7 @@ function make(deps: PlaybackDeps) {
                 session?.kind !== "live" ||
                 (session.pane !== request &&
                   (sessionId === undefined || session.promotedPane !== request)) ||
-                session.channel.subscriptionId !== channel.subscriptionId ||
-                session.channel.id !== channel.id
+                !sameOwned(session.channel, channel)
               )
                 return;
 

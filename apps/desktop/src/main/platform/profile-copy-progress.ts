@@ -6,7 +6,7 @@ import { DEFAULT_PROFILE_ID, type ActiveProfile } from "@mrstreamer/contracts/pr
 import { type } from "arktype";
 import { Failed } from "@mrstreamer/core/failure";
 import * as Effect from "effect/Effect";
-import { attempt, Database, transaction, unavailable } from "./database.ts";
+import { attempt, Database, hasTable, transaction, unavailable } from "./database.ts";
 import { Profiles } from "./profile-store.ts";
 
 const Position = type({ position: "number >= 0", duration: "number > 0" });
@@ -35,9 +35,8 @@ const SCHEMA = `create table if not exists profile_copy_progress (
 )`;
 
 /** Standalone ports may omit the registry; deleted owners cannot save progress. */
-function ownerAvailable(db: DatabaseSync, owner: string): boolean {
-  if (!db.prepare("select 1 from sqlite_master where type = 'table' and name = 'profiles'").get())
-    return true;
+export function ownerAvailable(db: DatabaseSync, owner: string): boolean {
+  if (!hasTable(db, "profiles")) return true;
 
   const registered = db.prepare("select * from profiles where id = ?").get(owner);
 
