@@ -485,21 +485,8 @@ export function Notice({ message, actions }: { message: string; actions: ReactNo
   );
 }
 
-/**
- * A line docked above the navigation bar: what loads (a still sync mark) or what a write did,
- * with its one action. Paper A's status line: 56dp, a hairline above.
- */
-export function DockedLine({
-  icon,
-  failed = false,
-  message,
-  action,
-}: {
-  icon: IconName;
-  failed?: boolean;
-  message: string;
-  action?: ReactNode;
-}) {
+/** A line docked above the navigation bar while Home loads (a still sync mark). */
+export function DockedLine({ icon, message }: { icon: IconName; message: string }) {
   return (
     <View
       accessibilityLiveRegion="polite"
@@ -510,18 +497,16 @@ export function DockedLine({
         gap: 12,
         minHeight: 56,
         paddingVertical: 4,
-        paddingLeft: 16,
-        paddingRight: action ? 4 : 16,
+        paddingHorizontal: 16,
         borderTopWidth: 1,
         borderColor: colors.hairline,
         backgroundColor: colors.background,
       }}
     >
-      <Icon name={icon} size={20} color={failed ? RED : colors.secondary} />
+      <Icon name={icon} size={20} color={colors.secondary} />
       <Text style={{ ...typeScale.meta, color: colors.text, flex: 1, minWidth: 160 }}>
         {message}
       </Text>
-      {action}
     </View>
   );
 }

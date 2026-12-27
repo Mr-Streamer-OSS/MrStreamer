@@ -19,9 +19,9 @@ import javax.crypto.spec.GCMParameterSpec
  * Android deletes it with the app. A sealed file names its id inside the seal, so one source's
  * file can't stand in for another's. Writes go through [AtomicFile]: a file is whole or absent.
  *
- * Native workers (downloads, guide refreshes, reminders) call [read] with the source id and get
- * the same JSON the app wrote, without a JS runtime: see apps/android/README.md for its shape.
- * Every failure throws; callers treat any of them as "the secret is unavailable, ask again".
+ * The transfers module's native code calls [read] with the source id and gets the same JSON the
+ * app wrote, without a JS runtime: see apps/android/README.md for its shape. Every failure throws;
+ * callers treat any of them as "the secret is unavailable, ask again".
  */
 object Credentials {
   private const val KEY_ALIAS = "app.mrstreamer.credentials"
@@ -68,7 +68,9 @@ object Credentials {
   @JvmStatic
   fun remove(context: Context, id: String) = synchronized(this) {
     fileOf(context, id).delete()
-    check(filesOf(context, setOf(nameOf(id))).isEmpty()) { "A credential could not be removed." }
+    check(folder(context).listFiles().orEmpty().none { it.name.substringBefore('.') == nameOf(id) }) {
+      "A credential could not be removed."
+    }
   }
 
   /**
@@ -83,10 +85,6 @@ object Credentials {
     for (file in others) file.delete()
     check(others.none(File::exists)) { "A credential could not be removed." }
   }
-
-  /** The files of the ids named [names], with any AtomicFile side files of theirs. */
-  private fun filesOf(context: Context, names: Set<String>): List<File> =
-    folder(context).listFiles().orEmpty().filter { it.name.substringBefore('.') in names }
 
   private fun folder(context: Context): File =
     File(context.noBackupFilesDir, "credentials").apply { mkdirs() }

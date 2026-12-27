@@ -197,12 +197,6 @@ export function startEntries(options: {
   };
 
   // Only the admitted reader changing withdraws pending Play and Next; catalogue ticks do not.
-  const withdraw = () => {
-    ++request;
-    stopNext?.();
-    stopNext = undefined;
-  };
-
   const stopAuthority = options.subscribe(() => {
     if (authority && !authority()) ++request;
 
@@ -217,7 +211,7 @@ export function startEntries(options: {
 
   return () => {
     active = false;
-    withdraw();
+    stopNext?.();
     unregister();
     stopAuthority();
     stopPlayer();
