@@ -2,6 +2,7 @@ import type { Json } from "@mrstreamer/contracts/json";
 import { lazy } from "@mrstreamer/contracts/lazy";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
+import { lowerStreamId } from "@mrstreamer/core/catalogue/variants";
 import type { FavouriteGroup } from "@mrstreamer/core/viewing/service";
 import { type } from "arktype";
 
@@ -75,17 +76,6 @@ type ChannelsNow = ReadonlyMap<string, LiveChannel>;
 const idsOf = (channel: LiveChannel) => [
   ...new Set([channel.id, ...channel.variants.map(({ id }) => id)]),
 ];
-
-/**
- * The lower of two stream ids, by number when both are numbers: the rule core's catalogue names
- * a channel by (`lower` in core/catalogue/variants.ts, not exported), so a wholly hidden
- * favourite shows by the id its channel would.
- */
-function lower(a: string, b: string): string {
-  const numbers = /^\d+$/.test(a) && /^\d+$/.test(b);
-
-  return (numbers ? Number(b) < Number(a) : b < a) ? b : a;
-}
 
 /**
  * One account's cohorts after the record's `starred` stream ids and its subscription's channels
@@ -209,8 +199,8 @@ export const sameMembership = (a: Membership, b: Membership) =>
 /**
  * Which favourite each of a subscription's stream ids is, for core's `ViewingChannels.favourite`:
  * the channel listed now, with its cohort's streams no other channel lists; while none of a
- * cohort is listed, the cohort under its lowest id; nothing for an id of no cohort and no channel,
- * or of a cohort two channels list now.
+ * cohort is listed, the cohort under its lowest id, as its channel
+ * would be; nothing for an id of no cohort and no channel, or of a cohort two channels list now.
  */
 export function favouriteOf(
   subscriptionId: string,
@@ -248,6 +238,6 @@ export function favouriteOf(
 
     if (listed.size > 0 || cohort.length < 2) return undefined;
 
-    return { id: cohort.reduce(lower), streamIds: cohort };
+    return { id: cohort.reduce(lowerStreamId), streamIds: cohort };
   };
 }
