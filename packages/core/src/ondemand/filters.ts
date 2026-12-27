@@ -117,8 +117,9 @@ export function filterTitles(
     (!filters.quality || qualityHint(tags) === filters.quality) &&
     (!filters.language || languageHints(tags).includes(filters.language));
 
-  // Search asks for one title at a time, which has no other's marks to reuse.
-  const hinted = titles.length > 1 ? byTags(hints) : hints;
+  // Only quality and language read the marks, and search asks for one title at a time, which has no
+  // other's to reuse.
+  const hinted = titles.length > 1 && (filters.quality || filters.language) ? byTags(hints) : hints;
 
   return titles.flatMap((title) => {
     const match = title.versions.find(
