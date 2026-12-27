@@ -143,14 +143,24 @@ it("repairs an empty destination left by an interrupted install", async () => {
   expectInstalled(cacheDir);
 });
 
-it("rejects a conflicting nonempty destination without the expected program", async () => {
+it("repairs a nonempty destination left without the expected program", async () => {
   const { tool, options, cacheDir } = fixture();
   const folder = join(cacheDir, target);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "partial"), "unfinished");
-  await expect(installTool(tool, host, options)).rejects.toThrow();
-  expect(readdirSync(cacheDir)).toEqual([target]);
-  expect(readdirSync(folder)).toEqual(["partial"]);
+  await installTool(tool, host, options);
+  expectInstalled(cacheDir);
+});
+
+it("removes stale unpack folders and leaves active ones alone", async () => {
+  const { tool, options, cacheDir } = fixture();
+  const stale = join(cacheDir, ".tmp-stale");
+  mkdirSync(stale, { recursive: true });
+  writeFileSync(join(stale, file), "unfinished");
+  utimesSync(stale, 0, 0);
+  mkdirSync(join(cacheDir, ".tmp-active"));
+  await installTool(tool, host, options);
+  expect(readdirSync(cacheDir).sort()).toEqual([".tmp-active", target]);
 });
 
 it("never publishes an unpack missing the expected program", async () => {
@@ -159,6 +169,29 @@ it("never publishes an unpack missing the expected program", async () => {
     "absent",
   );
   expect(readdirSync(cacheDir)).toEqual([]);
+});
+
+it.each(["TimeoutError", "AbortError"])("uses the asset API after a release %s", async (name) => {
+  const { tool, options, fetch, cacheDir, bytes, archive } = fixture();
+  const error = new DOMException("timed out", name);
+
+  if (name === "TimeoutError") {
+    fetch.mockRejectedValueOnce(error);
+  } else {
+    const response = new Response(bytes);
+    vi.spyOn(response, "arrayBuffer").mockRejectedValueOnce(error);
+    fetch.mockResolvedValueOnce(response);
+  }
+
+  fetch.mockResolvedValueOnce(Response.json({ assets: [{ name: file, id: 42 }] }));
+  await installTool(tool, host, options);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    "https://github.com/owner/lint/releases/download/v1/lint.tar.gz",
+    "https://api.github.com/repos/owner/lint/releases/tags/v1",
+    "https://api.github.com/repos/owner/lint/releases/assets/42",
+  ]);
+  expectInstalled(cacheDir);
+  expect(readFileSync(archive)).toEqual(bytes);
 });
 
 it.each([false, true])(

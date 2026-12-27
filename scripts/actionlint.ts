@@ -17,7 +17,6 @@ import {
   readFile,
   rename,
   rm,
-  rmdir,
   stat,
   unlink,
   writeFile,
@@ -118,6 +117,8 @@ function host(): Host {
 
 const extract = promisify(execFile);
 const conflict = type({ code: "'EEXIST' | 'ENOTEMPTY' | 'EPERM' | 'EACCES'" });
+const missing = type({ code: "'ENOENT'" });
+const timeout = type({ name: "'TimeoutError' | 'AbortError'" });
 
 export function sharedCacheDir(platform = process.platform, env = process.env) {
   if (env["MR_STREAMER_ACTIONLINT_CACHE"]) return env["MR_STREAMER_ACTIONLINT_CACHE"];
@@ -135,19 +136,32 @@ function digest(bytes: Buffer) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+async function archiveBytes(url: string, response: Response) {
+  if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}.`);
+
+  return Buffer.from(await response.arrayBuffer());
+}
+
 async function download(tool: Tool, on: Host, request: typeof fetch) {
   const { file, sha256 } = tool.files[on];
 
   const get = (url: string, init?: RequestInit) =>
     request(url, { ...init, signal: AbortSignal.timeout(30_000) });
 
-  let url = `https://github.com/${tool.repository}/releases/download/v${tool.version}/${file}`;
-  let response = await get(url);
+  const url = `https://github.com/${tool.repository}/releases/download/v${tool.version}/${file}`;
+  let archive: Buffer | undefined;
 
-  // GitHub's release-download route can time out while its official asset API still serves
-  // the same archive. Only that observed outage uses the API; the checksum stays mandatory.
-  if (response.status === 504) {
-    await response.body?.cancel();
+  try {
+    const response = await get(url);
+
+    if (response.status === 504) await response.body?.cancel();
+    else archive = await archiveBytes(url, response);
+  } catch (error) {
+    if (!timeout.allows(error)) throw error;
+  }
+
+  // The official asset API may still serve the archive when the release download times out.
+  if (!archive) {
     const releaseUrl = `https://api.github.com/repos/${tool.repository}/releases/tags/v${tool.version}`;
     const releaseResponse = await get(releaseUrl);
 
@@ -163,12 +177,11 @@ async function download(tool: Tool, on: Host, request: typeof fetch) {
     const asset = release.assets.find((entry) => entry.name === file);
 
     if (!asset) throw new Error(`${releaseUrl} has no valid asset named ${file}.`);
-    url = `https://api.github.com/repos/${tool.repository}/releases/assets/${asset.id}`;
-    response = await get(url, { headers: { Accept: "application/octet-stream" } });
+    const assetUrl = `https://api.github.com/repos/${tool.repository}/releases/assets/${asset.id}`;
+    const response = await get(assetUrl, { headers: { Accept: "application/octet-stream" } });
+    archive = await archiveBytes(assetUrl, response);
   }
 
-  if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}.`);
-  const archive = Buffer.from(await response.arrayBuffer());
   const actual = digest(archive);
 
   if (actual !== sha256) {
@@ -184,41 +197,76 @@ async function readVerified(path: string, sha256: string) {
   return bytes && digest(bytes) === sha256 ? bytes : undefined;
 }
 
-async function sweep(sharedDir: string) {
+async function sweep(dir: string, kind: "file" | "directory") {
   const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-  const entries = await readdir(sharedDir, { withFileTypes: true }).catch(() => []);
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
 
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.startsWith(".tmp-")) continue;
-    const path = join(sharedDir, entry.name);
+    if (!entry.name.startsWith(".tmp-")) continue;
+
+    if (kind === "file" ? !entry.isFile() : !entry.isDirectory()) continue;
+    const path = join(dir, entry.name);
     const info = await stat(path).catch(() => undefined);
 
-    if (info && info.mtimeMs < cutoff) await unlink(path).catch(() => {});
+    if (info && info.mtimeMs < cutoff)
+      await rm(path, { recursive: kind === "directory" }).catch(() => {});
   }
 }
 
 async function archiveFor(tool: Tool, on: Host, sharedDir: string, request: typeof fetch) {
   const { file, sha256 } = tool.files[on];
   const path = join(sharedDir, `${sha256}-${file}`);
-  await sweep(sharedDir);
+  await sweep(sharedDir, "file");
   const cached = await readVerified(path, sha256);
 
   if (cached) return cached;
   const bytes = await download(tool, on, request);
   const temp = join(sharedDir, `.tmp-${process.pid}-${randomUUID()}`);
 
-  // A read-only cache must still allow a local install from the verified download.
   try {
     await mkdir(sharedDir, { recursive: true });
     await writeFile(temp, bytes, { flag: "wx" });
     await rename(temp, path);
-  } catch (error) {
-    if (conflict.allows(error)) return (await readVerified(path, sha256)) ?? bytes;
+  } catch {
+    // The verified download is usable even if the shared cache is read-only or another writer won.
   } finally {
     await unlink(temp).catch(() => {});
   }
 
   return bytes;
+}
+
+async function publish(temp: string, folder: string, program: string) {
+  const binary = join(folder, program);
+
+  try {
+    await rename(temp, folder);
+
+    return;
+  } catch (error) {
+    if (!conflict.allows(error)) throw error;
+
+    if (existsSync(binary)) return;
+  }
+
+  // Move an interrupted install aside so cleanup can't delete a concurrent replacement.
+  const partial = `${temp}-partial`;
+
+  try {
+    await rename(folder, partial);
+  } catch (error) {
+    if (conflict.allows(error) && existsSync(binary)) return;
+
+    if (!missing.allows(error)) throw error;
+  }
+
+  try {
+    await rename(temp, folder);
+  } catch (error) {
+    if (!conflict.allows(error) || !existsSync(binary)) throw error;
+  } finally {
+    await rm(partial, { recursive: true, force: true });
+  }
 }
 
 interface Options {
@@ -231,6 +279,7 @@ export async function installTool(tool: Tool, on: Host, options: Options = {}) {
   const cacheDir = options.cacheDir ?? CACHE;
   const folder = join(cacheDir, `${tool.name}-${tool.version}-${on}`);
   const program = tool.program(on);
+  await sweep(cacheDir, "directory");
 
   if (existsSync(join(folder, program))) return folder;
 
@@ -253,14 +302,7 @@ export async function installTool(tool: Tool, on: Host, options: Options = {}) {
     if (!existsSync(join(temp, program))) throw new Error(`${file} is missing ${program}.`);
     await unlink(join(temp, file));
 
-    // Windows cannot rename over even an empty directory left by an interrupted install.
-    if (process.platform === "win32") await rmdir(folder).catch(() => {});
-
-    try {
-      await rename(temp, folder);
-    } catch (error) {
-      if (!conflict.allows(error) || !existsSync(join(folder, program))) throw error;
-    }
+    await publish(temp, folder, program);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
