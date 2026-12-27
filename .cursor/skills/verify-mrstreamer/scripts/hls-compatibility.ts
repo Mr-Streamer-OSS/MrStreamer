@@ -87,13 +87,11 @@ export async function hlsCompatibilityScenario(
       (await d.evaluate<string>(caption)) === "HELLO CAPTIONS"
     );
   });
-  d.observed["afterEpoch"] = await d.evaluate<Playing>(video);
-  await d.capture("hls-after-epoch");
-  d.observed["captionAfterEpoch"] = {
+  d.observed["afterEpoch"] = {
     ...(await d.evaluate<Playing>(video)),
     cue: await d.evaluate<string>(caption),
   };
-  await d.capture("hls-captions-after-epoch");
+  await d.capture("hls-after-epoch");
   await d.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 800, y: 700 });
   await d.click("Open More", "document.querySelector('[aria-label=More]')");
   await d.click("Open Sound", "document.querySelector('[role=dialog] [aria-label=Sound]')");

@@ -1,14 +1,6 @@
-// `details-back`: Back through related titles' details, across two fixture providers. TEST |
-// Formats (the first provider) leads to the second's drama series English 100002, given a second
-// season, which leads to its Original 100004. Back in the sheet's own top bar returns to English
-// 100002 on Season 2, scrolled as it was, with the keyboard on Original 100004, then to TEST |
-// Formats, then to the page. Close and Escape leave a chain at once, and a title opened again
-// starts over. A title played and Settings over the details keep the way back and add no step to
-// it. A title the second provider stops listing opens as the sheet shows such a title, and Back
-// goes on past it. Removing that provider leaves only the first's titles to return through.
-// Opened by keyboard from a poster, keyboard Back returns to the related title and Escape to the
-// poster, also after search opened and closed over the details. Hiding titles for adults closes an
-// adult title's details, which head a chain at most. Removing the last subscription starts over.
+// `details-back`: Back navigation chain through related titles' details across two fixture
+// providers, keyboard/Escape return, removed titles/providers and adult-title visibility. See
+// features/titles/details-back.md.
 import type { FakeTitles } from "../../../../apps/desktop/test/fake-provider.ts";
 import { tmdbName } from "../../../../apps/desktop/test/fake-tmdb.ts";
 import { addBackup } from "./custom-lists.ts";

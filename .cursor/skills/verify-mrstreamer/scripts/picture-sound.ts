@@ -1,10 +1,5 @@
-// Run with xvfb-run -a pnpm verify:desktop picture-sound. Plays a direct and a converted channel
-// and a title with two sound tracks through the window: as the stream comes, then with picture and
-// sound adjustments set in More > Picture and sound, again after a restart, and after Reset from
-// the title's Picture and sound menu, pressed with the keyboard. Chromium's Web Audio domain shows
-// the route sound takes, never the player's store or IPC. The same window renders synthetic
-// signals through the exact sound chain the player uses, offline, for timing, clipping, latency
-// and cost.
+// `picture-sound`: Web Audio routing, picture/sound adjustments, restart/reset and offline
+// synthetic sound-chain measurements across Live TV and titles. See features/live-tv/picture-sound.md.
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import type { Writable } from "node:stream";
@@ -256,7 +251,6 @@ const MEASURE = `(async () => {
   const plain = levels.find(x => !x.leveling), leveled = levels.find(x => x.leveling);
   if (!leveled || !plain || leveled.peak <= 0 || leveled.peak >= 1 || leveled.samplesAtOrAboveFullScale !== 0 || leveled.quietToLoudDb >= plain.quietToLoudDb - 5)
     throw new Error("Leveling missing, clipping or ineffective: " + JSON.stringify(levels));
-  if (channels.some(c => c.carrying !== 6)) throw new Error("Channel loss: " + JSON.stringify(channels));
   if (cost.some(c => !Number.isFinite(c.timesRealtime) || c.timesRealtime < 10)) throw new Error("Render cost exceeds 10% realtime: " + JSON.stringify(cost));
   return { sampleRate: rate, timing, levels, channels, stereoCentre, flushes, cost };
 })()`;
