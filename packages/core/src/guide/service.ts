@@ -14,10 +14,10 @@
 // document is saved as it arrives, then indexed in a worker thread into a file of its own. The
 // guide in use keeps answering throughout. The new one replaces it only once it is whole, in one
 // write of what the store keeps. Each index keeps ended programmes for the archive window
-// (`archive`), and the next download of the same source brings along the past that its document
-// no longer lists. Searches read the indexes in a worker of their own (`GuideSearcher`), stopped
-// with their subscription; what the main process reads itself, a schedule or a grid's stretch,
-// it reads no further than asked, and a list's channels in slices (`slicer`).
+// (`GUIDE_ARCHIVE_MS`), and the next download of the same source brings along the past that its
+// document no longer lists. Searches read the indexes in a worker of their own (`GuideSearcher`),
+// stopped with their subscription; what the main process reads itself, a schedule or a grid's
+// stretch, it reads no further than asked, and a list's channels in slices (`slicer`).
 //
 // Two rules keep the files whole. Every file of a guide has holders (files.ts): the guide loaded
 // from it, a read under way, a build reading the past from it, a use that opened one, the
@@ -168,9 +168,8 @@ const PROGRESS_EVERY_MS = 250;
 const SOURCES = "sources";
 
 /**
- * How long a guide keeps programmes after they end, until providers say how far back each
- * subscription's catch-up reaches: what `GuideSubscription.archive` is for now, and what a
- * source keeps.
+ * How long, in milliseconds, every guide keeps programmes after they end, until providers say how
+ * far back each subscription's catch-up reaches.
  */
 export const GUIDE_ARCHIVE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -184,8 +183,6 @@ export interface GuideSubscription {
   readonly key: string;
   /** Where the store keeps them, as the store names it: the app gives a folder. */
   readonly store: string;
-  /** How long, in milliseconds, its guide keeps programmes after they end. */
-  readonly archive: number;
   /**
    * Asks the subscription for its own guide now: the document, or that it has none. Null while
    * its password or link can't be read: the guide it loaded before still shows, and none
@@ -434,11 +431,10 @@ export class GuideSearcher extends Context.Service<GuideSearcher, GuideSearching
   "mrstreamer/GuideSearcher",
 ) {}
 
-/** Whose files a guide's are, and how long its programmes are kept: a subscription, or the sources. */
+/** Whose files a guide's are: a subscription's, or the sources'. */
 interface Owner {
   /** Its folder, as the store names it. */
   readonly store: string;
-  readonly archive: number;
 }
 
 interface Loaded {
@@ -677,8 +673,8 @@ function make() {
     const scope = yield* Effect.scope;
     const updates = yield* PubSub.unbounded<void>();
     const downloadOne = (yield* Semaphore.make(DOWNLOADS_AT_ONCE)).withPermits(1);
-    /** The sources' folder, and how long their programmes are kept. */
-    const sourcesOwner: Owner = { store: source.sources, archive: GUIDE_ARCHIVE_MS };
+    /** The sources' folder. */
+    const sourcesOwner: Owner = { store: source.sources };
 
     /** Every file of the guides the service knows, and who holds each: nothing else deletes one. */
     const files = guideFiles({
@@ -1332,7 +1328,7 @@ function make() {
             target: store.path(owner, file),
             previous: previous === null ? null : store.path(owner, previous),
             since,
-            archive: owner.archive,
+            archive: GUIDE_ARCHIVE_MS,
             strict,
           },
           (programmes) => report({ state: "reading", programmes, since: began }),

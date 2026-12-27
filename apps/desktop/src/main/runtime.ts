@@ -6,13 +6,7 @@ import type { UsageObservers } from "./analytics/observers.ts";
 // closes streams and the proxy, and closes the database. Their diagnostics go to a log in the
 // data folder, and disposing waits for the lines still being written.
 import { failedWith } from "@mrstreamer/core/failure";
-import {
-  Guide,
-  GuideAddresses,
-  GuideCatalogue,
-  GuideSource,
-  GUIDE_ARCHIVE_MS,
-} from "@mrstreamer/core/guide/service";
+import { Guide, GuideAddresses, GuideCatalogue, GuideSource } from "@mrstreamer/core/guide/service";
 import { seriesEpisodeSeasons } from "@mrstreamer/core/ondemand/details";
 import { seriesIdentity } from "@mrstreamer/core/viewing/marks";
 import {
@@ -261,8 +255,6 @@ export function mainLayer(config: MainConfig): Layer.Layer<MainServices> {
                   revision,
                   key,
                   store: dir,
-                  // Until providers say how far back their catch-up reaches.
-                  archive: GUIDE_ARCHIVE_MS,
                   download: provider ? (signal: AbortSignal) => provider.liveGuide(signal) : null,
                 };
               });

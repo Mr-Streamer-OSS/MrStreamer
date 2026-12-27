@@ -1052,7 +1052,6 @@ describe("a mapping whose channels or guide changed under it", () => {
             revision: 1,
             key: "account",
             store: dir,
-            archive: GUIDE_ARCHIVE_MS,
             download: async () => ({
               kind: "document" as const,
               body: new Blob([given.document]).stream(),
@@ -1548,7 +1547,6 @@ describe("an address a release before gave, moving to the sources", () => {
             revision: 1,
             key: "account",
             store: join(root, id),
-            archive: GUIDE_ARCHIVE_MS,
             download: async () => ({ kind: "none" as const }),
           })),
         ),
