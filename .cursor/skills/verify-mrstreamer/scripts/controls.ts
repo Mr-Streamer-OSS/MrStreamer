@@ -5,20 +5,12 @@
 // shape recorded beside it. Assertions cover public behavior only: each menu opens from its
 // trigger, Down highlights a row, another than before where more than one is enabled, and Escape
 // closes it, leaving the view under it open.
+import { byText, expect, playChannel, size } from "./helpers.ts";
+import { poster } from "./journey.ts";
 import type { Driver } from "./language.ts";
-
-const button = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
 
 const query = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
 const shown = (selector: string) => query(`main:not([hidden]) ${selector}`);
-
-const poster = (name: string) =>
-  `[...document.querySelectorAll('button[title]')].find(b => b.title.includes(${JSON.stringify(name)}))`;
-
-const expect = (value: boolean, message: string) => {
-  if (!value) throw new Error(message);
-};
 
 export interface Appearance {
   /** Computed `border-radius`, one value per corner where they differ. */
@@ -41,16 +33,6 @@ export async function controlsScenario(d: Driver): Promise<void> {
   d.observed["shapes"] = appearances;
   d.observed["menus"] = menus;
   d.observed["highlights"] = highlights;
-
-  const size = async (width: number, height: number) => {
-    await d.send("Emulation.setDeviceMetricsOverride", {
-      width,
-      height,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await d.wait(() => d.evaluate<boolean>(`innerWidth === ${width} && innerHeight === ${height}`));
-  };
 
   /** Records how `element`, or the field around it, is drawn: an observation, never a check. */
   const appearance = async (name: string, element: string, field = false) => {
@@ -123,10 +105,10 @@ export async function controlsScenario(d: Driver): Promise<void> {
   };
 
   // Settings > Subtitles at 1440 x 900 with SubDL's form open, as the selected mockup draws it.
-  await size(1440, 900);
+  await size(d, 1440, 900);
   await d.click("Open Settings", query("header button[aria-label=Settings]"));
   await d.wait(() => d.exists(query("[data-view=settings]")));
-  await d.click("Open Subtitles", button("nav button", "Subtitles"));
+  await d.click("Open Subtitles", byText("nav button", "Subtitles"));
   const online = shown('input[aria-label="Online subtitle search"]');
   await d.click("Turn on online subtitle search", online);
   await d.wait(() => d.evaluate<boolean>(`${online}?.checked === true`));
@@ -141,13 +123,13 @@ export async function controlsScenario(d: Driver): Promise<void> {
   await d.capture("settings-subtitles-1440");
 
   // Movies and series at the 960 x 600 minimum with TMDB's own key form open.
-  await size(960, 600);
-  await d.click("Open Movies and series", button("nav button", "Movies and series"));
+  await size(d, 960, 600);
+  await d.click("Open Movies and series", byText("nav button", "Movies and series"));
   await d.click("Open the own TMDB key form", shown("[data-setting=tmdb] button"));
   const tmdb = shown('input[aria-label="Your own TMDB key"]');
   await d.wait(() => d.exists(tmdb));
   await appearance("settings TMDB field", tmdb);
-  await appearance("settings Use button", button("main:not([hidden]) form button", "Use"));
+  await appearance("settings Use button", byText("main:not([hidden]) form button", "Use"));
   await d.capture("settings-movies-960");
   await d.key("Escape", 27);
   await d.wait(async () => !(await d.exists(tmdb)));
@@ -163,25 +145,25 @@ export async function controlsScenario(d: Driver): Promise<void> {
   await d.wait(() => d.evaluate<boolean>(`${search}.value === ''`));
 
   // Subscriptions' edit form under its row.
-  await d.click("Open Subscriptions", button("nav button", "Subscriptions"));
+  await d.click("Open Subscriptions", byText("nav button", "Subscriptions"));
   await d.click(
     "Edit the subscription",
     `document.querySelector('main:not([hidden]) button[aria-label^="Edit "]')`,
   );
   await d.wait(() => d.exists(shown("form input")));
   await appearance("subscription edit field", shown("form input"));
-  await appearance("subscription Save button", button("main:not([hidden]) form button", "Save"));
+  await appearance("subscription Save button", byText("main:not([hidden]) form button", "Save"));
   await d.capture("settings-subscription-edit");
-  await d.click("Cancel the edit", button("main:not([hidden]) form button", "Cancel"));
+  await d.click("Cancel the edit", byText("main:not([hidden]) form button", "Cancel"));
   await d.wait(async () => !(await d.exists(shown("form input"))));
 
   // Guides' add fields, and the licence list's search.
-  await d.click("Open Guides", button("nav button", "Guides"));
+  await d.click("Open Guides", byText("nav button", "Guides"));
   const guide = shown('input[aria-label="Address of an XMLTV guide"]');
   await d.wait(() => d.exists(guide));
   await appearance("guide address field", guide);
   await d.capture("settings-guides");
-  await d.click("Open About", button("nav button", "About"));
+  await d.click("Open About", byText("nav button", "About"));
   await d.click("Open licences", shown("[data-setting=licences]"));
   const licences = query('[aria-label="Search the licences"]');
   await d.wait(() => d.exists(licences));
@@ -194,9 +176,9 @@ export async function controlsScenario(d: Driver): Promise<void> {
 
   // The title filter menu, then a playing title's CC panel with its online search language.
   const dialog = query('[role="dialog"]');
-  await size(1440, 900);
-  await d.click("Open Movies", button("header button", "Movies"));
-  await d.click("Open All movies", button("nav button", "All movies"));
+  await size(d, 1440, 900);
+  await d.click("Open Movies", byText("header button", "Movies"));
+  await d.click("Open All movies", byText("nav button", "All movies"));
   await menu(
     "title quality filter",
     query('[role=group][aria-label="Quality"] button'),
@@ -233,8 +215,8 @@ export async function controlsScenario(d: Driver): Promise<void> {
   await d.wait(async () => !(await d.exists(dialog)));
 
   // The two-version movie's versions, then its downloaded copy's options.
-  await d.click("Open Movies", button("header button", "Movies"));
-  await d.click("Open All movies", button("nav button", "All movies"));
+  await d.click("Open Movies", byText("header button", "Movies"));
+  await d.click("Open All movies", byText("nav button", "All movies"));
   await d.click("Open the two-version movie", poster("Two sound tracks"));
   await menu(
     "versions",
@@ -242,8 +224,8 @@ export async function controlsScenario(d: Driver): Promise<void> {
     query("[role=menu]"),
     { within: dialog },
   );
-  await d.click("Download the movie", button('[role="dialog"] button', "Download"));
-  await d.wait(() => d.exists(button('[role="dialog"] button', "Watch offline")), 60_000);
+  await d.click("Download the movie", byText('[role="dialog"] button', "Download"));
+  await d.wait(() => d.exists(byText('[role="dialog"] button', "Watch offline")), 60_000);
   await menu(
     "download options",
     query('[role=dialog] button[aria-label="Download options"]'),
@@ -254,8 +236,8 @@ export async function controlsScenario(d: Driver): Promise<void> {
   await d.wait(async () => !(await d.exists(dialog)));
 
   // A series' download menu.
-  await d.click("Open Series", button("header button", "Series"));
-  await d.click("Open All series", button("nav button", "All series"));
+  await d.click("Open Series", byText("header button", "Series"));
+  await d.click("Open All series", byText("nav button", "All series"));
   await d.click("Open the Formats series", poster("Formats"));
   await menu(
     "series download",
@@ -267,7 +249,7 @@ export async function controlsScenario(d: Driver): Promise<void> {
   await d.wait(async () => !(await d.exists(dialog)));
 
   // Live TV: the category rail and its search, a pointed row, an opened day and a filter menu.
-  await d.click("Open Live TV", button("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   const rail = query('[role=navigation][aria-label="Channel categories"]');
   await d.wait(() => d.exists(rail));
   const category = query('input[aria-label="Find a category"]');
@@ -320,20 +302,7 @@ export async function controlsScenario(d: Driver): Promise<void> {
   );
 
   // Watch's channel list over a playing channel.
-  await d.click("Open global Search", query("button[aria-label=Search]"));
-  d.action("Search TEST | H.264 + AAC");
-  await d.send("Input.insertText", { text: "TEST | H.264 + AAC" });
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "document.querySelector('[aria-label=\"Search results\"] [aria-selected=true]')?.textContent.includes('H.264 + AAC') ?? false",
-    ),
-  );
-  await d.key("Enter", 13);
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "!!document.querySelector('[data-view=watch]') && document.querySelector('video')?.currentTime >= 1",
-    ),
-  );
+  await playChannel(d, "TEST | H.264 + AAC");
   await d.key("ArrowLeft", 37);
   const playingRow = `[...document.querySelectorAll('[data-view=watch] [aria-label="Playing"]')].map(e => e.closest('[role=button]')).find(Boolean)`;
   await d.wait(() => d.exists(playingRow));

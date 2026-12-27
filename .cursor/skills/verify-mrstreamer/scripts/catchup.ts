@@ -12,6 +12,7 @@
 // Both run on the real clock: the fake guides list half hours from a couple of hours back, and the
 // guide keeps what aired, so the rest of the day lists programmes that have ended.
 import type { ArchiveRequest } from "../../../../apps/desktop/test/fake-provider.ts";
+import { byText, expect } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 /** The time zone the fake panel names, whose clock its timeshift addresses tell. */
@@ -49,10 +50,6 @@ function panelTime(time: number): string {
   return `${parts["year"]}-${parts["month"]}-${parts["day"]}:${parts["hour"]}-${parts["minute"]}`;
 }
 
-const expect = (ok: boolean, message: string) => {
-  if (!ok) throw new Error(message);
-};
-
 /**
  * Opens Live TV's `category` and the rest of the day of the channel whose name has `channel` in
  * it, and gives the first programme that aired, with the steps that play and watch it.
@@ -79,10 +76,7 @@ export async function airedProgramme(d: Driver, category: string, channel: strin
   };
 
   await d.wait(() => d.exists("document.querySelector('header')"));
-  await d.click(
-    "Open Live TV",
-    "[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'Live TV')",
-  );
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.click(
     "Open Provider lists",
     "[...document.querySelectorAll('[role=navigation] button')].find(b=>b.title === 'Provider lists')",

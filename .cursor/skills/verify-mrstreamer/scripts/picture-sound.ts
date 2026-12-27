@@ -17,6 +17,7 @@ import {
   DEFAULT_PLAYBACK_ADJUSTMENTS,
   type PlaybackAdjustments,
 } from "../../../../packages/contracts/src/preferences.ts";
+import { byText } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -79,9 +80,6 @@ const ADJUSTED: PlaybackAdjustments = {
   crop: "4:3",
   zoom: 150,
 };
-
-const button = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
 
 /**
  * The open Picture and sound panel's rows whose control passes the row's right edge, whose value
@@ -529,13 +527,13 @@ export async function pictureSoundScenario(d: Driver, listen: () => Listen) {
   const title = async (stage: string, adjustments: PlaybackAdjustments | null) => {
     await wake();
     await d.key("Escape", 27);
-    await d.click("Open Movies", button("header button", "Movies"));
-    await d.click("Open All movies", button("nav button", "All movies"));
+    await d.click("Open Movies", byText("header button", "Movies"));
+    await d.click("Open All movies", byText("nav button", "All movies"));
     await d.click(
       "Open the two-track movie",
       "[...document.querySelectorAll('button[title]')].find(b => b.title.includes('Two sound tracks'))",
     );
-    await d.click("Play the movie", button('[role="dialog"] button', "Play"));
+    await d.click("Play the movie", byText('[role="dialog"] button', "Play"));
     await d.wait(() => d.exists("document.querySelector('[data-view=title] video')"), 60_000);
     await playing(stage, adjustments);
     await d.evaluate(
@@ -580,9 +578,9 @@ export async function pictureSoundScenario(d: Driver, listen: () => Listen) {
   // The downloaded copy, which plays from this computer's file. Back from the title is its details.
   await wake();
   await d.key("Escape", 27);
-  await d.click("Download the movie", button('[role="dialog"] button', "Download"));
-  await d.wait(() => d.exists(button('[role="dialog"] button', "Watch offline")), 120_000);
-  await d.click("Watch offline", button('[role="dialog"] button', "Watch offline"));
+  await d.click("Download the movie", byText('[role="dialog"] button', "Download"));
+  await d.wait(() => d.exists(byText('[role="dialog"] button', "Watch offline")), 120_000);
+  await d.click("Watch offline", byText('[role="dialog"] button', "Watch offline"));
   await d.wait(() => d.exists("document.querySelector('[data-view=title] video')"), 60_000);
   await playing("offline-adjusted", ADJUSTED);
   const sources = graph.nodes.filter((node) => node === "MediaElementAudioSource").length;
@@ -606,20 +604,7 @@ export async function pictureSoundScenario(d: Driver, listen: () => Listen) {
     await d.evaluate(
       `document.querySelector('[role="dialog"] button[aria-label="${label}"]').focus()`,
     );
-    await d.send("Input.dispatchKeyEvent", {
-      type: "keyDown",
-      key: "Tab",
-      code: "Tab",
-      windowsVirtualKeyCode: 9,
-      modifiers: 8,
-    });
-    await d.send("Input.dispatchKeyEvent", {
-      type: "keyUp",
-      key: "Tab",
-      code: "Tab",
-      windowsVirtualKeyCode: 9,
-      modifiers: 8,
-    });
+    await d.key("Tab", 9, ["shift"]);
     await d.wait(() =>
       d.exists(
         `!document.querySelector('[role="dialog"] button[aria-label="${label}"]').closest('[role="group"]').contains(document.activeElement)`,

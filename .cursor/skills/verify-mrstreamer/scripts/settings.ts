@@ -8,22 +8,16 @@ import {
 } from "../../../../packages/contracts/src/language.ts";
 import type { Preferences } from "../../../../packages/contracts/src/preferences.ts";
 import { translate, type PlainKey } from "../../../../packages/core/src/i18n.ts";
+import { byText, expect, replaceText, size, typeAhead } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
-const button = (selector: string, label: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(label)})`;
-
 const shown = (selector: string) => `document.querySelector('main:not([hidden]) ${selector}')`;
-
-const expect = (value: boolean, message: string) => {
-  if (!value) throw new Error(message);
-};
 
 export async function settingsScenario(d: Driver): Promise<void> {
   let locale: Locale = "en-US";
 
   const nav = async (label: PlainKey) =>
-    d.click(`Open ${label}`, button("nav button", translate(locale, label)));
+    d.click(`Open ${label}`, byText("nav button", translate(locale, label)));
 
   const settings = async () => {
     await d.click("Open Settings", "document.querySelector('header button[aria-label=Settings]')");
@@ -37,21 +31,7 @@ export async function settingsScenario(d: Driver): Promise<void> {
 
   const type = async (field: string, value: string) => {
     await d.click(`Type into ${value ? "setting" : "search"}`, field);
-    const modifiers = process.platform === "darwin" ? 4 : 2;
-    await d.send("Input.dispatchKeyEvent", {
-      type: "rawKeyDown",
-      key: "a",
-      windowsVirtualKeyCode: 65,
-      modifiers,
-      commands: ["selectAll"],
-    });
-    await d.send("Input.dispatchKeyEvent", {
-      type: "keyUp",
-      key: "a",
-      windowsVirtualKeyCode: 65,
-      modifiers,
-    });
-    await d.send("Input.insertText", { text: value });
+    await replaceText(d.send, value);
   };
 
   const search = `document.querySelector('nav input[type=search]')`;
@@ -66,25 +46,11 @@ export async function settingsScenario(d: Driver): Promise<void> {
     );
   };
 
-  const size = async (width: number, height: number) => {
-    await d.send("Emulation.setDeviceMetricsOverride", {
-      width,
-      height,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await d.wait(() => d.evaluate<boolean>(`innerWidth === ${width} && innerHeight === ${height}`));
-  };
-
   // Native select type-ahead commits on macOS too, where CDP ArrowDown does not commit a choice.
   const choose = async (field: string, name: string) => {
     await d.wait(() => d.exists(field));
     await d.evaluate(`${field}.focus()`);
-
-    for (const char of name.slice(0, 2)) {
-      await d.send("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char });
-      await d.send("Input.dispatchKeyEvent", { type: "keyUp", key: char });
-    }
+    await typeAhead(d, name.slice(0, 2));
 
     await d.wait(() =>
       d.evaluate<boolean>(
@@ -97,7 +63,7 @@ export async function settingsScenario(d: Driver): Promise<void> {
     );
   };
 
-  await size(960, 600);
+  await size(d, 960, 600);
   await settings();
   await nav("Live TV");
   const quality = shown('select[aria-label="Quality"]');
@@ -207,7 +173,7 @@ export async function settingsScenario(d: Driver): Promise<void> {
   await type(search, "zzzz-setting-missing");
   await d.wait(() => d.evaluate<boolean>("document.body.innerText.includes('No settings found')"));
   await d.capture("search-no-results");
-  await d.click("Clear local search", button("nav button", "Clear search"));
+  await d.click("Clear local search", byText("nav button", "Clear search"));
   expect(
     await d.evaluate<boolean>(`${search}.value === '' && document.activeElement === ${search}`),
     "No-result recovery lost the search focus",
@@ -231,18 +197,7 @@ export async function settingsScenario(d: Driver): Promise<void> {
     "Delay Escape failed to cancel its draft inside Settings",
   );
   await d.click("Focus exact seconds", delay);
-  await d.send("Input.dispatchKeyEvent", {
-    type: "rawKeyDown",
-    key: "ArrowUp",
-    windowsVirtualKeyCode: 38,
-    modifiers: 8,
-  });
-  await d.send("Input.dispatchKeyEvent", {
-    type: "keyUp",
-    key: "ArrowUp",
-    windowsVirtualKeyCode: 38,
-    modifiers: 8,
-  });
+  await d.key("ArrowUp", 38, ["shift"]);
   await d.key("Enter", 13);
   await d.wait(async () => (await saved()).nextEpisodeDelaySeconds === 42);
   await type(delay, "999");
@@ -396,9 +351,9 @@ export async function settingsScenario(d: Driver): Promise<void> {
     (await d.evaluate<number>("document.querySelector('main:not([hidden])').scrollTop")) === scroll,
     "Section navigation lost its scroll position",
   );
-  await size(1440, 900);
+  await size(d, 1440, 900);
   await d.capture("subtitles-wide");
-  await size(960, 600);
+  await size(d, 960, 600);
   await d.evaluate("document.documentElement.style.fontSize = '21px'");
   await nav("Privacy");
   await d.capture("privacy-text-scale");
@@ -419,13 +374,13 @@ export async function settingsScenario(d: Driver): Promise<void> {
   await d.capture("settings-restart");
   // The retained title-player opener must reach Online search while the video keeps playing.
   await d.key("Escape", 27);
-  await d.click("Open Movies", button("header button", "Movies"));
-  await d.click("Open All movies", button("nav button", "All movies"));
+  await d.click("Open Movies", byText("header button", "Movies"));
+  await d.click("Open All movies", byText("nav button", "All movies"));
   await d.click(
     "Open two-track movie",
     "[...document.querySelectorAll('button[title]')].find(e => e.title.includes('Two sound tracks'))",
   );
-  await d.click("Play movie", button('[role="dialog"] button', "Play"));
+  await d.click("Play movie", byText('[role="dialog"] button', "Play"));
   await d.wait(() =>
     d.evaluate<boolean>(
       "!!document.querySelector('[data-view=title]') && document.querySelector('video').currentTime > 0.5",
@@ -439,7 +394,7 @@ export async function settingsScenario(d: Driver): Promise<void> {
     "document.querySelector('[data-view=title] button[aria-label=Subtitles]')",
   );
   const beforeTime = await d.evaluate<number>("document.querySelector('video').currentTime");
-  await d.click("Open online subtitle Settings from CC", button("button", "Settings"));
+  await d.click("Open online subtitle Settings from CC", byText("button", "Settings"));
   await d.wait(() =>
     d.evaluate<boolean>(
       "document.activeElement?.getAttribute('aria-label') === 'Online subtitle search'",
