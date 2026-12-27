@@ -362,15 +362,14 @@ export function BrowseScreen({
 
   const open = (title: Title, requested = false) => {
     const listed = model.title(title.kind, title.key) ?? title;
+    const isReadable = (sourceId: string) => model.reader(sourceId) !== undefined;
+    const hasReadable = listed.versions.some((version) => isReadable(version.subscriptionId));
 
     const chosen =
-      requested && model.reader(title.subscriptionId) !== undefined
+      requested && isReadable(title.subscriptionId)
         ? title
-        : (readableFallbackVersion(
-            listed,
-            (sourceId) => model.reader(sourceId) !== undefined,
-            savedVersions().get(title.key),
-          ) ?? requested);
+        : (readableFallbackVersion(listed, isReadable, savedVersions().get(title.key)) ??
+          (requested && !hasReadable));
 
     openTitle(destination, title, chosen);
   };

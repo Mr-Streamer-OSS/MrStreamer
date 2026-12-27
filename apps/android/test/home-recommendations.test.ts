@@ -19,6 +19,7 @@ const files = vi.hoisted(() => new Map<string, string>());
 const bootstrap = vi.hoisted(() => ({ sources: {} }));
 const opened = vi.hoisted(() => [] as Href[]);
 const savedVersionsJson = vi.hoisted(() => ({ value: null as Json }));
+const routeParams = vi.hoisted(() => ({ value: {} as Record<string, string> }));
 
 vi.mock("expo", () => ({
   requireNativeModule: () => {
@@ -84,7 +85,7 @@ vi.mock("expo-router", () => ({
   useRootNavigationState: () => undefined,
   useIsFocused: () => true,
   useSegments: () => ["(tabs)", "home"],
-  useLocalSearchParams: () => ({}),
+  useLocalSearchParams: () => routeParams.value,
   router: {
     push: (href: Href) => opened.push(href),
     navigate: (href: Href) => opened.push(href),
@@ -206,7 +207,15 @@ vi.mock("react-native", async () => {
     Pressable: view("button"),
     Modal: (p: Props) => (p.visible ? h("dialog", { open: true }, p.children) : null),
     Image: () => null,
-    FlatList: () => null,
+    FlatList: <Item>(p: {
+      data?: readonly Item[];
+      renderItem?: (info: { item: Item; index: number }) => ReactNode;
+    }) =>
+      h(
+        "div",
+        null,
+        ...(p.data ?? []).map((item, index) => p.renderItem?.({ item, index }) ?? null),
+      ),
     TextInput: () => null,
     Alert: { alert: () => {} },
     useWindowDimensions: () => ({ width: 412, height: 900, fontScale: 1 }),
@@ -1085,17 +1094,21 @@ describe("Android Home TMDB movie recommendations", () => {
         timeout: 5000,
       });
 
-      // Storage recovers; retry reloads earlier movie 202 and merges 101 instead of erasing 202.
+      // Now TMDB goes down while storage recovers: retry must merge in-memory 101 with disk 202
+      // without needing to refetch 101 from TMDB.
+      tmdb.setMode("fail");
       failRead = false;
       recoveringPort.retry?.();
       await vi.waitFor(
         () => {
           expect(recoveringPort.facts?.get("movie", "202")).not.toBeNull();
           expect(recoveringPort.facts?.get("movie", "101")).not.toBeNull();
+          expect(recoveringPort.lookupState?.()).toBe("ready");
         },
         { timeout: 5000 },
       );
       await recoveringPort.close?.();
+      tmdb.setMode("ok");
 
       const parsedDisk = type({ entries: type({ "[string]": "unknown" }) })(diskFile);
 
@@ -1189,13 +1202,79 @@ describe("Android Home TMDB movie recommendations", () => {
       expect(mixedPort.lookupState?.()).toBe("failed");
       releaseSeries?.();
       await mixedPort.close?.();
+
+      // 3b) Non-TmdbError failures (e.g. invalid JSON abandoned by core on try 1) also settle
+      // immediately while a series request is held.
+      let releaseMalformedSeries!: () => void;
+
+      const malformedPort = createAndroidMetadata({
+        key: "test-key",
+        api: tmdb.url,
+        now: () => now,
+        fetch: async (input, init) => {
+          const url = String(input);
+
+          if (url.includes("/tv/")) {
+            return new Promise<Response>((resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+                once: true,
+              });
+              releaseMalformedSeries = () =>
+                resolve(Response.json({ status_code: 34 }, { status: 404 }));
+            });
+          }
+
+          return new Response("{not-json", { status: 200 });
+        },
+        read: async () => null,
+        write: async () => {},
+      })!;
+
+      malformedPort.want?.(
+        [
+          { kind: "movie", tmdbId: "101", addedAt: 2000 },
+          { kind: "tv", tmdbId: "701", addedAt: 3000 },
+        ],
+        "en",
+      );
+
+      await vi.waitFor(() => expect(malformedPort.lookupState?.()).toBe("failed"), {
+        timeout: 2000,
+      });
+      releaseMalformedSeries?.();
+      await malformedPort.close?.();
+
+      // 4) Switching back to a cached language clears failures from an earlier failed language.
+      const langPort = createAndroidMetadata({
+        key: "test-key",
+        api: tmdb.url,
+        now: () => now,
+        read: async () => null,
+        write: async () => {},
+      })!;
+
+      langPort.want?.([{ kind: "movie", tmdbId: "101", addedAt: 2000 }], "en");
+      await vi.waitFor(() => expect(langPort.lookupState?.()).toBe("ready"), { timeout: 5000 });
+
+      tmdb.setMode("fail");
+      langPort.want?.([{ kind: "movie", tmdbId: "101", addedAt: 2000 }], "nl");
+      await vi.waitFor(() => expect(langPort.lookupState?.()).toBe("failed"), { timeout: 8000 });
+
+      // Back to English: already cached, so lookupState must recover to ready without refetching.
+      langPort.want?.([{ kind: "movie", tmdbId: "101", addedAt: 2000 }], "en");
+      await vi.waitFor(() => expect(langPort.lookupState?.()).toBe("ready"), { timeout: 2000 });
+      await langPort.close?.();
+      tmdb.setMode("ok");
     } finally {
       await tmdb.close();
     }
-  }, 15_000);
+  }, 20_000);
 
   it("opens a readable version from the expanded Movies For you browse shelf when the default provider lost login", async () => {
-    const tmdb = await startTestTmdb([{ id: "502", name: "Browse Fallback Film", popularity: 91 }]);
+    const tmdb = await startTestTmdb([
+      { id: "502", name: "Browse Fallback Film", popularity: 91 },
+      { id: "503", name: "FourK Remembered Film", popularity: 88 },
+    ]);
 
     try {
       const port = createAndroidMetadata({
@@ -1211,6 +1290,7 @@ describe("Android Home TMDB movie recommendations", () => {
         onDemandCatalogue: async () =>
           makeCatalogue([
             { id: "b-2", name: "Browse Fallback Film (EN)", tmdbId: "502", addedAt: 1000 },
+            { id: "b-3", name: "FourK Remembered Film (EN)", tmdbId: "503", addedAt: 1000 },
           ]),
         movieDetails: async () => emptyDetails,
         seriesDetails: async () => emptyDetails,
@@ -1222,6 +1302,7 @@ describe("Android Home TMDB movie recommendations", () => {
         onDemandCatalogue: async () =>
           makeCatalogue([
             { id: "a-2", name: "Browse Fallback Film (EN)", tmdbId: "502", addedAt: 2000 },
+            { id: "a-3", name: "FourK Remembered Film 4K (EN)", tmdbId: "503", addedAt: 2000 },
           ]),
         movieDetails: async () => emptyDetails,
         seriesDetails: async () => emptyDetails,
@@ -1245,7 +1326,10 @@ describe("Android Home TMDB movie recommendations", () => {
       const model = library();
       await vi.waitFor(() => expect(port.lookupState?.()).toBe("ready"), { timeout: 5000 });
       alphaSignedIn = false;
-      savedVersionsJson.value = { "movie:tmdb:502": "alpha:a-2" };
+      savedVersionsJson.value = {
+        "movie:tmdb:502": "alpha:a-2",
+        "movie:tmdb:503": "beta:b-3",
+      };
       await model.refresh();
 
       const container = window.document.createElement("div");
@@ -1261,7 +1345,22 @@ describe("Android Home TMDB movie recommendations", () => {
         pathname: "/home/library/details",
         params: { kind: "movie", title: "movie:tmdb:502", requested: "beta:b-2" },
       });
+
+      // On the 4K collection (requested = true), if the 4K version (alpha:a-3) lost login while
+      // the remembered version (beta:b-3) is readable, BrowseScreen must NOT force alpha:a-3.
+      routeParams.value = { tab: "4k" };
+      act(() => root?.render(createElement(BrowseScreen, { kind: "movie", model })));
+      await vi.waitFor(
+        () => expect(buttonNamed(container, "FourK Remembered Film")).toBeDefined(),
+        { timeout: 5000 },
+      );
+      act(() => buttonNamed(container, "FourK Remembered Film")!.click());
+      expect(opened.at(-1)).toEqual({
+        pathname: "/home/library/details",
+        params: { kind: "movie", title: "movie:tmdb:503", requested: "" },
+      });
     } finally {
+      routeParams.value = {};
       setLibraryMetadata(undefined);
       await tmdb.close();
     }
@@ -1345,6 +1444,19 @@ describe("Android Home TMDB movie recommendations", () => {
       await vi.waitFor(() => expect(port.lookupState?.()).toBe("ready"), { timeout: 5000 });
       await port.close?.();
       expect(writes).toBe(0);
+
+      // Corrupt JSON in the cache file is rebuilt instead of permanently disabling caching.
+      files.set("cache/tmdb.json", "{truncated-json");
+
+      const rebuilt = createAndroidMetadata({
+        key: "test-key",
+        api: tmdb.url,
+      })!;
+
+      rebuilt.want?.([{ kind: "movie", tmdbId: "903", addedAt: 1000 }], "en");
+      await vi.waitFor(() => expect(rebuilt.lookupState?.()).toBe("ready"), { timeout: 5000 });
+      await rebuilt.close?.();
+      expect(files.get("cache/tmdb.json")).toContain("Fresh Film");
     } finally {
       await tmdb.close();
     }

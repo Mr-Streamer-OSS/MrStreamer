@@ -35,8 +35,16 @@ async function readCache(): Promise<Json> {
   const file = new File(Paths.cache, CACHE_FILE);
 
   if (!file.exists) return null;
+  const raw = await file.text();
 
-  return JSON.parse(await file.text()) as Json;
+  try {
+    return JSON.parse(raw) as Json;
+  } catch (cause) {
+    // Truncated or corrupt JSON in the cache file is rebuilt like an invalid schema,
+    // while I/O failures from file.text() propagate so the file is preserved and retryable.
+    if (cause instanceof SyntaxError) return null;
+    throw cause;
+  }
 }
 
 async function writeCache(contents: MetadataFile): Promise<void> {
@@ -65,6 +73,42 @@ function sameWanted(a: readonly Wanted[], b: readonly Wanted[]): boolean {
       );
     })
   );
+}
+
+function mergeMetadataFiles(diskRaw: Json, pending: MetadataFile | null): Json {
+  if (!pending) return diskRaw;
+  const parsed = diskRaw === null ? null : MetadataFile()(diskRaw);
+
+  if (!parsed || parsed instanceof type.errors) return pending;
+
+  const entries: MetadataFile["entries"] = { ...parsed.entries };
+
+  for (const [key, entry] of Object.entries(pending.entries)) {
+    const existing = entries[key];
+
+    if (!existing) {
+      entries[key] = entry;
+      continue;
+    }
+
+    const newer = entry.at >= existing.at ? entry : existing;
+    const older = entry.at >= existing.at ? existing : entry;
+
+    if (newer.missing) {
+      entries[key] = newer;
+    } else {
+      const names = older.names || newer.names ? { ...older.names, ...newer.names } : undefined;
+
+      entries[key] = names ? { ...newer, names } : newer;
+    }
+  }
+
+  const services =
+    pending.services && (!parsed.services || pending.services.at >= parsed.services.at)
+      ? pending.services
+      : (parsed.services ?? null);
+
+  return { version: 1, entries, services };
 }
 
 export interface AndroidMetadataOptions {
@@ -124,23 +168,27 @@ export function createAndroidMetadata(
     for (const listener of [...listeners]) listener();
   };
 
+  const MissingEntry = type({ missing: "true", at: "number" });
+
   function recordMissingFromCache(raw: Json) {
-    if (raw === null) return;
-    const parsed = MetadataFile()(raw);
+    if (!type.keywords.object.root.allows(raw) || Array.isArray(raw)) return;
+    const entries = raw.entries;
 
-    if (parsed instanceof type.errors) return;
+    if (!type.keywords.object.root.allows(entries) || Array.isArray(entries)) return;
+    const current = now();
 
-    for (const [entryKey, entry] of Object.entries(parsed.entries)) {
-      if (entryKey.startsWith("movie:") && entry.missing === true) {
-        if (now() - entry.at < TMDB_EXPIRE_MS) {
-          cachedMissingMovies.set(entryKey.slice("movie:".length), entry.at);
-        }
+    for (const [entryKey, entry] of Object.entries(entries)) {
+      if (!entryKey.startsWith("movie:")) continue;
+      const missing = MissingEntry(entry);
+
+      if (!(missing instanceof type.errors) && current - missing.at < TMDB_EXPIRE_MS) {
+        cachedMissingMovies.set(entryKey.slice("movie:".length), missing.at);
       }
     }
   }
 
   function isKnownMovie(id: string): boolean {
-    if (answeredMovies.has(id) || currentStore.get("movie", id) !== null) return true;
+    if (answeredMovies.has(id) || currentStore.store.get("movie", id) !== null) return true;
     const missingAt = cachedMissingMovies.get(id);
 
     return missingAt !== undefined && now() - missingAt < TMDB_EXPIRE_MS;
@@ -170,7 +218,7 @@ export function createAndroidMetadata(
 
   function computeLookupState(): MetadataLookupState {
     if (wantedMovies.size === 0) return "idle";
-    const status = currentStore.status();
+    const status = currentStore.store.status();
 
     if (refused || status.refused) return "refused";
 
@@ -243,6 +291,10 @@ export function createAndroidMetadata(
             movieAttempts.delete(id);
             cachedMissingMovies.set(id, now());
             answeredMovies.add(id);
+          } else if (!(cause instanceof TmdbError)) {
+            // Core's ask() abandons non-TmdbError failures (e.g. malformed JSON) immediately.
+            failedMovies.add(id);
+            settledFailedMovies.add(id);
           } else {
             failedMovies.add(id);
             const tries = (movieAttempts.get(id) ?? 0) + 1;
@@ -268,8 +320,14 @@ export function createAndroidMetadata(
     },
   };
 
-  function makeStore(readSource: () => Promise<Json>) {
+  interface StoreHandle {
+    readonly store: ReturnType<typeof metadataStore>;
+    readonly snapshot: () => MetadataFile | null;
+  }
+
+  function makeStore(readSource: () => Promise<Json>): StoreHandle {
     let storeCanWrite = true;
+    let lastSnapshot: MetadataFile | null = null;
 
     const created = metadataStore({
       read: async () => {
@@ -286,6 +344,8 @@ export function createAndroidMetadata(
         }
       },
       write: async (contents) => {
+        lastSnapshot = structuredClone(contents);
+
         if (!storeCanWrite || cacheUnreadable) throw new Error("Metadata cache unreadable");
 
         await rawWrite(contents);
@@ -294,7 +354,7 @@ export function createAndroidMetadata(
       region,
       ...defined({ now: options.now }),
       onChange: ({ content }) => {
-        if (currentStore !== created) return;
+        if (currentStore.store !== created) return;
 
         if (content) {
           hasContent = true;
@@ -316,7 +376,7 @@ export function createAndroidMetadata(
       },
     });
 
-    return created;
+    return { store: created, snapshot: () => lastSnapshot };
   }
 
   let currentStore = makeStore(rawRead);
@@ -327,16 +387,17 @@ export function createAndroidMetadata(
     // Identical demand while already running preserves movie/title settlement state.
     if (
       !forceRestart &&
-      currentStore.status().fetching &&
+      currentStore.store.status().fetching &&
       lastLanguage === language &&
       sameWanted(lastWanted, titles)
     ) {
       lastWanted = titles;
-      currentStore.want(titles, language);
+      currentStore.store.want(titles, language);
 
       return;
     }
 
+    const languageChanged = lastLanguage !== language;
     lastWanted = titles;
     lastLanguage = language;
     wantedMovies.clear();
@@ -345,16 +406,22 @@ export function createAndroidMetadata(
       if (title.kind === "movie") wantedMovies.add(title.tmdbId);
     }
 
-    for (const id of [...failedMovies]) {
-      if (!wantedMovies.has(id)) failedMovies.delete(id);
-    }
+    if (languageChanged) {
+      failedMovies.clear();
+      settledFailedMovies.clear();
+      answeredMovies.clear();
+    } else {
+      for (const id of [...failedMovies]) {
+        if (!wantedMovies.has(id)) failedMovies.delete(id);
+      }
 
-    for (const id of [...settledFailedMovies]) {
-      if (!wantedMovies.has(id)) settledFailedMovies.delete(id);
-    }
+      for (const id of [...settledFailedMovies]) {
+        if (!wantedMovies.has(id)) settledFailedMovies.delete(id);
+      }
 
-    for (const id of [...answeredMovies]) {
-      if (!wantedMovies.has(id)) answeredMovies.delete(id);
+      for (const id of [...answeredMovies]) {
+        if (!wantedMovies.has(id)) answeredMovies.delete(id);
+      }
     }
 
     runToken += 1;
@@ -368,15 +435,15 @@ export function createAndroidMetadata(
       moviesSettled = false;
 
       // Abort any in-progress services or series crawl so failed movies retry immediately.
-      if (currentStore.status().fetching) currentStore.want([], language);
+      if (currentStore.store.status().fetching) currentStore.store.want([], language);
     } else if (titles.length > 0) {
       titlesDone = false;
       moviesSettled = false;
     }
 
-    currentStore.want(titles, language);
+    currentStore.store.want(titles, language);
 
-    if (!currentStore.status().fetching) {
+    if (!currentStore.store.status().fetching) {
       titlesDone = true;
       moviesSettled = true;
     }
@@ -395,16 +462,30 @@ export function createAndroidMetadata(
 
     if (recovering) return;
 
-    // Re-read the cache file before permitting writes; only a fresh store seeded with the
-    // recovered file may save, so an incomplete store never overwrites earlier cached entries.
+    // Re-read the cache file before permitting writes; merge any live in-memory answers from the
+    // previous store with the recovered disk entries so neither earlier disk entries nor recent
+    // lookups are lost.
     recovering = rawRead()
       .then(
-        (recovered) => {
+        async (recovered) => {
           if (closed) return;
           const previous = currentStore;
-          currentStore = makeStore(async () => recovered);
+          await previous.store.close().catch(() => undefined);
+
+          if (closed) return;
+          const pending = previous.snapshot();
+          const merged = mergeMetadataFiles(recovered, pending);
+
+          if (pending && (Object.keys(pending.entries).length > 0 || pending.services !== null)) {
+            const parsed = MetadataFile()(merged);
+
+            if (!(parsed instanceof type.errors)) {
+              await rawWrite(parsed).catch(() => undefined);
+            }
+          }
+
+          currentStore = makeStore(async () => merged);
           cacheUnreadable = false;
-          void previous.close().catch(() => undefined);
           beginDemand(lastWanted, lastLanguage, true);
         },
         () => {
@@ -418,10 +499,10 @@ export function createAndroidMetadata(
 
   return {
     facts: {
-      get: (kind, id) => (hasContent ? currentStore.get(kind, id) : null),
-      name: (kind, id, lang) => (hasContent ? currentStore.name(kind, id, lang) : null),
-      services: (kind) => (hasContent ? currentStore.services(kind) : []),
-      expiresAt: (kind, id) => (hasContent ? currentStore.expiresAt(kind, id) : Infinity),
+      get: (kind, id) => (hasContent ? currentStore.store.get(kind, id) : null),
+      name: (kind, id, lang) => (hasContent ? currentStore.store.name(kind, id, lang) : null),
+      services: (kind) => (hasContent ? currentStore.store.services(kind) : []),
+      expiresAt: (kind, id) => (hasContent ? currentStore.store.expiresAt(kind, id) : Infinity),
     },
     revision: () => contentRevision,
     subscribe(listener) {
@@ -448,7 +529,7 @@ export function createAndroidMetadata(
       closed = true;
 
       if (recovering) await recovering.catch(() => undefined);
-      await currentStore.close();
+      await currentStore.store.close();
     },
   };
 }
