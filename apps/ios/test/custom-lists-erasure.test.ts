@@ -130,7 +130,7 @@ describe("a list's channels, as their subscription's history is erased", () => {
   });
 
   it("of the Demo keep its erasure pending while the lists refuse the write, so a new Demo starts without them", async () => {
-    expect(await (await launch()).startDemo()).toEqual({ kind: "started" });
+    expect(await (await launch()).resetDemo()).toEqual({ kind: "started" });
     // The Demo lists no channels; one a list kept from it is named by its last name.
     writeFileSync(
       join(documents, "custom-lists.json"),
@@ -151,7 +151,7 @@ describe("a list's channels, as their subscription's history is erased", () => {
 
     refused = true;
     expect(await app.resetDemo()).toEqual({ kind: "incomplete", pending: ["history"] });
-    expect(await app.startDemo()).toEqual({ kind: "incomplete", pending: ["history"] });
+    expect(await app.resetDemo()).toEqual({ kind: "incomplete", pending: ["history"] });
     expect(lists()).toContain("Demo One");
 
     refused = false;

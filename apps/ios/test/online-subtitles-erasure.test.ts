@@ -180,7 +180,7 @@ describe("downloaded subtitles, as their subscription's history is erased", () =
 
   it("of the Demo go at its reset", async () => {
     const app = await launch();
-    expect(await app.startDemo()).toEqual({ kind: "started" });
+    expect(await app.resetDemo()).toEqual({ kind: "started" });
     keepFor(app, "demo");
     expect(kept()).toHaveLength(1);
     expect(await app.resetDemo()).toEqual({ kind: "started" });
