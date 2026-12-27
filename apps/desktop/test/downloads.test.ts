@@ -5203,3 +5203,266 @@ it(
   },
   LONG,
 );
+
+it(
+  "does not mint markers on an empty mount at launch or relocate, and captures the real marker after reconnecting",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, find, dataDir } = started;
+
+    // Keep one copy in the default root so we can test relocate against an empty mount point.
+    const firstFilm = movie(provider, subscriptionId, "TEST | Index at the end");
+    const inDefault = await downloads.add(firstFilm.ref);
+    await vi.waitFor(async () => expect((await find(inDefault.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+
+    const external = await tempDir();
+    await downloads.setFolder(external);
+    await started.quit();
+
+    // Unplug the chosen drive and leave an empty mount directory at its path before launch.
+    const unplugged = external + "-unplugged";
+    await files.rename(external, unplugged);
+    await mkdir(external, { recursive: true });
+
+    const launched = await app(dataDir);
+
+    try {
+      // Startup must NOT mint `.mrstreamer-storage` inside the empty mount directory.
+      expect(await readdir(external)).toEqual([]);
+
+      // Moving a copy onto the unmarked empty mount must refuse and still leave it untouched.
+      expect(await launched.downloads.bulk([inDefault.id], "move")).toEqual({
+        succeeded: [],
+        failed: [
+          {
+            id: inDefault.id,
+            error: { kind: "unexpected", detail: "Destination unavailable" },
+          },
+        ],
+      });
+      expect(await readdir(external)).toEqual([]);
+
+      // Reconnect the real chosen drive, then add a new download and delete it cleanly.
+      await rm(external, { recursive: true, force: true });
+      await files.rename(unplugged, external);
+
+      const secondFilm = movie(provider, subscriptionId, "TEST | Two sound tracks");
+      const added = await launched.downloads.add(secondFilm.ref);
+      await vi.waitFor(
+        async () => expect((await launched.find(added.id))?.status.kind).toBe("complete"),
+        { timeout: LONG },
+      );
+
+      // Unplugging again with an empty mount proves the newly added download captured the real marker.
+      await files.rename(external, unplugged);
+      await mkdir(external, { recursive: true });
+
+      try {
+        await expect(launched.downloads.remove(added.id)).rejects.toMatchObject({
+          error: {
+            kind: "unexpected",
+            detail: "Download folder unavailable. Reconnect it and try again.",
+          },
+        });
+      } finally {
+        await rm(external, { recursive: true, force: true });
+        await files.rename(unplugged, external);
+      }
+
+      await launched.downloads.remove(added.id);
+      expect(await launched.find(added.id)).toBeUndefined();
+      expect(await copyFolders(external)).toEqual([]);
+    } finally {
+      await launched.quit();
+    }
+  },
+  LONG,
+);
+
+it(
+  "treats EACCES on a chosen folder or its marker as a retryable error rather than a disconnected drive",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, roster, subscriptions, find } = started;
+    const external = await tempDir();
+    await downloads.setFolder(external);
+
+    const film = movie(provider, subscriptionId, "TEST | Two sound tracks");
+    provider.stallMovieFile(film.id, 30_000, 60_000);
+    const queued = await downloads.add(film.ref);
+    await vi.waitFor(
+      async () =>
+        expect((await find(queued.id))?.status).toMatchObject({
+          kind: "transferring",
+          received: 30_000,
+        }),
+      { timeout: LONG },
+    );
+    await downloads.pause(queued.id);
+
+    // EACCES while reading `.mrstreamer-storage` must fail both remove and roster.remove (never defer/succeed).
+    const markerDenied = vi.spyOn(files, "readFile").mockImplementation(async (path, options) => {
+      if (String(path) === join(external, ".mrstreamer-storage")) {
+        throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+      }
+
+      return actualFiles.readFile(path, options);
+    });
+
+    try {
+      await expect(downloads.remove(queued.id)).rejects.toMatchObject({
+        error: {
+          kind: "unexpected",
+          detail: "The downloads folder can't be written. Retry, or check the disk.",
+        },
+      });
+      await expect(roster.remove(subscriptionId, false)).rejects.toMatchObject({
+        error: {
+          kind: "unexpected",
+          detail: "The downloads folder can't be written. Retry, or check the disk.",
+        },
+      });
+      expect(await subscriptions.list()).toHaveLength(1);
+      expect((await find(queued.id))?.status.kind).toBe("failed");
+    } finally {
+      markerDenied.mockRestore();
+    }
+
+    // Once EACCES clears, retrying subscription removal deletes both the partial folder and login.
+    await roster.remove(subscriptionId, false);
+    expect(await subscriptions.list()).toEqual([]);
+    expect((await downloads.list()).items).toEqual([]);
+    expect(await copyFolders(external)).toEqual([]);
+    await started.quit();
+  },
+  LONG,
+);
+
+it(
+  "holds back only the chosen-folder record on a transient startup stat error without locking Downloads or blocking roster.remove",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, find, dataDir } = started;
+    const external = await tempDir();
+    await downloads.setFolder(external);
+
+    const film = movie(provider, subscriptionId, "TEST | Index at the end");
+    const done = await downloads.add(film.ref);
+    await vi.waitFor(async () => expect((await find(done.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+    await started.quit();
+
+    // Simulate a crash after renaming media.mp4 on the chosen drive, before writing state: "complete".
+    const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+
+    try {
+      const row = db.prepare("select record from downloads where id = ?").get(done.id);
+      const parsed = arkType({ "[string]": JsonValue }).assert(JSON.parse(String(row?.["record"])));
+      const { completedAt: _completedAt, ...rest } = parsed;
+      db.prepare("update downloads set record = ? where id = ?").run(
+        JSON.stringify({ ...rest, state: "queued", completedAt: null, size: film.bytes.length }),
+        done.id,
+      );
+    } finally {
+      db.close();
+    }
+
+    const beforeRequests = provider.fileRequests();
+
+    const degraded = await app(dataDir, {
+      ...fileDisk,
+      size: async (path) => {
+        if (path.startsWith(external)) {
+          throw Object.assign(new Error("stale NFS handle"), { code: "ESTALE" });
+        }
+
+        return fileDisk.size(path);
+      },
+    });
+
+    try {
+      // Downloads stays usable; only the chosen-folder record is held failed and not redownloaded.
+      const listed = await degraded.downloads.list();
+      expect(listed.items).toMatchObject([{ id: done.id, status: { kind: "failed" } }]);
+      expect(provider.fileRequests()).toBe(beforeRequests);
+      expect(digest(await readFile(join(external, done.id, "media.mp4")))).toBe(digest(film.bytes));
+
+      // Removing the subscription still works even while that chosen-folder record failed startup stat.
+      await degraded.roster.remove(subscriptionId, false);
+      expect(await degraded.subscriptions.list()).toEqual([]);
+      expect((await degraded.downloads.list()).items).toEqual([]);
+      expect(await copyFolders(external)).toEqual([]);
+    } finally {
+      await degraded.quit();
+    }
+  },
+  LONG,
+);
+
+it(
+  "backfills `.mrstreamer-storage` onto legacy unmarked chosen-folder records once seen on disk at launch",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, find, dataDir } = started;
+    const external = await tempDir();
+    await downloads.setFolder(external);
+
+    const film = movie(provider, subscriptionId, "TEST | Index at the end");
+    const done = await downloads.add(film.ref);
+    await vi.waitFor(async () => expect((await find(done.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+    await started.quit();
+
+    // Simulate a legacy pre-marker record and folder: strip directoryMark and remove `.mrstreamer-storage`.
+    await rm(join(external, ".mrstreamer-storage"), { force: true });
+    const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+
+    try {
+      const row = db.prepare("select record from downloads where id = ?").get(done.id);
+      const parsed = arkType({ "[string]": JsonValue }).assert(JSON.parse(String(row?.["record"])));
+      const { directoryMark: _stripped, ...legacy } = parsed;
+      db.prepare("update downloads set record = ? where id = ?").run(
+        JSON.stringify(legacy),
+        done.id,
+      );
+    } finally {
+      db.close();
+    }
+
+    // Launching with the real drive connected backfills the marker onto both disk and the record.
+    const upgraded = await app(dataDir);
+
+    try {
+      expect((await upgraded.find(done.id))?.status.kind).toBe("complete");
+      expect(await readFile(join(external, ".mrstreamer-storage"), "utf8")).not.toEqual("");
+
+      // Now an empty mount directory at the unplugged path refuses deletion.
+      const unplugged = external + "-unplugged";
+      await files.rename(external, unplugged);
+      await mkdir(external, { recursive: true });
+
+      try {
+        await expect(upgraded.downloads.remove(done.id)).rejects.toMatchObject({
+          error: {
+            kind: "unexpected",
+            detail: "Download folder unavailable. Reconnect it and try again.",
+          },
+        });
+      } finally {
+        await rm(external, { recursive: true, force: true });
+        await files.rename(unplugged, external);
+      }
+
+      await upgraded.downloads.remove(done.id);
+      expect(await upgraded.find(done.id)).toBeUndefined();
+      expect(await copyFolders(external)).toEqual([]);
+    } finally {
+      await upgraded.quit();
+    }
+  },
+  LONG,
+);
