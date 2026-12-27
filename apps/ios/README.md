@@ -909,7 +909,7 @@ one inside the native project that React Native doesn't generate there.
 ## What Hermes lacks
 
 The shared rules use some JavaScript that Hermes on iOS doesn't have or gets wrong.
-`src/polyfills.ts` installs what the runtime proof showed missing, before anything else loads:
+`packages/mobile/polyfills.ts` installs what the runtime proof showed missing, before anything else loads:
 `Intl.Locale`, `PluralRules`, `ListFormat`, `DisplayNames` and `NumberFormat` (FormatJS, with the
 interface languages' data) and `Array.prototype.toSorted` and `toReversed` (core-js). Still
 missing and not polyfilled: `Buffer`, so `core/guide/xmltv` can't load, and `crypto.randomUUID`
