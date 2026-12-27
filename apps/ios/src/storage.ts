@@ -183,15 +183,17 @@ export function writeState(change: (state: SavedState) => SavedState): SavedStat
   return next;
 }
 
-/** Puts the channel `key` (`ownedKey`) first among the recently watched. */
-export function rememberChannel(key: string): void {
+/** Puts the channel `key` (`ownedKey`) first among the recently watched, dropping any `aliases`. */
+export function rememberChannel(key: string, aliases: readonly string[] = []): void {
+  const same = new Set([key, ...aliases]);
+
   try {
     writeState((state) => ({
       ...state,
-      recentChannels: [key, ...(state.recentChannels ?? []).filter((each) => each !== key)].slice(
-        0,
-        RECENT,
-      ),
+      recentChannels: [
+        key,
+        ...(state.recentChannels ?? []).filter((each) => !same.has(each)),
+      ].slice(0, RECENT),
     }));
   } catch {
     // Keep playback working while state.json is unreadable or disk refuses writes.

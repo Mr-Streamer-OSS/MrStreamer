@@ -7,7 +7,7 @@ import type {
   PlaylistMode,
   PlaylistOmission,
 } from "@mrstreamer/contracts/playlist";
-import type { AccountStatus } from "@mrstreamer/contracts/subscription";
+import { ownedKey, type AccountStatus } from "@mrstreamer/contracts/subscription";
 import type { Quality } from "@mrstreamer/contracts/library";
 import type { Programme } from "@mrstreamer/contracts/guide";
 import type { ArchiveWindow } from "@mrstreamer/contracts/playback";
@@ -1846,7 +1846,10 @@ export function playChannel(
     chosen = channel.key;
   }
 
-  rememberChannel(channel.key);
+  rememberChannel(
+    channel.key,
+    channel.variants.map((variant) => ownedKey({ subscriptionId, id: variant.id })),
+  );
   void play(
     {
       id: channel.key,

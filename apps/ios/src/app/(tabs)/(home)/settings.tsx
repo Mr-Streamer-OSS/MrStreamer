@@ -798,13 +798,18 @@ function accountLine(account: AccountStatus | AppError | null, server: string): 
       })
     : state;
 
-  return account.maxConnections !== null
+  if (account.maxConnections === null) return until;
+
+  return account.activeConnections !== null
     ? t("{account}, {active} of {max} streams", {
         account: until,
-        active: account.activeConnections ?? 0,
+        active: account.activeConnections,
         max: account.maxConnections,
       })
-    : until;
+    : t("{account}, up to {count} streams", {
+        account: until,
+        count: account.maxConnections,
+      });
 }
 
 function Section({ name }: { name: string }) {
