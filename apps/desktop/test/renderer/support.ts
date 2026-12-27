@@ -22,6 +22,7 @@ import {
   type IpcInput,
   type IpcMethod,
   type IpcOutput,
+  type IpcReply,
 } from "@mrstreamer/contracts/ipc";
 import {
   defaultPreferences,
@@ -339,8 +340,20 @@ Object.defineProperty(TextTrack.prototype, "mode", {
   },
 });
 
+/** Answers as the main process does, which sends a channel list as its JSON text. */
+const asSent = {
+  ...bridge,
+  invoke: async (...call: Parameters<typeof bridge.invoke>): Promise<IpcReply<unknown>> => {
+    const result = await bridge.invoke(...call);
+
+    return result.ok && call[0] === "library.browse"
+      ? { ok: true, json: JSON.stringify(result.value) }
+      : result;
+  },
+};
+
 // The contract types each method's answer; the stand-in answers whatever the test gives.
-const api: BridgeApi = bridge as BridgeApi;
+const api: BridgeApi = asSent as BridgeApi;
 
 Object.assign(window, { mrStreamer: api });
 
