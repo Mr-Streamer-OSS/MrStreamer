@@ -119,6 +119,18 @@ export function SeriesDownload({
     let attempted = 0;
     const failures: Result["failures"][number][] = [];
 
+    const report = () => {
+      if (!stale())
+        setResult({
+          revision: selectedScope,
+          added,
+          attempted,
+          complete: skippedComplete,
+          queued: skippedQueued,
+          failures: [...failures],
+        });
+    };
+
     // Read at confirmation and again between calls. Download events can change the queue while
     // a previous file is being resolved. A submitted call may finish after this view unmounts.
     for (const title of selected) {
@@ -153,29 +165,13 @@ export function SeriesDownload({
         failures.push({ title, reason: describeError(appError(cause)) });
       }
 
-      if (life.current.mounted && life.current.revision === selectedScope)
-        setResult({
-          revision: selectedScope,
-          added,
-          attempted,
-          complete: skippedComplete,
-          queued: skippedQueued,
-          failures: [...failures],
-        });
+      report();
     }
 
     life.current.busy = false;
+    report();
 
     if (life.current.mounted) {
-      if (life.current.revision === selectedScope)
-        setResult({
-          revision: selectedScope,
-          added,
-          attempted,
-          complete: skippedComplete,
-          queued: skippedQueued,
-          failures,
-        });
       setBusy(false);
       // Also reconcile a successful answer if an event was missed while the list first loaded.
       void client.invalidateQueries({ queryKey: downloadsQuery().queryKey });

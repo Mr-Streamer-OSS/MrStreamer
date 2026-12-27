@@ -23,7 +23,7 @@ import {
   useChooseForChannel,
 } from "./ChannelTable.tsx";
 import type { NewList } from "./custom-lists.ts";
-import { PROVIDER_LISTS, type ListPickerState } from "./lists.ts";
+import { listKey, PROVIDER_LISTS, type ListPickerState } from "./lists.ts";
 
 export function ListPicker({
   picker,
@@ -394,17 +394,6 @@ function changedLine({ choices, channel }: ChosenChannel): string {
   ]
     .filter(Boolean)
     .join(" · ");
-}
-
-/** A stable key for a list. */
-export function listKey(list: ChannelList): string {
-  return list.kind === "category"
-    ? `c:${ownedKey(list.category)}`
-    : list.kind === "topic"
-      ? `t:${list.topic}`
-      : list.kind === "custom"
-        ? `l:${list.id}`
-        : list.kind;
 }
 
 /**

@@ -83,8 +83,12 @@ import {
   timeline,
   type Cell,
   type GridAction,
+  type Page,
   type Span,
 } from "./guide-grid.ts";
+
+/** Names a page among the answers. */
+const pageKey = ({ rows, time }: Page) => `${rows}:${time}`;
 
 /** A channel's row, 48 px at 14 px. */
 const ROW_REM = 48 / 14;
@@ -403,7 +407,7 @@ export function GuideGrid({
   for (const [index, page] of pages.entries()) {
     const data = reads[index]?.data;
 
-    if (data) answers.set(`${page.rows}:${page.time}`, data);
+    if (data) answers.set(pageKey(page), data);
   }
 
   // Each row keeps its programmes while its pages' answers stay the same, so rows already drawn
@@ -415,18 +419,9 @@ export function GuideGrid({
 
     if (!channel || drawn.stop <= drawn.start) return NO_GUIDE;
     const key = ownedKey(channel);
-    const rows = Math.floor(index / PAGE_ROWS);
-    const times: number[] = [];
-
-    for (
-      let time = Math.floor(drawn.start / PAGE_MS);
-      time <= Math.floor((drawn.stop - 1) / PAGE_MS);
-      time++
-    )
-      times.push(time);
-    const answered = times.filter((time) => answers.has(`${rows}:${time}`));
-    const pagesRead = answered.map((time) => answers.get(`${rows}:${time}`)?.[key]);
-    const covered = answered.join(",");
+    const answered = pagesFor([index], drawn).filter((page) => answers.has(pageKey(page)));
+    const pagesRead = answered.map((page) => answers.get(pageKey(page))?.[key]);
+    const covered = answered.map((page) => page.time).join(",");
     const before = kept.current.get(key);
 
     // A row whose page is being read again, as when the list changed around it, keeps what it
@@ -445,7 +440,7 @@ export function GuideGrid({
       covered,
       programmes: mergeSlots(pagesRead),
       known: joinSpans(
-        answered.map((time) => ({ start: time * PAGE_MS, stop: (time + 1) * PAGE_MS })),
+        answered.map(({ time }) => ({ start: time * PAGE_MS, stop: (time + 1) * PAGE_MS })),
       ),
     };
 

@@ -11,9 +11,9 @@ import type {
   RecordingCapacity,
   RecordingPlan,
 } from "@mrstreamer/contracts/recordings";
+import { DAY_MS } from "@mrstreamer/core/catchup";
 
 const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /** One time a schedule records: its padded start and stop. `start` also names it. */
 export interface Occurrence {

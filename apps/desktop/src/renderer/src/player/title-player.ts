@@ -1512,8 +1512,8 @@ function stopTicking(): void {
   ticking = null;
 }
 
-/** What didn't open or load on the receiver, as the view says it. */
-function receiverProblem(cause: unknown): TitleProblem {
+/** What didn't open or load, here or on the receiver, as the view says it. */
+function openProblem(cause: unknown): TitleProblem {
   const error = appError(cause);
 
   if (error.kind === "output") {
@@ -1525,6 +1525,30 @@ function receiverProblem(cause: unknown): TitleProblem {
   return error.kind === "stream"
     ? problemOf(error.failure, { kind: "network", detail: "" })
     : { kind: "app", error };
+}
+
+/**
+ * The tracks a title starts with: the sound picked last or in Settings, else the movies and series
+ * language, English to begin with. "original" is the language the title was made in, or the file's
+ * own choice. Subtitles are chosen among `formats`.
+ */
+function chosenTracks(
+  opened: { readonly audio: readonly AudioTrack[]; readonly subtitles: readonly SubtitleTrack[] },
+  preferences: Preferences | null,
+  originalLanguage: string | null,
+  formats: ReadonlySet<SubtitleFormat>,
+) {
+  const sound = preferences?.audioLanguage ?? preferences?.titleLanguage ?? DEFAULT_TITLE_LANGUAGE;
+
+  return chooseTracks(
+    opened.audio,
+    opened.subtitles,
+    {
+      audioLanguage: sound === ORIGINAL_SOUND ? originalLanguage : sound,
+      subtitleLanguage: preferences?.subtitleLanguage ?? null,
+    },
+    formats,
+  );
 }
 
 /**
@@ -1559,20 +1583,9 @@ async function openOnReceiver(
     if (mine !== generation || !receiver) return;
     receiver.sessionId = opened.sessionId;
 
-    const sound =
-      preferences?.audioLanguage ?? preferences?.titleLanguage ?? DEFAULT_TITLE_LANGUAGE;
-
     const chosen = keep
       ? { audio: keep.audioId, subtitle: keep.subtitle }
-      : chooseTracks(
-          opened.audio,
-          opened.subtitles,
-          {
-            audioLanguage: sound === ORIGINAL_SOUND ? now.originalLanguage : sound,
-            subtitleLanguage: preferences?.subtitleLanguage ?? null,
-          },
-          new Set(opened.shows),
-        );
+      : chosenTracks(opened, preferences, now.originalLanguage, new Set(opened.shows));
 
     store.setState({
       duration: opened.duration,
@@ -1587,7 +1600,7 @@ async function openOnReceiver(
   } catch (cause) {
     if (mine !== generation) return;
     sleepOnStart = false;
-    store.setState({ phase: { kind: "failed", problem: receiverProblem(cause) } });
+    store.setState({ phase: { kind: "failed", problem: openProblem(cause) } });
 
     return;
   }
@@ -1647,7 +1660,7 @@ async function loadOnReceiver(start: number, paused = false): Promise<void> {
   } catch (cause) {
     if (mine !== generation) return;
     sleepOnStart = false;
-    store.setState({ phase: { kind: "failed", problem: receiverProblem(cause) } });
+    store.setState({ phase: { kind: "failed", problem: openProblem(cause) } });
   }
 }
 
@@ -1863,16 +1876,7 @@ async function moveHere(): Promise<void> {
   } catch (cause) {
     if (mine !== generation) return;
     sleepOnStart = false;
-    const error = appError(cause);
-    store.setState({
-      phase: {
-        kind: "failed",
-        problem:
-          error.kind === "stream"
-            ? problemOf(error.failure, { kind: "network", detail: "" })
-            : { kind: "app", error },
-      },
-    });
+    store.setState({ phase: { kind: "failed", problem: openProblem(cause) } });
 
     return;
   }
@@ -2231,20 +2235,7 @@ export const titlePlayer = {
 
       store.setState({ subtitleSessionId: opened.sessionId, position: from });
 
-      // The sound picked last or in Settings, else the movies and series language, English to
-      // begin with. "original" is the language the title was made in, or the file's own choice.
-      const sound =
-        preferences?.audioLanguage ?? preferences?.titleLanguage ?? DEFAULT_TITLE_LANGUAGE;
-
-      const chosen = chooseTracks(
-        opened.audio,
-        opened.subtitles,
-        {
-          audioLanguage: sound === ORIGINAL_SOUND ? now.originalLanguage : sound,
-          subtitleLanguage: preferences?.subtitleLanguage ?? null,
-        },
-        SHOWN_SUBTITLES,
-      );
+      const chosen = chosenTracks(opened, preferences, now.originalLanguage, SHOWN_SUBTITLES);
 
       store.setState({
         duration: opened.duration,
@@ -2258,15 +2249,7 @@ export const titlePlayer = {
       sleepOnStart = false;
       const error = appError(cause);
       observation.failure(playbackFailure(error), appDiagnostic(error));
-      store.setState({
-        phase: {
-          kind: "failed",
-          problem:
-            error.kind === "stream"
-              ? problemOf(error.failure, { kind: "network", detail: "" })
-              : { kind: "app", error },
-        },
-      });
+      store.setState({ phase: { kind: "failed", problem: openProblem(cause) } });
 
       return;
     }

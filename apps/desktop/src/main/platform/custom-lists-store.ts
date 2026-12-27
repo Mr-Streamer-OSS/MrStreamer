@@ -27,6 +27,7 @@ import { type } from "arktype";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { exactOrder } from "./collections-store.ts";
 import { attempt, Database, transaction, unavailable } from "./database.ts";
 
 /** The table that holds an account's channels of every list, with an `account` column. */
@@ -394,11 +395,7 @@ function storeOn(db: DatabaseSync): CustomListStore["Service"] {
       attempt(() =>
         transaction(db, () => {
           const ids = statements.lists.all().map((row) => String(row["id"]));
-          const asked = new Set(order);
-
-          if (asked.size !== order.length || ids.length !== order.length) fail("list-changed");
-
-          if (ids.some((id) => !asked.has(id))) fail("list-changed");
+          exactOrder(ids, order);
 
           for (const [position, id] of order.entries()) statements.placeList.run(position, id);
         }),

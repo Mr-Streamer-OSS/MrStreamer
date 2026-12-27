@@ -24,6 +24,7 @@ import type {
 } from "@mrstreamer/contracts/guide";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
+import { DAY_MS } from "@mrstreamer/core/catchup";
 import { defined } from "@mrstreamer/core/defined";
 import { formatDate, t } from "@mrstreamer/core/i18n";
 import { openView } from "../../app/ui-store.ts";
@@ -31,7 +32,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { SearchField } from "../../components/ui/search-field.tsx";
 import { useNow } from "../../lib/clock.ts";
 import { appError, describeError } from "../../lib/errors.ts";
-import { endOfDay, pastTime } from "../../lib/format.ts";
+import { daysFrom, endOfDay, pastTime, startOfDay } from "../../lib/format.ts";
 import { call, searchCall } from "../../lib/ipc.ts";
 import { subscriptionName, useSubscriptions } from "../../lib/queries.ts";
 import { reminderAt, useReminders } from "../../lib/reminders.ts";
@@ -47,7 +48,6 @@ const MOST_CHANNELS = 100;
 
 /** As many saved searches as a subscription keeps. */
 const MOST_SAVED = 20;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Whether guide search shows in Live TV, and the words it opens with. */
 export const useGuideSearch = create<{ readonly open: boolean; readonly query: string }>(() => ({
@@ -110,7 +110,7 @@ function dayChoices(now: number): readonly {
   readonly label: string;
   readonly days: Days;
 }[] {
-  const today = new Date(now).setHours(0, 0, 0, 0);
+  const today = startOfDay(now);
   const tomorrow = endOfDay(now);
 
   return [
@@ -141,9 +141,7 @@ const sameChannels = (a: Channels, b: Channels) =>
 
 /** "Today", "Yesterday", "Tomorrow" or "Wed 4 Nov", for a match's day column. */
 function dayOf(at: number, now: number): string {
-  const days = Math.round(
-    (new Date(at).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / DAY_MS,
-  );
+  const days = daysFrom(now, at);
 
   return days === 0
     ? t("Today")

@@ -78,24 +78,18 @@ export const collectionsStoreLayer: Layer.Layer<CollectionsStore, never, Databas
   Effect.gen(function* () {
     const opened = yield* Database;
 
-    if ("failure" in opened)
-      return {
-        erase: () => unavailable(opened.failure),
-        read: unavailable(opened.failure),
-        change: () => unavailable(opened.failure),
-      };
+    if ("failure" in opened) return closed(unavailable(opened.failure));
 
     return yield* attempt(() => storeOn(opened.db)).pipe(
-      Effect.catch((failure) =>
-        Effect.succeed({
-          erase: () => Effect.fail(failure),
-          read: Effect.fail(failure),
-          change: () => Effect.fail(failure),
-        }),
-      ),
+      Effect.catch((failure) => Effect.succeed(closed(Effect.fail(failure)))),
     );
   }),
 );
+
+/** A store whose every call fails, for when the database can't open or be read. */
+function closed(failure: Effect.Effect<never, Failed>): CollectionsStore["Service"] {
+  return { erase: () => failure, read: failure, change: () => failure };
+}
 
 function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
   db.exec(`
@@ -389,11 +383,14 @@ function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
   };
 }
 
-function exactOrder(before: readonly string[], after: readonly string[]): void {
+/** Fails with `list-changed` unless `after` names every one of `before` exactly once. */
+export function exactOrder(before: readonly string[], after: readonly string[]): void {
+  const known = new Set(before);
+
   if (
     before.length !== after.length ||
     new Set(after).size !== after.length ||
-    after.some((id) => !before.includes(id))
+    after.some((id) => !known.has(id))
   )
     throw new Failed({ error: { kind: "list-changed" } });
 }
