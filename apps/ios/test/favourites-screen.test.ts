@@ -125,6 +125,8 @@ vi.mock("../src/playback.ts", async (original) => ({
 
 vi.mock("../src/storage.ts", () => ({
   useSavedState: () => ({ recentChannels: [] }),
+  useStateStatus: () => ({ kind: "ready" }),
+  retryState: () => true,
   writeState: () => undefined,
 }));
 

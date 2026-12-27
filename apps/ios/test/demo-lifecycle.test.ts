@@ -654,20 +654,19 @@ describe("Demo through the production lifecycle", () => {
     expect(await app.resetDemo()).toEqual({ kind: "started" });
   });
 
-  it.each(["downloads.json", "downloads.json.next"])(
-    "keeps unreadable %s inert and removal incomplete",
-    async (name) => {
-      disk(name).writeSync("{broken");
-      const app = await launch();
-      expect(await app.resetDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
-      expect(marker()).toEqual({ version: 1, state: "erasing" });
-      expect(disk(name).textSync()).toBe("{broken");
-      expect(demoListed(app)).toBe(false);
-    },
-  );
+  it.each([
+    ["downloads.json", "{broken"],
+    ["downloads.json.next", JSON.stringify({ version: 1, items: "bad", forgetting: [] })],
+  ])("keeps unreadable %s inert and removal incomplete", async (name, body) => {
+    disk(name).writeSync(body);
+    const app = await launch();
+    expect(await app.resetDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
+    expect(marker()).toEqual({ version: 1, state: "erasing" });
+    expect(disk(name).textSync()).toBe(body);
+    expect(demoListed(app)).toBe(false);
+  });
 
-  it("recovers a valid .next with an unreadable main and preserves unknown records", async () => {
-    disk("downloads.json").writeSync("{broken");
+  it("recovers a valid .next when main is absent and preserves unknown records", async () => {
     save("downloads.json.next", {
       version: 1,
       items: [{ id: "d-unknown", subscriptionId: "demo", future: true }],
@@ -679,11 +678,16 @@ describe("Demo through the production lifecycle", () => {
     expect(disk("downloads.json.next").textSync()).toContain("d-unknown");
   });
 
-  it("starts from a valid empty .next without requiring an absent main", async () => {
+  it("refuses to fall back past a corrupt main to a valid empty .next, and recovers .next when main is absent", async () => {
     disk("downloads.json").writeSync("{broken");
     save("downloads.json.next", { version: 1, items: [], forgetting: [] });
-    const app = await launch();
-    expect(await app.resetDemo()).toEqual({ kind: "started" });
+    const blocked = await launch();
+    expect(await blocked.resetDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
+    expect(disk("downloads.json").textSync()).toBe("{broken");
+
+    disk("downloads.json").delete();
+    const recovered = await launch();
+    expect(await recovered.resetDemo()).toEqual({ kind: "started" });
   });
 
   it("does not infer missing documents when storage existence itself fails", async () => {

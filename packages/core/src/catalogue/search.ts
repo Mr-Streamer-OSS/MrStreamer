@@ -193,13 +193,7 @@ export function groupLiveSearch(channels: readonly LiveChannel[]): readonly Live
         copies,
         get streams() {
           // Catalogue stamps need membership only. Count streams when a display reads it.
-          return (streams ??= new Set(
-            copies.flatMap((channel) =>
-              channel.variants.map((variant) =>
-                JSON.stringify([channel.subscriptionId, variant.id]),
-              ),
-            ),
-          ).size);
+          return (streams ??= streamCount(copies));
         },
       };
     })
@@ -230,12 +224,16 @@ export function searchResultGroups(channels: readonly LiveChannel[]): readonly L
         (a.searchGroup?.order ?? Number.MAX_SAFE_INTEGER) -
         (b.searchGroup?.order ?? Number.MAX_SAFE_INTEGER),
     ),
-    streams: new Set(
-      copies.flatMap((channel) =>
-        channel.variants.map((variant) => JSON.stringify([channel.subscriptionId, variant.id])),
-      ),
-    ).size,
+    streams: streamCount(copies),
   }));
+}
+
+function streamCount(copies: readonly LiveChannel[]): number {
+  return new Set(
+    copies.flatMap((channel) =>
+      channel.variants.map((variant) => JSON.stringify([channel.subscriptionId, variant.id])),
+    ),
+  ).size;
 }
 
 /** Favourite copies first, then saved subscription order. Never synthesizes a playback owner. */

@@ -138,7 +138,7 @@ class TransferBridgeTest {
     val manager = WorkManager.getInstance(context)
     manager.cancelAllWork().result.get()
     assertTrue(manager.getWorkInfosForUniqueWork("downloads").get().none { it.state == androidx.work.WorkInfo.State.RUNNING })
-    // A legacy process hold must not survive a cold restore.
+    // A stale blocked field on disk must not survive a cold restore snapshot.
     java.io.File(ledger.root, "ledger.json").writeText(org.json.JSONArray(listOf(row)).toString())
     val result = JSONObject(Transfers.restore(context)).getJSONArray("rows").getJSONObject(0)
     assertFalse(result.getBoolean("blocked"))
@@ -147,7 +147,13 @@ class TransferBridgeTest {
     assertEquals("queued", current.getString("state"))
     assertNotEquals("old", current.getString("attempt"))
     assertEquals("part", ledger.media(id, true).readText())
-    assertFalse(current.has("blocked"))
+  }
+
+  @Test fun addStripsTransientBlockedFieldFromReplacementInput() {
+    val row = row("queued").put("blocked", true)
+    Transfers.add(context, row.toString())
+    val stored = ledger.read().single()
+    assertFalse(stored.has("blocked"))
   }
 
   @Test fun restorePreservesRunningAttemptAndSchedulesWithoutCancellingIt() {

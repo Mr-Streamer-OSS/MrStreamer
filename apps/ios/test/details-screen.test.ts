@@ -183,6 +183,7 @@ vi.mock("../src/playback.ts", () => ({ request: () => ({ stands: () => true }) }
 
 vi.mock("../src/viewing.ts", () => ({
   useViewing: () => null,
+  useViewingStatus: () => ({ kind: "ready" }),
   progressOf: async () => scenario.progress,
   markEpisode: async () => null,
   relist: async () => undefined,

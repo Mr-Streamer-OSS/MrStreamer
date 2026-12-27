@@ -2,10 +2,10 @@
 // never a replacement file: every distinct owned id remains an explicit choice inside it.
 import type { TitleVersion } from "@mrstreamer/contracts/ondemand";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
+import { QUALITY_HINTS } from "@mrstreamer/contracts/title-filters";
 import { qualityHint } from "./filters.ts";
 import { versionHint } from "./languages.ts";
 
-const QUALITY_ORDER = ["4k", "full-hd", "hd", "sd", "unknown"] as const;
 const QUALITY_LABEL = { "4k": "4K", "full-hd": "FHD", hd: "HD", sd: "SD", unknown: null };
 
 export interface VersionOptionGroup {
@@ -54,7 +54,7 @@ export function versionOptions(
     }
 
     groups.set(key, {
-      quality: QUALITY_ORDER.indexOf(quality),
+      quality: QUALITY_HINTS.indexOf(quality),
       language,
       group: {
         key,

@@ -4,7 +4,7 @@
 // commits and on a rebuild's memory, and the in-memory store (./memory-store.ts) on plain data, so
 // every store reads as the events committed to it say.
 import { titleKey, type RawTitleRef } from "@mrstreamer/contracts/ondemand";
-import { filmMarked, left, marked, noMarks, type SeriesMarks } from "./marks.ts";
+import { filmMarked, left, marked, noMarks, sameEpisode, type SeriesMarks } from "./marks.ts";
 import {
   isFilmMarkEvent,
   isMarkEvent,
@@ -91,9 +91,7 @@ export function project(
         ? (view.film(title.id)?.at ?? null)
         : latest(
             covering.flatMap(([, { marks }]) =>
-              marks.flatMap((mark) =>
-                mark.season === title.season && mark.episode === title.episode ? [mark.at] : [],
-              ),
+              marks.flatMap((mark) => (sameEpisode(mark, title) ? [mark.at] : [])),
             ),
           );
 

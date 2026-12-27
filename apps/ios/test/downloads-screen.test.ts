@@ -123,6 +123,8 @@ vi.mock("../src/ui.tsx", async () => {
 
 vi.mock("../src/downloads.ts", () => ({
   useDownloads: () => scenario.list,
+  useDownloadsStorageStatus: () => ({ kind: "ready" }),
+  retryDownloads: () => true,
   downloadList: () => scenario.list,
   useDownloadOf: () => undefined,
   addDownload: async () => undefined,

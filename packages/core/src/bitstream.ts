@@ -74,3 +74,15 @@ export function bitReader(bytes: Uint8Array) {
     },
   };
 }
+
+export function bitCount(value: number): number {
+  let count = 0;
+
+  for (let rest = value; rest; rest &= rest - 1) count++;
+
+  return count;
+}
+
+export function oddParity(byte: number): boolean {
+  return bitCount(byte) % 2 === 1;
+}
