@@ -28,6 +28,7 @@ import {
   type Episode,
 } from "@mrstreamer/contracts/ondemand";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
+import { QUALITY_HINT_NAMES, type QualityHint } from "@mrstreamer/contracts/title-filters";
 import { formatDecimal, formatList, formatNumber } from "@mrstreamer/core/i18n";
 import { collectionRows } from "@mrstreamer/core/ondemand/collections";
 import { versionOptions } from "@mrstreamer/core/ondemand/version-options";
@@ -42,11 +43,11 @@ import { Screen } from "../navigation/screen.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Sheet } from "../ui/sheet.tsx";
 import { BESIDE, colors } from "../ui/theme.ts";
+import { useLocale } from "../platform/locale.ts";
 import { useStore } from "../platform/store.ts";
 import { readJsonResult, writeJson } from "../platform/storage.ts";
 import { inTasks } from "../platform/tasks.ts";
 import { browseCollection, type BrowseChoices, type BrowsedCollection } from "./browse.ts";
-import { useLocale } from "./catalogue.ts";
 import { t } from "./i18n.ts";
 import {
   libraryDownloads,
@@ -608,8 +609,8 @@ function FilterSheet({
     TITLE_LANGUAGES.find((l) => l.code === value)?.name ??
     (value === "multi" ? t("Multiple languages") : t("Unknown"));
 
-  const quality = (value: string) =>
-    ({ "4k": "4K", "full-hd": "Full HD", hd: "HD", sd: "SD" })[value] ?? t("Unknown");
+  const quality = (value: QualityHint) =>
+    value === "unknown" ? t("Unknown") : QUALITY_HINT_NAMES[value];
 
   const sort = (
     <SheetSection heading={t("Sort")}>

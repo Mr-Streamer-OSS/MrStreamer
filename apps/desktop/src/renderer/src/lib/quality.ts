@@ -2,29 +2,23 @@
 // no quality is "Not labelled"; the resolution the decoder reports stands beside it.
 import {
   QUALITIES,
+  QUALITY_NAMES,
   type ChannelVariant,
   type LiveChannel,
   type Quality,
 } from "@mrstreamer/contracts/library";
 import { t } from "@mrstreamer/core/i18n";
 
-const NAMES: Readonly<Record<Quality, string>> = {
-  uhd: "4K",
-  fhd: "Full HD",
-  hd: "HD",
-  sd: "SD",
-};
-
 const SHORT: Readonly<Record<Quality, string>> = { uhd: "4K", fhd: "FHD", hd: "HD", sd: "SD" };
 
 /** "Full HD", or "Not labelled" when the provider doesn't say. */
 export function qualityName(variant: ChannelVariant | undefined): string {
-  return variant?.quality ? NAMES[variant.quality] : t("Not labelled");
+  return variant?.quality ? QUALITY_NAMES[variant.quality] : t("Not labelled");
 }
 
 /** The name of a quality to choose in Settings: "Full HD". */
 export function preferenceName(quality: Quality): string {
-  return NAMES[quality];
+  return QUALITY_NAMES[quality];
 }
 
 /** "FHD": what the quality button says. Null when the provider doesn't say. */

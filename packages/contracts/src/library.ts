@@ -130,6 +130,14 @@ export const QUALITIES = ["uhd", "fhd", "hd", "sd"] as const;
 
 export type Quality = (typeof QUALITIES)[number];
 
+/** Each quality's name, the same in every interface language. */
+export const QUALITY_NAMES: Readonly<Record<Quality, string>> = {
+  uhd: "4K",
+  fhd: "Full HD",
+  hd: "HD",
+  sd: "SD",
+};
+
 /** One of a channel's streams. */
 export interface ChannelVariant {
   /** The provider's stream id: what plays, and what a chosen quality remembers. */

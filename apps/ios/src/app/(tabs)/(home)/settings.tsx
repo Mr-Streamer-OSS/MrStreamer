@@ -1,5 +1,5 @@
 import type { AnalyticsSettings } from "@mrstreamer/contracts/analytics";
-import { QUALITIES, type Quality } from "@mrstreamer/contracts/library";
+import { QUALITIES, QUALITY_NAMES } from "@mrstreamer/contracts/library";
 import type { AppError } from "@mrstreamer/contracts/errors";
 import type { AccountStatus } from "@mrstreamer/contracts/subscription";
 import { LANGUAGE_NAMES, LOCALES, type LanguageChoice } from "@mrstreamer/contracts/language";
@@ -181,13 +181,13 @@ export default function Settings() {
       />
       <Opens
         label={t("Live quality")}
-        value={qualityNames[media.liveQuality]}
+        value={QUALITY_NAMES[media.liveQuality]}
         role="button"
         onPress={() =>
           chooseMedia(
             "liveQuality",
             t("Live quality"),
-            QUALITIES.map((quality) => ({ label: qualityNames[quality], value: quality })),
+            QUALITIES.map((quality) => ({ label: QUALITY_NAMES[quality], value: quality })),
           )
         }
         testID="settings-live-quality"
@@ -317,7 +317,6 @@ const audioNames = {
 } as const;
 
 const subtitleNames = { "forced-only": "Only when forced", off: "Off" } as const;
-const qualityNames: Record<Quality, string> = { uhd: "4K", fhd: "Full HD", hd: "HD", sd: "SD" };
 const sizeNames = { small: "Small", medium: "Medium", large: "Large" } as const;
 
 /**
