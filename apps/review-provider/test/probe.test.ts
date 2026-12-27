@@ -33,7 +33,6 @@ function fixture(videoCodec: string | null = "h264") {
         pts_time: "1",
         duration_time: "0.5",
         data_hash: "sha256:abc",
-        flags: "K_",
       },
     ],
   };
@@ -47,7 +46,7 @@ it("certifies only the facts consumed for each stream type", () => {
       height: 540,
       frameRate: "24/1",
       frames: 144,
-      packets: [{ stream: 0, pts: 90000, duration: 45000, hash: "sha256:abc", flags: "K_" }],
+      packets: [{ stream: 0, pts: 90000, duration: 45000, hash: "sha256:abc" }],
     },
     audio: { codec: "aac", rate: 48000, channels: 2, packets: [] },
   });

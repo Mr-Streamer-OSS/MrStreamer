@@ -91,20 +91,14 @@ export function defaultMaxWorkers(parallelism = availableParallelism()): number 
 
 const maxWorkers = defaultMaxWorkers();
 
-const config = defineConfig({
+export default defineConfig({
   plugins: [mobileResolver],
   test: {
     include,
     exclude,
-    environment: "node",
     globalSetup: ["apps/desktop/test/catalogue-worker-bundle.ts"],
     // CI's shards split by recorded file durations, and every run starts its longest files first.
     sequence: { sequencer: DurationSequencer },
+    ...(maxWorkers !== undefined && { maxWorkers }),
   },
 });
-
-if (maxWorkers !== undefined && config.test) {
-  config.test.maxWorkers = maxWorkers;
-}
-
-export default config;

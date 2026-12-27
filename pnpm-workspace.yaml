@@ -11,11 +11,6 @@ allowBuilds:
   sharp: true
   workerd: false
 
-# Reviewed patch releases; keep age exceptions specific to the selected versions.
-minimumReleaseAgeExclude:
-  - "@tanstack/react-virtual@3.14.22"
-  - "@tanstack/virtual-core@3.19.7"
-  - "@cloudflare/workers-types@5.20261025.1"
 # Local provider tests only; remove each override when Miniflare carries the fixed version.
 overrides:
   "miniflare@4.20260730.0>undici": "7.30.1"

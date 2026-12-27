@@ -101,7 +101,7 @@ export async function binaryResponse(
   const validator = request.headers.get("If-Range");
 
   const range =
-    head || (validator !== null && validator !== metadata.httpEtag)
+    validator !== null && validator !== metadata.httpEtag
       ? null
       : rangeOf(request.headers.get("Range"), metadata.size);
 
@@ -118,8 +118,7 @@ export async function binaryResponse(
     ...defined({ range: range ? selected : undefined }),
   });
 
-  if (!object || !("body" in object) || !object.body || object.size !== fact.bytes)
-    return privateError(503, head);
+  if (!object || !object.body || object.size !== fact.bytes) return privateError(503);
 
   if (range)
     headers.set(

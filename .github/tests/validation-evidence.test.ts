@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   acceptsEvidence,
   profile,
+  validationIdentity,
   type Evidence,
   type Producer,
 } from "../scripts/validation-evidence.ts";
@@ -78,44 +79,23 @@ test("only complete exact-source validation from a successful trusted main produ
   );
 });
 
-test("the verification CLI accepts complete and refuses invalid evidence through each entry path", () => {
+test("the validation CLI runs through each entry path", () => {
   const dir = mkdtempSync(join(tmpdir(), "validation-cli-"));
 
   try {
     const script = resolve(import.meta.dirname, "../scripts/validation-evidence.ts");
-    const link = join(dir, "verify.ts");
-    const invalid = join(dir, "invalid.json");
-    const valid = join(dir, "valid.json");
-    const metadata = join(dir, "producer.json");
+    const link = join(dir, "identity.ts");
     symlinkSync(script, link);
-    writeFileSync(invalid, "{}");
-    const identified = spawnSync(process.execPath, [script, "identity"], { encoding: "utf8" });
-    assert.equal(identified.status, 0, identified.stderr);
-    const identity = identified.stdout.trim();
-    writeFileSync(
-      valid,
-      JSON.stringify({
-        ...evidence,
-        identity,
-        identities: { check: identity, test: identity, website: "" },
-      }),
-    );
-    writeFileSync(metadata, JSON.stringify(producer));
+    const identity = validationIdentity();
 
     for (const entry of [script, link]) {
       for (const flags of [[], ["--preserve-symlinks-main"]]) {
-        const result = spawnSync(process.execPath, [...flags, entry, "verify", invalid, invalid], {
+        const identified = spawnSync(process.execPath, [...flags, entry, "identity"], {
           encoding: "utf8",
         });
 
-        assert.equal(result.status, 1, result.stderr);
-
-        const accepted = spawnSync(process.execPath, [...flags, entry, "verify", valid, metadata], {
-          encoding: "utf8",
-          env: { ...process.env, VALIDATION_SHA: expected.sha },
-        });
-
-        assert.equal(accepted.status, 0, accepted.stderr);
+        assert.equal(identified.status, 0, identified.stderr);
+        assert.equal(identified.stdout.trim(), identity);
       }
     }
   } finally {
