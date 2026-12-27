@@ -40,7 +40,6 @@ it.each(["title", "file"] as const)(
       seek: vi.fn(async () => true),
       setSpeed: vi.fn(async () => true),
       setQuality: vi.fn(async () => true),
-      capabilities: () => ({ containers: [], decoders: {} }),
       addListener: ((name: string, listener: (event: never) => void) => {
         const set = listeners.get(name) ?? new Set();
         listeners.set(name, set.add(listener));
@@ -134,7 +133,25 @@ it.each(["title", "file"] as const)(
       failure: null,
     } satisfies Observation);
     owner.media.watch(true);
-    expect(await owner.cast.select({ id: "tv", name: "TV", model: null })).toBe(true);
+    const selected = owner.cast.select({ id: "tv", name: "TV", model: null });
+
+    // A TV still being asked already refuses what would replace the phone's playback.
+    expect(owner.cast.state.get().kind).toBe("connecting");
+    expect(() =>
+      owner.play({
+        kind: "catch-up",
+        sourceId: "source",
+        channelId: "other",
+        title: "Other",
+        window: { start: 0, end: 1000 },
+        days: 1,
+      }),
+    ).toThrow();
+    owner.media.dismissError();
+    owner.media.playNext();
+    expect(owner.media.state.get().error).toBe("output");
+    owner.media.dismissError();
+    expect(await selected).toBe(true);
     const intents = intentRegistry();
     const open = vi.fn();
 

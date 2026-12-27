@@ -11,7 +11,7 @@ import { useStore } from "../platform/store.ts";
 import { t as playerT } from "../player/copy.ts";
 import { DIM, PlayerDialog } from "../player/dialog.tsx";
 import { player } from "../player/instance.ts";
-import type { OutputState } from "../player/output.ts";
+import { onTv, type OutputState } from "../player/output.ts";
 import type { Playing } from "../player/player.ts";
 import { SIDECAR_TRACK } from "../subtitles/model.ts";
 import { useKeyboardFocus } from "../ui/focus.ts";
@@ -35,10 +35,6 @@ const QUIET_MS = 10_000;
 
 /** The output that plays, as the player's owner reports it. */
 export const useOutput = () => useStore(player.cast.state);
-
-/** Whether the TV holds playback: playing there, or stopped there until Play here. */
-export const onTv = (output: OutputState) =>
-  output.kind === "remote" || (output.kind === "stopped" && output.detached);
 
 /**
  * Plays on `tv`. From a TV that holds playback it first returns it here with Play here, and only

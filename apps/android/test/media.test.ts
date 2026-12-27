@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NativePlayer, Observation, Track } from "../src/player/native.ts";
-import type { EpisodeIntent, MediaPreferences } from "../src/player/media.ts";
+import type { EpisodeIntent } from "../src/player/media.ts";
+import type { MediaPreferences } from "../src/player/preferences.ts";
 import type { Resolve } from "../src/player/resolve.ts";
 import { playerOwner } from "../src/player/player.ts";
 
@@ -66,7 +67,6 @@ function setup(failSave = false, failRead = false, resolve?: Resolve) {
     setText: vi.fn(async () => true),
     setQuality: vi.fn(async () => true),
     setNextAvailable: vi.fn(async () => {}),
-    capabilities: () => ({ containers: [], decoders: {} }),
     addListener: ((name: string, listener: (event: never) => void) => {
       const set = listeners.get(name) ?? new Set();
       listeners.set(name, set.add(listener));
@@ -573,7 +573,7 @@ describe("Android media public contract", () => {
     const f = setup();
     f.owner.play({ kind: "file", path: "fixture", title: "File" });
     await flush();
-    expect(await f.owner.setSpeed(1.25)).toBe(true);
+    expect(await f.owner.media.speed(1.25)).toBe(true);
     f.observe("playing", { speed: 1.25 });
     expect(f.saved().speed).toBe(1.25);
     f.owner.play({
@@ -585,17 +585,17 @@ describe("Android media public contract", () => {
       days: 1,
     });
     await flush();
-    expect(await f.owner.setSpeed(1.5)).toBe(true);
+    expect(await f.owner.media.speed(1.5)).toBe(true);
     f.owner.play({ kind: "live", sourceId: "test", channelId: "1", title: "Live" });
     await flush();
-    expect(await f.owner.setSpeed(1.25)).toBe(false);
+    expect(await f.owner.media.speed(1.25)).toBe(false);
     f.tracks([{ ...audio, type: "video" }]);
-    expect(await f.owner.setQuality(audio.id)).toBe(false);
+    expect(await f.owner.media.quality(audio.id)).toBe(false);
     f.tracks([
       { ...audio, type: "video" },
       { ...audio, type: "video", id: "2:0" },
     ]);
-    expect(await f.owner.setQuality(null)).toBe(true);
+    expect(await f.owner.media.quality(null)).toBe(true);
     expect(f.saved().quality).toBe("automatic");
     f.observe("playing", { live: true, qualityAutomatic: true });
     expect(f.saved().quality).toBe("automatic");

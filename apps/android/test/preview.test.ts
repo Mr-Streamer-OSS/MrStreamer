@@ -92,7 +92,6 @@ it("refuses example play and deep links before stream resolution or native sessi
       setSpeed: command,
       setQuality: command,
       stop: command,
-      capabilities: () => ({ containers: [], decoders: {} }),
       addListener: () => ({ remove() {} }),
     },
     resolve,

@@ -71,7 +71,7 @@ class PlayerModule : Module() {
           ?: HoldRef.Source(record.sourceId ?: throw IllegalArgumentException("An admission names its source or file"))
       owner().admit(
         Admission(record.attempt, record.url, record.headers, record.format, record.mode, record.startMs.toLong(), hold, record.title, record.preview,
-          record.archiveDurationMs?.takeIf { record.mode == "archive" && it.isFinite() && it > 0 && it <= PlayerOwner.MAX_ARCHIVE_DURATION_MS && it % 1.0 == 0.0 }?.toLong(),
+          record.archiveDurationMs?.takeIf { it % 1.0 == 0.0 }?.toLong(),
           record.listed),
       )
     }.runOnQueue(Queues.MAIN)
@@ -106,9 +106,6 @@ class PlayerModule : Module() {
     AsyncFunction("enterPip") { PlayerPip.enter() }.runOnQueue(Queues.MAIN)
     AsyncFunction("reconcile") { owner().reconcile(); PlayerPip.reconcile() }.runOnQueue(Queues.MAIN)
     AsyncFunction("stop") { attempt: String -> owner().stop(attempt) }.runOnQueue(Queues.MAIN)
-    Function("capabilities") {
-      mapOf("containers" to Capabilities.CONTAINERS, "decoders" to Capabilities.decoders())
-    }
 
     // A reload of the app's JS leaves nothing playing that its new JS doesn't know of.
     OnDestroy { Handler(Looper.getMainLooper()).post { PlayerHost.existing()?.stopAll() } }

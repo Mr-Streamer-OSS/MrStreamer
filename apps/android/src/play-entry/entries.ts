@@ -5,6 +5,7 @@ import { resumePoint } from "@mrstreamer/core/viewing/continue";
 import type { LibraryModel } from "../library/model.ts";
 import type { MediaIdentity, intentRegistry } from "../library/intents.ts";
 import type { PlayIntent } from "../player/intent.ts";
+import { onTvOrConnecting } from "../player/output.ts";
 import { PlaybackRefused, type PlayerOwner } from "../player/player.ts";
 import { nextEpisode as nextEpisodeIn } from "../player/next-episode.ts";
 
@@ -37,14 +38,8 @@ export function startEntries(options: {
 
   const play = async (intent: PlayIntent, media?: MediaIdentity) => {
     if (providerRequired("play", playSource(intent))) return;
-    const output = options.player.cast.state.get();
 
-    if (
-      intent.kind === "catch-up" &&
-      (output.kind === "connecting" ||
-        output.kind === "remote" ||
-        (output.kind === "stopped" && output.detached))
-    ) {
+    if (intent.kind === "catch-up" && onTvOrConnecting(options.player.cast.state.get())) {
       options.player.media.refuseOutput();
 
       return;

@@ -40,12 +40,12 @@ import { t as mediaT } from "../player/copy.ts";
 import { MediaDialog, MediaRow, MediaSheets, type MediaSheet } from "../player/media-controls.tsx";
 import { playPause } from "../player/mini-player.tsx";
 import type { NativeFailure } from "../player/native.ts";
+import { onTv } from "../player/output.ts";
 import type { PlaybackFailure, Playing } from "../player/player.ts";
 import { PlayerSurface } from "../player/surface.ts";
 import { SubtitleDialog } from "../subtitles/sheets.tsx";
 import {
   CastButton,
-  onTv,
   OnTvPanel,
   OnTvRow,
   TvDialog,

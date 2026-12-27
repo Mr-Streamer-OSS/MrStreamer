@@ -79,7 +79,6 @@ function setup(source = false, budget = vi.fn(async () => true)) {
     seek: vi.fn(async () => true),
     setSpeed: vi.fn(async () => true),
     setQuality: vi.fn(async () => true),
-    capabilities: () => ({ containers: [], decoders: {} }),
     addListener: ((event: string, listener: (value: never) => void) => {
       if (event === "onState") observe = (value) => listener(value as never);
 

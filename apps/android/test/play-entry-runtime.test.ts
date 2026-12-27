@@ -50,7 +50,6 @@ vi.mock("../src/player/instance.ts", async () => {
         setSpeed: async () => true,
         setQuality: async () => true,
         stop: async () => true,
-        capabilities: () => ({ containers: [], decoders: {} }),
         addListener: () => ({ remove() {} }),
       },
       async () => ({
