@@ -7,7 +7,7 @@ import { sha256Hex } from "@mrstreamer/core/sha256";
 import { File, Paths } from "expo-file-system";
 import { DEMO_ID } from "./demo.ts";
 import { writeJson } from "./files.ts";
-import type { SavedState } from "./storage.ts";
+import { State, type SavedState } from "./storage.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 // The saved subscriptions, in the order they were added, in subscriptions.json in Documents.
@@ -121,15 +121,6 @@ export type RegistryRead =
 
 const DemoValue = lazy(() => type({ version: "1", state: "'active' | 'erasing'" }));
 const NewerVersion = lazy(() => type("number.integer > 1"));
-
-const LegacyState = lazy(() =>
-  type({
-    subscription: type({ id: "string", server: "string", username: "string" }).or("null"),
-    recent: "string[]",
-    "recentChannels?": "string[]",
-    region: "string | null",
-  }),
-);
 
 /** Decodes one registry JSON payload. A bad demo field never invalidates the personal envelope. */
 function decodeRegistry(read: Json): RegistryRead {
@@ -252,7 +243,7 @@ export function loadRegistry(): RegistryRead {
     }
 
     if (!isJsonObject(raw)) return { kind: "failed", reason: "corrupt" };
-    const parsed = LegacyState()(raw);
+    const parsed = State()(raw);
 
     if (parsed instanceof type.errors) return { kind: "failed", reason: "corrupt" };
 

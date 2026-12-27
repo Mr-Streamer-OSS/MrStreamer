@@ -18,6 +18,25 @@ export type SubtitleTiming = Infer<typeof SubtitleTiming>;
 
 export const DEFAULT_SUBTITLE_TIMING: SubtitleTiming = { offset: 0, speed: 1 };
 
+/** Seconds one press moves a downloaded subtitle by, in the order the phone apps offer them. */
+export const SUBTITLE_TIMING_STEPS = [-1, -0.1, 0.1, 1] as const;
+
+const FPS = [
+  { fps: 24000 / 1001, name: "23.976" },
+  { fps: 24, name: "24" },
+  { fps: 25, name: "25" },
+] as const;
+
+/**
+ * A subtitle timed for one frame rate over a video at another, "25 → 23.976 fps": its clock runs
+ * at subtitle fps over video fps. Original, no conversion, is each app's own row.
+ */
+export const SUBTITLE_FRAME_RATES = FPS.flatMap((from) =>
+  FPS.flatMap((to) =>
+    from === to ? [] : [{ label: `${from.name} → ${to.name} fps`, speed: from.fps / to.fps }],
+  ),
+);
+
 export const OnlineSubtitlePreferences = lazy(() =>
   type({
     enabled: "boolean",

@@ -553,9 +553,12 @@ describe("Watch's online subtitles", () => {
     await press(shown, "Subtitles");
     await press(shown, "Adjust timing, Original timing");
     await vi.waitFor(() => expect(scenario.insets.at(-1)).toBeGreaterThan(0.08));
-    expect(labels(shown)).toEqual(
-      expect.arrayContaining(["1 s earlier", "0.1 s earlier", "0.1 s later", "1 s later"]),
-    );
+    expect(labels(shown).filter((label) => / s (earlier|later)$/.test(label ?? ""))).toEqual([
+      "1 s earlier",
+      "0.1 s earlier",
+      "0.1 s later",
+      "1 s later",
+    ]);
     expect(labels(shown)).not.toContain("Reset");
 
     await press(shown, "1 s later");
@@ -564,6 +567,15 @@ describe("Watch's online subtitles", () => {
 
     await press(shown, "Frame rate, Original");
     expect(ticked(shown)).toEqual(["Original"]);
+    expect(labels(shown).filter((label) => /^Original$| fps$/.test(label ?? ""))).toEqual([
+      "Original",
+      "23.976 → 24 fps",
+      "23.976 → 25 fps",
+      "24 → 23.976 fps",
+      "24 → 25 fps",
+      "25 → 23.976 fps",
+      "25 → 24 fps",
+    ]);
     await press(shown, "25 → 23.976 fps");
     expect(scenario.sidecars.at(-1)?.speed).toBeCloseTo(25 / (24000 / 1001));
     expect(shown.textContent).toContain("Shown 1 s later · 25 → 23.976 fps");

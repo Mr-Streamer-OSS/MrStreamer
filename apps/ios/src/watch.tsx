@@ -3,6 +3,8 @@ import type { Programme } from "@mrstreamer/contracts/guide";
 import type { Quality } from "@mrstreamer/contracts/library";
 import {
   DEFAULT_SUBTITLE_TIMING,
+  SUBTITLE_FRAME_RATES,
+  SUBTITLE_TIMING_STEPS,
   type SubtitleTiming,
 } from "@mrstreamer/contracts/online-subtitles";
 import { formatDecimal, formatLanguageName, formatNumber } from "@mrstreamer/core/i18n";
@@ -1599,35 +1601,9 @@ const resultName = ({ language, hearingImpaired, release }: FoundSubtitle) =>
     .filter(Boolean)
     .join(" · ");
 
-/** Steps the downloaded subtitle earlier or later by, in seconds. */
-const STEPS = [-1, -0.1, 0.1, 1] as const;
-
 /** "1 s earlier", "0,1 s later": a step as Adjust timing offers it. */
 const stepLabel = (by: number) =>
   t(by < 0 ? "{seconds} s earlier" : "{seconds} s later", { seconds: Math.abs(by) });
-
-const FPS = [
-  { fps: 24000 / 1001, name: "23.976" },
-  { fps: 24, name: "24" },
-  { fps: 25, name: "25" },
-] as const;
-
-/**
- * A subtitle timed for one frame rate over a video at another, "25 → 23.976 fps": its clock runs
- * at subtitle fps over video fps.
- */
-const FRAME_RATES = FPS.flatMap((from) =>
-  FPS.flatMap((to) =>
-    to !== from
-      ? [
-          {
-            label: `${from.name} → ${to.name} fps`,
-            speed: from.fps / to.fps,
-          },
-        ]
-      : [],
-  ),
-);
 
 /**
  * Moves the downloaded subtitle showing over what plays a step earlier or later, converts its
@@ -1645,7 +1621,7 @@ function adjustTiming(title: SubtitleTitle, stands: () => boolean) {
     timing.speed !== DEFAULT_SUBTITLE_TIMING.speed;
 
   const rows: readonly Row[] = [
-    ...STEPS.map((by) => ({
+    ...SUBTITLE_TIMING_STEPS.map((by) => ({
       label: stepLabel(by),
       // In tenths, so steps add up without float drift.
       run: () => retime({ ...timing, offset: Math.round((timing.offset + by) * 10) / 10 }),
@@ -1655,7 +1631,7 @@ function adjustTiming(title: SubtitleTitle, stands: () => boolean) {
   ];
 
   const seconds = formatDecimal(Math.abs(timing.offset), 1);
-  const rate = FRAME_RATES.find(({ speed }) => speed === timing.speed);
+  const rate = SUBTITLE_FRAME_RATES.find(({ speed }) => speed === timing.speed);
 
   const message = [
     ...(timing.offset === 0
@@ -1690,7 +1666,12 @@ function frameRate(title: SubtitleTitle, stands: () => boolean) {
 
   if (showing?.title !== title || !stands()) return;
   const { timing } = showing;
-  const choices = [{ label: t("Original"), speed: DEFAULT_SUBTITLE_TIMING.speed }, ...FRAME_RATES];
+
+  const choices = [
+    { label: t("Original"), speed: DEFAULT_SUBTITLE_TIMING.speed },
+    ...SUBTITLE_FRAME_RATES,
+  ];
+
   showSheet(
     {
       title: t("Frame rate"),
