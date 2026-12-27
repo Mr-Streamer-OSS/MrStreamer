@@ -105,6 +105,8 @@ async function mountNav(saved: ReturnType<typeof store>) {
       selected: open,
       onOpen: setOpen,
       commit: saved.commit,
+      onSmart: () => {},
+      onRenameDraft: () => {},
     });
   }
 
@@ -156,11 +158,26 @@ async function choose(collection: string, option: string) {
   await act(async () => item.click());
 }
 
+/** Picks Collection, titles you add, from New collection's menu, which opens its name field. */
+async function newManual() {
+  await act(async () => button("New collection").click());
+
+  const item = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLElement>("[role=menuitem]");
+    expect(found?.querySelector("span")?.textContent).toBe("Collection");
+
+    return found!;
+  });
+
+  await act(async () => item.click());
+  await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+}
+
 it("creates, renames, moves and deletes collections, each once stored", async () => {
   const saved = store(["Weekend films", "Family night"]);
   await mountNav(saved);
 
-  await act(async () => button("New collection").click());
+  await newManual();
   expect(document.activeElement).toBe(field());
   await type("Rainy Sundays", "Enter");
   await vi.waitFor(() =>
@@ -200,7 +217,7 @@ it("keeps a refused new collection's field and sends the same collection again",
   await mountNav(saved);
   saved.refuse();
 
-  await act(async () => button("New collection").click());
+  await newManual();
   await type("Rainy Sundays", "Enter");
   await vi.waitFor(() =>
     expect(document.querySelector("[role=alert]")?.textContent).toBe("Couldn't save."),

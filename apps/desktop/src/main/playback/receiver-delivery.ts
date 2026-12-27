@@ -12,7 +12,7 @@ import type { SubtitlesUnavailable } from "@mrstreamer/core/subtitles/feed";
 import { createCleanStart } from "./clean-start.ts";
 import { lastLine, errorTail, liveDiagnostic, titleDiagnostic } from "./diagnostic.ts";
 import type { StreamLayout } from "./inspect.ts";
-import { CLEAN_START_CODECS, cleanStart, liveAudio, replay, type Opened } from "./live-start.ts";
+import { CLEAN_START_CODECS, filtered, liveAudio, replay, type Opened } from "./live-start.ts";
 import type { Layout, ReadFile } from "./matroska.ts";
 import { mp4Keyframes } from "./mp4-index.ts";
 import {
@@ -463,7 +463,7 @@ export function liveReceiverDelivery(
 
     const cleaned =
       video && video.codec !== "unknown" && CLEAN_START_CODECS.has(video.codec)
-        ? cleanStart(input, createCleanStart(video.pid, video.codec))
+        ? filtered(input, createCleanStart(video.pid, video.codec))
         : input;
 
     // The track asked for, else the sound in the viewer's language, else the channel's first.

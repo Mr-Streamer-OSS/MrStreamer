@@ -50,7 +50,7 @@ import { usePreviewWaits } from "../../player/output.ts";
 import { Picture } from "../../player/Picture.tsx";
 import { player, usePlayer } from "../../player/player.ts";
 import { call, profileOwner } from "../../lib/ipc.ts";
-import { homeRows, type HomeRowId } from "./rows.ts";
+import { homeRows, type HomeRowId } from "@mrstreamer/core/home/rows";
 import { watchChannel } from "../live/GuidePage.tsx";
 import { listTitle, useHomeDiscovery, useListChannels, useShowList } from "../live/lists.ts";
 import { PAGE } from "../titles/CollectionGrid.tsx";

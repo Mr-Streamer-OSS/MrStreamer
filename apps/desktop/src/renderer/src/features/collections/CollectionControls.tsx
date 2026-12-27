@@ -225,9 +225,9 @@ function SmartMark() {
 
 /**
  * The column of collections. `selected` is the one open beside it, `onOpen` opens another. Every
- * control is a button or a menu, so Tab, Enter, Space and the arrow keys reach all of it. With
- * `onSmart`, New collection asks which: a Collection, or a Smart collection whose name becomes
- * `draft`, shown selected and marked New until it is stored.
+ * control is a button or a menu, so Tab, Enter, Space and the arrow keys reach all of it. New
+ * collection asks which: a Collection, or a Smart collection whose name goes to `onSmart` and
+ * becomes `draft`, shown selected and marked New until it is stored.
  */
 export function CollectionNav({
   collections,
@@ -247,8 +247,8 @@ export function CollectionNav({
   commit: CommitCollection;
   draft?: SmartDraft | null;
   draftSaving?: boolean;
-  onSmart?: (draft: SmartDraft) => void;
-  onRenameDraft?: (name: string) => void;
+  onSmart: (draft: SmartDraft) => void;
+  onRenameDraft: (name: string) => void;
 }) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const edit = useRef<Editing | null>(null);
@@ -392,7 +392,7 @@ export function CollectionNav({
                 failed={null}
                 onCancel={() => close(draft.id)}
                 onSave={(name) => {
-                  onRenameDraft?.(name);
+                  onRenameDraft(name);
                   close(draft.id);
                 }}
               />
@@ -413,13 +413,11 @@ export function CollectionNav({
                   <SmartMark />
                   <span className="flex-none text-xs text-muted-foreground">{t("New")}</span>
                 </button>
-                {onRenameDraft && (
-                  <CollectionOptions
-                    name={draft.name}
-                    saving={draftSaving}
-                    onRename={() => begin({ kind: "rename", id: draft.id })}
-                  />
-                )}
+                <CollectionOptions
+                  name={draft.name}
+                  saving={draftSaving}
+                  onRename={() => begin({ kind: "rename", id: draft.id })}
+                />
               </div>
             )}
           </li>
@@ -435,26 +433,16 @@ export function CollectionNav({
           onCancel={() => close(NEW)}
           onSave={(name) => {
             if (!editing.smart) return void save({ kind: "create", id: editing.id, name }, NEW);
-            onSmart?.({ id: editing.id, name });
+            onSmart({ id: editing.id, name });
             close(NEW);
           }}
         />
-      ) : onSmart ? (
+      ) : (
         <NewCollection
           triggerRef={focusIfDue(NEW)}
           // One id per field, so sending a refused create again cannot make a second collection.
           onPick={(smart) => begin({ kind: "create", id: crypto.randomUUID(), smart })}
         />
-      ) : (
-        <button
-          ref={focusIfDue(NEW)}
-          // One id per field, so sending a refused create again cannot make a second collection.
-          onClick={() => begin({ kind: "create", id: crypto.randomUUID() })}
-          className={newClass}
-        >
-          <Plus className="size-3.5 flex-none" />
-          {t("New collection")}
-        </button>
       )}
       {failedHere("reorder") && (
         // Moving again rebuilds the order from what is shown now, so this offers no Retry.

@@ -184,7 +184,6 @@ import { captureKey, LiveCaptures, streamKey } from "../playback/live-capture.ts
 import {
   CLEAN_START_CODECS,
   INSPECT_LIMIT,
-  cleanStart,
   filtered,
   inspectStart,
   liveAudio,
@@ -689,13 +688,6 @@ export class Playback extends Context.Service<
       intent: "existing" | "adopt" | "close",
     ): Effect.Effect<PaneRequest, Failed | PaneRefusal>;
     paneCapacity(channel: OwnedId): Effect.Effect<PaneCapacity, Failed>;
-    /** Begin before asynchronous source/policy lookup. Other pane slots keep their requests. */
-    beginPane(
-      paneId: PaneId,
-      owner: ActiveProfile,
-      channel: OwnedId,
-      intent?: { readonly order: number; readonly epoch: number },
-    ): Effect.Effect<PaneRequest, PaneRefusal>;
     /** Attach the current local live session without replacing its delivery or live buffer. */
     adoptPane(
       request: PaneRequest,
@@ -935,12 +927,6 @@ function make(deps: PlaybackDeps) {
       JSON.stringify([arrival.owner.id, arrival.owner.revision, arrival.frame, arrival.paneId]);
 
     const currentArrival = (arrival: PaneArrival) => arrivals.get(arrivalKey(arrival)) === arrival;
-
-    // Watermarks outlive a closed request; delayed admission must not recreate it.
-    const paneIntents = new Map<
-      PaneId,
-      { readonly owner: ActiveProfile; readonly epoch: number; readonly order: number }
-    >();
 
     const paneFailure = (reason: PaneRefusal["reason"]) =>
       Effect.fail({ _tag: "PaneRefused", reason } satisfies PaneRefusal);
@@ -1279,7 +1265,7 @@ function make(deps: PlaybackDeps) {
 
       const cleaned =
         video && video.codec !== "unknown" && CLEAN_START_CODECS.has(video.codec)
-          ? cleanStart(read, createCleanStart(video.pid, video.codec))
+          ? filtered(read, createCleanStart(video.pid, video.codec))
           : read;
 
       // Explicit sound, saved sound in its language, profile language, then the channel's first.
@@ -5060,38 +5046,6 @@ function make(deps: PlaybackDeps) {
           const uses = yield* coordination.uses(channel.subscriptionId);
 
           return { eligible: true, limit, used: uses.length } as const;
-        }),
-      beginPane: (
-        paneId: PaneId,
-        owner: ActiveProfile,
-        channel: OwnedId,
-        intent?: { readonly order: number; readonly epoch: number },
-      ) =>
-        Effect.gen(function* () {
-          const epoch = yield* coordination.current;
-          const previous = paneIntents.get(paneId);
-          const order = intent?.order ?? (previous?.epoch === epoch ? previous.order : 0) + 1;
-
-          if (intent && intent.epoch !== epoch) return yield* paneFailure("stale");
-
-          if (intent && previous?.epoch === epoch) {
-            if (!sameProfile(previous.owner, owner)) return yield* paneFailure("profile");
-
-            if (order <= previous.order) return yield* paneFailure("stale");
-          }
-
-          const request = Object.freeze({
-            paneId,
-            channel: Object.freeze({ ...channel }),
-            owner: Object.freeze({ ...owner }),
-            epoch,
-            order,
-          });
-
-          paneIntents.set(paneId, request);
-          paneRequests.set(paneId, request);
-
-          return request;
         }),
       adoptPane: (request: PaneRequest, sessionId: string) =>
         coordination.exclusive(
