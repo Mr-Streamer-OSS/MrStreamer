@@ -729,3 +729,137 @@ it("restarts when language churn returns to the original run before cancellation
   expect(store.name("movie", "1", "en")?.name).toBe("Current");
   await store.close();
 });
+
+describe("TMDB HTTP 200 body read failures", () => {
+  const failingJsonResponse = (error: () => Error) =>
+    Object.assign(new Response("", { status: 200 }), {
+      json: async () => {
+        throw error();
+      },
+    });
+
+  it.each([
+    [
+      "invalid JSON (SyntaxError)",
+      () => new Response("<html>502 secret-token</html>", { status: 200 }),
+      "SyntaxError",
+    ],
+    [
+      "truncated body stream (TypeError)",
+      () => failingJsonResponse(() => new TypeError("terminated")),
+      "TypeError",
+    ],
+    [
+      "body read timeout (TimeoutError)",
+      () =>
+        failingJsonResponse(
+          () => new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+        ),
+      "TimeoutError",
+    ],
+  ])(
+    "wraps %s as an unavailable TmdbError without echoing response text",
+    async (_label, makeResponse, expectedDetail) => {
+      const client = tmdb({
+        key: "fixture",
+        fetch: async () => makeResponse(),
+      });
+
+      let caught: Error | null = null;
+
+      try {
+        await client.details("movie", "1", "en");
+      } catch (cause) {
+        caught = cause instanceof Error ? cause : new Error(String(cause));
+      }
+
+      expect(caught).toBeInstanceOf(TmdbError);
+
+      if (caught instanceof TmdbError) {
+        expect(caught.failure).toEqual({ kind: "unavailable", detail: expectedDetail });
+      }
+    },
+  );
+
+  it("rethrows the caller abort reason when aborted while reading the response body", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("cancelled", "AbortError");
+
+    const client = tmdb({
+      key: "fixture",
+      fetch: async () =>
+        failingJsonResponse(() => {
+          controller.abort(reason);
+
+          return reason;
+        }),
+    });
+
+    await expect(client.details("movie", "1", "en", controller.signal)).rejects.toBe(reason);
+  });
+
+  it("retries a title whose HTTP 200 response body fails JSON parsing and recovers on retry", async () => {
+    vi.useFakeTimers();
+    let attempts = 0;
+
+    const recoveringFetch = vi.fn<typeof fetch>(async () => {
+      attempts++;
+
+      if (attempts < 3) {
+        return new Response("not-json", { status: 200 });
+      }
+
+      return Response.json({
+        title: "Recovered",
+        original_title: "Recovered",
+        original_language: "en",
+        genres: [{ id: 35 }],
+        popularity: 10,
+        vote_average: 7.5,
+        vote_count: 100,
+        belongs_to_collection: null,
+        backdrop_path: "/ok.jpg",
+      });
+    });
+
+    const client: Tmdb = {
+      ...tmdb({ key: "fixture", fetch: recoveringFetch }),
+      services: async () => [],
+    };
+
+    const { store } = open(client);
+    store.want([title("1")]);
+    await finish(store);
+    expect(attempts).toBe(3);
+    expect(store.status()).toMatchObject({ known: 1, refused: false });
+    expect(store.name("movie", "1", "en")?.name).toBe("Recovered");
+    await store.close();
+  });
+
+  it("counts persistent HTTP 200 body parse failures toward the 24-failure circuit breaker", async () => {
+    vi.useFakeTimers();
+    const attemptedIds = new Set<string>();
+
+    const brokenFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const match = /\/movie\/(\d+)/.exec(url);
+
+      if (match?.[1]) attemptedIds.add(match[1]);
+
+      return new Response("<html>gateway error</html>", { status: 200 });
+    });
+
+    const client: Tmdb = {
+      ...tmdb({ key: "fixture", fetch: brokenFetch }),
+      services: async () => [],
+    };
+
+    const { store } = open(client);
+    store.want(Array.from({ length: 40 }, (_, i) => title(String(i + 1))));
+    await finish(store);
+    expect(store.status()).toMatchObject({ known: 0, fetching: false, refused: false });
+    expect(brokenFetch.mock.calls.length).toBeGreaterThanOrEqual(24 * 3);
+    expect(attemptedIds.size).toBeLessThan(40);
+    await store.close();
+  });
+});

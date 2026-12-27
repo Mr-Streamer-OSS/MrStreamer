@@ -309,7 +309,7 @@ export function createAndroidMetadata(
             cachedMissingMovies.set(id, now());
             answeredMovies.add(id);
           } else if (!(cause instanceof TmdbError)) {
-            // Core's ask() abandons non-TmdbError failures (e.g. malformed JSON) immediately.
+            // Core's ask() abandons unexpected non-TmdbError failures immediately without retrying.
             failedMovies.add(id);
             settledFailedMovies.add(id);
           } else {
