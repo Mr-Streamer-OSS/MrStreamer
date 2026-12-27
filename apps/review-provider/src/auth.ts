@@ -1,20 +1,18 @@
 import { type } from "arktype";
 
 // Workerd permits schema compilation during startup, before requests arrive.
-const Login = (() => {
-  const Verifier = type("string").matching(/^[a-f0-9]{64}$/);
+const Verifier = type("string").matching(/^[a-f0-9]{64}$/);
 
-  return type({
-    username: type("string").matching(/^[A-Za-z0-9_-]{1,128}$/),
+const Login = type({
+  username: type("string").matching(/^[A-Za-z0-9_-]{1,128}$/),
+  passwordSha256: Verifier,
+  "retiring?": {
     passwordSha256: Verifier,
-    "retiring?": {
-      passwordSha256: Verifier,
-      retireAfterUtc: type("string")
-        .narrow((value) => Number.isFinite(Date.parse(value)))
-        .or("null"),
-    },
-  });
-})();
+    retireAfterUtc: type("string")
+      .narrow((value) => Number.isFinite(Date.parse(value)))
+      .or("null"),
+  },
+});
 
 type ReviewLogin = typeof Login.infer;
 
@@ -25,18 +23,7 @@ export function readLogin(secret: string | undefined): ReviewLogin | null {
   try {
     const value = Login(JSON.parse(secret));
 
-    if (value instanceof type.errors) return null;
-
-    return {
-      username: value.username,
-      passwordSha256: value.passwordSha256,
-      ...(value.retiring && {
-        retiring: {
-          passwordSha256: value.retiring.passwordSha256,
-          retireAfterUtc: value.retiring.retireAfterUtc,
-        },
-      }),
-    };
+    return value instanceof type.errors ? null : value;
   } catch {
     return null;
   }
