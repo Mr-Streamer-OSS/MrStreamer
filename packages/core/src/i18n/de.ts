@@ -852,6 +852,8 @@ export const de: Translation = {
     "Dienste erscheinen, sobald Details von TMDB eintreffen.",
   "No genres for these titles.": "Keine Genres für diese Titel.",
   "No streaming services for these titles here.": "Keine Streamingdienste für diese Titel hier.",
+  "Nothing here yet.": "Hier ist noch nichts.",
+  "Where titles stream, from JustWatch.": "Wo Titel gestreamt werden, von JustWatch.",
   "{language} subtitles": "Untertitel {language}",
   "Hints from the provider's names, not verified picture quality.":
     "Hinweise aus den Namen des Anbieters, keine geprüfte Bildqualität.",
@@ -2115,6 +2117,7 @@ export const de: Translation = {
   "Removed when you save": "Wird beim Sichern entfernt",
   Set: "Festgelegt",
   "Not set": "Nicht festgelegt",
+  "householdPin.set": "Festlegen",
   "Set PIN": "PIN festlegen",
   "Remove PIN": "PIN entfernen",
   "Keep PIN": "PIN behalten",

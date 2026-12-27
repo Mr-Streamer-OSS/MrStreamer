@@ -841,6 +841,8 @@ export const nl: Translation = {
     "Diensten verschijnen zodra details van TMDB binnenkomen.",
   "No genres for these titles.": "Geen genres voor deze titels.",
   "No streaming services for these titles here.": "Geen streamingdiensten voor deze titels hier.",
+  "Nothing here yet.": "Hier staat nog niets.",
+  "Where titles stream, from JustWatch.": "Waar titels te streamen zijn, van JustWatch.",
   "{language} subtitles": "Ondertitels {language}",
   "Hints from the provider's names, not verified picture quality.":
     "Hints uit de namen van de provider, geen gecontroleerde beeldkwaliteit.",
@@ -2102,6 +2104,7 @@ export const nl: Translation = {
   "Removed when you save": "Verdwijnt bij bewaren",
   Set: "Ingesteld",
   "Not set": "Niet ingesteld",
+  "householdPin.set": "Instellen",
   "Set PIN": "Pincode instellen",
   "Remove PIN": "Pincode verwijderen",
   "Keep PIN": "Pincode houden",

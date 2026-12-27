@@ -759,7 +759,9 @@ function Tiles({
         </div>
       )}
       {of === "services" && Boolean(tiles.data?.length) && (
-        <p className="mt-8 text-xs text-muted-foreground">Where titles stream, from JustWatch.</p>
+        <p className="mt-8 text-xs text-muted-foreground">
+          {t("Where titles stream, from JustWatch.")}
+        </p>
       )}
     </div>
   );

@@ -3,7 +3,7 @@ import type { Json } from "@mrstreamer/contracts/json";
 // desktop app's, HLS for AVPlayer on iOS. Panels serve both from the same login.
 import { afterEach, describe, expect, it } from "vitest";
 import { setLanguage } from "../src/i18n.ts";
-import { describeNetworkError, httpsUnavailable, xtreamProvider } from "../src/xtream.ts";
+import { bodySize, describeNetworkError, httpsUnavailable, xtreamProvider } from "../src/xtream.ts";
 import { defined } from "../src/defined.ts";
 
 const account = { server: "http://panel.test:8080", username: "fixture user", password: "p/w" };
@@ -245,5 +245,60 @@ describe("describeNetworkError and httpsUnavailable", () => {
     expect(
       httpsUnavailable({ kind: "unreachable", server: "https://panel.example.invalid", detail }),
     ).toBe(true);
+  });
+});
+
+describe("Xtream numeric header and account fields", () => {
+  it("treats whitespace-only active_cons, max_connections and exp_date as unknown instead of 0", async () => {
+    const provider = xtreamProvider(account, {
+      userAgent: "fixture",
+      fetch: async () =>
+        Response.json({
+          user_info: {
+            auth: 1,
+            status: "Active",
+            exp_date: "   ",
+            max_connections: "\t ",
+            active_cons: "   ",
+          },
+        }),
+    });
+
+    expect(await provider.authenticate()).toEqual({
+      state: "active",
+      expiresAt: null,
+      maxConnections: null,
+      activeConnections: null,
+    });
+  });
+
+  it("still parses trimmed integer strings including zero", async () => {
+    const provider = xtreamProvider(account, {
+      userAgent: "fixture",
+      fetch: async () =>
+        Response.json({
+          user_info: {
+            auth: 1,
+            status: "Active",
+            exp_date: " 1800000000 ",
+            max_connections: " 2 ",
+            active_cons: " 0 ",
+          },
+        }),
+    });
+
+    expect(await provider.authenticate()).toEqual({
+      state: "active",
+      expiresAt: new Date(1_800_000_000 * 1000).toISOString(),
+      maxConnections: 2,
+      activeConnections: 0,
+    });
+  });
+
+  it("treats empty or whitespace-only Content-Length headers as unknown instead of 0", () => {
+    expect(bodySize(new Response("", { headers: { "content-length": "" } }))).toBeNull();
+    expect(bodySize(new Response("", { headers: { "content-length": "   " } }))).toBeNull();
+    expect(bodySize(new Response("", { headers: { "content-length": "0" } }))).toBe(0);
+    expect(bodySize(new Response("", { headers: { "content-length": " 42 " } }))).toBe(42);
   });
 });

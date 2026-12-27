@@ -908,8 +908,11 @@ function isTruthy(value: string | number | boolean | null | undefined): boolean 
 }
 
 function toInteger(value: string | number | null | undefined): number | null {
-  if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
+  if (value === null || value === undefined) return null;
+  const trimmed = type.keywords.string.root.allows(value) ? value.trim() : value;
+
+  if (trimmed === "") return null;
+  const number = Number(trimmed);
 
   return Number.isInteger(number) ? number : null;
 }
@@ -920,8 +923,8 @@ function toInteger(value: string | number | null | undefined): number | null {
  */
 export function bodySize(response: Response): number | null {
   if (response.headers.has("content-encoding")) return null;
-  const length = response.headers.get("content-length");
-  const size = length === null ? Number.NaN : Number(length);
+  const length = response.headers.get("content-length")?.trim() ?? "";
+  const size = length === "" ? Number.NaN : Number(length);
 
   return Number.isSafeInteger(size) && size >= 0 ? size : null;
 }
