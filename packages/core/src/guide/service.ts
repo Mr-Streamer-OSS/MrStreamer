@@ -1665,6 +1665,11 @@ function make() {
      * and swept at the next start that reads everything.
      */
     const pinned: Release[] = [];
+    /**
+     * Subscription files pinned during a `keepAll` legacy clear: tracked per subscription so
+     * `forget()` releases them instead of waiting forever on `files.settled`.
+     */
+    const subscriptionPinned = new Map<string, Release[]>();
 
     /** What the store keeps of a source. */
     const storedOf = ({ address: _address, ...stored }: Source): StoredSource => stored;
@@ -1947,13 +1952,25 @@ function make() {
             if (!matches(cached.legacy)) return false;
             const hadPending = cached.legacy?.source === null;
             const replaced = cached.legacy?.document.file;
-            const then: Settings = { ...cached, legacy: null };
+
+            const mappings = Object.fromEntries(
+              Object.entries(cached.mappings).map(([channelId, mapping]) => [
+                channelId,
+                mapping.source === LEGACY ? { ...mapping, source: target.id } : mapping,
+              ]),
+            );
+
+            const then: Settings = { ...cached, legacy: null, mappings };
             yield* store.setConfig(subscription, storedConfig(then));
 
             if (keepAll && replaced) {
               const claim = files.claim(subscription.store, replaced);
 
-              if (claim) pinned.push(claim);
+              if (claim) {
+                const held = subscriptionPinned.get(id) ?? [];
+                held.push(claim);
+                subscriptionPinned.set(id, held);
+              }
             }
 
             settings.set(id, then);
@@ -3045,15 +3062,11 @@ function make() {
             yield* turn(subscription.id, store.config(subscription));
           }
 
-          const stopPending: string[] = [];
-
           for (const subscription of saved) {
-            if (yield* clearLegacyFor(subscription, target)) stopPending.push(subscription.id);
-          }
-
-          for (const subId of stopPending) {
-            yield* stopJob(legacyKey(subId));
-            setPending(subId, null);
+            if (yield* clearLegacyFor(subscription, target)) {
+              yield* stopJob(legacyKey(subscription.id));
+              setPending(subscription.id, null);
+            }
           }
 
           const before = yield* changeSources((now) => {
@@ -3264,6 +3277,9 @@ function make() {
               guideSets.delete(id);
               keep(subscription, null);
               kept.delete(id);
+
+              for (const release of subscriptionPinned.get(id) ?? []) release();
+              subscriptionPinned.delete(id);
             }),
           );
           yield* stopJob(id);

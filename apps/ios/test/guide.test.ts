@@ -1868,6 +1868,9 @@ describe("native guide read failures", () => {
       await expect(owner.schedule("a:1", day, cursor)).rejects.toMatchObject({ problem: "disk" });
       await expect(owner.preview("a:1", "trusted.tv")).rejects.toMatchObject({ problem: "disk" });
       await expect(owner.programme(detail)).rejects.toMatchObject({ problem: "disk" });
+      await expect(owner.programmeAt("a:1", programme.start)).rejects.toMatchObject({
+        problem: "disk",
+      });
 
       // 2. 2-second budget exceeded while waiting on the native read queue.
       const runTimeout = async <T>(work: () => Promise<T>) => {
@@ -1932,5 +1935,64 @@ describe("native guide read failures", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("falls through to a healthy sibling guide when the first guide fails, and throws only when none answers", async () => {
+    const { owner, native, control } = setup();
+    control.activations.set("xmltv-1", {
+      lease: "lease-x",
+      generation: { id: "db-x", fetchedAt: at, until: at + 86400_000 },
+    });
+    await owner.restore(["a", "xmltv-1"]);
+    owner.setPart(part());
+    owner.configure(new Map([["xmltv-1", undefined]]), new Map());
+
+    const backup = { ...programme, title: "External backup" };
+    let siblingHasChannel = true;
+
+    native.query = async (lease) => {
+      if (lease === "offline") return { kind: "failed", error: "disk" };
+
+      return siblingHasChannel
+        ? { kind: "ok", value: { guideId: "trusted.tv", rows: [backup], more: false } }
+        : { kind: "ok", value: { guideId: null, rows: [], more: false } };
+    };
+
+    expect((await owner.schedule("a:1", day)).programmes[0]?.title).toBe("External backup");
+    expect(await owner.preview("a:1", "trusted.tv")).toMatchObject({
+      guide: "xmltv-1",
+      listing: { now: backup, next: null },
+    });
+    expect((await owner.listings(["a:1"])).get("a:1")?.now).toEqual(backup);
+    expect(await owner.programmeAt("a:1", backup.start)).toEqual(backup);
+
+    // When the healthy sibling has no programmes for the channel, surface the first guide's error.
+    siblingHasChannel = false;
+    await expect(owner.schedule("a:1", day)).rejects.toMatchObject({ problem: "disk" });
+    await expect(owner.preview("a:1", "trusted.tv")).rejects.toMatchObject({ problem: "disk" });
+    await expect(owner.programmeAt("a:1", backup.start)).rejects.toMatchObject({
+      problem: "disk",
+    });
+  });
+
+  it("treats a background-cancelled read settling after returning to foreground as stale, not busy", async () => {
+    const { owner, control } = setup();
+    await owner.restore(["a"]);
+    owner.setPart(part());
+    const held = deferred<Awaited<ReturnType<GuideNative["query"]>>>();
+    control.query = () => held.promise;
+
+    const pendingSchedule = owner.schedule("a:1", day);
+    const pendingPreview = owner.preview("a:1", "trusted.tv");
+    const pendingAt = owner.programmeAt("a:1", programme.start);
+    await Promise.resolve();
+
+    owner.background();
+    owner.foreground();
+    held.resolve({ kind: "cancelled" });
+
+    expect(await pendingSchedule).toEqual(empty);
+    expect(await pendingPreview).toBeNull();
+    expect(await pendingAt).toBeUndefined();
   });
 });

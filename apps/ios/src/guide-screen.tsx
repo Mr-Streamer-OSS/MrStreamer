@@ -346,6 +346,12 @@ export function Programme({
           {read.value.description ? (
             <Text style={styles.copy}>{read.value.description}</Text>
           ) : null}
+          {read.failed ? (
+            <Message
+              text={t("Guide unavailable")}
+              {...(!read.pending ? { action: { label: t("Try again"), onPress: read.retry } } : {})}
+            />
+          ) : null}
         </>
       ) : (
         <Message

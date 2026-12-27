@@ -1907,6 +1907,8 @@ describe("removing a legacy migrated guide source", () => {
     readonly failOwnFor?: ReadonlySet<string>;
     readonly failConfigFor?: ReadonlySet<string>;
     readonly failSetConfigFor?: ReadonlySet<string>;
+    readonly failCopyFor?: ReadonlySet<string>;
+    readonly failSetSources?: boolean;
     readonly yieldSetConfig?: boolean;
   }
 
@@ -1995,9 +1997,11 @@ describe("removing a legacy migrated guide source", () => {
         }),
       sources: () => Effect.succeed(persisted.sources),
       setSources: (_place, next) =>
-        Effect.sync(() => {
-          persisted.sources = next;
-        }),
+        faults.failSetSources
+          ? Effect.fail(failedWith(new Error("cannot write sources")))
+          : Effect.sync(() => {
+              persisted.sources = next;
+            }),
       bytesOf: ({ store }, file) =>
         Effect.tryPromise({
           try: async () => {
@@ -2011,6 +2015,8 @@ describe("removing a legacy migrated guide source", () => {
         }),
       copy: (from, to, file) =>
         Effect.promise(async () => {
+          if (faults.failCopyFor?.has(from.store)) return "failed" as const;
+
           try {
             await copyFile(join(from.store, file), join(to.store, file));
 
@@ -2220,5 +2226,106 @@ describe("removing a legacy migrated guide source", () => {
     await third.run(third.guide.refreshIfStale("a"));
     expect(third.fetches()).toBe(0);
     await third.close();
+  });
+
+  it("releases keepAll subscription pins during forget() so subscription removal never hangs", async () => {
+    const persisted = await persistedWithLegacy(["a", "b"]);
+
+    const service = await startService(persisted, ["a", "b"], {
+      failOwnFor: new Set([join(persisted.root, "b")]),
+    });
+
+    const [migrated] = await service.run(service.guide.sources);
+    await service.run(service.guide.removeSource(migrated!.id));
+
+    // forget() waits on files.settled(store); it must complete promptly after keepAll clear.
+    await service.run(service.guide.forget({ id: "a", store: join(persisted.root, "a") }));
+    await service.close();
+  });
+
+  it("remaps cached LEGACY mappings to the removed source id instead of binding them to OWN_GUIDE on restart", async () => {
+    const persisted = await persistedWithLegacy(["a", "b"]);
+    const legacyA = persisted.config.get(join(persisted.root, "a"))!;
+    // Give "b" the same legacy address so "b" adopts it into source S while "a"'s copy fails.
+    const fileB = `guide-index.${randomUUID()}.sqlite`;
+    await copyFile(
+      join(persisted.root, "a", legacyA.external!.document.file),
+      join(persisted.root, "b", fileB),
+    );
+    persisted.config.set(join(persisted.root, "b"), {
+      external: {
+        ...legacyA.external!,
+        document: { ...legacyA.external!.document, file: fileB },
+      },
+      mappings: {},
+    });
+
+    const first = await startService(persisted, ["a", "b"], {
+      failCopyFor: new Set([join(persisted.root, "a")]),
+    });
+
+    // "a" keeps legacy with source: null (cached mappings have source: LEGACY); "b" creates S.
+    const [migrated] = await first.run(first.guide.sources);
+    expect(migrated).toBeDefined();
+    expect(persisted.config.get(join(persisted.root, "a"))?.external?.source).toBeNull();
+
+    await first.run(first.guide.removeSource(migrated!.id));
+    expect(persisted.config.get(join(persisted.root, "a"))).toMatchObject({
+      external: null,
+      mappings: { "1": { guideId: "one.test", source: migrated!.id } },
+    });
+    await first.close();
+
+    // After restart, mapping stays tied to removed source id (unresolved), never OWN_GUIDE.
+    const second = await startService(persisted, ["a", "b"]);
+    const [statusA] = await second.run(second.guide.status);
+    expect(statusA).toMatchObject({ mapped: 1, unresolved: 1 });
+    await second.close();
+  });
+
+  it("stops subscription A's pending legacy job on partial config failure and keeps source intact when sources.json write fails", async () => {
+    const persisted = await persistedWithLegacy(["a", "b"]);
+    const legacyA = persisted.config.get(join(persisted.root, "a"))!;
+    const fileB = `guide-index.${randomUUID()}.sqlite`;
+    await copyFile(
+      join(persisted.root, "a", legacyA.external!.document.file),
+      join(persisted.root, "b", fileB),
+    );
+    persisted.config.set(join(persisted.root, "b"), {
+      external: {
+        ...legacyA.external!,
+        document: { ...legacyA.external!.document, file: fileB },
+      },
+      mappings: {},
+    });
+
+    // Partial failure: "a" has pending legacy (copy failed), "b" adopts S, then "b"'s setConfig fails.
+    const partial = await startService(persisted, ["a", "b"], {
+      failCopyFor: new Set([join(persisted.root, "a")]),
+      failSetConfigFor: new Set([join(persisted.root, "b")]),
+    });
+
+    const [migrated] = await partial.run(partial.guide.sources);
+    expect(migrated).toBeDefined();
+    await expect(partial.run(partial.guide.removeSource(migrated!.id))).rejects.toThrow();
+    // "a" cleared its legacy record and stopped serving pending legacy, while S stays intact in sources.
+    expect(persisted.config.get(join(persisted.root, "a"))?.external).toBeNull();
+    expect((await partial.run(partial.guide.sources)).map((each) => each.id)).toEqual([
+      migrated!.id,
+    ]);
+    await partial.close();
+
+    // Final sources.json write failure: "b" clears, setSources fails, S remains intact and retry succeeds.
+    const sourcesFail = await startService(persisted, ["a", "b"], { failSetSources: true });
+    await expect(sourcesFail.run(sourcesFail.guide.removeSource(migrated!.id))).rejects.toThrow();
+    expect((await sourcesFail.run(sourcesFail.guide.sources)).map((each) => each.id)).toEqual([
+      migrated!.id,
+    ]);
+    await sourcesFail.close();
+
+    const recovered = await startService(persisted, ["a", "b"]);
+    await recovered.run(recovered.guide.removeSource(migrated!.id));
+    expect(await recovered.run(recovered.guide.sources)).toEqual([]);
+    await recovered.close();
   });
 });

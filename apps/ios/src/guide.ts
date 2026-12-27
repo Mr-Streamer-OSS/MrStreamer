@@ -553,7 +553,10 @@ export function createGuide(
     | { readonly kind: "stale" }
     | { readonly kind: "failed"; readonly error: GuideProblem; readonly thrown?: true };
 
-  /** The first candidate whose guide has the channel, with its answer, or why reading stopped. */
+  /**
+   * The first candidate whose guide has the channel, with its answer; keeps trying remaining
+   * guides if one fails or goes stale, returning the first failure only when none answers.
+   */
   async function first(
     key: string,
     mode: "listing" | "day",
@@ -561,17 +564,28 @@ export function createGuide(
     signal?: AbortSignal,
     trying?: string,
   ): Promise<First> {
+    let failed: Extract<Asked<Query>, { readonly kind: "failed" }> | null = null;
+    let stale = false;
+
     for (const captured of candidates(key, trying)) {
       const outcome = await query(captured, mode, day, signal);
 
       if (signal?.aborted) return { kind: "stale" };
 
-      if (outcome.kind === "failed" || outcome.kind === "stale") return outcome;
+      if (outcome.kind === "failed") {
+        failed ??= outcome;
+        continue;
+      }
+
+      if (outcome.kind === "stale") {
+        stale = true;
+        continue;
+      }
 
       if (outcome.value.guideId) return { kind: "ok", captured, answer: outcome.value };
     }
 
-    return { kind: "none" };
+    return failed ?? (stale ? { kind: "stale" } : { kind: "none" });
   }
 
   function query(
@@ -606,6 +620,7 @@ export function createGuide(
     read: (native: GuideNative, lease: string, job: string) => Promise<Result<T>>,
   ): Promise<Asked<T>> {
     if (signal?.aborted || !validToken(value)) return { kind: "stale" };
+    const startedCycle = foregroundCycle;
     let native: GuideNative;
 
     try {
@@ -624,7 +639,13 @@ export function createGuide(
     if (!native.begin(value.entry.activation.lease, job)) {
       value.entry.jobs.delete(job);
 
-      if (signal?.aborted || !foreground || !validToken(value) || value.entry.activating)
+      if (
+        signal?.aborted ||
+        !foreground ||
+        foregroundCycle !== startedCycle ||
+        !validToken(value) ||
+        value.entry.activating
+      )
         return { kind: "stale" };
 
       return { kind: "failed", error: "busy" };
@@ -663,22 +684,23 @@ export function createGuide(
 
     // Cleanup is an asynchronous boundary too. Validate at the final public return.
     if (signal?.aborted || !validToken(value)) return { kind: "stale" };
+    const backgrounded = !foreground || foregroundCycle !== startedCycle;
 
-    if (expired) return foreground ? { kind: "failed", error: "time" } : { kind: "stale" };
+    if (expired) return backgrounded ? { kind: "stale" } : { kind: "failed", error: "time" };
 
     if (thrown) {
-      return foreground
-        ? {
+      return backgrounded
+        ? { kind: "stale" }
+        : {
             kind: "failed",
             error: caught instanceof GuideFault ? caught.problem : "reply",
             thrown: true,
-          }
-        : { kind: "stale" };
+          };
     }
 
     if (result?.kind === "ok") return { kind: "ok", value: result.value };
 
-    if (!foreground) return { kind: "stale" };
+    if (backgrounded) return { kind: "stale" };
 
     if (result?.kind === "failed") return { kind: "failed", error: result.error };
 
@@ -1226,14 +1248,16 @@ export function createGuide(
     /**
      * The programme channel `key` (`Channel.key`) has starting exactly at `start`, from the
      * first guide with current programmes for it, as `listings` reads it: null where that guide
-     * lists nothing starting then, undefined where no guide answers for the channel now or one
-     * that stands couldn't be read, so nothing is known.
+     * lists nothing starting then, undefined where no guide answers for the channel now or the
+     * read was aborted/withdrawn, or throws `GuideFault` when standing guides could not be read.
      */
     async programmeAt(
       key: string,
       start: number,
       options?: { readonly signal?: AbortSignal },
     ): Promise<Programme | null | undefined> {
+      let failed: Extract<Asked<Query>, { readonly kind: "failed" }> | null = null;
+
       for (const captured of candidates(key)) {
         const outcome = await query(
           { ...captured, start },
@@ -1242,11 +1266,19 @@ export function createGuide(
           options?.signal,
         );
 
-        // `ask` answers non-ok for a read aborted, failed, or withdrawn meanwhile.
-        if (outcome.kind !== "ok") return undefined;
+        if (options?.signal?.aborted) return undefined;
+
+        if (outcome.kind === "failed") {
+          failed ??= outcome;
+          continue;
+        }
+
+        if (outcome.kind === "stale") continue;
 
         if (outcome.value.guideId) return outcome.value.rows[0] ?? null;
       }
+
+      if (failed) throw new GuideFault(failed.error);
 
       return undefined;
     },

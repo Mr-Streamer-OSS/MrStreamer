@@ -1011,7 +1011,9 @@ function GuideGrid({
               !row || shown
                 ? null
                 : row.programmes.length === 0
-                  ? (reason ?? t("No programme information"))
+                  ? row.failed
+                    ? t("Guide unavailable")
+                    : (reason ?? t("No programme information"))
                   : row.more && from >= (row.programmes.at(-1)?.stop ?? Infinity)
                     ? t("More in Schedule")
                     : t("Nothing in this window")
