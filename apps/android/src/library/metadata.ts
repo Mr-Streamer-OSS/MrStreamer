@@ -75,15 +75,24 @@ function sameWanted(a: readonly Wanted[], b: readonly Wanted[]): boolean {
   );
 }
 
-function mergeMetadataFiles(diskRaw: Json, pending: MetadataFile | null): Json {
+function mergeMetadataFiles(
+  diskRaw: Json,
+  pending: MetadataFile | null,
+  currentTime: number,
+): Json {
   if (!pending) return diskRaw;
   const parsed = diskRaw === null ? null : MetadataFile()(diskRaw);
 
   if (!parsed || parsed instanceof type.errors) return pending;
 
-  const entries: MetadataFile["entries"] = { ...parsed.entries };
+  const entries: MetadataFile["entries"] = {};
+
+  for (const [key, entry] of Object.entries(parsed.entries)) {
+    if (currentTime - entry.at < TMDB_EXPIRE_MS) entries[key] = entry;
+  }
 
   for (const [key, entry] of Object.entries(pending.entries)) {
+    if (currentTime - entry.at >= TMDB_EXPIRE_MS) continue;
     const existing = entries[key];
 
     if (!existing) {
@@ -103,10 +112,18 @@ function mergeMetadataFiles(diskRaw: Json, pending: MetadataFile | null): Json {
     }
   }
 
-  const services =
-    pending.services && (!parsed.services || pending.services.at >= parsed.services.at)
+  const parsedServices =
+    parsed.services && currentTime - parsed.services.at < TMDB_EXPIRE_MS ? parsed.services : null;
+
+  const pendingServices =
+    pending.services && currentTime - pending.services.at < TMDB_EXPIRE_MS
       ? pending.services
-      : (parsed.services ?? null);
+      : null;
+
+  const services =
+    pendingServices && (!parsedServices || pendingServices.at >= parsedServices.at)
+      ? pendingServices
+      : parsedServices;
 
   return { version: 1, entries, services };
 }
@@ -344,9 +361,10 @@ export function createAndroidMetadata(
         }
       },
       write: async (contents) => {
-        lastSnapshot = structuredClone(contents);
-
-        if (!storeCanWrite || cacheUnreadable) throw new Error("Metadata cache unreadable");
+        if (!storeCanWrite || cacheUnreadable) {
+          lastSnapshot = structuredClone(contents);
+          throw new Error("Metadata cache unreadable");
+        }
 
         await rawWrite(contents);
       },
@@ -474,7 +492,7 @@ export function createAndroidMetadata(
 
           if (closed) return;
           const pending = previous.snapshot();
-          const merged = mergeMetadataFiles(recovered, pending);
+          const merged = mergeMetadataFiles(recovered, pending, now());
 
           if (pending && (Object.keys(pending.entries).length > 0 || pending.services !== null)) {
             const parsed = MetadataFile()(merged);
