@@ -174,7 +174,10 @@ describe("a library worked out in tasks", () => {
       expect(await stopping).toBeNull();
       expect(saved()).toBe(before);
       expect(before).toBeLessThan(4);
+      const over = Date.now();
       expect(await saving).toBe("save");
+      // As soon as the others are over, not only once it need not wait any longer.
+      expect(Date.now() - over).toBeLessThan(1000);
     });
 
     it("stop while they wait, once they are no longer wanted", async () => {
