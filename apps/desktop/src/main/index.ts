@@ -35,7 +35,7 @@ import {
   DOWNLOAD_ARTWORK,
   type DownloadList,
 } from "@mrstreamer/contracts/downloads";
-import type { IpcEvent, IpcEvents, IpcInput } from "@mrstreamer/contracts/ipc";
+import type { IpcEvent, IpcEvents, IpcInput, PreferenceSnapshot } from "@mrstreamer/contracts/ipc";
 import { Diagnostics } from "@mrstreamer/core/diagnostics";
 import { Failed, failedWith } from "@mrstreamer/core/failure";
 import { t } from "@mrstreamer/core/i18n";
@@ -867,22 +867,14 @@ async function start(): Promise<void> {
     );
   };
 
-  const publishPreferences = (
-    owner: ActiveProfile | null,
-    snapshot: IpcEvents["preferences.changed"],
-  ) => {
+  const publishPreferences = (owner: ActiveProfile | null, snapshot: PreferenceSnapshot) => {
     if (!mainWindow || !owner || !unlockedFor(owner)) return;
     emit(mainWindow.webContents, "profiles.preferencesChanged", { owner, snapshot });
-
-    if (owner.id === DEFAULT_PROFILE_ID)
-      emit(mainWindow.webContents, "preferences.changed", snapshot);
   };
 
   const stalePreferences = (owner: ActiveProfile | null) => {
     if (!mainWindow || !owner || !unlockedFor(owner)) return;
     emit(mainWindow.webContents, "profiles.preferencesStale", { owner });
-
-    if (owner.id === DEFAULT_PROFILE_ID) emit(mainWindow.webContents, "preferences.stale", null);
   };
 
   const preferences = await runtime.runPromise(
@@ -1092,20 +1084,14 @@ async function start(): Promise<void> {
             const { owner } = change;
 
             if (!owner || !unlockedFor(owner)) return;
-            const legacy = owner.id === DEFAULT_PROFILE_ID;
 
             if (change.kind === "viewing" || change.kind === "erased") {
               const sequence = change.kind === "viewing" ? change.sequence : 0;
               emit(mainWindow.webContents, "profiles.viewingChanged", { owner, sequence });
-
-              if (legacy) emit(mainWindow.webContents, "viewing.changed", { sequence });
             }
 
-            if (change.kind === "watchlist" || change.kind === "erased") {
+            if (change.kind === "watchlist" || change.kind === "erased")
               emit(mainWindow.webContents, "profiles.watchlistChanged", { owner });
-
-              if (legacy) emit(mainWindow.webContents, "watchlist.changed", null);
-            }
 
             if (change.kind === "collections" || change.kind === "erased")
               emit(mainWindow.webContents, "collections.changed", { owner });
@@ -1113,11 +1099,8 @@ async function start(): Promise<void> {
             if (change.kind === "follows" || change.kind === "erased")
               emit(mainWindow.webContents, "follows.changed", { owner });
 
-            if (change.kind === "lists" || change.kind === "erased") {
+            if (change.kind === "lists" || change.kind === "erased")
               emit(mainWindow.webContents, "profiles.listsChanged", { owner });
-
-              if (legacy) emit(mainWindow.webContents, "customLists.changed", null);
-            }
           }),
         );
       }),
@@ -1363,6 +1346,13 @@ async function start(): Promise<void> {
         );
     });
 
+  const unadmitted = Effect.failSync(
+    () =>
+      new Failed({
+        error: { kind: "unexpected", detail: t("Viewing profile changed; retry this request.") },
+      }),
+  );
+
   registerIpc(
     (effect) => runtime.runPromiseExit(effect),
     {
@@ -1481,16 +1471,9 @@ async function start(): Promise<void> {
         storeReview: storeCopy ? () => shell.openExternal(STORE_REVIEW) : null,
       }),
       ...aboutHandlers({ licences, exporter, window: () => mainWindow }),
-      "language.get": () => Effect.succeed(language),
-      "language.set": ({ choice }) =>
-        Effect.gen(function* () {
-          yield* settings.setInterfaceLanguage(choice);
-          language = languageFor(choice);
-          applyLanguage(language);
-          refreshTray();
-
-          return language;
-        }),
+      // The interface language is a profile's: its own handlers below answer every admitted call.
+      "language.get": () => unadmitted,
+      "language.set": () => unadmitted,
       "window.miniPlayerAvailable": () => Effect.succeed(miniPlayerAvailable()),
       "window.setMiniPlayer": ({ on }) =>
         Effect.promise(async () => {

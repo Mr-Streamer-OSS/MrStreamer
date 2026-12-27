@@ -3,7 +3,7 @@
 // row, apart from the button that plays it, what the sheet shows while the mark is stored and
 // once it is, Undo, a mark that wasn't stored, and a record that can't be read. Then what
 // Continue watching makes of a marked series beside what was played.
-import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
+import { ipc, SAVED, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
@@ -197,7 +197,7 @@ async function sheet(
     shown = details,
   }: { saved?: SubscriptionSummary[]; title?: Title; shown?: SeriesDetails } = {},
 ): Promise<void> {
-  ipc.reset();
+  ipc.reset(VIEWER);
   const read = "kind" in standing ? null : standing;
 
   if (read) ipc.always("viewing.episodes", read);
@@ -417,7 +417,7 @@ describe("marking an episode unwatched, and Undo", () => {
       progress: [...reset.progress, played(1, 3, 300, 20)],
       undoable: null,
     });
-    await act(async () => ipc.emit("viewing.changed", { sequence: 9 }));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 9 }));
 
     await until(() => expect(button("Undo")).toBeUndefined());
     expect(text()).not.toContain("marked unwatched");
@@ -458,7 +458,7 @@ describe("a record that can't be read", () => {
     await sheet(before);
     const again = ipc.hold("viewing.episodes");
 
-    await act(async () => ipc.emit("viewing.changed", { sequence: 9 }));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 9 }));
     await act(async () => again.reject(locked));
 
     await until(() => expect(ipc.argsOf("viewing.episodes")).toHaveLength(2));
@@ -494,7 +494,7 @@ describe("Continue watching with a marked series", () => {
   async function row(viewing: Pick<Viewing, "continueWatching" | "marked">): Promise<string[]> {
     // Each read replaces the last one's view, so no earlier record is still mounted.
     unmount();
-    ipc.reset();
+    ipc.reset(VIEWER);
     const client = new QueryClient();
     client.setQueryData(queries.viewing().queryKey, {
       favourites: [],

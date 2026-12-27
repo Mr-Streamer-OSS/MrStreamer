@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Settings > Playback shows the languages as last saved, though a player saved them since the UI
 // last read the preferences, as picking a sound or subtitle track does.
-import { ipc } from "./support.ts";
+import { ipc, owned, VIEWER } from "./support.ts";
 import { acceptPreferences, syncPreferences } from "../../src/renderer/src/lib/preferences.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
@@ -23,14 +23,20 @@ afterEach(() => {
 
 describe("Settings > Playback", () => {
   it("shows a player language snapshot when Settings opens, without another read", async () => {
-    ipc.reset();
+    ipc.reset(VIEWER);
     const client = new QueryClient();
     const detach = syncPreferences(client, () => {});
-    acceptPreferences(client, {
-      revision: 0,
-      preferences: { ...defaultPreferences, audioLanguage: "es" },
+    acceptPreferences(
+      client,
+      owned({
+        revision: 0,
+        preferences: { ...defaultPreferences, audioLanguage: "es" },
+      }),
+    );
+    ipc.emit("profiles.preferencesChanged", {
+      owner: VIEWER,
+      snapshot: { revision: 1, preferences: defaultPreferences },
     });
-    ipc.emit("preferences.changed", { revision: 1, preferences: defaultPreferences });
     const mounted = queryView(client);
     const { container } = mounted;
     await mounted.render(createElement(PlaybackSection));
@@ -47,7 +53,7 @@ describe("Settings > Playback", () => {
   });
 
   it("saves custom seconds and Instant separately from autoplay, retaining the acknowledged delay on failure", async () => {
-    ipc.reset();
+    ipc.reset(VIEWER);
     ipc.prefer({ nextEpisodeDelaySeconds: 10 });
     const mounted = queryView(new QueryClient());
     const { container } = mounted;

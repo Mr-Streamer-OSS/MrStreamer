@@ -7,7 +7,7 @@
 // the next the viewer hasn't watched: one played or marked watched is passed over, as the record
 // stands when it counts, and nothing opens on an answer of the record's that is old or missing,
 // or once the viewer took the next episode back while the record was asked.
-import { ipc, SUBSCRIPTION } from "./support.ts";
+import { ipc, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { runs } from "./title-engine-stand-in.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
@@ -93,7 +93,7 @@ let unmount = () => {};
 
 beforeEach(async () => {
   vi.useFakeTimers();
-  ipc.reset();
+  ipc.reset(VIEWER);
   ipc.always("viewing.recordProgress", stored);
   runs.length = 0;
   useUi.setState(useUi.getInitialState(), true);
@@ -513,7 +513,7 @@ describe("the next episode, with some watched already", () => {
   it("follows the record while the episode plays, and a mark alone starts and stops nothing", async () => {
     await playToEnd(pilotHouse, "s1", async () => {
       marked(watched(2, 1), watched(2, 2));
-      await act(async () => ipc.emit("viewing.changed", { sequence: 2 }));
+      await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 2 }));
       expect(titlePlayer.state()).toMatchObject({ next: null, phase: { kind: "playing" } });
       expect(opened()).toEqual(["e13"]);
       expect(ipc.methods()).not.toContain("playback.close");
@@ -545,8 +545,8 @@ describe("the next episode, as the record answers", () => {
       // Asked twice as the record changed twice: the second answer comes first.
       const before = ipc.hold("viewing.episodes");
       const after = ipc.hold("viewing.episodes");
-      await act(async () => ipc.emit("viewing.changed", { sequence: 2 }));
-      await act(async () => ipc.emit("viewing.changed", { sequence: 3 }));
+      await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 2 }));
+      await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 3 }));
       await act(async () => after.resolve(standing(watched(2, 1))));
       await act(async () => before.resolve(standing()));
 
@@ -567,7 +567,7 @@ describe("the next episode, as the record answers", () => {
     // Asked as the countdown ends and again as an episode is marked. The first answers first,
     // with the record as it stood before the mark.
     await wait(10_000);
-    await act(async () => ipc.emit("viewing.changed", { sequence: 2 }));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 2 }));
     await act(async () => atCountdown.resolve(standing()));
     expect(opened()).toEqual(["e13"]);
 
@@ -585,7 +585,7 @@ describe("the next episode, as the record answers", () => {
       const atCountdown = ipc.hold("viewing.episodes");
       const afterMark = ipc.hold("viewing.episodes");
       await wait(10_000);
-      await act(async () => ipc.emit("viewing.changed", { sequence: 2 }));
+      await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 2 }));
 
       if (failsFirst) await act(async () => afterMark.reject(unread));
       await act(async () => atCountdown.resolve(standing()));
@@ -1047,7 +1047,7 @@ describe("when saving progress fails before advancing", () => {
 
     await wait(5000);
     marked(watched(2, 1));
-    await act(async () => ipc.emit("viewing.changed", { sequence: 2 }));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 2 }));
     expect(text()).toContain("S2 E2 · Open Water");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(REFUSED);
 

@@ -316,21 +316,8 @@ const KEPT = [
   "Your downloads were saved by a newer version of Mr. Streamer. Nothing was changed.",
 ] as const satisfies readonly Parameters<typeof t>[0][];
 
-/**
- * A network failure's detail as earlier versions saved it, in the language of the day: the offline
- * sentence, or the generic one, which describeError already says.
- */
-const SAVED_TRANSLATED = new Map<string, (typeof KEPT)[number] | "">([
-  ["Je lijkt offline te zijn.", "You seem to be offline."],
-  ["Vous semblez hors ligne.", "You seem to be offline."],
-  ["Du scheinst offline zu sein.", "You seem to be offline."],
-  ["Parece que no tienes conexión.", "You seem to be offline."],
-  ["The connection to the provider failed.", ""],
-  ["De verbinding met de provider is mislukt.", ""],
-  ["La connexion au fournisseur a échoué.", ""],
-  ["Die Verbindung zum Anbieter ist fehlgeschlagen.", ""],
-  ["Falló la conexión con el proveedor.", ""],
-]);
+/** What builds up to 17 saved for a generic network failure, which describeError already says. */
+const GENERIC_NETWORK = "The connection to the provider failed.";
 
 /** `detail` in the interface language when it is one of downloads.ts's own; else as it came. */
 function said(detail: string): string {
@@ -348,9 +335,9 @@ export function inLanguage(error: AppError): AppError {
 
   if (error.kind === "stream" && "detail" in error.failure) {
     const { detail } = error.failure;
-    const saved = error.failure.kind === "network" ? SAVED_TRANSLATED.get(detail) : undefined;
+    const generic = error.failure.kind === "network" && detail === GENERIC_NETWORK;
 
-    return { ...error, failure: { ...error.failure, detail: said(saved ?? detail) } };
+    return { ...error, failure: { ...error.failure, detail: generic ? "" : said(detail) } };
   }
 
   return error;

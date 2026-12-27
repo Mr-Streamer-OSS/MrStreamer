@@ -1388,18 +1388,19 @@ export interface IpcEvents {
   "recordings.resumeChanged": null;
   "playback.copyChanged": { readonly sessionId: string };
   "profiles.activeChanged": ActiveProfile;
+  /** Favourites, watched channels, progress or marks changed, up to `sequence`. */
   "profiles.viewingChanged": { readonly owner: ActiveProfile; readonly sequence: number };
+  /** A title was saved to the watchlist or taken out of it. */
   "profiles.watchlistChanged": { readonly owner: ActiveProfile };
+  /** A channel list was made, renamed, moved or deleted, or its channels changed. */
   "profiles.listsChanged": { readonly owner: ActiveProfile };
+  /** Committed private preferences, ordered within this main-process lifetime only. */
   "profiles.preferencesChanged": {
     readonly owner: ActiveProfile;
     readonly snapshot: PreferenceSnapshot;
   };
-  "profiles.preferencesStale": { readonly owner: ActiveProfile };
-  /** Committed private preferences, ordered within this main-process lifetime only. */
-  "preferences.changed": PreferenceSnapshot;
   /** A save could not read back composed state. Keep the last snapshot stale until a read succeeds. */
-  "preferences.stale": null;
+  "profiles.preferencesStale": { readonly owner: ActiveProfile };
   "analytics.reset": null;
   /** A subscription's catalogue refresh finished, or failed and kept the previous channels. */
   "library.updated": CatalogueStatus;
@@ -1429,16 +1430,10 @@ export interface IpcEvents {
   "recordings.changed": readonly Recording[];
   /** A schedule was saved, changed, cancelled, or its next time came, went or changed status. */
   "recordings.schedulesChanged": readonly ScheduledRecording[];
-  /** Favourites, watched channels, progress or marks changed, up to `sequence`. */
-  "viewing.changed": { readonly sequence: number };
-  /** A title was saved to the watchlist or taken out of it. */
-  "watchlist.changed": null;
   /** This owner's collections or their members changed. Carries no names, titles or counts. */
   "collections.changed": { readonly owner: ActiveProfile };
   /** This owner's followed series or their new episodes changed. Carries no titles or counts. */
   "follows.changed": { readonly owner: ActiveProfile };
-  /** A channel list was made, renamed, moved or deleted, or its channels changed. */
-  "customLists.changed": null;
   /** The update moved on, for example a download's progress. */
   "updates.changed": UpdateStatus;
   /**

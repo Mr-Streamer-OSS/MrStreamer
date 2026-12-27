@@ -13,7 +13,7 @@
 // answering meanwhile leaves it. A saved order's answer gives way to lists read again while its
 // channels were read, and to subscriptions saved since.
 import { browseResult } from "./browse-support.ts";
-import { ipc } from "./support.ts";
+import { ipc, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
@@ -27,7 +27,6 @@ import { useUi, type ChannelList } from "../../src/renderer/src/app/ui-store.ts"
 import { TooltipProvider } from "../../src/renderer/src/components/ui/tooltip.tsx";
 import { GuidePage } from "../../src/renderer/src/features/live/GuidePage.tsx";
 import { SubscriptionSection } from "../../src/renderer/src/features/settings/SubscriptionSection.tsx";
-import { selectProfileOwner } from "../../src/renderer/src/lib/ipc.ts";
 import { queries, syncCustomLists } from "../../src/renderer/src/lib/queries.ts";
 import { player } from "../../src/renderer/src/player/player.ts";
 import { titlePlayer } from "../../src/renderer/src/player/title-player.ts";
@@ -115,9 +114,7 @@ async function livePage(
   lists: readonly CustomList[] = [],
   { app = false, settings = false } = {},
 ) {
-  ipc.reset();
-
-  if (app) selectProfileOwner({ id: "default", revision: 1 });
+  ipc.reset(VIEWER);
   ipc.always("output.status", {
     owner: { id: "default", revision: 1 },
     offers: [],
@@ -252,8 +249,7 @@ async function livePage(
     changed: async (lists: readonly CustomList[]) => {
       stored = lists;
       await act(async () => {
-        if (app) ipc.emit("profiles.listsChanged", { owner: { id: "default", revision: 1 } });
-        else ipc.emit("customLists.changed", null);
+        ipc.emit("profiles.listsChanged", { owner: VIEWER });
       });
       await settled();
     },

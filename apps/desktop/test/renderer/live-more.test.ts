@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ipc, SUBSCRIPTION } from "./support.ts";
+import { ipc, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { browseResult } from "./browse-support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement, useState, type ComponentProps } from "react";
@@ -536,7 +536,7 @@ it("sets a channel's subtitle timing and look under CC, and lists them greyed wh
 });
 
 it("dispatches the live favourite command from current committed remaps and retires the old keys", async () => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   ipc.prefer({ keyboardShortcuts: { favourite: ["z"] } });
   ipc.always("library.browse", browseResult([qualityChannel, nextChannel]));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -566,10 +566,10 @@ it("dispatches the live favourite command from current committed remaps and reti
     favourite: true,
   });
   await act(async () => {
-    ipc.emit(
-      "preferences.changed",
-      ipc.snapshot({ volume: 1, muted: false, keyboardShortcuts: { favourite: ["x"] } }),
-    );
+    ipc.emit("profiles.preferencesChanged", {
+      owner: VIEWER,
+      snapshot: ipc.snapshot({ volume: 1, muted: false, keyboardShortcuts: { favourite: ["x"] } }),
+    });
   });
   await settle();
   await pressKey("z");

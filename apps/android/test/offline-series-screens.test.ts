@@ -206,15 +206,19 @@ const seasonLabel = (n: number) => (n === 0 ? "Specials" : `Season ${n}`);
 
 /** The whole series' bulk row on Details for the fixture series `s`. */
 const seriesRow = (s: Awaited<ReturnType<typeof series>>, versionLabel = "Full HD") =>
-  createElement(SeriesDownloadRow, {
-    details: s.details,
-    version: s.title,
-    containers: s.containers,
-    seasonLabel,
-    versionLabel,
-    sourceLabel: "Source",
-    reader: () => reader,
-  });
+  createElement(
+    SeriesDownloadScope,
+    null,
+    createElement(SeriesDownloadRow, {
+      details: s.details,
+      version: s.title,
+      containers: s.containers,
+      seasonLabel,
+      versionLabel,
+      sourceLabel: "Source",
+      reader: () => reader,
+    }),
+  );
 
 it("reviews the whole series with Specials and exact counts, then reports what it queued", async () => {
   const s = await series();

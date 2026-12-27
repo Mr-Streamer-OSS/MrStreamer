@@ -211,11 +211,15 @@ function DownloadScope({ owner, children }: { owner: SeriesOwner; children: Reac
   );
 }
 
-/** One bulk download row of `details` for `season`, or for the whole series without one. */
+/**
+ * One bulk download row of `details` for `season`, or for the whole series without one, inside a
+ * `SeriesDownloadScope`.
+ */
 export function SeriesDownloadRow(props: SeriesDownloadProps) {
   const owner = useStore(seriesOwner);
+  const scope = useContext(Scope);
 
-  return owner ? <BulkRow {...props} owner={owner} /> : null;
+  return owner && scope ? <BulkRow {...props} owner={owner} scope={scope} /> : null;
 }
 
 /** Downloads' dialogs over Details: how a bulk download went, and replacing a copy. */
@@ -274,6 +278,7 @@ function ScopePrompts({ scope }: { scope: DownloadScopeState }) {
 
 function BulkRow({
   owner,
+  scope,
   details,
   version,
   containers,
@@ -283,25 +288,14 @@ function BulkRow({
   sourceLabel,
   reader,
   inline = false,
-}: SeriesDownloadProps & { owner: SeriesOwner }) {
-  const scoped = useContext(Scope);
-  const [activeScope] = useState(() => scoped ?? createScope(owner));
-  const controller = activeScope.controller(season);
+}: SeriesDownloadProps & { owner: SeriesOwner; scope: DownloadScopeState }) {
+  const controller = scope.controller(season);
 
   const run = useStore(controller.state);
   const busy = useStore(seriesBusy);
   const rows = useStore(owner.state).rows;
   // The version shown now, which a run started here must still show for each admission.
-  activeScope.shownVersion = ownedKey(version);
-  useEffect(() => {
-    if (scoped) return;
-    activeScope.markAlive(true);
-
-    return () => {
-      activeScope.markAlive(false);
-      activeScope.close();
-    };
-  }, [activeScope, scoped]);
+  scope.shownVersion = ownedKey(version);
 
   const label = season === undefined ? details.title.title : seasonLabel(season);
   let files: SeriesFile[];
@@ -334,26 +328,26 @@ function BulkRow({
 
   async function askFor(target: BulkTarget, only: readonly SeriesFile[]) {
     if (providerRequired("download", version.subscriptionId)) return;
-    const asked = { reader: reader(), version: activeScope.shownVersion };
+    const asked = { reader: reader(), version: scope.shownVersion };
 
     try {
       const plan = await target.controller.plan(only);
 
-      if (!activeScope.alive()) {
+      if (!scope.alive()) {
         void target.controller.close();
 
         return;
       }
 
       const reviewed: Review = { plan, ...asked };
-      activeScope.review.set({
+      scope.review.set({
         ...target,
         ...reviewed,
         onChoose: (replace) => begin(target, reviewed, replace),
       });
     } catch {
-      if (!activeScope.alive()) return;
-      activeScope.refusal.set({
+      if (!scope.alive()) return;
+      scope.refusal.set({
         label: target.label,
         message: anotherRunning() ?? t("Couldn't read downloads."),
       });
@@ -361,12 +355,12 @@ function BulkRow({
   }
 
   function begin(target: BulkTarget, reviewed: Review, replace: boolean) {
-    activeScope.review.set(null);
+    scope.review.set(null);
 
     const stands = () =>
       reader() !== reviewed.reader
         ? ("login" as const)
-        : activeScope.shownVersion !== reviewed.version
+        : scope.shownVersion !== reviewed.version
           ? ("version" as const)
           : null;
 
@@ -374,8 +368,8 @@ function BulkRow({
       .start(reviewed.plan, replace, stands)
       .then((result) => {
         if (!result) {
-          if (activeScope.alive())
-            activeScope.refusal.set({
+          if (scope.alive())
+            scope.refusal.set({
               label: target.label,
               message: anotherRunning() ?? t("The version or its provider changed. Try again."),
             });
@@ -389,14 +383,14 @@ function BulkRow({
           label: target.label,
           result,
           retry:
-            activeScope.alive() && result.failed.length > 0 && result.stopped !== "version"
+            scope.alive() && result.failed.length > 0 && result.stopped !== "version"
               ? () => void askFor(target, result.failed)
               : undefined,
         });
       })
       .catch(() => {
-        if (activeScope.alive())
-          activeScope.refusal.set({
+        if (scope.alive())
+          scope.refusal.set({
             label: target.label,
             message: t("Couldn't read downloads."),
           });
@@ -458,7 +452,6 @@ function BulkRow({
           onPress={() => void askFor(currentTarget, files)}
         />
       )}
-      {scoped ? null : <ScopePrompts scope={activeScope} />}
     </View>
   );
 }

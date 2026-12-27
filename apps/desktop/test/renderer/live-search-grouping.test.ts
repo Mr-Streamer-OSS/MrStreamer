@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { browseChannels, browseChannelsOf, browseResult } from "./browse-support.ts";
-import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
+import { ipc, SAVED, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement, Fragment } from "react";
 import { setFlagsFromString } from "node:v8";
@@ -184,7 +184,7 @@ async function page(
   listed: readonly LiveChannel[] = responses(all),
   list: ChannelList = { kind: "all" },
 ) {
-  ipc.reset();
+  ipc.reset(VIEWER);
   const watch = vi.spyOn(player, "watch");
 
   if (!realPlayback) watch.mockImplementation(() => {});
@@ -681,7 +681,9 @@ describe("real search components with two subscriptions", () => {
     const viewing = p.client.getQueryData(queries.viewing().queryKey)!;
     const changed = ipc.hold("viewing.get");
     const listed = holdCurrentBrowse();
-    await act(async () => ipc.emit("viewing.changed", { sequence: viewing.sequence + 1 }));
+    await act(async () =>
+      ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: viewing.sequence + 1 }),
+    );
     changed.resolve({ ...viewing, recent: [blue[0]!, blue[2]!], sequence: viewing.sequence + 1 });
     await settled();
     listed.resolve(browseResult(plain([blue[0]!, blue[2]!])));
@@ -1944,7 +1946,7 @@ describe("what a list search asks the guide again for", () => {
     unmount();
     unmount = () => {};
 
-    ipc.reset();
+    ipc.reset(VIEWER);
     vi.useRealTimers();
     setFlagsFromString("--expose-gc");
     const collect: () => void = runInNewContext("gc");

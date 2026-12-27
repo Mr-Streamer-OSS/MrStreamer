@@ -3,7 +3,7 @@
 // subscription saved, a movie's Download in its details, the top bar's word on how they stand,
 // and a copy playing offline in the same player, which asks no provider, record, receiver or
 // subtitle service.
-import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
+import { ipc, SAVED, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement, Profiler, type ReactElement } from "react";
 import { queryView } from "./mount.ts";
@@ -64,6 +64,7 @@ const channel: LiveChannel = {
 };
 
 const list = (items: readonly Download[], ended = 0): DownloadList => ({
+  profile: VIEWER,
   items,
   series: {},
   bytes: 13_000_000_000,
@@ -96,7 +97,7 @@ afterEach(() => {
 });
 
 beforeEach(() => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   ipc.always("output.status", {
     owner: { id: "default", revision: 1 },
     offers: [],
@@ -1007,7 +1008,7 @@ describe("a copy playing offline", () => {
     });
     // Resumed a few seconds back, and kept with the copy as it closes.
     expect(ipc.argsOf("downloads.recordProgress")).toEqual([
-      { id: "d1", position: 1195, duration: 6360 },
+      { id: "d1", position: 1195, duration: 6360, owner: VIEWER },
     ]);
     const methods = ipc.methods();
 
@@ -1563,7 +1564,7 @@ describe("the top bar's word on the downloads", () => {
 
       // The last save goes. Its name leaves Downloads room among them, without a resize.
       ipc.always("watchlist.list", { total: 0, entries: [] });
-      await act(async () => ipc.emit("watchlist.changed", null));
+      await act(async () => ipc.emit("profiles.watchlistChanged", { owner: VIEWER }));
       await until(() => pages(bar).includes("Downloads"));
       expect(pages(bar)).toEqual(["Home", "Live TV", "Movies", "Series", "Downloads"]);
       expect(bar.querySelector("[data-downloads-notice]")).toBeNull();
@@ -1604,7 +1605,7 @@ describe("the top bar's word on the downloads", () => {
       entry.focus();
 
       ipc.always("watchlist.list", { total: 1, entries: [] });
-      await act(async () => ipc.emit("watchlist.changed", null));
+      await act(async () => ipc.emit("profiles.watchlistChanged", { owner: VIEWER }));
       await until(() => labelled(bar, "Downloads") !== null);
       expect(useUi.getState().view).toBe("downloads");
       expect(document.activeElement).toBe(labelled(bar, "Downloads"));

@@ -156,8 +156,6 @@ it("keeps settled old viewing and preferences replies out of the new viewer's ca
     snapshot: { revision: 999, preferences: { ...defaultPreferences, volume: 0.1 } },
   });
   expect(currentPreferences(client)).toBeUndefined();
-  ipc.emit("preferences.changed", { revision: 999, preferences: defaultPreferences });
-  expect(currentPreferences(client)).toBeUndefined();
   ipc.emit("profiles.preferencesChanged", {
     owner: AGAIN,
     snapshot: { revision: 1, preferences: { ...defaultPreferences, volume: 0.7 } },

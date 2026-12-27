@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
+import { ipc, SAVED, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
@@ -50,6 +50,8 @@ let cleanup = () => {};
 beforeEach(() => {
   vi.useFakeTimers();
 });
+
+beforeEach(() => ipc.reset(VIEWER));
 
 afterEach(() => {
   cleanup();
@@ -669,14 +671,14 @@ it("reads only Watched-filtered grids again on a viewing event, cancelling an ob
   try {
     await page.until(() => expect(page.container.textContent).toContain("10"));
     const unfiltered = ipc.argsOf("ondemand.collection").length;
-    await act(async () => ipc.emit("viewing.changed", { sequence: 1 }));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 1 }));
     await act(() => vi.advanceTimersByTimeAsync(10));
     expect(ipc.argsOf("ondemand.collection")).toHaveLength(unfiltered);
 
     const held = ipc.hold("ondemand.collection");
     await page.click("Unwatched", "Watched");
     ipc.always("ondemand.collection", { name: "All", titles: [], total: 3 });
-    await act(async () => ipc.emit("viewing.changed", { sequence: 2 }));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 2 }));
     await page.until(() => expect(page.container.textContent).toContain("3 of 3"));
     await act(async () => held.resolve({ name: "All", titles: [], total: 99 }));
     expect(page.container.textContent).toContain("3 of 3");

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ipc, SUBSCRIPTION } from "./support.ts";
+import { ipc, owned, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { act, createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AnalyticsPlaybackState } from "@mrstreamer/contracts/analytics";
@@ -2810,14 +2810,19 @@ it.each([
 ] as const)(
   "flushes and preserves pending multiview volume/mute across rapid %s",
   async (transition) => {
+    const { selectProfileOwner } = await import("../../src/renderer/src/lib/ipc.ts");
+    selectProfileOwner(VIEWER);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const stopSync = syncPreferences(client, (preferences) => player.hydrate(preferences));
 
     try {
-      acceptPreferences(client, {
-        revision: 1,
-        preferences: { ...defaultPreferences, volume: 0.8, muted: false },
-      });
+      acceptPreferences(
+        client,
+        owned({
+          revision: 1,
+          preferences: { ...defaultPreferences, volume: 0.8, muted: false },
+        }),
+      );
       await openPaneFixture();
 
       if (
@@ -2859,7 +2864,7 @@ it.each([
           title: "Earlier",
           description: null,
         });
-      else if (transition === "receiver") await emit(remote());
+      else if (transition === "receiver") await emit({ ...remote(), owner: VIEWER });
       else if (transition === "single") {
         singleReply!.resolve({
           sessionId: "live",
@@ -2884,9 +2889,12 @@ it.each([
       expect(player.element.volume).toBe(0.35);
       expect(player.element.muted).toBe(true);
       expect(ipc.argsOf("preferences.update")).toEqual([{ volume: 0.35, muted: true }]);
-      ipc.emit("preferences.changed", {
-        revision: 2,
-        preferences: { ...defaultPreferences, volume: 0.8, muted: false, audioLanguage: "nl" },
+      ipc.emit("profiles.preferencesChanged", {
+        owner: VIEWER,
+        snapshot: {
+          revision: 2,
+          preferences: { ...defaultPreferences, volume: 0.8, muted: false, audioLanguage: "nl" },
+        },
       });
       expect(player.state()).toMatchObject({ volume: 0.35, muted: true, audible: true });
 
@@ -2900,6 +2908,7 @@ it.each([
       await settle();
       expect(player.state()).toMatchObject({ volume: 0.35, muted: true, audible: true });
     } finally {
+      selectProfileOwner(null);
       stopSync();
       client.clear();
       player.clearForProfile();

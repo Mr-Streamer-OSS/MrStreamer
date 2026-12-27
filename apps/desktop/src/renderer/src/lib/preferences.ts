@@ -199,28 +199,17 @@ export function syncPreferences(
 
   if (current) apply(current.preferences);
 
-  const changed = listen("preferences.changed", (snapshot) => {
-    if (profileOwner() === null) acceptPreferences(client, snapshot);
-  });
-
-  const ownedChanged = listen("profiles.preferencesChanged", ({ owner, snapshot }) => {
+  const changed = listen("profiles.preferencesChanged", ({ owner, snapshot }) => {
     if (ownProfileReply(snapshot, owner)) acceptPreferences(client, snapshot);
   });
 
-  const ownedStale = listen("profiles.preferencesStale", ({ owner }) => {
+  const stale = listen("profiles.preferencesStale", ({ owner }) => {
     if (currentProfile(owner)) void client.invalidateQueries({ queryKey: key });
-  });
-
-  const stale = listen("preferences.stale", () => {
-    if (profileOwner() !== null) return;
-    void client.invalidateQueries({ queryKey: key });
   });
 
   return () => {
     changed();
     stale();
-    ownedChanged();
-    ownedStale();
     consumers.delete(client);
 
     if (connected === client) connected = undefined;

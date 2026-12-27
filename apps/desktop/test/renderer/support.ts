@@ -1,5 +1,5 @@
-import { selectProfileOwner } from "../../src/renderer/src/lib/ipc.ts";
-import type { ProfileRequest } from "@mrstreamer/contracts/profiles";
+import { ownProfileReply, selectProfileOwner } from "../../src/renderer/src/lib/ipc.ts";
+import type { ActiveProfile, ProfileRequest } from "@mrstreamer/contracts/profiles";
 import type { Type } from "arktype";
 // Stands in for the main process in the renderer's tests, which run with happy-dom. Every call is
 // recorded; a call the test holds answers when the test says, and a method the test gave a
@@ -53,6 +53,16 @@ export const SAVED: SubscriptionSummary = {
   account: { state: "active", expiresAt: null, maxConnections: 1, activeConnections: 0 },
   needsSecret: false,
 };
+
+/** The viewer `profiles.active` answers unless a test says otherwise. */
+export const VIEWER: ActiveProfile = { id: "default", revision: 1 };
+
+/** `reply` as main answers `VIEWER` with it, for a test that puts it in a cache itself. */
+export function owned<Reply extends object>(reply: Reply): Reply {
+  ownProfileReply(reply, VIEWER);
+
+  return reply;
+}
 
 const held = new Map<
   IpcMethod,
@@ -118,9 +128,12 @@ export const ipc = {
     preferences = { ...defaultPreferences, ...saved };
     preferenceRevision++;
   },
-  /** Forgets the calls, held answers and saved preferences of the test before. */
-  reset(): void {
-    selectProfileOwner(null);
+  /**
+   * Forgets the calls, held answers and saved preferences of the test before. The window has
+   * `owner` selected, or none yet.
+   */
+  reset(owner: ActiveProfile | null = null): void {
+    selectProfileOwner(owner);
     calls.length = 0;
     held.clear();
     standing.clear();
@@ -177,8 +190,7 @@ const bridge = {
 
     if (reply) return Promise.resolve({ ok: true, value: reply(input) });
 
-    if (method === "profiles.active")
-      return Promise.resolve({ ok: true, value: { id: "default", revision: 1 } });
+    if (method === "profiles.active") return Promise.resolve({ ok: true, value: VIEWER });
 
     // An unlocked session of whichever viewer the test's `profiles.active` answers.
     if (method === "profiles.session")

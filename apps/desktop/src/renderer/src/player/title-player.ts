@@ -700,10 +700,6 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("beforeunload", () => save());
 
 // What comes after the open episode follows the record: one marked or played since is passed over.
-listen("viewing.changed", () => {
-  if (store.getState().now?.kind === "provider") void refreshNext();
-});
-
 listen("profiles.viewingChanged", ({ owner }) => {
   if (!currentProfile(owner) || !playOwner || !currentProfile(playOwner)) return;
 

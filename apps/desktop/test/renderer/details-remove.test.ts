@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Remove from Continue watching in a film's details takes every version of it out, and the button
 // goes once the record has it, while Resume stays; a removal that fails says why.
-import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
+import { ipc, SAVED, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
@@ -87,7 +87,7 @@ afterEach(() => {
 
 /** The film's details, open with the film halfway and in Continue watching. */
 async function openDetails(): Promise<HTMLElement> {
-  ipc.reset();
+  ipc.reset(VIEWER);
   const listed = ipc.hold("ondemand.titles");
   const progress = ipc.hold("viewing.progress");
   const record = ipc.hold("viewing.get");
@@ -141,7 +141,7 @@ describe("Remove from Continue watching in a film's details", () => {
     ]);
 
     await act(async () => removal.resolve(viewing(6, [])));
-    await act(async () => ipc.emit("viewing.changed", { sequence: 6 }));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 6 }));
     await act(async () => record.resolve(viewing(6, [])));
     await act(async () => progress.resolve([halfway]));
     await settle();
