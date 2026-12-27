@@ -131,6 +131,12 @@ export interface RecordingFile {
   wait(afterRevision: number, signal: AbortSignal): Promise<RecordingExtent>;
 }
 
+/** A recording's index, which can also be brought up to date a piece at a time, ahead of its readers. */
+export interface RecordingIndex extends RecordingFile {
+  /** Scans at most `bytes` more of the file. Settles once its descriptor is closed, also on abort. */
+  advance(bytes: number, signal: AbortSignal): Promise<void>;
+}
+
 /** Pins incarnation and rejects regressing extent/revision or disappearance for every consumer. */
 export function recordingFile(path: string, source: RecordingFile): RecordingFile {
   let previous: RecordingExtent | undefined;
@@ -346,7 +352,7 @@ type PendingUnit = RecordingAccess & { data: Buffer; length: number; walked: num
  * Adds the media facts of `source`'s bytes: one bounded scan of existing bytes, then only appended
  * bytes. No provider or ffprobe reads. `source` should be a verified `recordingFile`.
  */
-export function indexRecording(path: string, source: RecordingFile): RecordingFile {
+export function indexRecording(path: string, source: RecordingFile): RecordingIndex {
   let position = 0;
   let carry = EMPTY_BUFFER;
   const tableInspector = createTableInspector();
@@ -420,7 +426,8 @@ export function indexRecording(path: string, source: RecordingFile): RecordingFi
     };
   };
 
-  const scan = async (extent: RecordingExtent, signal?: AbortSignal) => {
+  /** Scans `extent` from where the last scan ended, at most `most` bytes of it. */
+  const scan = async (extent: RecordingExtent, signal?: AbortSignal, most = Infinity) => {
     signal?.throwIfAborted();
 
     if ((extent.mediaRevision ?? 0) > 0) uncertain = true;
@@ -440,9 +447,10 @@ export function indexRecording(path: string, source: RecordingFile): RecordingFi
       )
         throw new Error("Recording file is missing, replaced or truncated.");
 
-      return resultFor(extent);
+      return;
     }
 
+    const end = Math.min(extent.bytes, position + most);
     const file = await open(path, "r");
 
     try {
@@ -455,16 +463,16 @@ export function indexRecording(path: string, source: RecordingFile): RecordingFi
       )
         throw new Error("Recording file is missing, replaced or truncated.");
 
-      const chunkSize = Math.min(SCAN_CHUNK_BYTES, extent.bytes - position);
+      const chunkSize = Math.min(SCAN_CHUNK_BYTES, end - position);
       const buffer = Buffer.allocUnsafe(188 + chunkSize);
       let carryLen = carry.length;
 
       if (carryLen > 0) carry.copy(buffer, 0, 0, carryLen);
 
       try {
-        while (position < extent.bytes) {
+        while (position < end) {
           signal?.throwIfAborted();
-          const toRead = Math.min(chunkSize, extent.bytes - position);
+          const toRead = Math.min(chunkSize, end - position);
           const { bytesRead } = await file.read(buffer, carryLen, toRead, position);
           signal?.throwIfAborted();
 
@@ -669,24 +677,31 @@ export function indexRecording(path: string, source: RecordingFile): RecordingFi
       }
 
       signal?.throwIfAborted();
-
-      return resultFor(extent);
     } finally {
       await file.close();
     }
   };
 
-  const indexed = (read: () => Promise<RecordingExtent>, signal?: AbortSignal) => {
-    const next = tail.then(async () => {
-      signal?.throwIfAborted();
-
-      return scan(await read(), signal);
-    });
+  /** Runs `work` once every scan asked for before it has ended. */
+  const queued = <A>(work: () => Promise<A>) => {
+    const next = tail.then(work);
 
     tail = next.then(
       () => undefined,
       () => undefined,
     );
+
+    return next;
+  };
+
+  const indexed = (signal?: AbortSignal) => {
+    const next = queued(async () => {
+      signal?.throwIfAborted();
+      const extent = await source.read(signal);
+      await scan(extent, signal);
+
+      return resultFor(extent);
+    });
 
     if (!signal) return next;
 
@@ -700,12 +715,17 @@ export function indexRecording(path: string, source: RecordingFile): RecordingFi
   };
 
   return {
-    read: (signal) => indexed(() => source.read(signal), signal),
+    read: indexed,
     wait: async (revision, signal) => {
       await source.wait(revision, signal);
 
-      return indexed(() => source.read(signal), signal);
+      return indexed(signal);
     },
+    advance: (bytes, signal) =>
+      queued(async () => {
+        signal.throwIfAborted();
+        await scan(await source.read(signal), signal, bytes);
+      }),
   };
 }
 
