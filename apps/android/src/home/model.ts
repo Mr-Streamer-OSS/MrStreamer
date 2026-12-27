@@ -6,9 +6,13 @@ import type { Sources } from "../connect/sources.ts";
 import { discover } from "../live/discovery.ts";
 import { identity, resolve, type ChannelList } from "../live/model.ts";
 import type { LibraryModel } from "../library/model.ts";
+import { titleSavedAs, titleWith } from "./titles.ts";
 import type { ViewingState, SavedTitle } from "./viewing.ts";
 
 type Unopenable = "loading" | "failed" | "needs-secret" | "not-listed";
+
+/** How many movies Home's shelf shows; its heading opens the tab that has them all. */
+export const SHELF_MOVIES = 20;
 
 function readableSources(sources: Sources, library: LibraryModel): ReadonlySet<string> {
   if (sources.kind !== "ready") return new Set();
@@ -30,6 +34,9 @@ function eligibleVersion(
   return eligible.find((v) => preferred && sameOwned(v, preferred)) ?? eligible[0];
 }
 
+const savedKey = (kind: Title["kind"], sourceId: string, titleId: string) =>
+  JSON.stringify([kind, sourceId, titleId]);
+
 export function watchlistRows(
   state: ViewingState,
   sources: Sources,
@@ -38,6 +45,15 @@ export function watchlistRows(
 ) {
   const ids = new Set(sources.kind === "ready" ? sources.sources.map((s) => s.id) : []);
   const opens = readableSources(sources, library);
+  const status = library.state.get();
+  // Of entries with one provider id, the first in the file is the one a row shows.
+  const firsts = new Map<string, SavedTitle>();
+
+  for (const entry of state.watchlist) {
+    const key = savedKey(entry.kind, entry.sourceId, entry.titleId);
+
+    if (!firsts.has(key)) firsts.set(key, entry);
+  }
 
   const members = state.watchlist
     .filter((entry) => ids.has(entry.sourceId))
@@ -49,28 +65,14 @@ export function watchlistRows(
     }));
 
   return entriesOf(members)
-    .map(([first]) =>
-      state.watchlist.find(
-        (entry) =>
-          entry.sourceId === first!.subscriptionId &&
-          entry.titleId === first!.id &&
-          entry.kind === first!.kind,
-      )!,
-    )
+    .map(([first]) => firsts.get(savedKey(first!.kind, first!.subscriptionId, first!.id))!)
     .map((saved) => {
-      const title = library
-        .made(saved.kind)
-        .list("all", "title")
-        .find((title) => sameTitle(saved, factsOf(title, saved.sourceId)));
+      const title = titleSavedAs(library.made(saved.kind), saved);
 
       const version = title
-        ? eligibleVersion(title, opens, {
-            subscriptionId: saved.sourceId,
-            id: saved.titleId,
-          })
+        ? eligibleVersion(title, opens, { subscriptionId: saved.sourceId, id: saved.titleId })
         : undefined;
 
-      const status = library.state.get();
       const label = library.sourceLabel(saved.sourceId);
 
       const why: Unopenable | null = version
@@ -121,10 +123,8 @@ export function homeModel(
 
   const favouriteRows = favourites?.entries.flatMap(listed) ?? [];
 
-  const titles = (kind: Title["kind"]) => library.made(kind).list("all", "title");
-
   const findTitle = (kind: Title["kind"], version: { subscriptionId: string; id: string }) =>
-    titles(kind).find((title) => title.versions.some((v) => sameOwned(v, version)));
+    titleWith(library.made(kind), version);
 
   const opens = readableSources(sources, library);
 
@@ -152,10 +152,13 @@ export function homeModel(
   const watchlist = watchlistRows(state, sources, library);
   const movies = library.made("movie");
 
+  /** The first of a list that open now, as many as the shelf shows. */
   const eligible = (list: readonly Title[]) => {
     const out: Title[] = [];
 
     for (const t of list) {
+      if (out.length === SHELF_MOVIES) break;
+
       if (opens.has(t.subscriptionId)) {
         out.push(t);
         continue;
