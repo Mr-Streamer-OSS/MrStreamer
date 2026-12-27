@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,9 +22,13 @@ import {
 import {
   KNOWN_DEBUG_CERT_SHA256,
   auditShippedBytesBuffer,
+  checkZipalign16k,
+  inspectAabSignature,
+  inspectApkSignature,
   parseAapt2ManifestAudit,
   parseApksignerOutput,
   parseKeytoolJarCerts,
+  type AndroidSdkTools,
 } from "../scripts/release/inspect.ts";
 import { runPreflight } from "../scripts/release/package.ts";
 
@@ -658,6 +662,269 @@ describe("manifest, signature and shipped-bytes audits", () => {
     const jarCerts = parseKeytoolJarCerts(keytoolOut);
     expect(jarCerts).toHaveLength(1);
     expect(jarCerts[0]?.isDebugCertificate).toBe(true);
+  });
+
+  it("distinguishes real unsigned verdicts from apksigner, jarsigner, keytool and zipalign tool failures", () => {
+    const unsigned = parseApksignerOutput(
+      "",
+      "DOES NOT VERIFY\nERROR: Missing META-INF/MANIFEST.MF\n",
+      1,
+    );
+
+    expect(unsigned.signed).toBe(false);
+    expect(unsigned.verified).toBe(false);
+
+    const tampered = parseApksignerOutput(
+      "",
+      "DOES NOT VERIFY\nERROR: APK Signature Scheme v2 signer #1: digest mismatch\n",
+      1,
+    );
+
+    expect(tampered.signed).toBe(true);
+    expect(tampered.verified).toBe(false);
+
+    expect(() =>
+      parseApksignerOutput(
+        "",
+        "/opt/android/build-tools/37.0.0/apksigner: line 84: exec: java: not found\n",
+        127,
+      ),
+    ).toThrow(/apksigner|java: not found/i);
+
+    expect(() =>
+      parseApksignerOutput("", "Error: Unable to access jarfile apksigner.jar\n", 1),
+    ).toThrow(/apksigner/i);
+
+    expect(() => parseApksignerOutput("", "", 0)).toThrow(/apksigner|Verifies/i);
+
+    const scratch = mkdtempSync(join(tmpdir(), "mrstreamer-inspect-tool-fail-"));
+
+    try {
+      const dummyApk = join(scratch, "app.apk");
+      writeFileSync(dummyApk, makeZip([]));
+
+      const signedAab = join(scratch, "signed.aab");
+      writeFileSync(
+        signedAab,
+        makeZip([{ name: "META-INF/CERT.RSA", data: Buffer.from("pkcs7-stub") }]),
+      );
+
+      const fail127 = join(scratch, "fail-127.sh");
+      writeFileSync(fail127, "#!/usr/bin/env bash\necho 'exec: java: not found' >&2\nexit 127\n", {
+        mode: 0o755,
+      });
+
+      const fail1 = join(scratch, "fail-1.sh");
+      writeFileSync(fail1, "#!/usr/bin/env bash\necho 'Verification FAILED' >&2\nexit 1\n", {
+        mode: 0o755,
+      });
+
+      const missingTools: AndroidSdkTools = {
+        androidHome: scratch,
+        buildToolsVersion: "37.0.0",
+        aapt2: join(scratch, "missing-aapt2"),
+        apksigner: join(scratch, "missing-apksigner"),
+        zipalign: join(scratch, "missing-zipalign"),
+        keytool: join(scratch, "missing-keytool"),
+        jarsigner: join(scratch, "missing-jarsigner"),
+      };
+
+      expect(() => inspectApkSignature(dummyApk, missingTools)).toThrow(/apksigner/i);
+      expect(() => inspectAabSignature(signedAab, missingTools)).toThrow(/jarsigner/i);
+      expect(() => checkZipalign16k(dummyApk, missingTools)).toThrow(/zipalign/i);
+
+      expect(() => inspectApkSignature(dummyApk, { ...missingTools, apksigner: fail127 })).toThrow(
+        /apksigner|java: not found/i,
+      );
+
+      const okJarsigner = join(scratch, "ok-jarsigner.sh");
+      writeFileSync(okJarsigner, "#!/usr/bin/env bash\necho 'jar verified.'\nexit 0\n", {
+        mode: 0o755,
+      });
+
+      expect(() => inspectAabSignature(signedAab, { ...missingTools, jarsigner: fail127 })).toThrow(
+        /jarsigner|java: not found/i,
+      );
+
+      expect(() =>
+        inspectAabSignature(signedAab, {
+          ...missingTools,
+          jarsigner: okJarsigner,
+          keytool: fail1,
+        }),
+      ).toThrow(/keytool/i);
+
+      expect(checkZipalign16k(dummyApk, { ...missingTools, zipalign: fail1 })).toBe(false);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("fails package.ts verify on an unsigned candidate when apksigner cannot run java, and passes on a genuine unsigned verdict", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "mrstreamer-verify-apksigner-"));
+
+    try {
+      const sdkDir = join(scratch, "sdk");
+      const btDir = join(sdkDir, "build-tools", "37.0.0");
+      const candidateDir = join(scratch, "candidate");
+      mkdirSync(btDir, { recursive: true });
+      mkdirSync(candidateDir, { recursive: true });
+
+      const elf16k = makeElf64(PAGE_SIZE_16K, 0, 0);
+
+      const apkBytes = makeZip([
+        { name: "lib/arm64-v8a/libhermes.so", data: elf16k, alignDataTo: PAGE_SIZE_16K },
+        {
+          name: "assets/index.android.bundle",
+          data: Buffer.from("hermes-release-bytes https://mrstreamer.app/privacy GPL-3.0-only"),
+        },
+        {
+          name: "res/xml/data_extraction_rules.xml",
+          data: Buffer.from("<data-extraction-rules/>"),
+        },
+      ]);
+
+      const aabBytes = makeZip([
+        { name: "base/lib/arm64-v8a/libhermes.so", data: elf16k, compress: true },
+        {
+          name: "base/assets/index.android.bundle",
+          data: Buffer.from("hermes-release-bytes https://mrstreamer.app/privacy GPL-3.0-only"),
+        },
+        {
+          name: "base/res/xml/data_extraction_rules.xml",
+          data: Buffer.from("<data-extraction-rules/>"),
+        },
+      ]);
+
+      const apksBytes = makeZip([{ name: "splits/base-arm64_v8a.apk", data: apkBytes }]);
+
+      const apkPath = join(candidateDir, "mr-streamer.apk");
+      const aabPath = join(candidateDir, "mr-streamer.aab");
+      const apksPath = join(candidateDir, "mr-streamer.apks");
+      writeFileSync(apkPath, apkBytes);
+      writeFileSync(aabPath, aabBytes);
+      writeFileSync(apksPath, apksBytes);
+
+      const sha = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
+      const receipt = makeReceipt({ signingClass: "unsigned" });
+
+      const unsignedReceipt = {
+        ...receipt,
+        toolchain: {
+          ...receipt.toolchain,
+          configuredAbis: ["arm64-v8a"],
+        },
+        artifacts: {
+          ...receipt.artifacts,
+          aab: {
+            ...receipt.artifacts.aab,
+            bytes: aabBytes.length,
+            sha256: sha(aabBytes),
+            abis: ["arm64-v8a"],
+            libraryCount: 1,
+          },
+          directApk: {
+            ...receipt.artifacts.directApk,
+            bytes: apkBytes.length,
+            sha256: sha(apkBytes),
+            abis: ["arm64-v8a"],
+            libraryCount: 1,
+          },
+          bundleSplitsArchive: {
+            ...receipt.artifacts.bundleSplitsArchive,
+            bytes: apksBytes.length,
+            sha256: sha(apksBytes),
+            splitCount: 1,
+          },
+        },
+      };
+
+      const receiptText = JSON.stringify(unsignedReceipt, null, 2) + "\n";
+      const receiptPath = join(candidateDir, "receipt.json");
+      writeFileSync(receiptPath, receiptText);
+
+      const sums = [
+        `${sha(aabBytes)}  mr-streamer.aab`,
+        `${sha(apkBytes)}  mr-streamer.apk`,
+        `${sha(apksBytes)}  mr-streamer.apks`,
+        `${sha(Buffer.from(receiptText, "utf8"))}  receipt.json`,
+      ].join("\n");
+
+      writeFileSync(join(candidateDir, "SHA256SUMS.txt"), sums + "\n");
+
+      const badgingFile = join(scratch, "badging.txt");
+      const manifestXmlFile = join(scratch, "manifest.xmltree");
+      const resourcesFile = join(scratch, "resources.txt");
+      const rulesXmlFile = join(scratch, "rules.xmltree");
+      writeFileSync(badgingFile, validBadging + "\n");
+      writeFileSync(manifestXmlFile, validXmlTree + "\n");
+      writeFileSync(
+        resourcesFile,
+        "resource 0x7f120001 xml/data_extraction_rules\n  () (file) res/xml/data_extraction_rules.xml\n",
+      );
+      writeFileSync(
+        rulesXmlFile,
+        "E: data-extraction-rules\n  E: cloud-backup\n  E: device-transfer\n",
+      );
+
+      writeFileSync(
+        join(btDir, "aapt2"),
+        `#!/usr/bin/env bash
+case "$1 $2" in
+  "dump badging") cat "${badgingFile}" ;;
+  "dump resources") cat "${resourcesFile}" ;;
+  "dump xmltree")
+    if [[ "$5" == "AndroidManifest.xml" ]]; then
+      cat "${manifestXmlFile}"
+    else
+      cat "${rulesXmlFile}"
+    fi
+    ;;
+  *) exit 1 ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+
+      writeFileSync(join(btDir, "zipalign"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+
+      const apksignerPath = join(btDir, "apksigner");
+      const script = resolve(APP_DIR, "scripts/release/package.ts");
+      const env = { ...process.env, ANDROID_HOME: sdkDir, ANDROID_SDK_ROOT: sdkDir };
+
+      // Tool failure (missing java on PATH): verify must fail instead of recording unsigned.
+      writeFileSync(
+        apksignerPath,
+        "#!/usr/bin/env bash\necho 'apksigner: line 84: exec: java: not found' >&2\nexit 127\n",
+        { mode: 0o755 },
+      );
+
+      const brokenRun = spawnSync(process.execPath, [script, "verify", "--dir", candidateDir], {
+        encoding: "utf8",
+        env,
+      });
+
+      expect(brokenRun.status).not.toBe(0);
+      expect(brokenRun.stdout).not.toContain('"status": "verified"');
+      expect(brokenRun.stderr).toMatch(/apksigner|java: not found/i);
+
+      // Genuine apksigner unsigned verdict: verify succeeds.
+      writeFileSync(
+        apksignerPath,
+        "#!/usr/bin/env bash\necho 'DOES NOT VERIFY' >&2\necho 'ERROR: Missing META-INF/MANIFEST.MF' >&2\nexit 1\n",
+        { mode: 0o755 },
+      );
+
+      const unsignedRun = spawnSync(process.execPath, [script, "verify", "--dir", candidateDir], {
+        encoding: "utf8",
+        env,
+      });
+
+      expect(unsignedRun.status).toBe(0);
+      expect(unsignedRun.stdout).toContain('"status": "verified"');
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 
   it("rejects leaked fixtures, secrets, keystores and Play dependency blocks in shipped bytes", () => {
