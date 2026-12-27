@@ -1,18 +1,21 @@
 import { AppFailure } from "@mrstreamer/contracts/errors";
-import { lazy } from "@mrstreamer/contracts/lazy";
-import type {
-  DownloadedSubtitle,
-  SubtitleServiceFailure,
-} from "@mrstreamer/contracts/online-subtitles";
+import type { Infer } from "@mrstreamer/contracts/lazy";
+import {
+  PhoneSubDLReply,
+  requestedLanguage,
+  subdlDownload,
+  subdlSearch,
+  SubtitleFailure,
+  type SubDLFile,
+  type SubDLQuery,
+  type SubtitleFailureReason,
+} from "@mrstreamer/core/subtitles/subdl";
 import { SUBTITLE_TEXT_LIMIT, subtitleTextFile } from "@mrstreamer/core/subtitles/text-file";
-import { normalize } from "@mrstreamer/core/text";
-import { type } from "arktype";
 import { unzipSync } from "fflate";
 import { playOf, showDownloaded, type SubtitleTitle } from "./downloaded-subtitles.ts";
 import { effectiveTitleLanguage, getMediaPreferences } from "./media-preferences.ts";
 import { keychainSecrets } from "./secrets.ts";
 import { store, useStore } from "./store.ts";
-import { defined } from "@mrstreamer/core/defined";
 
 // Online subtitles: SubDL searched with the viewer's own API key for the movie or episode playing,
 // and the result chosen downloaded, for `downloaded-subtitles.ts` to keep and show. The key stays
@@ -22,6 +25,8 @@ import { defined } from "@mrstreamer/core/defined";
 // Official API: subdl.com/api-doc. Searches and downloads are for the play they were asked for:
 // another play ends them.
 
+export type { SubtitleFailureReason };
+
 /** One result of a search, as the sheet lists it. */
 export interface FoundSubtitle {
   readonly id: string;
@@ -29,9 +34,6 @@ export interface FoundSubtitle {
   readonly release: string;
   readonly hearingImpaired: boolean;
 }
-
-/** A service's failure, or the Keychain's when it wouldn't give the key. */
-export type SubtitleFailureReason = SubtitleServiceFailure | "keychain";
 
 type Failed = { readonly kind: "failed"; readonly reason: SubtitleFailureReason };
 
@@ -51,7 +53,12 @@ export function findSubtitles(title: SubtitleTitle): Promise<Found | null> {
     if (signal.aborted) return null;
 
     if (!key) return { kind: "failed", reason: "not-configured" };
-    const candidates = await subdlSearch(key, { ...title.query, languages: languages() }, signal);
+    const query = { ...title.query, languages: languages() };
+
+    const candidates = await subdlSearch(key, query, signal, {
+      read: (json) => PhoneSubDLReply()(JSON.parse(json)),
+      files: (sub) => filesOf(sub, query),
+    });
 
     if (signal.aborted) return null;
     found = { title, search, candidates };
@@ -85,7 +92,10 @@ export async function chooseSubtitle(title: SubtitleTitle, id: string): Promise<
   if (!candidate) return null;
 
   return forPlay<Chosen>(title, async (signal) => {
-    const subtitle = await subdlDownload(candidate, signal);
+    const subtitle = await subdlDownload(candidate, signal, {
+      unpack: textOf,
+      cues: (text) => subtitleTextFile(new TextDecoder("utf-8", { fatal: true }).decode(text)),
+    });
 
     if (signal.aborted) return null;
 
@@ -105,7 +115,7 @@ let searches = 0;
 let found: {
   readonly title: SubtitleTitle;
   readonly search: number;
-  readonly candidates: readonly Candidate[];
+  readonly candidates: readonly SubDLFile[];
 } | null = null;
 
 /**
@@ -197,267 +207,44 @@ export async function removeSubtitleKey() {
   keySaved.set(false);
 }
 
-// SubDL, as the desktop app asks it (apps/desktop/src/main/subtitles/service-client.ts). Its errors
-// are only a reason: a fetch error's message can hold the address with the key.
+type Subtitle = NonNullable<Infer<typeof PhoneSubDLReply>["subtitles"]>[number];
 
-class SubtitleFailure extends Error {
-  readonly reason: SubtitleFailureReason;
-  constructor(reason: SubtitleFailureReason) {
-    super(`Subtitle service: ${reason}.`);
-    this.reason = reason;
-  }
-}
-
-/** A result with its file, kept here: the sheet sees only its id. */
-interface Candidate extends Omit<FoundSubtitle, "id"> {
-  readonly url: string;
-}
-
-const SubDLReply = lazy(() =>
-  type({
-    status: "boolean",
-    "results?": type({
-      "tmdb_id?": "number | null",
-      type: "'movie' | 'tv'",
-      "name?": "string <= 1024",
-      "year?": "number | null",
-    })
-      .array()
-      .atMostLength(100),
-    "subtitles?": type({
-      "language?": "string <= 64",
-      "lang?": "string <= 64",
-      "release_name?": "string <= 1024",
-      "name?": "string <= 1024",
-      url: "string <= 8192",
-      "hi?": "boolean",
-      "full_season?": "boolean",
-      "season?": "number | null",
-      "episode?": "number | null",
-      "unpack_files?": type({
-        language: "string <= 64",
-        name: "string <= 1024",
-        "release_name?": "string <= 1024",
-        season: "number",
-        episode: "number",
-        format: "string <= 16",
-        url: "string <= 8192",
-        "hi?": "boolean",
-      })
-        .array()
-        .atMostLength(1000),
-    })
-      .array()
-      .atMostLength(100),
-  }),
-);
-
-const JSON_LIMIT = 2 * 1024 * 1024;
-
-async function subdlSearch(
-  key: string,
-  query: SubtitleTitle["query"] & { readonly languages: readonly string[] },
-  signal: AbortSignal,
-): Promise<readonly Candidate[]> {
-  if (query.languages.length === 0) throw new SubtitleFailure("unsupported");
-  const kind = query.kind === "movie" ? "movie" : "tv";
-  const url = new URL("https://api.subdl.com/api/v1/subtitles");
-
-  const params = new URLSearchParams({
-    api_key: key,
-    ...(query.tmdbId !== undefined
-      ? { tmdb_id: String(query.tmdbId) }
-      : { film_name: query.title ?? "" }),
-    ...defined({ year: query.year !== undefined ? String(query.year) : undefined }),
-    type: kind,
-    languages: query.languages.join(",").toUpperCase(),
-    subs_per_page: "30",
-    unpack: "1",
-    client: "custom_integration",
-  });
-
-  if (query.kind === "episode") {
-    params.set("season_number", String(query.season));
-    params.set("episode_number", String(query.episode));
-  }
-
-  url.search = params.toString();
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
-  const response = await request(url, { headers: { Accept: "application/json" } }, timeout);
-
-  // An answer from where a redirect led, not SubDL's own API, isn't taken.
-  if (response.url && new URL(response.url).origin !== url.origin) refuse(response, "unavailable");
-
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(
-    await body(response, JSON_LIMIT, timeout),
+/** The files of `sub` for `query`: an episode's own SRT and WebVTT ones, or else its one download. */
+function filesOf(
+  sub: Subtitle,
+  query: SubDLQuery & { readonly languages: readonly string[] },
+): readonly SubDLFile[] {
+  const files = sub.unpack_files?.filter(
+    (file) =>
+      query.kind === "episode" &&
+      file.season === query.season &&
+      file.episode === query.episode &&
+      /^(srt|vtt)$/i.test(file.format),
   );
 
-  const reply = SubDLReply()(JSON.parse(text));
-
-  if (reply instanceof type.errors || !reply.status) throw new SubtitleFailure("unavailable");
-  // SubDL may broaden an unsuccessful match, and its subtitles are for its first result. Without
-  // a TMDB id, that result must name the title asked for, and the year when one was asked.
-  const first = reply.results?.[0];
-  const asked = normalize(query.title ?? "");
+  if (files?.length)
+    return files.map((file) => ({
+      url: file.url,
+      language: requestedLanguage(file.language, query.languages),
+      release: file.release_name ?? file.name,
+      hearingImpaired: file.hi ?? false,
+    }));
 
   if (
-    first?.type !== kind ||
-    (query.tmdbId !== undefined
-      ? first.tmdb_id !== query.tmdbId
-      : !asked ||
-        normalize(first.name ?? "") !== asked ||
-        (query.year !== undefined && first.year !== query.year))
+    sub.full_season ||
+    !(sub.language || sub.lang) ||
+    (query.kind === "episode" && (sub.season !== query.season || sub.episode !== query.episode))
   )
     return [];
-  const results: Candidate[] = [];
 
-  for (const sub of reply.subtitles ?? []) {
-    const files = sub.unpack_files?.filter(
-      (file) =>
-        query.kind === "episode" &&
-        file.season === query.season &&
-        file.episode === query.episode &&
-        /^(srt|vtt)$/i.test(file.format),
-    );
-
-    if (files?.length) {
-      for (const file of files)
-        results.push({
-          url: file.url,
-          language: requestedLanguage(file.language, query.languages),
-          release: file.release_name ?? file.name,
-          hearingImpaired: file.hi ?? false,
-        });
-    } else if (
-      !sub.full_season &&
-      (sub.language || sub.lang) &&
-      (query.kind === "movie" || (sub.season === query.season && sub.episode === query.episode))
-    ) {
-      results.push({
-        url: sub.url,
-        language: requestedLanguage(sub.language ?? sub.lang ?? "", query.languages),
-        release: sub.release_name ?? sub.name ?? "",
-        hearingImpaired: sub.hi ?? false,
-      });
-    }
-  }
-
-  // A file anywhere but SubDL's download host isn't listed; the other results still are.
-  return results
-    .flatMap((sub) => {
-      const url = query.languages.includes(sub.language) && listedURL(sub.url);
-
-      return url ? [{ ...sub, url }] : [];
-    })
-    .slice(0, 100);
-}
-
-/** `value` as a SubDL file address, or null when `downloadURL` refuses it. */
-function listedURL(value: string): string | null {
-  try {
-    return downloadURL(value).href;
-  } catch {
-    return null;
-  }
-}
-
-async function subdlDownload(
-  candidate: Candidate,
-  signal: AbortSignal,
-): Promise<DownloadedSubtitle> {
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
-  const response = await request(downloadURL(candidate.url), {}, timeout);
-
-  // A redirect followed elsewhere ends on a file SubDL didn't serve.
-  try {
-    if (response.url) downloadURL(response.url);
-  } catch {
-    refuse(response, "unsupported");
-  }
-
-  const text = textOf(await body(response, SUBTITLE_TEXT_LIMIT, timeout));
-
-  try {
-    return {
-      service: "subdl",
-      language: candidate.language,
-      release: candidate.release.slice(0, 1024),
-      cues: [...subtitleTextFile(new TextDecoder("utf-8", { fatal: true }).decode(text))],
-    };
-  } catch {
-    throw new SubtitleFailure("unsupported");
-  }
-}
-
-/** Leaves `response` unread and fails with `reason`. */
-function refuse(response: Response, reason: SubtitleFailureReason): never {
-  void response.body?.cancel().catch(() => {});
-  throw new SubtitleFailure(reason);
-}
-
-async function request(url: URL, init: RequestInit, signal: AbortSignal): Promise<Response> {
-  let response: Response;
-
-  try {
-    response = await fetch(url, {
-      ...init,
-      signal,
-      headers: { "Cache-Control": "no-store", ...init.headers },
-    });
-  } catch {
-    throw new SubtitleFailure("unavailable");
-  }
-
-  if (!response.ok) {
-    void response.body?.cancel().catch(() => {});
-    throw new SubtitleFailure(
-      response.status === 401 || response.status === 403
-        ? "credentials"
-        : response.status === 402 || response.status === 429
-          ? "quota"
-          : "unavailable",
-    );
-  }
-
-  return response;
-}
-
-/** The whole body, refused once it passes `limit` bytes. */
-async function body(response: Response, limit: number, signal: AbortSignal): Promise<Uint8Array> {
-  if (Number(response.headers.get("content-length")) > limit || !response.body) {
-    void response.body?.cancel().catch(() => {});
-    throw new SubtitleFailure("unsupported");
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      const { value, done } = await reader.read();
-
-      if (done) break;
-      size += value.byteLength;
-
-      if (size > limit) throw new SubtitleFailure("unsupported");
-      chunks.push(value);
-    }
-  } catch (cause) {
-    void reader.cancel().catch(() => {});
-    throw cause instanceof SubtitleFailure ? cause : new SubtitleFailure("unavailable");
-  }
-
-  const whole = new Uint8Array(size);
-  let at = 0;
-
-  for (const chunk of chunks) {
-    whole.set(chunk, at);
-    at += chunk.byteLength;
-  }
-
-  return whole;
+  return [
+    {
+      url: sub.url,
+      language: requestedLanguage(sub.language ?? sub.lang ?? "", query.languages),
+      release: sub.release_name ?? sub.name ?? "",
+      hearingImpaired: sub.hi ?? false,
+    },
+  ];
 }
 
 /**
@@ -495,34 +282,4 @@ function textOf(data: Uint8Array): Uint8Array {
   if (!only) throw new SubtitleFailure("unsupported");
 
   return only;
-}
-
-/** A SubDL file's address: HTTPS on dl.subdl.com only, without a login or port. */
-function downloadURL(value: string): URL {
-  let url: URL;
-
-  try {
-    url = new URL(value, "https://dl.subdl.com");
-  } catch {
-    throw new SubtitleFailure("unsupported");
-  }
-
-  if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.port ||
-    url.hostname !== "dl.subdl.com"
-  )
-    throw new SubtitleFailure("unsupported");
-
-  return url;
-}
-
-/** SubDL returns both ISO codes and English language names, depending on the file record. */
-function requestedLanguage(value: string, requested: readonly string[]): string {
-  const name = value.trim().toLowerCase();
-  const names = new Intl.DisplayNames(["en"], { type: "language" });
-
-  return requested.find((code) => code === name || names.of(code)?.toLowerCase() === name) ?? "";
 }

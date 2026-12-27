@@ -266,6 +266,38 @@ describe("searching SubDL", () => {
     expect(requests.at(-1)!.searchParams.has("year")).toBe(false);
   });
 
+  it("lists a movie's own download, not its record's files, and refuses a reply with a null name", async () => {
+    const playing = await openTitle();
+    const first = { tmdb_id: 550, type: "movie", name: "Movie" as string | null };
+
+    const file = {
+      language: "EN",
+      name: "Unpacked",
+      season: 0,
+      episode: 0,
+      format: "srt",
+      url: "/unpacked.srt",
+    };
+
+    answer = () =>
+      Response.json({
+        status: true,
+        results: [first],
+        subtitles: [{ ...movieResult, format: 7, unpack_files: [file] }],
+      });
+
+    expect(await online.findSubtitles(playing)).toMatchObject({
+      kind: "found",
+      results: [{ release: "Movie.2001.1080p" }],
+    });
+
+    first.name = null;
+    expect(await online.findSubtitles(playing)).toEqual({
+      kind: "failed",
+      reason: "unavailable",
+    });
+  });
+
   it("names each service failure without its message, and asks for nothing without a key", async () => {
     const playing = await openTitle();
 

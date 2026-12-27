@@ -8,6 +8,7 @@ import type {
   SubtitleService,
   SubtitleServiceFailure,
 } from "@mrstreamer/contracts/online-subtitles";
+import { requestedLanguage, SubDLReply, type SubDLQuery } from "@mrstreamer/core/subtitles/subdl";
 import { subtitleTextBytes, SUBTITLE_TEXT_LIMIT } from "@mrstreamer/core/subtitles/text-file";
 import { normalize } from "@mrstreamer/core/text";
 import { type } from "arktype";
@@ -15,19 +16,7 @@ import { Unzip, type UnzipDecoder, type UnzipFile } from "fflate";
 import { lazy } from "@mrstreamer/contracts/lazy";
 import { defined } from "@mrstreamer/core/defined";
 
-export type SubtitleQuery = {
-  readonly tmdbId?: number;
-  readonly title?: string;
-  readonly year?: number;
-  readonly languages: readonly string[];
-} & (
-  | { readonly kind: "movie" }
-  | {
-      readonly kind: "episode";
-      readonly season: number;
-      readonly episode: number;
-    }
-);
+export type SubtitleQuery = SubDLQuery & { readonly languages: readonly string[] };
 
 /** This server reference is main-only. The session owner replaces it with an opaque result id. */
 export type SubtitleCandidate = {
@@ -50,45 +39,6 @@ export class SubtitleRequestFailure extends Error {
     this.reason = reason;
   }
 }
-
-const SubDLReply = lazy(() =>
-  type({
-    status: "boolean",
-    "results?": type({
-      "tmdb_id?": "number | null",
-      type: "'movie' | 'tv'",
-      "name?": "(string <= 1024) | null",
-      "year?": "number | null",
-    })
-      .array()
-      .atMostLength(100),
-    "subtitles?": type({
-      "language?": "string <= 64",
-      "lang?": "string <= 64",
-      "release_name?": "string <= 1024",
-      "name?": "string <= 1024",
-      url: "string <= 8192",
-      "hi?": "boolean",
-      "full_season?": "boolean",
-      "season?": "number | null",
-      "episode?": "number | null",
-      "unpack_files?": type({
-        language: "string <= 64",
-        name: "string <= 1024",
-        "release_name?": "string <= 1024",
-        season: "number",
-        episode: "number",
-        format: "string <= 16",
-        url: "string <= 8192",
-        "hi?": "boolean",
-      })
-        .array()
-        .atMostLength(1000),
-    })
-      .array()
-      .atMostLength(100),
-  }),
-);
 
 const OpenReply = lazy(() =>
   type({
@@ -522,14 +472,6 @@ function downloadURL(service: SubtitleService, value: string): URL {
     throw new SubtitleRequestFailure("unsupported");
 
   return url;
-}
-
-/** SubDL returns both ISO codes and English language names, depending on the file record. */
-function requestedLanguage(value: string, requested: readonly string[]): string {
-  const name = value.trim().toLowerCase();
-  const names = new Intl.DisplayNames(["en"], { type: "language" });
-
-  return requested.find((code) => code === name || names.of(code)?.toLowerCase() === name) ?? "";
 }
 
 async function readBody(

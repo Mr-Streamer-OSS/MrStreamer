@@ -213,3 +213,36 @@ it("refuses a malformed reply with a fixed reason that quotes none of it", async
   expect(failure).toMatchObject({ reason: "unavailable" });
   expect(String(failure)).not.toContain(secret);
 });
+
+it("lists a movie record's own files, which name no episode, and refuses a null name", async () => {
+  const first = { tmdb_id: 7, type: "movie", name: "Movie" as string | null };
+  const file = { language: "English", name: "Unpacked", format: "vtt", url: "/unpacked.vtt" };
+
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      status: true,
+      results: [first],
+      subtitles: [{ language: "English", url: "/archive.zip", unpack_files: [file] }],
+    }),
+  );
+
+  const search = () =>
+    subdlSearch(
+      "fixture",
+      { kind: "movie", tmdbId: 7, languages: ["en"] },
+      new AbortController().signal,
+    );
+
+  expect((await search()).candidates).toEqual([
+    {
+      url: "https://dl.subdl.com/unpacked.vtt",
+      language: "en",
+      release: "Unpacked",
+      hearingImpaired: false,
+      format: "WebVTT",
+    },
+  ]);
+
+  first.name = null;
+  await expect(search()).rejects.toMatchObject({ reason: "unavailable" });
+});

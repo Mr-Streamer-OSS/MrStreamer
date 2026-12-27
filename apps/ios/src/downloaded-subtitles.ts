@@ -5,6 +5,7 @@ import {
   SubtitleTiming,
   type DownloadedSubtitle,
 } from "@mrstreamer/contracts/online-subtitles";
+import type { SubDLQuery } from "@mrstreamer/core/subtitles/subdl";
 import { type } from "arktype";
 import { Directory, File, Paths } from "expo-file-system";
 import { readJson, writeJson } from "./files.ts";
@@ -17,16 +18,6 @@ import { defined } from "@mrstreamer/core/defined";
 // each play is of (`playSubtitles`), and asks it whether a downloaded subtitle shows over it, to
 // turn the file's own off meanwhile. What was asked for one play can't change another.
 
-/** What a search asks for: a movie, or an episode by its series and number. */
-type TitleQuery = {
-  readonly tmdbId?: number;
-  readonly title?: string;
-  readonly year?: number;
-} & (
-  | { readonly kind: "movie" }
-  | { readonly kind: "episode"; readonly season: number; readonly episode: number }
-);
-
 /**
  * One play of a movie or episode version, as online subtitles know it. Each play makes its own,
  * so what was asked for one play can't reach another, a later play of the same version included.
@@ -36,7 +27,7 @@ export interface SubtitleTitle {
   readonly subscriptionId: string;
   /** The exact version in that subscription: "movie|<id>" or "episode|<id>". */
   readonly version: string;
-  readonly query: TitleQuery;
+  readonly query: SubDLQuery;
 }
 
 /** The subtitle identity of a movie or episode version, for its play. */
