@@ -741,6 +741,95 @@ describe("Android library lists worked out in tasks", () => {
     }
   });
 
+  it("hides what is only for adults now, though the refresh before left it out", async () => {
+    const idle: Idle[] = [];
+
+    const run = async (callback = idle.pop()) => {
+      callback?.({ timeRemaining: () => 10, didTimeout: false });
+      await turn();
+    };
+
+    let movies = films("Film", 2).movies;
+    let other = Promise.resolve(films("Other", 1));
+
+    const sources = [
+      listing("a", async () => ({ ...films("Film", 2), movies })),
+      listing("other", () => other),
+    ];
+
+    const model = libraryModel({ sources: () => sources, language: () => "en" });
+    await model.refresh();
+    other = new Promise(() => {});
+    vi.stubGlobal("requestIdleCallback", (callback: Idle) => idle.push(callback));
+
+    try {
+      const [first, second] = movies;
+      const listed = () => model.title("movie", "movie:tmdb:Film-0") !== undefined;
+
+      // The newest lists don't have the film; what shows is still being worked out of them.
+      movies = [second!];
+      void model.refresh();
+      await turn();
+      await run();
+      expect(listed()).toBe(true);
+      movies = [{ ...first!, adult: true }, second!];
+      void model.refresh();
+      await turn();
+      await run();
+      expect(listed()).toBe(false);
+      model.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("asks TMDB for a removed source's titles no longer, nor for those that had to go", async () => {
+    let language = "en";
+    let broken = false;
+    let movies = films("Film", 2).movies;
+    const asked: string[] = [];
+
+    let sources = [
+      listing("a", async () => ({ ...films("Film", 2), movies })),
+      listing("gone", async () => films("Gone", 3)),
+    ];
+
+    const model = libraryModel({
+      sources: () => sources,
+      language: () => language,
+      metadata: {
+        ...metadataOf({
+          revision: () => 0,
+          get: () => {
+            if (broken) throw new Error("Broken");
+
+            return null;
+          },
+        }),
+        want: (titles, spoken) => asked.push(`${spoken} ${titles.length}`),
+      },
+    });
+
+    await model.refresh();
+    await turn();
+    // Removed while the lists aren't in the viewer's language yet: nothing of it is asked for.
+    language = "nl";
+    sources = sources.slice(0, 1);
+    const refreshed = model.refresh();
+    expect(asked).toEqual(["en 5", "nl 0"]);
+    await refreshed;
+    await turn();
+    expect(asked).toEqual(["en 5", "nl 0", "nl 2"]);
+
+    // One film is only for adults now, and the lists can't be worked out.
+    broken = true;
+    movies = movies.map((row, at) => ({ ...row, adult: at === 0 }));
+    await model.refresh();
+    await turn();
+    expect(asked).toEqual(["en 5", "nl 0", "nl 2", "nl 0"]);
+    model.dispose();
+  });
+
   it("tells nobody anything once it is replaced", async () => {
     let sources = [listing("a", async () => films("Film", 5))];
     const model = libraryModel({ sources: () => sources, language: () => "en" });

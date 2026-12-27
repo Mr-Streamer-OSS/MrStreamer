@@ -121,8 +121,11 @@ function* adultsSteps(
   return adults;
 }
 
-/** Whether `next` keeps for adults a title that `last` listed as any other. */
-function* restrictsSteps(last: OnDemandCatalogue, next: OnDemandCatalogue): Steps<boolean> {
+/** Whether `next` keeps for adults a title that one of `lasts` listed as any other. */
+function* restrictsSteps(
+  lasts: ReadonlySet<OnDemandCatalogue>,
+  next: OnDemandCatalogue,
+): Steps<boolean> {
   const due = pacer();
 
   for (const [rows, categories] of [
@@ -131,13 +134,14 @@ function* restrictsSteps(last: OnDemandCatalogue, next: OnDemandCatalogue): Step
   ] as const) {
     const now = yield* adultsSteps(next[categories], next[rows]);
 
-    if (now.size === 0) continue;
-    const before = yield* adultsSteps(last[categories], last[rows]);
+    for (const last of now.size > 0 ? lasts : []) {
+      const before = yield* adultsSteps(last[categories], last[rows]);
 
-    for (const { id } of last[rows]) {
-      if (due()) yield;
+      for (const { id } of last[rows]) {
+        if (due()) yield;
 
-      if (now.has(id) && !before.has(id)) return true;
+        if (now.has(id) && !before.has(id)) return true;
+      }
     }
   }
 
@@ -378,13 +382,17 @@ export function libraryModel(options: {
 
   /**
    * Asks the metadata port for the non-adult titles that show and a source still lists, newest
-   * first, in the language they are worked out in: nothing while that isn't the viewer's.
+   * first, in the language they are worked out in. While that isn't the viewer's it asks for
+   * nothing, or for none once a source is `gone`, whose titles would go on being asked for.
    */
-  function ask() {
+  function ask(gone = false) {
     clearTimeout(asking);
+    const language = options.language();
+    const speaks = shown.index.language === language;
 
-    if (!options.metadata?.want || shown.index.language !== options.language()) return;
-    const ids = new Set(allowed().map((each) => each.subscriptionId));
+    if (!options.metadata?.want || !(speaks || gone)) return;
+    const asked = speaks ? allowed() : [];
+    const ids = new Set(asked.map((each) => each.subscriptionId));
     const wanted: Wanted[] = [];
 
     for (const kind of ["movie", "series"] as const) {
@@ -400,13 +408,13 @@ export function libraryModel(options: {
       }
     }
 
-    options.metadata.want(wanted, shown.index.language);
+    options.metadata.want(wanted, language);
   }
 
   /** Asks after the render pass that shows the titles. */
   function askSoon() {
     clearTimeout(asking);
-    asking = setTimeout(ask, 0);
+    asking = setTimeout(() => ask(), 0);
   }
 
   /** Asks in the viewer's language, once the lists are worked out in it; a refresh asks itself. */
@@ -455,7 +463,7 @@ export function libraryModel(options: {
         gone = true;
       }
 
-      if (gone) ask();
+      if (gone) ask(true);
 
       const read = await Promise.all(
         active.map(async (source) => {
@@ -463,10 +471,16 @@ export function libraryModel(options: {
 
           try {
             const next = await source.catalogue();
-            const last = kept.get(id)?.catalogue;
 
-            const restricts =
-              last && (await inTasks(restrictsSteps(last, next), () => run === generation));
+            // Refreshes that follow each other can have lists newer than those that show.
+            const before = [...shown.lists, ...kept.values()].flatMap((each) =>
+              each.subscriptionId === id ? [each.catalogue] : [],
+            );
+
+            const restricts = await inTasks(
+              restrictsSteps(new Set(before), next),
+              () => run === generation,
+            );
 
             if (run !== generation) return true;
             kept.set(id, { subscriptionId: id, reader, catalogue: next });
@@ -512,7 +526,8 @@ export function libraryModel(options: {
         revision: s.revision + 1,
       }));
 
-      if (made) askSoon();
+      // What shows stays asked for when the work on its lists failed, unless it had to go.
+      if (made || shown.lists.length === 0) askSoon();
     },
     /** The browse tabs that have titles, in their order. */
     tabs(kind: TitleKind) {
