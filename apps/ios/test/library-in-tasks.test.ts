@@ -1,5 +1,5 @@
 import type { LiveCatalogue } from "@mrstreamer/core/provider";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildLibrary, combineSteps, inTasks, partSteps, type LiveSource } from "../src/library.ts";
 
 // Large channel lists worked out a few slices per task, as the account owner does on iOS: other
@@ -134,12 +134,14 @@ describe("a library worked out in tasks", () => {
     expect(await working).toBeNull();
   });
 
-  it("works out steps that go last only while no others are, however those end", async () => {
+  describe("steps that go last", () => {
     const worked: string[] = [];
 
-    function* steps(name: string, count: number, fails = false) {
+    /** `count` steps of `name`; the clock fills each task with one. */
+    function* steps(name: string, count: number, begun?: () => void, fails = false) {
       for (let step = 0; step < count; step++) {
         worked.push(name);
+        begun?.();
         yield;
       }
 
@@ -148,27 +150,50 @@ describe("a library worked out in tasks", () => {
       return name;
     }
 
-    // Each task fills with one step.
-    let now = Date.now();
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10));
+    beforeEach(() => {
+      worked.length = 0;
+      let now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10));
 
-    try {
-      const saving = inTasks(steps("save", 4), () => true, true);
+      return () => clock.mockRestore();
+    });
+
+    it("wait for others, also for those that start meanwhile, however they end", async () => {
+      const begun = Promise.withResolvers<void>();
+      const saving = inTasks(steps("save", 4, begun.resolve), () => true, true);
       const showing = inTasks(steps("show", 3), () => true);
       expect(await showing).toBe("show");
       expect(worked).toEqual(["show", "show", "show"]);
 
-      // Others that start while it is under way pause it again, and one that fails or stops lets it on.
-      await vi.waitFor(() => expect(worked.at(-1)).toBe("save"));
-      worked.length = 0;
-      const failing = inTasks(steps("fail", 3, true), () => true);
-      const stopping = inTasks(steps("stop", 100), () => worked.length < 6);
+      await begun.promise;
+      const saved = () => worked.filter((name) => name === "save").length;
+      const before = saved();
+      const failing = inTasks(steps("fail", 3, undefined, true), () => true);
+      const stopping = inTasks(steps("stop", 100), () => worked.length < 12);
       await expect(failing).rejects.toThrow("Failed");
       expect(await stopping).toBeNull();
-      expect(worked).not.toContain("save");
+      expect(saved()).toBe(before);
+      expect(before).toBeLessThan(4);
       expect(await saving).toBe("save");
-    } finally {
-      clock.mockRestore();
-    }
+    });
+
+    it("stop while they wait, once they are no longer wanted", async () => {
+      let showing = true;
+      const shown = inTasks(steps("show", 10_000), () => showing);
+      expect(await inTasks(steps("save", 4), () => worked.length < 3, true)).toBeNull();
+      expect(worked).not.toContain("save");
+      // At once, not only when it would go on: its account's files wait for it to be removed.
+      expect(worked.length).toBeLessThan(10);
+      showing = false;
+      expect(await shown).toBeNull();
+    });
+
+    it("go on after a while beside work that never ends", async () => {
+      let showing = true;
+      const shown = inTasks(steps("show", 1_000_000), () => showing);
+      expect(await inTasks(steps("save", 4), () => true, true)).toBe("save");
+      showing = false;
+      expect(await shown).toBeNull();
+    });
   });
 });

@@ -331,19 +331,25 @@ export function* combineSteps(parts: readonly Labelled[]): Steps<Library> {
 /** How long one task works through steps before it lets taps through; chosen, not measured. */
 const TASK_MS = 8;
 
+/** How long steps that go last make way: someone who keeps searching mustn't hold a save up. */
+const LAST_MS = 5000;
+
 /** How many `inTasks` are under way, those that go `last` left out. */
 let ahead = 0;
 
 /**
  * Works `steps` out a few slices per task, starting in the next one, so the JS thread handles
  * taps and paints between them. Resolves null, leaving them unfinished, once `wanted` fails.
- * Steps that go `last`, which no screen waits for, pause while any others are worked out.
+ * Steps that go `last`, which no screen waits for, pause while any others are worked out, until
+ * `LAST_MS` after they were asked for.
  */
 export async function inTasks<A>(
   steps: Steps<A>,
   wanted: () => boolean,
   last = false,
 ): Promise<A | null> {
+  const shares = Date.now() + LAST_MS;
+
   if (!last) ahead++;
 
   try {
@@ -352,8 +358,9 @@ export async function inTasks<A>(
 
       if (!wanted()) return null;
 
-      if (last && ahead > 0) continue;
       const started = Date.now();
+
+      if (last && ahead > 0 && started < shares) continue;
 
       do {
         const next = steps.next();

@@ -955,7 +955,8 @@ describe("a large provider's lists", () => {
   });
 
   it("shows the channels, movies and series before it copies them to the phone", async () => {
-    const panel = await panelFor(BIG, SIZE);
+    // Worked out within the five seconds of this clock that a copy waits.
+    const panel = await panelFor(BIG, { channels: 150, titles: 750 });
     slowClock();
     const app = await launch();
     const showing = new Map<string, boolean>();
