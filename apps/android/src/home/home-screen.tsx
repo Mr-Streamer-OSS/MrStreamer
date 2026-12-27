@@ -11,7 +11,7 @@ import type { ChannelRow, Sources } from "../connect/sources.ts";
 import { libraryIntents } from "../library/intents.ts";
 import { Poster, TextButton, typeScale } from "../library/parts.tsx";
 import { library } from "../library/runtime.ts";
-import { versionMemory } from "../library/versions.ts";
+import { readableFallbackVersion, versionMemory } from "../library/versions.ts";
 import { FitSheet, Snackbar, useGaps, useLargeText } from "../live/chrome.tsx";
 import { t as live } from "../live/copy.ts";
 import { identity, playIntent, resolve, type Entry } from "../live/model.ts";
@@ -100,19 +100,11 @@ function openMovie(title: Title) {
     writeJson: storage.writeJson,
   }).get(title.key);
 
-  const remembered = rememberedKey
-    ? listed.versions.find((v) => ownedKey(v) === rememberedKey)
-    : undefined;
-
-  const rememberedReadable =
-    remembered !== undefined && active.reader(remembered.subscriptionId) !== undefined;
-
-  const defaultReadable = active.reader(listed.subscriptionId) !== undefined;
-
-  const fallback =
-    rememberedReadable || (!remembered && defaultReadable)
-      ? undefined
-      : { subscriptionId: title.subscriptionId, id: title.id };
+  const fallback = readableFallbackVersion(
+    listed,
+    (id) => active.reader(id) !== undefined,
+    rememberedKey,
+  );
 
   openDetails(title, fallback);
 }

@@ -7,6 +7,7 @@ import type { Json } from "@mrstreamer/contracts/json";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import type { OnDemandCatalogue, ProviderDetails } from "@mrstreamer/core/provider";
 import type { Sources } from "../src/connect/sources.ts";
+import type { NativePlayer } from "../src/player/native.ts";
 import { store } from "../src/platform/store.ts";
 
 // End-to-end Android Home recommendations tests: real library runtime, real androidMetadata port,
@@ -18,6 +19,12 @@ const files = vi.hoisted(() => new Map<string, string>());
 const bootstrap = vi.hoisted(() => ({ sources: {} }));
 const opened = vi.hoisted(() => [] as Href[]);
 const savedVersionsJson = vi.hoisted(() => ({ value: null as Json }));
+
+vi.mock("expo", () => ({
+  requireNativeModule: () => {
+    throw new Error("native unavailable");
+  },
+}));
 
 vi.mock("expo-file-system", () => {
   class MockFile {
@@ -344,6 +351,10 @@ const { libraryModel } = await import("../src/library/model.ts");
 const { library, resetLibraryMetadata, setLibraryMetadata } =
   await import("../src/library/runtime.ts");
 
+const { BrowseScreen } = await import("../src/library/screens.tsx");
+const { intentRegistry } = await import("../src/library/intents.ts");
+const { startEntries } = await import("../src/play-entry/entries.ts");
+const { playerOwner } = await import("../src/player/player.ts");
 const { viewing } = await import("../src/home/index.ts");
 
 const window = new Window();
@@ -933,7 +944,7 @@ describe("Android Home TMDB movie recommendations", () => {
     }
   }, 15_000);
 
-  it("does not block playback admission details on a stalled TMDB about lookup", async () => {
+  it("does not block production Play admission on a stalled TMDB about lookup", async () => {
     const stalled = new Promise<null>(() => {});
     const about = vi.fn(() => stalled);
     const reader = {};
@@ -959,10 +970,301 @@ describe("Android Home TMDB movie recommendations", () => {
 
     await model.refresh();
     const title = model.made("movie").list("all")[0]!;
-    const result = await model.details(title, undefined, { metadata: false });
-    expect(result.providerFailed).toBe(false);
-    expect(result.containers.get("m1")).toBe("mp4");
-    expect(about).not.toHaveBeenCalled();
+    const version = title.versions[0]!;
+    const intents = intentRegistry();
+    const admit = vi.fn(async () => true);
+
+    const native: NativePlayer = {
+      admit,
+      pause: async () => true,
+      resume: async () => true,
+      seek: async () => true,
+      setSpeed: async () => true,
+      setQuality: async () => true,
+      stop: async () => true,
+      capabilities: () => ({ containers: [], decoders: {} }),
+      addListener: () => ({ remove() {} }),
+    };
+
+    const player = playerOwner(native, async () => ({
+      url: "https://fixture.invalid/file",
+      headers: {},
+      format: "progressive",
+      mode: "title",
+      startMs: 0,
+    }));
+
+    const open = vi.fn();
+    const refused = vi.fn();
+
+    const stop = startEntries({
+      intents,
+      player,
+      library: () => model,
+      open,
+      refused,
+      progress: async () => [],
+      subscribe: () => () => {},
+    });
+
+    try {
+      intents.state.get().play?.(
+        {
+          kind: "title",
+          sourceId: "source",
+          media: "movie",
+          id: "m1",
+          container: "mp4",
+          title: title.title,
+        },
+        {
+          kind: "movie",
+          sourceId: "source",
+          titleKey: title.key,
+          titleId: title.id,
+          version,
+        },
+      );
+
+      await vi.waitFor(() => expect(admit).toHaveBeenCalledTimes(1), { timeout: 2000 });
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(refused).not.toHaveBeenCalled();
+      expect(about).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
+  it("preserves recovered cached entries on retry after a transient read failure, keeps cached 404s ready on relaunch, and settles movie failures while series requests are held", async () => {
+    const tmdb = await startTestTmdb([
+      { id: "101", name: "Fresh Film", popularity: 90 },
+      { id: "202", name: "Earlier Saved Film", popularity: 50 },
+    ]);
+
+    try {
+      const now = 1_793_700_100_000;
+
+      // 1) Transient cache read failure followed by recovery + retry must preserve movie 202.
+      let diskFile: Json = {
+        version: 1,
+        entries: {
+          "movie:202": {
+            at: now - 10_000,
+            genres: [18],
+            language: "en",
+            popularity: 50,
+            rating: 7.9,
+            votes: 250,
+            collection: null,
+            backdrop: null,
+            names: { en: "Earlier Saved Film" },
+            original: "Earlier Saved Film",
+          },
+        },
+        services: null,
+      };
+
+      let failRead = true;
+
+      const recoveringPort = createAndroidMetadata({
+        key: "test-key",
+        api: tmdb.url,
+        now: () => now,
+        read: async () => {
+          if (failRead) throw new Error("EIO transient");
+
+          return structuredClone(diskFile);
+        },
+        write: async (next) => {
+          diskFile = structuredClone(next);
+        },
+      })!;
+
+      recoveringPort.want?.([{ kind: "movie", tmdbId: "101", addedAt: 2000 }], "en");
+      await vi.waitFor(() => expect(recoveringPort.lookupState?.()).toBe("ready"), {
+        timeout: 5000,
+      });
+
+      // Storage recovers; retry reloads earlier movie 202 and merges 101 instead of erasing 202.
+      failRead = false;
+      recoveringPort.retry?.();
+      await vi.waitFor(
+        () => {
+          expect(recoveringPort.facts?.get("movie", "202")).not.toBeNull();
+          expect(recoveringPort.facts?.get("movie", "101")).not.toBeNull();
+        },
+        { timeout: 5000 },
+      );
+      await recoveringPort.close?.();
+
+      const parsedDisk = type({ entries: type({ "[string]": "unknown" }) })(diskFile);
+
+      if (parsedDisk instanceof type.errors) throw new Error("Expected saved metadata file");
+      expect(parsedDisk.entries["movie:202"]).toBeDefined();
+      expect(parsedDisk.entries["movie:101"]).toBeDefined();
+
+      // 2) A cached 404 (missing: true) stays ready across relaunch and remove/re-add.
+      let missingDisk: Json = null;
+
+      const firstMissing = createAndroidMetadata({
+        key: "test-key",
+        api: tmdb.url,
+        now: () => now,
+        read: async () => structuredClone(missingDisk),
+        write: async (next) => {
+          missingDisk = structuredClone(next);
+        },
+      })!;
+
+      firstMissing.want?.([{ kind: "movie", tmdbId: "40404", addedAt: 1000 }], "en");
+      await vi.waitFor(() => expect(firstMissing.lookupState?.()).toBe("ready"), { timeout: 5000 });
+      await firstMissing.close?.();
+
+      let relaunchCalls = 0;
+
+      const relaunched = createAndroidMetadata({
+        key: "test-key",
+        api: tmdb.url,
+        now: () => now,
+        fetch: async (input, init) => {
+          if (String(input).includes("/movie/40404")) relaunchCalls += 1;
+
+          return fetch(input, init);
+        },
+        read: async () => structuredClone(missingDisk),
+        write: async () => {},
+      })!;
+
+      relaunched.want?.([{ kind: "movie", tmdbId: "40404", addedAt: 1000 }], "en");
+      await vi.waitFor(() => expect(relaunched.lookupState?.()).toBe("ready"), { timeout: 5000 });
+      // Remove and re-add the same 404 movie: still stays ready without false failure.
+      relaunched.want?.([], "en");
+      relaunched.want?.([{ kind: "movie", tmdbId: "40404", addedAt: 1000 }], "en");
+      await vi.waitFor(() => expect(relaunched.lookupState?.()).toBe("ready"), { timeout: 5000 });
+      expect(relaunchCalls).toBe(0);
+      await relaunched.close?.();
+
+      // 3) Movie failure settles into "failed" even while a series lookup is held indefinitely.
+      let releaseSeries!: () => void;
+
+      const mixedPort = createAndroidMetadata({
+        key: "test-key",
+        api: tmdb.url,
+        now: () => now,
+        fetch: async (input, init) => {
+          const url = String(input);
+
+          if (url.includes("/tv/")) {
+            return new Promise<Response>((resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+                once: true,
+              });
+              releaseSeries = () => resolve(Response.json({ status_code: 34 }, { status: 404 }));
+            });
+          }
+
+          return Response.json({ status_code: 11 }, { status: 500 });
+        },
+        read: async () => null,
+        write: async () => {},
+      })!;
+
+      mixedPort.want?.(
+        [
+          { kind: "movie", tmdbId: "101", addedAt: 2000 },
+          { kind: "tv", tmdbId: "700", addedAt: 3000 },
+        ],
+        "en",
+      );
+
+      await vi.waitFor(() => expect(mixedPort.lookupState?.()).toBe("failed"), { timeout: 8000 });
+      // Identical demand while the series is still held preserves failed state.
+      mixedPort.want?.(
+        [
+          { kind: "movie", tmdbId: "101", addedAt: 2000 },
+          { kind: "tv", tmdbId: "700", addedAt: 3000 },
+        ],
+        "en",
+      );
+      expect(mixedPort.lookupState?.()).toBe("failed");
+      releaseSeries?.();
+      await mixedPort.close?.();
+    } finally {
+      await tmdb.close();
+    }
+  }, 15_000);
+
+  it("opens a readable version from the expanded Movies For you browse shelf when the default provider lost login", async () => {
+    const tmdb = await startTestTmdb([{ id: "502", name: "Browse Fallback Film", popularity: 91 }]);
+
+    try {
+      const port = createAndroidMetadata({
+        key: "test-key",
+        api: tmdb.url,
+        read: async () => null,
+        write: async () => {},
+      })!;
+
+      setLibraryMetadata(port);
+
+      const readerB = {
+        onDemandCatalogue: async () =>
+          makeCatalogue([
+            { id: "b-2", name: "Browse Fallback Film (EN)", tmdbId: "502", addedAt: 1000 },
+          ]),
+        movieDetails: async () => emptyDetails,
+        seriesDetails: async () => emptyDetails,
+      };
+
+      let alphaSignedIn = true;
+
+      const readerA = {
+        onDemandCatalogue: async () =>
+          makeCatalogue([
+            { id: "a-2", name: "Browse Fallback Film (EN)", tmdbId: "502", addedAt: 2000 },
+          ]),
+        movieDetails: async () => emptyDetails,
+        seriesDetails: async () => emptyDetails,
+      };
+
+      const state = store<Sources>({
+        kind: "ready",
+        sources: [
+          { id: "alpha", label: "Alpha", kind: "xtream", channels: { kind: "ready", rows: [] } },
+          { id: "beta", label: "Beta", kind: "xtream", channels: { kind: "ready", rows: [] } },
+        ],
+      });
+
+      Object.assign(bootstrap.sources, {
+        state,
+        onDemand: (id: string) =>
+          id === "alpha" ? (alphaSignedIn ? readerA : null) : id === "beta" ? readerB : null,
+        retry: () => {},
+      });
+
+      const model = library();
+      await vi.waitFor(() => expect(port.lookupState?.()).toBe("ready"), { timeout: 5000 });
+      alphaSignedIn = false;
+      savedVersionsJson.value = { "movie:tmdb:502": "alpha:a-2" };
+      await model.refresh();
+
+      const container = window.document.createElement("div");
+      window.document.body.append(container);
+      root = createRoot(container);
+      act(() => root?.render(createElement(BrowseScreen, { kind: "movie", model })));
+
+      await vi.waitFor(() => expect(buttonNamed(container, "Browse Fallback Film")).toBeDefined(), {
+        timeout: 5000,
+      });
+      act(() => buttonNamed(container, "Browse Fallback Film")!.click());
+      expect(opened.at(-1)).toEqual({
+        pathname: "/home/library/details",
+        params: { kind: "movie", title: "movie:tmdb:502", requested: "beta:b-2" },
+      });
+    } finally {
+      setLibraryMetadata(undefined);
+      await tmdb.close();
+    }
   });
 
   it("withdraws removed source demand immediately and never overwrites an unreadable cache file", async () => {

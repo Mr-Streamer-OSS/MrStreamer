@@ -1,8 +1,10 @@
 import type { Json } from "@mrstreamer/contracts/json";
 import type { TitleKind } from "@mrstreamer/contracts/ondemand";
 import { defined } from "@mrstreamer/core/defined";
-import { metadataStore, type MetadataFile, type Wanted } from "@mrstreamer/core/metadata/store";
+import { TMDB_EXPIRE_MS } from "@mrstreamer/core/metadata/policy";
+import { MetadataFile, metadataStore, type Wanted } from "@mrstreamer/core/metadata/store";
 import { tmdb, TmdbError, type Tmdb, type TmdbKind } from "@mrstreamer/core/metadata/tmdb";
+import { type } from "arktype";
 import type { MetadataLookupState, MetadataPort } from "./model.ts";
 
 // Android's TMDB metadata owner, reusing core's shared metadataStore and tmdb client as iOS does
@@ -49,6 +51,22 @@ async function writeCache(contents: MetadataFile): Promise<void> {
 
 const tmdbKind = (kind: TitleKind): TmdbKind => (kind === "movie" ? "movie" : "tv");
 
+function sameWanted(a: readonly Wanted[], b: readonly Wanted[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((item, index) => {
+      const other = b[index];
+
+      return (
+        other !== undefined &&
+        item.kind === other.kind &&
+        item.tmdbId === other.tmdbId &&
+        item.addedAt === other.addedAt
+      );
+    })
+  );
+}
+
 export interface AndroidMetadataOptions {
   readonly key?: string;
   readonly api?: string | undefined;
@@ -78,39 +96,85 @@ export function createAndroidMetadata(
 
   const rawRead = options.read ?? readCache;
   const rawWrite = options.write ?? writeCache;
+  const now = options.now ?? Date.now;
+  const region = options.region ?? deviceRegion();
 
   let contentRevision = 0;
   let hasContent = false;
   let cacheUnreadable = false;
   let refused = false;
   let titlesDone = false;
+  let moviesSettled = false;
+  let closed = false;
+  let runToken = 0;
+  let inFlightMovies = 0;
+  let recovering: Promise<void> | null = null;
   let lastWanted: readonly Wanted[] = [];
   let lastLanguage = "en";
   let lastLookupState: MetadataLookupState = "idle";
   const wantedMovies = new Set<string>();
   const answeredMovies = new Set<string>();
+  const cachedMissingMovies = new Map<string, number>();
   const failedMovies = new Set<string>();
+  const settledFailedMovies = new Set<string>();
+  const movieAttempts = new Map<string, number>();
   const listeners = new Set<() => void>();
 
   const emit = () => {
     for (const listener of [...listeners]) listener();
   };
 
+  function recordMissingFromCache(raw: Json) {
+    if (raw === null) return;
+    const parsed = MetadataFile()(raw);
+
+    if (parsed instanceof type.errors) return;
+
+    for (const [entryKey, entry] of Object.entries(parsed.entries)) {
+      if (entryKey.startsWith("movie:") && entry.missing === true) {
+        if (now() - entry.at < TMDB_EXPIRE_MS) {
+          cachedMissingMovies.set(entryKey.slice("movie:".length), entry.at);
+        }
+      }
+    }
+  }
+
+  function isKnownMovie(id: string): boolean {
+    if (answeredMovies.has(id) || currentStore.get("movie", id) !== null) return true;
+    const missingAt = cachedMissingMovies.get(id);
+
+    return missingAt !== undefined && now() - missingAt < TMDB_EXPIRE_MS;
+  }
+
   function hasUnansweredMovie(): boolean {
     for (const id of wantedMovies) {
-      if (!answeredMovies.has(id) && store.get("movie", id) === null) return true;
+      if (!isKnownMovie(id)) return true;
     }
 
     return false;
   }
 
+  function allMoviesSettled(): boolean {
+    if (inFlightMovies > 0) return false;
+
+    for (const id of wantedMovies) {
+      if (settledFailedMovies.has(id)) continue;
+
+      if (failedMovies.has(id)) return false;
+
+      if (!isKnownMovie(id)) return false;
+    }
+
+    return true;
+  }
+
   function computeLookupState(): MetadataLookupState {
     if (wantedMovies.size === 0) return "idle";
-    const status = store.status();
+    const status = currentStore.status();
 
     if (refused || status.refused) return "refused";
 
-    if (titlesDone || !status.fetching) {
+    if (moviesSettled || titlesDone || !status.fetching) {
       if (failedMovies.size > 0 || hasUnansweredMovie()) return "failed";
 
       return "ready";
@@ -128,21 +192,42 @@ export function createAndroidMetadata(
     }
   }
 
+  function updateMovieSettlement() {
+    if (!moviesSettled && wantedMovies.size > 0 && allMoviesSettled()) {
+      moviesSettled = true;
+      syncLookupState();
+    }
+  }
+
   // Observe movie detail outcomes and the fetchTitles -> fetchServices boundary directly so movie
-  // renewal failures and service-crawl delays never hide a failed movie lookup on Home.
+  // renewal failures, slow series and service crawls never hide a failed movie lookup on Home.
   const trackedClient: Tmdb = {
     ...rawClient,
     async details(kind, id, language, signal) {
+      const token = runToken;
+
+      if (kind === "movie") inFlightMovies += 1;
+
       try {
         const result = await rawClient.details(kind, id, language, signal);
 
-        if (kind === "movie" && !signal?.aborted) {
+        if (kind === "movie" && token === runToken)
+          inFlightMovies = Math.max(0, inFlightMovies - 1);
+
+        if (kind === "movie" && !signal?.aborted && token === runToken) {
           failedMovies.delete(id);
+          settledFailedMovies.delete(id);
+          movieAttempts.delete(id);
+          cachedMissingMovies.delete(id);
           answeredMovies.add(id);
+          updateMovieSettlement();
         }
 
         return result;
       } catch (cause) {
+        if (kind === "movie" && token === runToken)
+          inFlightMovies = Math.max(0, inFlightMovies - 1);
+
         if (signal?.aborted) throw cause;
 
         if (cause instanceof TmdbError && cause.failure.kind === "refused") {
@@ -151,67 +236,107 @@ export function createAndroidMetadata(
           throw cause;
         }
 
-        if (kind === "movie") {
+        if (kind === "movie" && token === runToken) {
           if (cause instanceof TmdbError && cause.failure.kind === "missing") {
             failedMovies.delete(id);
+            settledFailedMovies.delete(id);
+            movieAttempts.delete(id);
+            cachedMissingMovies.set(id, now());
             answeredMovies.add(id);
           } else {
             failedMovies.add(id);
+            const tries = (movieAttempts.get(id) ?? 0) + 1;
+            movieAttempts.set(id, tries);
+
+            if (tries >= 3) settledFailedMovies.add(id);
           }
+
+          updateMovieSettlement();
         }
 
         throw cause;
       }
     },
-    services(kind, region, signal) {
+    services(kind, watchRegion, signal) {
       if (!signal?.aborted && !titlesDone) {
         titlesDone = true;
+        moviesSettled = true;
         syncLookupState();
       }
 
-      return rawClient.services(kind, region, signal);
+      return rawClient.services(kind, watchRegion, signal);
     },
   };
 
-  const store = metadataStore({
-    read: async () => {
-      try {
-        const value = await rawRead();
-        cacheUnreadable = false;
+  function makeStore(readSource: () => Promise<Json>) {
+    let storeCanWrite = true;
 
-        return value;
-      } catch (cause) {
-        cacheUnreadable = true;
-        throw cause;
-      }
-    },
-    write: async (contents) => {
-      if (cacheUnreadable) throw new Error("Metadata cache unreadable");
+    const created = metadataStore({
+      read: async () => {
+        try {
+          const value = await readSource();
+          recordMissingFromCache(value);
+          cacheUnreadable = false;
 
-      await rawWrite(contents);
-    },
-    client: trackedClient,
-    region: options.region ?? deviceRegion(),
-    ...defined({ now: options.now }),
-    onChange: ({ content }) => {
-      if (content) {
-        hasContent = true;
-        contentRevision += 1;
-      }
+          return value;
+        } catch (cause) {
+          storeCanWrite = false;
+          cacheUnreadable = true;
+          throw cause;
+        }
+      },
+      write: async (contents) => {
+        if (!storeCanWrite || cacheUnreadable) throw new Error("Metadata cache unreadable");
 
-      const status = store.status();
+        await rawWrite(contents);
+      },
+      client: trackedClient,
+      region,
+      ...defined({ now: options.now }),
+      onChange: ({ content }) => {
+        if (currentStore !== created) return;
 
-      if (!status.fetching) titlesDone = true;
+        if (content) {
+          hasContent = true;
+          contentRevision += 1;
+        }
 
-      const nextState = computeLookupState();
-      const stateChanged = nextState !== lastLookupState;
-      lastLookupState = nextState;
+        const status = created.status();
 
-      if (content || stateChanged) emit();
-    },
-  });
+        if (!status.fetching) {
+          titlesDone = true;
+          moviesSettled = true;
+        }
+
+        const nextState = computeLookupState();
+        const stateChanged = nextState !== lastLookupState;
+        lastLookupState = nextState;
+
+        if (content || stateChanged) emit();
+      },
+    });
+
+    return created;
+  }
+
+  let currentStore = makeStore(rawRead);
 
   function beginDemand(titles: readonly Wanted[], language: string, forceRestart = false) {
+    if (closed) return;
+
+    // Identical demand while already running preserves movie/title settlement state.
+    if (
+      !forceRestart &&
+      currentStore.status().fetching &&
+      lastLanguage === language &&
+      sameWanted(lastWanted, titles)
+    ) {
+      lastWanted = titles;
+      currentStore.want(titles, language);
+
+      return;
+    }
+
     lastWanted = titles;
     lastLanguage = language;
     wantedMovies.clear();
@@ -224,41 +349,79 @@ export function createAndroidMetadata(
       if (!wantedMovies.has(id)) failedMovies.delete(id);
     }
 
+    for (const id of [...settledFailedMovies]) {
+      if (!wantedMovies.has(id)) settledFailedMovies.delete(id);
+    }
+
     for (const id of [...answeredMovies]) {
       if (!wantedMovies.has(id)) answeredMovies.delete(id);
     }
 
+    runToken += 1;
+    inFlightMovies = 0;
+    movieAttempts.clear();
+
     if (forceRestart) {
       failedMovies.clear();
+      settledFailedMovies.clear();
       titlesDone = false;
+      moviesSettled = false;
 
-      if (cacheUnreadable) {
-        void rawRead().then(
-          () => {
-            cacheUnreadable = false;
-          },
-          () => {},
-        );
-      }
-
-      // Abort any in-progress services crawl so failed movies are retried immediately.
-      if (store.status().fetching) store.want([], language);
+      // Abort any in-progress services or series crawl so failed movies retry immediately.
+      if (currentStore.status().fetching) currentStore.want([], language);
     } else if (titles.length > 0) {
       titlesDone = false;
+      moviesSettled = false;
     }
 
-    store.want(titles, language);
+    currentStore.want(titles, language);
 
-    if (!store.status().fetching) titlesDone = true;
+    if (!currentStore.status().fetching) {
+      titlesDone = true;
+      moviesSettled = true;
+    }
+
     syncLookupState();
+  }
+
+  function retryWithRecovery() {
+    if (closed || lastWanted.length === 0) return;
+
+    if (!cacheUnreadable) {
+      beginDemand(lastWanted, lastLanguage, true);
+
+      return;
+    }
+
+    if (recovering) return;
+
+    // Re-read the cache file before permitting writes; only a fresh store seeded with the
+    // recovered file may save, so an incomplete store never overwrites earlier cached entries.
+    recovering = rawRead()
+      .then(
+        (recovered) => {
+          if (closed) return;
+          const previous = currentStore;
+          currentStore = makeStore(async () => recovered);
+          cacheUnreadable = false;
+          void previous.close().catch(() => undefined);
+          beginDemand(lastWanted, lastLanguage, true);
+        },
+        () => {
+          if (!closed) beginDemand(lastWanted, lastLanguage, true);
+        },
+      )
+      .finally(() => {
+        recovering = null;
+      });
   }
 
   return {
     facts: {
-      get: (kind, id) => (hasContent ? store.get(kind, id) : null),
-      name: (kind, id, lang) => (hasContent ? store.name(kind, id, lang) : null),
-      services: (kind) => (hasContent ? store.services(kind) : []),
-      expiresAt: (kind, id) => (hasContent ? store.expiresAt(kind, id) : Infinity),
+      get: (kind, id) => (hasContent ? currentStore.get(kind, id) : null),
+      name: (kind, id, lang) => (hasContent ? currentStore.name(kind, id, lang) : null),
+      services: (kind) => (hasContent ? currentStore.services(kind) : []),
+      expiresAt: (kind, id) => (hasContent ? currentStore.expiresAt(kind, id) : Infinity),
     },
     revision: () => contentRevision,
     subscribe(listener) {
@@ -272,10 +435,7 @@ export function createAndroidMetadata(
       beginDemand(titles, language, false);
     },
     lookupState: () => lastLookupState,
-    retry() {
-      if (lastWanted.length === 0) return;
-      beginDemand(lastWanted, lastLanguage, true);
-    },
+    retry: retryWithRecovery,
     async about(kind, id, language) {
       try {
         return await rawClient.about(tmdbKind(kind), id, language);
@@ -284,6 +444,11 @@ export function createAndroidMetadata(
         throw cause;
       }
     },
-    close: () => store.close(),
+    async close() {
+      closed = true;
+
+      if (recovering) await recovering.catch(() => undefined);
+      await currentStore.close();
+    },
   };
 }
