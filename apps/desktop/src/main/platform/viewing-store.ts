@@ -54,7 +54,6 @@ import {
   type AccountEvent,
   type ChannelEvent,
   type MarkEvent,
-  type StoredChannel,
   type StoredFilmMark,
   type TitleEvent,
   type ViewingEvent,
@@ -74,10 +73,13 @@ import {
   type TitleRow,
 } from "@mrstreamer/core/viewing/titles";
 import {
-  merged,
+  CONTINUE_WINDOW,
+  joined,
   place,
   project,
+  RECENT_TITLES,
   remembered,
+  type AccountViewing,
   type ChangedMarks,
   type Placed,
   type Projected,
@@ -212,9 +214,6 @@ const SCHEMA = `
 /** The tables that hold an account's marks, each with an `account` column: erasing takes both. */
 const MARK_TABLES = ["marked_episodes", "marked_series", "marked_movies"] as const;
 
-/** How many of an account's most recent titles Continue watching looks at. */
-const CONTINUE_WINDOW = 2000;
-
 const Ids = lazy(() => type("string.json.parse").pipe(type("string[]")));
 
 const EventRow = lazy(() =>
@@ -339,12 +338,7 @@ const PlacedRow = lazy(() =>
 );
 
 /** What an account's title rows and marks add up to: a few short lists. */
-interface Summary {
-  readonly continueWatching: readonly RawProgress[];
-  readonly recentTitles: readonly RawProgress[];
-  /** Each marked series' latest mark and where the series goes on, most recent first. */
-  readonly marked: readonly Omit<StoredViewing["marked"][number], "account">[];
-}
+type Summary = Pick<AccountViewing, "continueWatching" | "recentTitles" | "marked">;
 
 const TitleRowSchema = lazy(() =>
   jsonRow(
@@ -875,7 +869,7 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
       continueWatching: continueWatching(rows, (id) => films.get(id) ?? null),
       recentTitles: rows
         .filter((row) => !row.hidden && (row.finished || row.position >= STARTED_SECONDS))
-        .slice(0, 32)
+        .slice(0, RECENT_TITLES)
         .map(({ hidden: _hidden, removedAt: _removedAt, ...progress }) => progress),
       marked: markedOf(account),
     };
@@ -906,54 +900,16 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     return summary;
   };
 
-  /** The records of `accounts` as one. One account's is its lists as they are stored. */
-  const read = (accounts: readonly string[]): StoredViewing => {
-    const records = accounts.map((account) => ({
-      account,
-      ...listsOf(account),
-      ...summaryOf(account),
-    }));
-
-    const several = records.length > 1;
-
-    const list = (of: "favourites" | "recent"): StoredChannel[] =>
-      several
-        ? merged(
-            records.map(({ account, state }) => ({
-              account,
-              ids: state[of],
-              placed: placedOf(account)[of],
-            })),
-            of === "favourites" ? 1 : -1,
-          )
-        : records.flatMap(({ account, state }) => state[of].map((id) => ({ account, id })));
-
-    const continuing = records.flatMap(({ account, continueWatching }) =>
-      continueWatching.map((progress) => ({ account, progress })),
+  /** The records of `accounts` as one. */
+  const read = (accounts: readonly string[]): StoredViewing =>
+    joined(
+      accounts.map((account) => ({
+        account,
+        ...listsOf(account),
+        ...summaryOf(account),
+        placed: () => placedOf(account),
+      })),
     );
-
-    const marks = records.flatMap(({ account, marked }) =>
-      marked.map((each) => ({ account, ...each })),
-    );
-
-    return {
-      favourites: list("favourites"),
-      recent: list("recent"),
-      continueWatching: several
-        ? continuing.sort((a, b) => b.progress.at - a.progress.at).slice(0, CONTINUE_OFFERED)
-        : continuing,
-      marked: several
-        ? marks.sort((a, b) => b.mark.at - a.mark.at).slice(0, CONTINUE_OFFERED)
-        : marks,
-      recentTitles: records
-        .flatMap(({ account, recentTitles }) =>
-          recentTitles.map((progress) => ({ account, progress })),
-        )
-        .sort((a, b) => b.progress.at - a.progress.at)
-        .slice(0, 32),
-      sequence: Math.max(0, ...records.map((record) => record.sequence)),
-    };
-  };
 
   /**
    * Appends `events`, each to its account's record and in the order given, and stores the state

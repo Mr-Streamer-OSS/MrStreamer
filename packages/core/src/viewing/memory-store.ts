@@ -11,7 +11,17 @@ import { CONTINUE_OFFERED } from "@mrstreamer/contracts/viewing";
 import * as Effect from "effect/Effect";
 import { Failed, failedWith } from "../failure.ts";
 import { goesOn, leading, standing, type SeriesMarks } from "./marks.ts";
-import { merged, place, project, remembered, type Placed, type Remembered } from "./project.ts";
+import {
+  CONTINUE_WINDOW,
+  joined,
+  place,
+  project,
+  RECENT_TITLES,
+  remembered,
+  type AccountViewing,
+  type Placed,
+  type Remembered,
+} from "./project.ts";
 import {
   apply,
   emptyState,
@@ -20,7 +30,6 @@ import {
   isTitleEvent,
   type AccountEvent,
   type ChannelEvent,
-  type StoredChannel,
   type StoredFilmMark,
   type ViewingState,
 } from "./record.ts";
@@ -59,9 +68,6 @@ export type ViewingSnapshot = {
 
 /** Commands remembered as done. */
 const RECEIPTS = 500;
-
-/** Title rows read for Continue watching, most recent first, as the desktop's store reads them. */
-const CONTINUE_WINDOW = 2000;
 
 interface Account extends Remembered {
   state: ViewingState;
@@ -215,7 +221,7 @@ export function memoryViewingStore(deps: {
     },
   };
 
-  const readOne = (account: string) => {
+  const readOne = (account: string): AccountViewing => {
     const held = accounts.get(account) ?? fresh();
 
     // The latest first; of two saved at the same moment, the one written last.
@@ -246,58 +252,19 @@ export function memoryViewingStore(deps: {
 
     return {
       account,
-      held,
+      state: held.state,
+      sequence: held.sequence,
+      placed: () => held.placed,
       continueWatching: continueWatching(rows, (id) => held.films.get(id)?.at ?? null),
       recentTitles: rows
         .filter((row) => !row.hidden && (row.finished || row.position >= STARTED_SECONDS))
-        .slice(0, 32)
+        .slice(0, RECENT_TITLES)
         .map(strip),
       marked,
     };
   };
 
-  const read = (wanted: readonly string[]): StoredViewing => {
-    const records = wanted.map(readOne);
-    const several = records.length > 1;
-
-    const list = (of: "favourites" | "recent"): StoredChannel[] =>
-      several
-        ? merged(
-            records.map(({ account, held }) => ({
-              account,
-              ids: held.state[of],
-              placed: held.placed[of],
-            })),
-            of === "favourites" ? 1 : -1,
-          )
-        : records.flatMap(({ account, held }) => held.state[of].map((id) => ({ account, id })));
-
-    const continuing = records.flatMap(({ account, continueWatching }) =>
-      continueWatching.map((progress) => ({ account, progress })),
-    );
-
-    const marks = records.flatMap(({ account, marked }) =>
-      marked.map((each) => ({ account, ...each })),
-    );
-
-    return {
-      favourites: list("favourites"),
-      recent: list("recent"),
-      continueWatching: several
-        ? continuing.sort((a, b) => b.progress.at - a.progress.at).slice(0, CONTINUE_OFFERED)
-        : continuing,
-      marked: several
-        ? marks.sort((a, b) => b.mark.at - a.mark.at).slice(0, CONTINUE_OFFERED)
-        : marks,
-      recentTitles: records
-        .flatMap(({ account, recentTitles }) =>
-          recentTitles.map((progress) => ({ account, progress })),
-        )
-        .sort((a, b) => b.progress.at - a.progress.at)
-        .slice(0, 32),
-      sequence: Math.max(0, ...records.map(({ held }) => held.sequence)),
-    };
-  };
+  const read = (wanted: readonly string[]): StoredViewing => joined(wanted.map(readOne));
 
   /** Appends `events`, each to its account's record in the order given, as the tables would. */
   const append = (at: number, events: readonly AccountEvent[]) => {
