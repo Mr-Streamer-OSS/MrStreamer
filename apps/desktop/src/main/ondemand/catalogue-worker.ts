@@ -156,8 +156,6 @@ interface Loaded {
   readonly catalogueStamp?: string;
   readonly importRevision?: string;
   readonly catalogue: OnDemandCatalogue;
-  readonly movies: number;
-  readonly series: number;
 }
 
 /** Each subscription's lists, by its id, once read from disk or fetched. */
@@ -288,8 +286,6 @@ function remember(
       importRevision: importRevision || undefined,
     }),
     catalogue,
-    movies: catalogue.movies.length,
-    series: catalogue.series.length,
   };
 
   loaded.set(subscriptionId, kept);
@@ -754,8 +750,8 @@ function collectionsOf(found: Shown, kind: TitleKind): Collections {
 
 function statusOf(found: Loaded | null): WorkerStatus {
   return {
-    movies: found?.movies ?? 0,
-    series: found?.series ?? 0,
+    movies: found?.catalogue.movies.length ?? 0,
+    series: found?.catalogue.series.length ?? 0,
     fetchedAt: found?.fetchedAt ?? null,
     ...defined({
       catalogueStamp: found?.catalogueStamp || undefined,
@@ -791,7 +787,7 @@ async function refresh(args: WorkerCalls["refresh"]["args"]): Promise<null> {
     // while the other arrives.
     for (const list of args.account.kind === "m3u" ? [] : (["movies", "series"] as const)) {
       const mark = `${subscriptionId}:${list}`;
-      const lost = catalogue[list].length === 0 && (before?.[list] ?? 0) > 0;
+      const lost = catalogue[list].length === 0 && (before?.catalogue[list].length ?? 0) > 0;
 
       if (!lost || emptyBefore.has(mark)) {
         emptyBefore.delete(mark);
@@ -802,7 +798,7 @@ async function refresh(args: WorkerCalls["refresh"]["args"]): Promise<null> {
       throw new AppFailure({
         kind: "incomplete-catalogue",
         received: 0,
-        previous: before?.[list] ?? 0,
+        previous: before?.catalogue[list].length ?? 0,
         list,
       });
     }
@@ -957,15 +953,8 @@ const handlers: {
 
     return owners.map((owner) => {
       const member = found.members.find((each) => each.subscriptionId === owner.subscriptionId);
-      const status = statusOf(member ?? null);
 
-      return owner.approved === undefined
-        ? status
-        : {
-            ...status,
-            movies: member?.catalogue.movies.length ?? 0,
-            series: member?.catalogue.series.length ?? 0,
-          };
+      return statusOf(member ?? null);
     });
   },
   refresh,

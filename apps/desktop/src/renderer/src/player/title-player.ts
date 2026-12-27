@@ -904,8 +904,7 @@ function saveCopy(
   duration: number,
   background = false,
 ): Promise<boolean> {
-  const owner = "owner" in now ? (now.owner ?? null) : playOwner;
-  const captured: CopyNow = { ...now, owner };
+  const owner = now.owner ?? null;
 
   const progress = {
     id: now.copy,
@@ -956,7 +955,7 @@ function saveCopy(
                 return;
               }
 
-              void saveCopy(captured, position, duration, true);
+              void saveCopy(now, position, duration, true);
             }, retry);
           }, 10_000);
         };
