@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { renderPage, writePackages } from "../scripts/pages.ts";
+import { expandPartials, renderPage, writeFaqSchema, writePackages } from "../scripts/pages.ts";
 import { PACKAGE_ROUTES } from "../src/packages.ts";
 import { LATEST, installers, writeDownloads, type Downloads } from "../src/downloads.ts";
 import type { System } from "../src/system.ts";
@@ -11,7 +11,11 @@ import type { System } from "../src/system.ts";
 // marked as the script in the head marks it. What shows is what the stylesheet leaves on display.
 
 const root = join(import.meta.dirname, "..");
-const home = writePackages(readFileSync(join(root, "index.html"), "utf8"));
+
+const home = expandPartials(
+  writeFaqSchema(writePackages(readFileSync(join(root, "index.html"), "utf8"))),
+);
+
 const css = readFileSync(join(root, "src/styles.css"), "utf8");
 
 const STORE = "https://apps.microsoft.com/detail/9N45GG76ZP4T?referrer=appbadge";

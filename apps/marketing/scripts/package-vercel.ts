@@ -1,5 +1,5 @@
 import { type as arkType } from "arktype";
-import type { Json, JsonObject } from "../../../packages/contracts/src/json.ts";
+import type { Json } from "../../../packages/contracts/src/json.ts";
 // Packs the built site as Vercel's Build Output API, version 3, in .vercel/output/, and checks
 // the package before anything deploys it: `vercel deploy --prebuilt` uploads exactly this folder.
 //
@@ -204,37 +204,6 @@ try {
   }
 } catch {
   problems.push(`${LISTED["/"]} holds structured data that doesn't read.`);
-}
-
-// Search engines show FAQ answers only when the page shows the same questions: Home's FAQPage
-// data asks exactly the questions of its visible <summary> lines.
-const faq = [...home.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)]
-  .map(([, json = ""]): Json | undefined => {
-    try {
-      return JSON.parse(json);
-    } catch {
-      return undefined;
-    }
-  })
-  .find(
-    (data): data is JsonObject =>
-      arkType.keywords.object.root.allows(data) && "@type" in data && data["@type"] === "FAQPage",
-  );
-
-if (!faq) {
-  problems.push(`${LISTED["/"]} holds no FAQPage data that reads.`);
-} else {
-  const asked = (Array.isArray(faq["mainEntity"]) ? faq["mainEntity"] : []).map((question: Json) =>
-    arkType.keywords.object.root.allows(question) && "name" in question ? question.name : undefined,
-  );
-
-  const shown = [...home.matchAll(/<summary>(.*?)<\/summary>/gs)].map(([, text = ""]) =>
-    text.replace(/\s+/g, " ").trim(),
-  );
-
-  if (asked.length !== shown.length || shown.some((question) => !asked.includes(question))) {
-    problems.push(`${LISTED["/"]} asks other questions in its FAQ data than the page shows.`);
-  }
 }
 
 // Every Markdown page holds its source's headings, even without JavaScript.
