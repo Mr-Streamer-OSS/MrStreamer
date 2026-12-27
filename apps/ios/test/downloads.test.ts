@@ -1,6 +1,8 @@
 import { isCallable } from "../../../packages/contracts/src/callable.ts";
 import { type as arkType } from "arktype";
+import type { DownloadStatus } from "@mrstreamer/contracts/downloads";
 import type { Json } from "@mrstreamer/contracts/json";
+import type { RawTitleRef } from "@mrstreamer/contracts/ondemand";
 import {
   memory,
   native,
@@ -684,6 +686,127 @@ describe("downloads", { timeout: 30_000 }, () => {
     await app.removeDownload(first.id);
     await until(() => isComplete(app, theirs.id), "the second provider's copy");
     expect(app.downloadOf(movieRef(a))).toBeUndefined();
+  });
+
+  it("answers each exact title with its first record's shown download, as records and copies change", async () => {
+    await install();
+
+    const copyOf = (id: string, subscriptionId: string, title: RawTitleRef, excluded = false) => ({
+      id,
+      subscriptionId,
+      title,
+      container: "mp4",
+      about: {
+        name: id,
+        episodeName: null,
+        year: null,
+        duration: null,
+        originalLanguage: null,
+      },
+      artwork: { poster: false, wide: false },
+      state: "complete",
+      excluded,
+      size: 4,
+      received: 4,
+      restarted: false,
+      addedAt: 1,
+      completedAt: 1,
+      progress: null,
+    });
+
+    const part = (id: string) =>
+      ({ kind: "episode", id, seriesId: "9", season: 1, episode: Number(id) }) as const;
+
+    const items = [
+      copyOf("d-film", "a", { kind: "movie", id: "1" }),
+      copyOf("d-theirs", "b", part("1")),
+      copyOf("d-first", "a", part("1")),
+      copyOf("d-second", "a", part("1")),
+      copyOf("d-hidden", "a", part("2"), true),
+      copyOf("d-behind", "a", part("2")),
+      copyOf("d-gone", "a", part("3")),
+    ];
+
+    const saveCopy = (id: string) => {
+      folder(id).create({ intermediates: true, idempotent: true });
+      new DiskFile(folder(id), "media.mp4").writeSync("copy");
+    };
+
+    // Its file is gone, as is the second record's of the first episode.
+    for (const { id } of items) if (id !== "d-gone" && id !== "d-second") saveCopy(id);
+    new DiskFile(native.root, "documents", "downloads.json").writeSync(
+      JSON.stringify({ version: 1, items, forgetting: [] }),
+    );
+    const app = await launch();
+
+    const answers = () =>
+      [
+        { kind: "movie" as const, id: "1", subscriptionId: "a" },
+        { kind: "movie" as const, id: "1", subscriptionId: "b" },
+        { ...part("1"), subscriptionId: "a" },
+        { ...part("1"), subscriptionId: "b" },
+        { ...part("2"), subscriptionId: "a" },
+        { ...part("3"), subscriptionId: "a" },
+      ].map((ref) => {
+        const found = app.downloadOf(ref);
+
+        return found ? `${found.id} ${found.status.kind}` : null;
+      });
+
+    // The second episode's first record is hidden, and a later one doesn't stand in for it.
+    expect(answers()).toEqual([
+      "d-film complete",
+      null,
+      "d-first complete",
+      "d-theirs complete",
+      null,
+      "d-gone missing",
+    ]);
+
+    // The same records shown anew, once the third episode's file is back.
+    saveCopy("d-gone");
+    appGoes("background");
+    appGoes("active");
+    expect(answers()[5]).toBe("d-gone complete");
+
+    // Without the first record, the next one of that title answers.
+    await app.removeDownload("d-first");
+    expect(answers()).toEqual([
+      "d-film complete",
+      null,
+      "d-second missing",
+      "d-theirs complete",
+      null,
+      "d-gone complete",
+    ]);
+  });
+
+  it("answers a title from the list just told, at each of its transfer's updates", async () => {
+    const app = await installedApp();
+    const { a } = await withProviders(app);
+    const ref = movieRef(a);
+    one.stallMovieFile(movie().id, 20_000, 300);
+    const told: { answer: DownloadStatus | undefined; listed: DownloadStatus | undefined }[] = [];
+
+    const stop = app.onDownloads(() => {
+      const [listed] = app.downloadList().items;
+      told.push({ answer: app.downloadOf(ref)?.status, listed: listed?.status });
+    });
+
+    try {
+      expect(app.downloadOf(ref)).toBeUndefined();
+      const film = await app.addDownload(ref);
+      await until(() => isComplete(app, film.id), "the copy");
+      await app.removeDownload(film.id);
+      expect(app.downloadOf(ref)).toBeUndefined();
+    } finally {
+      stop();
+    }
+
+    expect(told.map((each) => each.answer)).toEqual(told.map((each) => each.listed));
+    expect(new Set(told.map((each) => each.answer?.kind))).toEqual(
+      new Set(["queued", "transferring", "complete", undefined]),
+    );
   });
 
   it("cancels a transfer under way: its request ends and nothing of it stays", async () => {
