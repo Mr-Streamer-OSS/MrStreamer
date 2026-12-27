@@ -1053,7 +1053,12 @@ it("replaces and removes metadata on mounted runtime details", async () => {
   };
 
   Object.assign(bootstrap.sources, {
-    state: store({ kind: "ready", sources: [{ id: "source", label: "Test", kind: "xtream" }] }),
+    state: store({
+      kind: "ready",
+      sources: [
+        { id: "source", label: "Test", kind: "xtream", channels: { kind: "ready", rows: [] } },
+      ],
+    }),
     onDemand: () => reader,
   });
   const { library, setLibraryMetadata } = await import("../src/library/runtime.ts");

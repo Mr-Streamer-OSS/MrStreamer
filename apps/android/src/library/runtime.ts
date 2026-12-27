@@ -1,6 +1,6 @@
 import { preview } from "../preview/session.ts";
 import { exampleLibrary } from "../preview/library.ts";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { store } from "../platform/store.ts";
 import { currentLanguage, onLanguageChange } from "@mrstreamer/core/i18n";
 import { sources } from "../bootstrap/sources.ts";
@@ -8,6 +8,49 @@ import { createAndroidMetadata } from "./metadata.ts";
 import { libraryModel, type MetadataPort, type LibrarySource } from "./model.ts";
 
 const revision = store(0);
+
+/** Whether a screen that shows titles has opened, from then on. */
+const opened = store(false);
+
+/**
+ * Resolves once source `id`'s channels are listed or failed, it is gone, or a screen that shows
+ * titles opens; rejects once `signal` aborts. The app opens on Live, and the movie and series
+ * lists, several times longer than the channels, would share the connection and the JS thread.
+ */
+function channelsFirst(id: string, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+
+    const loading = () => {
+      const state = sources.state.get();
+
+      return (
+        state.kind === "ready" &&
+        state.sources.some((source) => source.id === id && source.channels.kind === "loading")
+      );
+    };
+
+    const end = () => {
+      for (const stop of stops) stop();
+      signal.removeEventListener("abort", abort);
+    };
+
+    const abort = () => {
+      end();
+      reject(signal.reason);
+    };
+
+    const check = () => {
+      if (loading() && !opened.get()) return;
+      end();
+      resolve();
+    };
+
+    const stops = [sources.state.subscribe(check), opened.subscribe(check)];
+    signal.addEventListener("abort", abort);
+    check();
+  });
+}
 
 /** Undefined means use default env-backed TMDB metadata; null means explicitly disabled. */
 let metadataOverride: MetadataPort | null | undefined;
@@ -52,7 +95,10 @@ function resolveMetadata(): MetadataPort | undefined {
 export function library() {
   if (model) return model;
 
-  const made = libraryModel({
+  /** Aborted once another refresh begins or the library is replaced, which end its waits. */
+  let reading = new AbortController();
+
+  const listed = libraryModel({
     language: () => currentLanguage().locale.split("-")[0]!,
     metadata: resolveMetadata(),
     sources: () => {
@@ -70,7 +116,13 @@ export function library() {
                     id: source.id,
                     label: source.label,
                     reader,
-                    catalogue: () => reader.onDemandCatalogue(),
+                    catalogue: async () => {
+                      const { signal } = reading;
+                      await channelsFirst(source.id, signal);
+                      signal.throwIfAborted();
+
+                      return reader.onDemandCatalogue();
+                    },
                     details: (kind: "movie" | "series", id: string) =>
                       kind === "movie" ? reader.movieDetails(id) : reader.seriesDetails(id),
                   },
@@ -91,6 +143,20 @@ export function library() {
           });
     },
   });
+
+  const made: typeof listed = {
+    ...listed,
+    refresh() {
+      reading.abort();
+      reading = new AbortController();
+
+      return listed.refresh();
+    },
+    dispose() {
+      reading.abort();
+      listed.dispose();
+    },
+  };
 
   model = made;
 
@@ -140,6 +206,12 @@ export function useLibraryModel(injected?: ReturnType<typeof libraryModel>) {
 
   const browsing = useSyncExternalStore(preview.subscribe, preview.get);
   const active = injected ?? (browsing ? exampleLibrary : library());
+  const own = !injected && !browsing;
+
+  useEffect(() => {
+    if (own) opened.set(true);
+  }, [own]);
+
   useSyncExternalStore(
     active.metadata?.subscribe ?? noSubscription,
     active.metadata?.revision ?? noRevision,
