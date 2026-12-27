@@ -280,17 +280,16 @@ export function metadataStore(deps: MetadataDeps) {
     return at - now();
   }
 
-  /** Waits for a turn, and for a later one if TMDB asks to wait meanwhile. False once cancelled. */
-  async function turn(signal: AbortSignal): Promise<boolean> {
-    let paused: number;
+  /**
+   * Waits for a turn, `wait` ms away if it was taken already, and for a later one if TMDB asks to
+   * wait meanwhile. False once cancelled.
+   */
+  async function turn(signal: AbortSignal, wait = takeTurn()): Promise<boolean> {
+    const paused = pausedUntil;
 
-    do {
-      paused = pausedUntil;
+    if (!(await delay(wait, signal))) return false;
 
-      if (!(await delay(takeTurn(), signal))) return false;
-    } while (pausedUntil > paused);
-
-    return true;
+    return pausedUntil > paused ? turn(signal) : true;
   }
 
   /**
@@ -309,7 +308,7 @@ export function metadataStore(deps: MetadataDeps) {
         const item = items[next++] as T;
         const wait = takeTurn();
 
-        if (wait > 0 && !(await delay(wait, signal))) return;
+        if (wait > 0 && !(await turn(signal, wait))) return;
 
         if (signal.aborted || refused) return;
         await task(item);
@@ -483,14 +482,26 @@ export function metadataStore(deps: MetadataDeps) {
       .flatMap((kind) => lists[kind].map((service) => ({ kind, service })))
       .values();
 
+    /** Settles once the pages that failed are answered or given up; other services wait for it. */
+    let retried: Promise<unknown> = Promise.resolve();
+
     const lane = async () => {
       for (const { kind, service } of waiting) {
         for (let page = 1, pages = 1; page <= Math.min(pages, SERVICE_PAGES); page++) {
+          await retried;
+
           if (!(await turn(crawling))) return;
 
-          const found = await ask(crawling, () =>
-            client.onService(kind, service.id, deps.region, page, crawling),
+          const asked = ask(crawling, () =>
+            client
+              .onService(kind, service.id, deps.region, page, crawling)
+              .catch((cause): never => {
+                retried = Promise.all([retried, asked]);
+                throw cause;
+              }),
           );
+
+          const found = await asked;
 
           // An exhausted transient failure abandons this crawl, the other services with it:
           // partial membership must not replace a complete snapshot or receive another week of

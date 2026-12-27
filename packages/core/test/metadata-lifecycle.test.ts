@@ -612,6 +612,31 @@ describe("metadata closure and replacement boundaries", () => {
     await store.close();
   });
 
+  it("holds titles waiting for their turn back once TMDB asks to wait", async () => {
+    vi.useFakeTimers();
+    const from = Date.now();
+    const starts: number[] = [];
+
+    // The first title, asked at once, is told to wait 30 s while others wait for their turn.
+    const details = vi.fn<Tmdb["details"]>(async () => {
+      starts.push(Date.now() - from);
+
+      if (starts.length > 1) return answer();
+      await new Promise((done) => setTimeout(done, 10));
+      throw new TmdbError({ kind: "busy", retryAfter: 30 });
+    });
+
+    const { store } = open(clientWith(details));
+    store.want(Array.from({ length: 16 }, (_, i) => title(String(i + 1))));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(starts).toEqual([0]);
+    await finish(store);
+    expect(store.status().known).toBe(16);
+    // One by one after the wait, not all at once.
+    expect(starts.slice(1)).toEqual(Array.from({ length: 16 }, (_, i) => 30_010 + i * 25));
+    await store.close();
+  });
+
   it("uses at most eight concurrent requests and cancels every one at shutdown", async () => {
     vi.useFakeTimers();
     let inFlight = 0;

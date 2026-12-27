@@ -268,11 +268,11 @@ describe("reading several services at once", () => {
   it("starts at most 40 requests a second, retries included", async () => {
     vi.useFakeTimers();
 
-    // Answers take no time, and one service's pages each fail once.
+    // Answers take no time, and some pages of one service fail once.
     const { store, asked } = crawled({
       services: 3,
-      page: (service, _page, nth) =>
-        service === 0 && nth === 1
+      page: (service, page, nth) =>
+        service === 0 && page % 25 === 0 && nth === 1
           ? new TmdbError({ kind: "unavailable", detail: "HTTP 500" })
           : { ids: [], pages: 100 },
       took: () => 0,
@@ -280,7 +280,7 @@ describe("reading several services at once", () => {
 
     await vi.advanceTimersByTimeAsync(300_000);
     expect(store.status().fetching).toBe(false);
-    expect(asked).toHaveLength(400);
+    expect(asked).toHaveLength(304);
     expect(mostInASecond(asked.map(({ at }) => at))).toBeLessThanOrEqual(40);
   });
 
@@ -319,9 +319,29 @@ describe("reading several services at once", () => {
     expect(store.status().fetching).toBe(false);
     expect(shown).toEqual([]);
     expect(store.services("movie")).toEqual([]);
-    const tries = asked.filter(({ page }) => page === "1/3");
+    // Nothing else is asked from its first failure on.
+    const failed = asked.find(({ page }) => page === "1/3")!.at + 100;
+    expect(asked.filter(({ at }) => at > failed).map(({ page }) => page)).toEqual(["1/3", "1/3"]);
+  });
+
+  it("holds the others back until a page that failed is answered, then goes on", async () => {
+    vi.useFakeTimers();
+
+    const { store, asked } = crawled({
+      services: 4,
+      page: (service, page, nth) =>
+        service === 1 && page === 3 && nth < 3
+          ? new TmdbError({ kind: "unavailable", detail: "HTTP 500" })
+          : { ids: [`${service}-${page}`], pages: 10 },
+    });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    const tries = asked.filter(({ page }) => page === "1/3").map(({ at }) => at);
     expect(tries).toHaveLength(3);
-    expect(asked.filter(({ at }) => at > tries[2]!.at + 100)).toEqual([]);
+    const during = asked.filter(({ at }) => at > tries[0]! + 100 && at < tries[2]! + 100);
+    expect(during.map(({ page }) => page)).toEqual(["1/3", "1/3"]);
+    expect(asked).toHaveLength(42);
+    expect(store.services("movie").map(({ ids }) => ids.size)).toEqual([10, 10, 10, 10]);
   });
 
   it("gives new titles their turn at once while a service waits after a failure", async () => {
