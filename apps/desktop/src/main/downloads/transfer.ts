@@ -54,7 +54,10 @@ export const fileDisk: Disk = {
   size: (path) =>
     stat(path).then(
       (found) => found.size,
-      () => 0,
+      (cause: unknown) => {
+        if (errorCode(cause) === "ENOENT") return 0;
+        throw cause;
+      },
     ),
   free: (dir) =>
     statfs(dir).then(
@@ -103,7 +106,19 @@ export type TransferOutcome =
 export async function transfer(asked: TransferRequest): Promise<TransferOutcome> {
   const disk = asked.disk ?? fileDisk;
   const { signal } = asked;
-  const had = await disk.size(asked.part);
+  let had: number;
+
+  try {
+    had = await disk.size(asked.part);
+  } catch (cause) {
+    return (
+      writeFailure(cause) ?? {
+        kind: "failed",
+        failure: { kind: "folder", detail: messageOf(cause) },
+      }
+    );
+  }
+
   const known = asked.known;
   // What is there goes on only under the mark it was written under, and within its size.
   let from = known && had > 0 && had < known.size ? had : 0;
@@ -397,9 +412,15 @@ function ifRangeOf(mark: string): string | null {
   return Number.isFinite(modified) ? new Date(modified).toUTCString() : null;
 }
 
+function errorCode(cause: unknown): string | null {
+  return cause instanceof Error && "code" in cause && typeof cause.code === "string"
+    ? cause.code
+    : null;
+}
+
 /** What a failed write says of the disk or the folder, or null when it was something else. */
 function writeFailure(cause: unknown): TransferOutcome | null {
-  const code = cause instanceof Error && "code" in cause ? cause.code : null;
+  const code = errorCode(cause);
 
   if (code === "ENOSPC" || code === "EDQUOT") {
     return { kind: "failed", failure: { kind: "disk-full", needed: null } };
@@ -411,7 +432,8 @@ function writeFailure(cause: unknown): TransferOutcome | null {
     code === "EPERM" ||
     code === "EROFS" ||
     code === "ENOTDIR" ||
-    code === "EIO"
+    code === "EIO" ||
+    code === "EBUSY"
   ) {
     return { kind: "failed", failure: { kind: "folder", detail: messageOf(cause) } };
   }

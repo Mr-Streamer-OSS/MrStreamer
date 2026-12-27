@@ -1451,6 +1451,8 @@ export const fr: Translation = {
   "Destination is inside this copy": "La destination est dans cette copie",
   "Move cancelled; original copy kept": "Déplacement annulé ; copie originale conservée",
   "Destination unavailable": "Destination indisponible",
+  "Download folder unavailable. Reconnect it and try again.":
+    "Dossier de téléchargement indisponible. Reconnectez le disque et réessayez.",
   "Incomplete copy": "Copie incomplète",
   "Copy contains an unsupported file": "La copie contient un fichier non pris en charge",
   "Not a folder": "Ce n’est pas un dossier",

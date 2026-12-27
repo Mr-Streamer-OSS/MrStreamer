@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import * as Effect from "effect/Effect";
 import { CollectionCurrent } from "../src/main/services/collections.ts";
 import { CollectionsStore } from "../src/main/platform/collections-store.ts";
@@ -991,4 +993,67 @@ it("shares standing film state within a subscription while keeping quality/langu
     (await run(onDemand.collection({ ...query, filters: { quality: "4k", language: "en" } })))
       .total,
   ).toBe(0);
+});
+
+it("fails filterOptions and verified filters when reading verified_files fails, while keeping non-verified filters working", async () => {
+  const provider = await fakeProvider({ titles: 1 });
+  const seed = provider.titles.movies[0]!;
+  provider.serveTitles((all) => ({
+    ...all,
+    movies: [{ ...seed, id: 70001, name: "Verified Probe HD (EN)", tmdb: "" }],
+    series: [],
+  }));
+  const dir = await tempDir();
+  const app = await started(dir);
+
+  try {
+    const saved = await app.subscriptions.add(demoLogin(provider));
+    await app.titles.refresh(saved.id);
+
+    // Drop verified_files so VerifiedFiles.read fails with a SQLite error.
+    const db = new DatabaseSync(join(dir, "mrstreamer.db"));
+
+    try {
+      db.exec("drop table verified_files");
+    } finally {
+      db.close();
+    }
+
+    await expect(app.titles.filterOptions("movie")).rejects.toMatchObject({
+      error: { kind: "unexpected" },
+    });
+
+    await expect(
+      app.titles.collection({
+        kind: "movie",
+        id: "all",
+        offset: 0,
+        limit: 20,
+        filters: { verified: { kind: "audio", language: "en" } },
+      }),
+    ).rejects.toMatchObject({
+      error: { kind: "unexpected" },
+    });
+
+    await expect(
+      app.titles.searchKind("movie", "verified", {
+        verified: { kind: "audio", language: "en" },
+      }),
+    ).rejects.toMatchObject({
+      error: { kind: "unexpected" },
+    });
+
+    // Non-verified filters do not depend on verified_files.
+    expect(
+      await app.titles.collection({
+        kind: "movie",
+        id: "all",
+        offset: 0,
+        limit: 20,
+        filters: { quality: "hd" },
+      }),
+    ).toMatchObject({ total: 1 });
+  } finally {
+    await app.runtime.dispose();
+  }
 });

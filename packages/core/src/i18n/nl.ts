@@ -1386,6 +1386,8 @@ export const nl: Translation = {
   "Destination is inside this copy": "De bestemming staat in deze kopie",
   "Move cancelled; original copy kept": "Verplaatsen geannuleerd; originele kopie behouden",
   "Destination unavailable": "Bestemming niet beschikbaar",
+  "Download folder unavailable. Reconnect it and try again.":
+    "Downloadmap niet beschikbaar. Sluit de schijf opnieuw aan en probeer het opnieuw.",
   "Incomplete copy": "Onvolledige kopie",
   "Copy contains an unsupported file": "De kopie bevat een niet-ondersteund bestand",
   "Not a folder": "Geen map",

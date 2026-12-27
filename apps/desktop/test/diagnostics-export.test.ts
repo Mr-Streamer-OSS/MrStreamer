@@ -1,6 +1,6 @@
 // Export is a public privacy contract: foreign fields and records must never leave the profile,
 // and saving an inspected preview must not reread a later log.
-import { mkdtemp, rm, writeFile, appendFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JsonObject } from "@mrstreamer/contracts/json";
@@ -149,4 +149,52 @@ it("names pacman as the owner in an Arch diagnostics export", async () => {
   expect(preview.distribution).toBe("pacman");
   expect(preview.text).toContain("AUR (pacman)");
   expect(preview.text).not.toContain("Direct install");
+});
+
+it("includes catch-up and reminder call failures in preview, counts and export while stripping private fields", async () => {
+  const { folder, exporter } = await setup();
+  await writeFile(
+    join(folder, "diagnostics.log"),
+    entry({
+      op: "call",
+      method: "playback.open",
+      outcome: "catch-up",
+      url: "https://private-provider/secret",
+      name: "Private programme",
+    }) +
+      entry({
+        op: "call",
+        method: "reminders.set",
+        outcome: "reminder",
+        path: "/private/viewer",
+      }),
+  );
+
+  const report = await exporter.preview();
+  expect(report.entries).toBe(2);
+  expect(report.failures).toBe(2);
+  expect(report.text).toContain('"method":"playback.open","outcome":"catch-up"');
+  expect(report.text).toContain('"method":"reminders.set","outcome":"reminder"');
+  expect(report.text).not.toContain("private-provider");
+  expect(report.text).not.toContain("Private programme");
+  expect(report.text).not.toContain("/private/viewer");
+});
+
+it("surfaces read failures when diagnostics.log or diagnostics.1.log exists but cannot be opened or read", async () => {
+  // Unreadable rotated log (EACCES on open)
+  const first = await setup();
+  const rotated = join(first.folder, "diagnostics.1.log");
+  await writeFile(rotated, entry({ outcome: "unexpected" }));
+  await chmod(rotated, 0o000);
+
+  try {
+    await expect(first.exporter.preview()).rejects.toThrow();
+  } finally {
+    await chmod(rotated, 0o600);
+  }
+
+  // Unreadable current log (EISDIR on read after open)
+  const second = await setup();
+  await mkdir(join(second.folder, "diagnostics.log"));
+  await expect(second.exporter.preview()).rejects.toThrow();
 });

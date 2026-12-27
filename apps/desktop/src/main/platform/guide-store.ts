@@ -408,7 +408,17 @@ export const guideStoreLayer: Layer.Layer<GuideStore> = Layer.succeed(GuideStore
         return {
           file: name,
           write: async (bytes: Uint8Array) => {
-            await file.write(bytes);
+            let offset = 0;
+
+            while (offset < bytes.byteLength) {
+              const { bytesWritten } = await file.write(bytes, offset, bytes.byteLength - offset);
+
+              if (bytesWritten <= 0) {
+                throw new Error("Short write while saving the programme guide.");
+              }
+
+              offset += bytesWritten;
+            }
           },
           close,
           discard: async () => {

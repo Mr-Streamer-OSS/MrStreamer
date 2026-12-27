@@ -1398,6 +1398,8 @@ export const de: Translation = {
   "Destination is inside this copy": "Das Ziel liegt in dieser Kopie",
   "Move cancelled; original copy kept": "Verschieben abgebrochen; Originalkopie behalten",
   "Destination unavailable": "Ziel nicht verfügbar",
+  "Download folder unavailable. Reconnect it and try again.":
+    "Download-Ordner nicht verfügbar. Verbinde das Laufwerk erneut und versuch es noch einmal.",
   "Incomplete copy": "Unvollständige Kopie",
   "Copy contains an unsupported file": "Die Kopie enthält eine nicht unterstützte Datei",
   "Not a folder": "Kein Ordner",

@@ -26,6 +26,7 @@ import type { OperationObserver } from "../src/main/analytics/operations.ts";
 import type { AnalyticsFailure } from "@mrstreamer/contracts/analytics";
 import type { OperationOutcome } from "../src/main/analytics/operations.ts";
 import { fileDisk, type Disk } from "../src/main/downloads/transfer.ts";
+import { resourceKey } from "../src/main/playback/source-identity.ts";
 import { Database, databaseLayer } from "../src/main/platform/database.ts";
 import {
   DownloadStore,
@@ -4888,3 +4889,158 @@ it("reads many copies' positions at once for the owner asked, seeding only what 
   expect(await positions("default")).toEqual(ofDefault);
   expect(await positions("other")).toEqual(ofOther);
 });
+
+it("preserves a saved partial and fails cleanly when stat on the partial fails with a transient error", async () => {
+  const dir = await tempDir();
+  const part = join(dir, "media.mp4.part");
+  const full = Buffer.from("0123456789abcdefghijklmnopqrstuvwxyz");
+  const partialBytes = full.subarray(0, 10);
+  await writeFile(part, partialBytes);
+
+  const known = {
+    resource: resourceKey("http://provider.test/film.mp4"),
+    mark: 'etag "film-v1"',
+    size: full.length,
+  };
+
+  // ENOENT still counts as 0 bytes.
+  expect(await fileDisk.size(join(dir, "missing.part"))).toBe(0);
+
+  for (const code of ["EIO", "EBUSY", "EACCES"] as const) {
+    const statSpy = vi.spyOn(files, "stat").mockImplementationOnce(async () => {
+      throw Object.assign(new Error(`transient ${code}`), { code });
+    });
+
+    const request = vi.fn<TransferRequest["request"]>();
+    const identify = vi.fn<TransferRequest["identify"]>();
+
+    try {
+      const outcome = await transfer({
+        url: "http://provider.test/film.mp4",
+        headers: {},
+        request,
+        userAgent: "MrStreamerTest",
+        part,
+        known,
+        signal: new AbortController().signal,
+        progress: () => {},
+        identify,
+      });
+
+      expect(outcome).toEqual({
+        kind: "failed",
+        failure: { kind: "folder", detail: expect.stringContaining(`transient ${code}`) },
+      });
+      expect(request).not.toHaveBeenCalled();
+      expect(identify).not.toHaveBeenCalled();
+      expect(await readFile(part)).toEqual(partialBytes);
+    } finally {
+      statSpy.mockRestore();
+    }
+  }
+
+  // Once the transient stat error clears, retrying resumes from byte 10 without restarting.
+  let seenRange: string | null = null;
+
+  const resumed = await transfer({
+    url: "http://provider.test/film.mp4",
+    headers: {},
+    request: async (url, init) => {
+      seenRange = new Headers(init?.headers).get("range");
+
+      const response = new Response(full.subarray(10), {
+        status: 206,
+        headers: {
+          "Content-Range": `bytes 10-${full.length - 1}/${full.length}`,
+          ETag: '"film-v1"',
+        },
+      });
+
+      Object.defineProperty(response, "url", { value: url });
+
+      return response;
+    },
+    userAgent: "MrStreamerTest",
+    part,
+    known,
+    signal: new AbortController().signal,
+    progress: () => {},
+    identify: () => {},
+  });
+
+  expect(seenRange).toBe("bytes=10-");
+  expect(resumed).toEqual({ kind: "complete", size: full.length, identity: known });
+  expect(await readFile(part)).toEqual(full);
+});
+
+it(
+  "refuses to drop a missing copy on an unplugged chosen drive and deletes it once reconnected",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, find } = started;
+    const external = await tempDir();
+    await downloads.setFolder(external);
+
+    const saved = await downloads.add(
+      movie(provider, subscriptionId, "TEST | Two sound tracks").ref,
+    );
+
+    await vi.waitFor(async () => expect((await find(saved.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+
+    const unplugged = external + "-unplugged";
+    await files.rename(external, unplugged);
+
+    try {
+      expect((await find(saved.id))?.status.kind).toBe("missing");
+
+      await expect(downloads.remove(saved.id)).rejects.toMatchObject({
+        error: {
+          kind: "unexpected",
+          detail: "Download folder unavailable. Reconnect it and try again.",
+        },
+      });
+
+      expect(await downloads.bulk([saved.id], "remove")).toEqual({
+        succeeded: [],
+        failed: [
+          {
+            id: saved.id,
+            error: {
+              kind: "unexpected",
+              detail: "Download folder unavailable. Reconnect it and try again.",
+            },
+          },
+        ],
+      });
+
+      // Row stays tracked while the drive is unplugged.
+      expect((await find(saved.id))?.status.kind).toBe("missing");
+    } finally {
+      await files.rename(unplugged, external);
+    }
+
+    // Reconnected: the copy is back, and deleting now removes both the files on disk and the row.
+    expect((await find(saved.id))?.status.kind).toBe("complete");
+    await downloads.remove(saved.id);
+    expect(await find(saved.id)).toBeUndefined();
+    expect(await readdir(external)).toEqual([]);
+
+    // When the chosen drive IS connected and only the copy's own folder was removed, Delete still cleans up the row.
+    const second = await downloads.add(
+      movie(provider, subscriptionId, "TEST | Index at the end").ref,
+    );
+
+    await vi.waitFor(async () => expect((await find(second.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+    await rm(join(external, second.id), { recursive: true, force: true });
+    expect((await find(second.id))?.status.kind).toBe("missing");
+    await downloads.remove(second.id);
+    expect(await find(second.id)).toBeUndefined();
+
+    await started.quit();
+  },
+  LONG,
+);

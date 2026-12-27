@@ -44,6 +44,7 @@ import { randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import {
+  lstat,
   mkdir,
   readdir,
   rename,
@@ -442,7 +443,7 @@ function make(deps: DownloadsDeps) {
       if (
         record.state === "queued" &&
         record.size !== null &&
-        (yield* Effect.promise(() => disk.size(mediaOf(record)))) === record.size
+        (yield* Effect.promise(() => disk.size(mediaOf(record)).catch(() => null))) === record.size
       ) {
         const { pausedAt: _pausedAt, order: _order, ...rest } = record;
 
@@ -1055,7 +1056,23 @@ function make(deps: DownloadsDeps) {
 
         await artworkWork.get(id);
         await Effect.runPromise(playback.closeCopy(id));
+        const parent = record.directory ?? root;
+        const chosen = record.directory !== undefined && record.directory !== root;
+        const parentBefore = await accessibleParent(parent, chosen);
         await rm(folderOf(id), { recursive: true, force: true });
+
+        if (parentBefore) {
+          const parentAfter = await stat(parent).catch(() => null);
+
+          if (
+            !parentAfter?.isDirectory() ||
+            parentAfter.dev !== parentBefore.dev ||
+            parentAfter.ino !== parentBefore.ino
+          ) {
+            throw moveError("Download folder unavailable. Reconnect it and try again.");
+          }
+        }
+
         Effect.runSync(store.remove(id));
         records.delete(id);
         missing.delete(id);
@@ -2036,6 +2053,48 @@ function moveError(message: MoveMessage): Failed {
   return new MoveFailure(message);
 }
 
+function isMissing(cause: unknown): boolean {
+  return cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+}
+
+/**
+ * Verifies a download's parent folder is reachable before `rm(..., { force: true })` may treat a
+ * missing copy folder as already gone. An unplugged chosen drive or dangling default-root symlink
+ * refuses deletion instead of dropping the record and orphaning the folder on disk.
+ */
+async function accessibleParent(parent: string, required: boolean) {
+  try {
+    const found = await stat(parent);
+
+    if (!found.isDirectory()) {
+      throw moveError("Download folder unavailable. Reconnect it and try again.");
+    }
+
+    return found;
+  } catch (cause) {
+    if (cause instanceof MoveFailure) throw cause;
+
+    if (!required && isMissing(cause)) {
+      let link = false;
+
+      try {
+        await lstat(parent);
+        link = true;
+      } catch (linkCause) {
+        if (!isMissing(linkCause)) {
+          throw moveError("Download folder unavailable. Reconnect it and try again.");
+        }
+      }
+
+      if (link) throw moveError("Download folder unavailable. Reconnect it and try again.");
+
+      return null;
+    }
+
+    throw moveError("Download folder unavailable. Reconnect it and try again.");
+  }
+}
+
 type MoveMessage =
   | "Destination folder already exists"
   | "Copy is busy"
@@ -2044,6 +2103,7 @@ type MoveMessage =
   | "Destination is inside this copy"
   | "Move cancelled; original copy kept"
   | "Destination unavailable"
+  | "Download folder unavailable. Reconnect it and try again."
   | "Disk full. Free some space, then retry."
   | "Incomplete copy"
   | "Copy contains an unsupported file"

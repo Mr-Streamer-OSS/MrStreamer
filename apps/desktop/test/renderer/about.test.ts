@@ -123,3 +123,35 @@ it("previews on request and saves the inspected text without treating dialog can
   expect(view.querySelector('[aria-label="Diagnostics export"]')).toBeNull();
   expect(document.activeElement).toBe(button(view, "Diagnostics…"));
 });
+
+it("shows an alert when reading diagnostics fails and lets the viewer retry", async () => {
+  const view = await about();
+  ipc.refuse("diagnostics.preview", {
+    kind: "unexpected",
+    detail: "Diagnostics could not be read.",
+  });
+  await click(view, "Diagnostics…");
+  expect(view.querySelector('[aria-label="Diagnostics export"]')).toBeNull();
+  expect(view.querySelector('[role="alert"]')?.textContent).toBe("Diagnostics could not be read.");
+
+  const report: DiagnosticsPreview = {
+    id: "snapshot-retry",
+    version: "0.0.9",
+    commit: "abcdef0123456789",
+    channel: "stable",
+    platform: "linux x64",
+    distribution: "direct",
+    subscriptions: { xtream: 1, m3u: 0 },
+    entries: 2,
+    failures: 1,
+    acceleratedVideoDecodeDisabled: false,
+    checked: "none",
+    text: "Recovered diagnostics",
+  };
+
+  ipc.always("diagnostics.preview", report);
+  await click(view, "Diagnostics…");
+  expect(view.querySelector('[role="alert"]')).toBeNull();
+  expect(view.textContent).toContain("2 recent entries");
+  expect(view.textContent).toContain("1 failure");
+});

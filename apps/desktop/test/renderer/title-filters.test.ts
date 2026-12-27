@@ -857,3 +857,77 @@ it("returns to Add rule after cancelling its last offered rule", async () => {
     expect(document.activeElement).toBe(returned);
   });
 });
+
+it("shows an error with Try again when collection or search filtering fails instead of claiming zero verified files", async () => {
+  const page = await mount();
+
+  // Fail filterOptions: RuleOptionsFailure renders error + Try again, and retrying recovers.
+  ipc.refuse("ondemand.filterOptions", {
+    kind: "unexpected",
+    detail: "The file track record can't be opened.",
+  });
+  await act(async () => {
+    await page.client.invalidateQueries({ queryKey: queries.titleFilterOptions("movie").queryKey });
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  await page.until(() => {
+    expect(page.container.textContent).toContain("The file track record can't be opened.");
+    expect(page.container.textContent).toContain("Try again");
+  });
+
+  ipc.always("ondemand.filterOptions", {
+    ...options,
+    verified: [{ kind: "audio", language: "en" }],
+    files: 1,
+  });
+  await page.click("Try again");
+  await page.until(() =>
+    expect(page.container.textContent).not.toContain("The file track record can't be opened."),
+  );
+
+  // Fail collection under a Verified filter: shows error + Try again, not empty verified message.
+  ipc.refuse("ondemand.collection", {
+    kind: "unexpected",
+    detail: "The file track record can't be opened.",
+  });
+  await page.click("English sound", "Verified");
+  await page.until(() => {
+    expect(page.container.textContent).toContain("The file track record can't be opened.");
+    expect(page.container.textContent).toContain("Try again");
+    expect(page.container.textContent).not.toContain("No titles match these filters.");
+  });
+
+  ipc.always("ondemand.collection", {
+    name: "All",
+    titles: [film],
+    total: 1,
+    unfiltered: 10,
+  });
+  await page.click("Try again");
+  await page.until(() => expect(page.container.textContent).toContain("1 of 10"));
+
+  // Fail searchKind under a Verified filter: shows error + Try again, not empty verified message.
+  ipc.refuse("ondemand.searchKind", {
+    kind: "unexpected",
+    detail: "The file track record can't be opened.",
+  });
+  await act(async () => {
+    useUi.setState((state) => ({
+      browsing: { ...state.browsing, movie: { ...state.browsing.movie, query: "night" } },
+    }));
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  await page.until(() => {
+    expect(page.container.textContent).toContain("The file track record can't be opened.");
+    expect(page.container.textContent).toContain("Try again");
+    expect(page.container.textContent).not.toContain("No titles match these filters.");
+  });
+
+  ipc.always("ondemand.searchKind", {
+    titles: [film],
+    total: 1,
+    unfiltered: 10,
+  });
+  await page.click("Try again");
+  await page.until(() => expect(page.container.textContent).toContain("1 movie"));
+});

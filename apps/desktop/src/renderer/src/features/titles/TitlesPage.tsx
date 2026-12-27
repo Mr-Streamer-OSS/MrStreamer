@@ -365,7 +365,15 @@ function SearchResults({
         }
       />
       {found.error ? (
-        <p className="text-sm text-destructive">{describeError(appError(found.error))}</p>
+        <p className="text-sm text-destructive">
+          {describeError(appError(found.error))}{" "}
+          <button
+            className="text-white underline underline-offset-4"
+            onClick={() => void found.refetch()}
+          >
+            {t("Try again")}
+          </button>
+        </p>
       ) : (
         found.data && (
           <p className="mb-4 text-[0.9375rem] font-medium tabular-nums">
@@ -383,26 +391,27 @@ function SearchResults({
           </p>
         )
       )}
-      {total === 0 && found.data && Object.keys(filters).length > 0 ? (
-        <FilterEmpty filters={filters} />
-      ) : (
-        <div
-          inert={found.isPlaceholderData || debounced !== query ? true : undefined}
-          className="flex min-h-0 flex-1 flex-col"
-        >
-          <TitleGrid
-            key={`${debounced}:${JSON.stringify(filters)}`}
-            titles={titles}
-            ready={found.data !== undefined && !found.isPlaceholderData && debounced === query}
-            active={active && !found.isPlaceholderData && debounced === query}
-            caption={searchCaption}
-            asked={Object.keys(filters).length > 0}
-            takeFocus={takeFocus}
-            onFocusTaken={onFocusTaken}
-            kept={kept}
-          />
-        </div>
-      )}
+      {!found.error &&
+        (total === 0 && found.data && Object.keys(filters).length > 0 ? (
+          <FilterEmpty filters={filters} />
+        ) : (
+          <div
+            inert={found.isPlaceholderData || debounced !== query ? true : undefined}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <TitleGrid
+              key={`${debounced}:${JSON.stringify(filters)}`}
+              titles={titles}
+              ready={found.data !== undefined && !found.isPlaceholderData && debounced === query}
+              active={active && !found.isPlaceholderData && debounced === query}
+              caption={searchCaption}
+              asked={Object.keys(filters).length > 0}
+              takeFocus={takeFocus}
+              onFocusTaken={onFocusTaken}
+              kept={kept}
+            />
+          </div>
+        ))}
       <p className="flex-none py-4 text-[0.8125rem] text-muted-foreground">
         {kind === "series"
           ? t("Channels, movies and programmes for “{query}”", { query })

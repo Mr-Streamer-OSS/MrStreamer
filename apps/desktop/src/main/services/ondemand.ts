@@ -1411,17 +1411,29 @@ function make(deps: OnDemandDeps) {
       });
 
     /** No provider reads: cached episode listings must still belong to the saved source and lists. */
-    const knownFiles = (kind: TitleKind, onlyRead = false) =>
+    const knownFiles = (
+      kind: TitleKind,
+      options: {
+        readonly onlyRead?: boolean;
+        readonly verified?: "required" | "optional" | "skip";
+      } = {},
+    ) =>
       Effect.gen(function* () {
+        const { onlyRead = false, verified = "required" } = options;
         const files: KnownFile[] = [];
         const now = yield* Clock.currentTimeMillis;
         const viewer = yield* language;
         const found = details.size > 0 ? yield* held : [];
 
         for (const source of yield* listed) {
-          const known = yield* verifiedFiles
-            .read(source.key, source.fileRevision)
-            .pipe(Effect.orElseSucceed(() => []));
+          const known =
+            verified === "skip"
+              ? []
+              : verified === "optional"
+                ? yield* verifiedFiles
+                    .read(source.key, source.fileRevision)
+                    .pipe(Effect.orElseSucceed(() => []))
+                : yield* verifiedFiles.read(source.key, source.fileRevision);
 
           if (kind === "movie") {
             const loaded = [...details.values()].filter(
@@ -1637,7 +1649,7 @@ function make(deps: OnDemandDeps) {
         }
 
         if (kind === "series") {
-          const files = yield* knownFiles(kind);
+          const files = yield* knownFiles(kind, { verified: "skip" });
 
           for (const version of versions) {
             const exact = files.filter(
@@ -1672,24 +1684,27 @@ function make(deps: OnDemandDeps) {
       });
 
     /** One read of validated observations decorates each season without joining rows by id. */
-    const episodeObserver = Effect.map(knownFiles("series", true), (known) => {
-      const files = new Map(known.map((file) => [ownedKey(file), file.tracks]));
+    const episodeObserver = Effect.map(
+      knownFiles("series", { onlyRead: true, verified: "optional" }),
+      (known) => {
+        const files = new Map(known.map((file) => [ownedKey(file), file.tracks]));
 
-      return <E extends Episode>(episode: E) => ({
-        ...episode,
-        ...defined({
-          versions: episode.versions
-            ? episode.versions.map((version) => {
-                const tracks = files.get(
-                  ownedKey({ subscriptionId: episode.subscriptionId, id: version.id }),
-                );
+        return <E extends Episode>(episode: E) => ({
+          ...episode,
+          ...defined({
+            versions: episode.versions
+              ? episode.versions.map((version) => {
+                  const tracks = files.get(
+                    ownedKey({ subscriptionId: episode.subscriptionId, id: version.id }),
+                  );
 
-                return tracks ? { ...version, observed: { files: 1, ...tracks } } : version;
-              })
-            : undefined,
-        }),
-      });
-    });
+                  return tracks ? { ...version, observed: { files: 1, ...tracks } } : version;
+                })
+              : undefined,
+          }),
+        });
+      },
+    );
 
     /** Decorates exact alternate files only from already validated local episode observations. */
     const observedEpisodes = <E extends Episode>(episodes: readonly E[]) =>
@@ -1922,7 +1937,13 @@ function make(deps: OnDemandDeps) {
               // Collections already read their store; ordinary discovery never depends on it.
               if (retention !== undefined)
                 ruleCacheSize = Number.isFinite(retention) ? Math.max(2, Math.floor(retention)) : 2;
-              const files = filters ? yield* knownFiles(kind) : undefined;
+
+              const files = filters
+                ? yield* knownFiles(kind, {
+                    verified: filters.verified ? "required" : "skip",
+                  })
+                : undefined;
+
               const watched = yield* watchedFiles(kind, filters, owners, language);
 
               return yield* rulePage({
@@ -1943,7 +1964,12 @@ function make(deps: OnDemandDeps) {
         loaded(
           (owners, language) =>
             Effect.gen(function* () {
-              const files = filters ? yield* knownFiles(kind) : undefined;
+              const files = filters
+                ? yield* knownFiles(kind, {
+                    verified: filters.verified ? "required" : "skip",
+                  })
+                : undefined;
+
               const watched = yield* watchedFiles(kind, filters, owners, language);
 
               return yield* call("searchKind", {
@@ -2058,7 +2084,7 @@ function make(deps: OnDemandDeps) {
                     kind,
                     versions,
                     alone,
-                    files: yield* knownFiles(kind, true),
+                    files: yield* knownFiles(kind, { onlyRead: true, verified: "optional" }),
                   });
                 }),
               new Set(versions.map((version) => version.subscriptionId)),

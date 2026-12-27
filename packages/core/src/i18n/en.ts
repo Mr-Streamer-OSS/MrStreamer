@@ -1359,6 +1359,8 @@ export const en = {
   "Destination is inside this copy": "Destination is inside this copy",
   "Move cancelled; original copy kept": "Move cancelled; original copy kept",
   "Destination unavailable": "Destination unavailable",
+  "Download folder unavailable. Reconnect it and try again.":
+    "Download folder unavailable. Reconnect it and try again.",
   "Incomplete copy": "Incomplete copy",
   "Copy contains an unsupported file": "Copy contains an unsupported file",
   "Not a folder": "Not a folder",
