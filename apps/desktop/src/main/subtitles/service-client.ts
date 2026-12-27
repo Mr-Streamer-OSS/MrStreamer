@@ -9,6 +9,7 @@ import type {
   SubtitleServiceFailure,
 } from "@mrstreamer/contracts/online-subtitles";
 import { subtitleTextBytes, SUBTITLE_TEXT_LIMIT } from "@mrstreamer/core/subtitles/text-file";
+import { normalize } from "@mrstreamer/core/text";
 import { type } from "arktype";
 import { Unzip, type UnzipDecoder, type UnzipFile } from "fflate";
 import { lazy } from "@mrstreamer/contracts/lazy";
@@ -53,7 +54,12 @@ export class SubtitleRequestFailure extends Error {
 const SubDLReply = lazy(() =>
   type({
     status: "boolean",
-    "results?": type({ "tmdb_id?": "number | null", type: "'movie' | 'tv'" })
+    "results?": type({
+      "tmdb_id?": "number | null",
+      type: "'movie' | 'tv'",
+      "name?": "(string <= 1024) | null",
+      "year?": "number | null",
+    })
       .array()
       .atMostLength(100),
     "subtitles?": type({
@@ -238,10 +244,19 @@ export function subtitleServiceClient(options: { userAgent: string; fetch?: type
 
     if (!reply.status) throw new SubtitleRequestFailure("unavailable");
 
-    // SubDL may broaden an unsuccessful match. Do not import another title's results.
+    // SubDL may broaden an unsuccessful match, and its subtitles are for its first result. Without
+    // a TMDB id, that result must name the title asked for, and the year when one was asked.
+    const kind = query.kind === "movie" ? "movie" : "tv";
+    const first = reply.results?.[0];
+    const asked = normalize(query.title ?? "");
+
     if (
-      (query.tmdbId !== undefined && reply.results?.[0]?.tmdb_id !== query.tmdbId) ||
-      reply.results?.[0]?.type !== (query.kind === "movie" ? "movie" : "tv")
+      first?.type !== kind ||
+      (query.tmdbId !== undefined
+        ? first.tmdb_id !== query.tmdbId
+        : !asked ||
+          normalize(first.name ?? "") !== asked ||
+          (query.year !== undefined && first.year !== query.year))
     )
       return [];
     const results: SubtitleCandidate[] = [];
