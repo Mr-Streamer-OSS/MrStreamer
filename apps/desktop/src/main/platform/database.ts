@@ -83,6 +83,11 @@ function open(path: string): DatabaseSync {
   }
 }
 
+/** Whether the database has the table `name`. */
+export function hasTable(db: DatabaseSync, name: string): boolean {
+  return !!db.prepare("select 1 from sqlite_master where type = 'table' and name = ?").get(name);
+}
+
 /** Runs `run` as one transaction: all of what it writes is kept, or none of it when it throws. */
 export function transaction<A>(db: DatabaseSync, run: () => A): A {
   db.exec("begin immediate");

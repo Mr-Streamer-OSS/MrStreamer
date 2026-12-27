@@ -1,3 +1,4 @@
+import type { Readable } from "node:stream";
 import { diagnosticCodecs, type PlaybackDiagnostic } from "@mrstreamer/contracts/analytics";
 import type { StreamLayout } from "./inspect.ts";
 import type { Conversion } from "./convert.ts";
@@ -42,6 +43,16 @@ export function titleDiagnostic(
         ? "converted"
         : "direct",
   };
+}
+
+/** Keeps the last 2000 characters `stderr` says, which the returned function gives. */
+export function errorTail(stderr: Readable): () => string {
+  let errors = "";
+  stderr.on("data", (chunk: Buffer) => {
+    errors = (errors + chunk.toString()).slice(-2000);
+  });
+
+  return () => errors;
 }
 
 /** ffmpeg's last error line, or how it ended when it said nothing. */

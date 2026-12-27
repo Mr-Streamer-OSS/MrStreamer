@@ -1,4 +1,5 @@
 import type { HlsTsEpoch } from "./hls-ts-input.ts";
+import { pause } from "./signals.ts";
 
 // Passes a recording on no faster than it plays. A catch-up archive is a file to the provider,
 // which may send it as fast as the network allows; the player keeps a live stream's every byte
@@ -103,7 +104,7 @@ function pacing(leadS: number, signal: AbortSignal, endS: number, now: () => num
       started ??= now();
       const ahead = media - (now() - started) / 1000;
 
-      if (ahead > leadS) await wait((ahead - leadS) * 1000, signal);
+      if (ahead > leadS) await pause((ahead - leadS) * 1000, signal);
 
       if (signal.aborted) return;
       yield chunk;
@@ -158,17 +159,4 @@ function join(a: Uint8Array, b: Uint8Array): Uint8Array {
   joined.set(b, a.length);
 
   return joined;
-}
-
-function wait(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    };
-
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", done, { once: true });
-  });
 }

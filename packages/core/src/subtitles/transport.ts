@@ -28,7 +28,7 @@ export function pesReader() {
 
     if (pes.length < 9 || pes[0] !== 0 || pes[1] !== 0 || pes[2] !== 1) return null;
     const headerEnd = 9 + pes[8]!;
-    const pts = pes[7]! & 0x80 && pes.length >= 14 ? readPts(pes.subarray(9)) : null;
+    const pts = pes[7]! & 0x80 && pes.length >= 14 ? readPts(pes, 9) : null;
     const length = (pes[4]! << 8) | pes[5]!;
     const end = length > 0 ? Math.min(6 + length, pes.length) : pes.length;
 
@@ -86,14 +86,14 @@ export function pesReader() {
   };
 }
 
-/** A PES header's 33-bit presentation time, from its five bytes. */
-function readPts(bytes: Uint8Array): number {
+/** A PES header's 33-bit time, from its five bytes at `at`: the PTS at 9, the DTS at 14. */
+export function readPts(bytes: Uint8Array, at: number): number {
   return (
-    ((bytes[0]! >> 1) & 0x07) * 2 ** 30 +
-    (bytes[1]! << 22) +
-    ((bytes[2]! >> 1) << 15) +
-    (bytes[3]! << 7) +
-    (bytes[4]! >> 1)
+    ((bytes[at]! >> 1) & 0x07) * 2 ** 30 +
+    (bytes[at + 1]! << 22) +
+    ((bytes[at + 2]! >> 1) << 15) +
+    (bytes[at + 3]! << 7) +
+    (bytes[at + 4]! >> 1)
   );
 }
 

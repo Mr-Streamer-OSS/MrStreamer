@@ -6,7 +6,7 @@ import { PlaybackCoordination } from "../src/main/services/playback-coordination
 import { Subscriptions } from "../src/main/services/subscription.ts";
 import { startFakeHls } from "./fake-hls.ts";
 import { promised, runtimeFor, tempDir, testSecrets, userAgent } from "./support.ts";
-import { fixture } from "./fake-provider.ts";
+import { crc32, fixture } from "./fake-provider.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 const FFMPEG = process.env["MR_STREAMER_FFMPEG"] ?? "ffmpeg";
@@ -376,15 +376,7 @@ function hearingImpairedDvb(bytes: Buffer, pid: number) {
       entry += 5 + length;
     }
 
-    let crc = 0xffffffff;
-
-    for (const byte of section.subarray(0, end - 4)) {
-      crc ^= byte << 24;
-
-      for (let bit = 0; bit < 8; bit++) crc = crc & 0x80000000 ? (crc << 1) ^ 0x04c11db7 : crc << 1;
-    }
-
-    section.writeUInt32BE(crc >>> 0, end - 4);
+    section.writeUInt32BE(crc32(section.subarray(0, end - 4)), end - 4);
   }
 
   return bytes;

@@ -26,7 +26,7 @@ import { lazy } from "@mrstreamer/contracts/lazy";
 import { type } from "arktype";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { attempt, Database, transaction, unavailable } from "./database.ts";
+import { attempt, Database, hasTable, transaction, unavailable } from "./database.ts";
 
 const SCHEMA = `
   create table if not exists profiles (
@@ -276,23 +276,10 @@ export const profileStorage = Effect.gen(function* () {
           if (!existing(id).deleting || id === DEFAULT_PROFILE_ID || active().id === id)
             throw new Error("The viewing profile is not ready for deletion.");
 
-          if (
-            db
-              .prepare(
-                "select 1 from sqlite_master where type = 'table' and name = 'profile_copy_progress'",
-              )
-              .get()
-          )
-            db.prepare("delete from profile_copy_progress where profile_id = ?").run(id);
+          for (const table of ["profile_copy_progress", "profile_subtitle_choices"])
+            if (hasTable(db, table))
+              db.prepare(`delete from ${table} where profile_id = ?`).run(id);
 
-          if (
-            db
-              .prepare(
-                "select 1 from sqlite_master where type = 'table' and name = 'profile_subtitle_choices'",
-              )
-              .get()
-          )
-            db.prepare("delete from profile_subtitle_choices where profile_id = ?").run(id);
           db.prepare("delete from profiles where id = ?").run(id);
         }),
       ),

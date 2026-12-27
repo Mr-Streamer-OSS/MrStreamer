@@ -4,6 +4,7 @@
 // the loopback proxy work unchanged, and the request's address is never read: one session reads
 // one exact path, which never leaves the main process.
 import { H264_CODECS } from "@mrstreamer/contracts/playback";
+import { readPts } from "@mrstreamer/core/subtitles/transport";
 import { createReadStream, type BigIntStats } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { Readable } from "node:stream";
@@ -608,7 +609,7 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
               continue;
             }
 
-            const pts = timestamp(buffer, pesOffset + 9);
+            const pts = readPts(buffer, pesOffset + 9);
 
             if (first === undefined) first = pts;
 
@@ -648,7 +649,7 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
                   buffer[pesOffset + 18]! &
                   1
                 ) ||
-                timestamp(buffer, pesOffset + 14) !== pts)
+                readPts(buffer, pesOffset + 14) !== pts)
             )
               continue;
 
@@ -713,17 +714,6 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
 /** The PID whose timestamps a recording's media facts follow: its picture, else its first sound. */
 function clockOf(inspection: Inspection): number | undefined {
   return inspection.layout.video?.pid ?? inspection.layout.audio[0]?.pid;
-}
-
-/** A PES header's 33-bit timestamp at `at`: the PTS at 9, the DTS at 14. */
-function timestamp(pes: Uint8Array, at: number): number {
-  return (
-    (pes[at]! & 14) * 2 ** 29 +
-    pes[at + 1]! * 2 ** 22 +
-    (pes[at + 2]! & 254) * 2 ** 14 +
-    pes[at + 3]! * 128 +
-    (pes[at + 4]! >> 1)
-  );
 }
 
 /**

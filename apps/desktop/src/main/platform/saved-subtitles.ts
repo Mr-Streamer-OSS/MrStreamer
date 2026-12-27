@@ -22,6 +22,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { attempt, Database, transaction, unavailable } from "./database.ts";
+import { ownerAvailable } from "./profile-copy-progress.ts";
 import type { FileProof } from "../playback/source-identity.ts";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import { defined } from "@mrstreamer/core/defined";
@@ -368,16 +369,8 @@ export const savedSubtitlesLayer = Layer.effect(
               throw new Error(t("Viewing profile changed; retry this subtitle choice."));
             const owner = admitted._tag === "Some" ? admitted.value.owner.id : DEFAULT_PROFILE_ID;
 
-            if (
-              db
-                .prepare("select 1 from sqlite_master where type = 'table' and name = 'profiles'")
-                .get()
-            ) {
-              const registered = db.prepare("select * from profiles where id = ?").get(owner);
-
-              if (!registered || registered["deleting"] === 1)
-                throw new Error(t("This viewing profile is unavailable or being deleted."));
-            }
+            if (!ownerAvailable(db, owner))
+              throw new Error(t("This viewing profile is unavailable or being deleted."));
 
             return transaction(db, () => work(owner));
           });

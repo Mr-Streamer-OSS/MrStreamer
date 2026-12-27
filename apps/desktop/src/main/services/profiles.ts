@@ -56,7 +56,7 @@ import {
 import { Subscriptions, type SavedSubscription } from "./subscription.ts";
 import type { UsageObservers } from "../analytics/observers.ts";
 import * as Layer from "effect/Layer";
-import { Database, databaseLayer, transaction } from "../platform/database.ts";
+import { Database, databaseLayer, hasTable, transaction } from "../platform/database.ts";
 import { observedViewingStoreLayer } from "../platform/viewing-store.ts";
 
 /**
@@ -187,9 +187,7 @@ export function makeProfiles({
     yield* Effect.try({
       try: () =>
         transaction(db(), () => {
-          const existed = db()
-            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'kids_policy'")
-            .get();
+          const existed = hasTable(db(), "kids_policy");
 
           db().exec(
             "CREATE TABLE IF NOT EXISTS kids_policy (id INTEGER PRIMARY KEY CHECK(id = 1), value TEXT NOT NULL)",
