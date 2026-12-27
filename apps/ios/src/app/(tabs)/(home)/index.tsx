@@ -65,6 +65,9 @@ import {
 /** How many channels On now shows. */
 const ON_NOW = 12;
 
+/** Stable empty list so `useMemo` keeps its identity when no recent channels are saved. */
+const EMPTY_RECENT: readonly string[] = [];
+
 /** How many movies Home shows before the Movies tab. */
 const MOVIES = 20;
 
@@ -92,7 +95,7 @@ export default function Home() {
     settings: openSettings,
   });
 
-  const { recentChannels: recent = [], region } = useSavedState();
+  const { recentChannels: recent = EMPTY_RECENT, region } = useSavedState();
   const stateStatus = useStateStatus();
   const playback = usePlayback();
   const continuing = useContinueWatching();

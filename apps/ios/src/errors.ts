@@ -54,6 +54,8 @@ export function describeError(error: AppError): string {
       return t("No subscription is connected.");
     case "needs-secret":
       return t("This subscription needs its password or link again, in Settings.");
+    case "mark-changed":
+      return t("This can no longer be undone.");
     case "stream":
       return describeStreamFailure(error.failure);
     default:

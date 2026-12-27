@@ -654,6 +654,35 @@ describe("everything together", () => {
     expect(playingNow(app)).toMatchObject({ id: `${b}:${first.id}`, subscriptionId: b });
   });
 
+  it("drops a joined channel's sibling variant key in recentChannels when watched through playChannel", async () => {
+    const { app, a } = await twoProviders();
+    const fromOne = channels(app).filter((each) => each.subscriptionId === a);
+    const joined = fromOne.find((each) => each.variants.length > 1);
+
+    if (!joined) throw new Error("No joined channel with multiple variants");
+    const sibling = joined.variants.find((variant) => variant.id !== joined.id);
+
+    if (!sibling) throw new Error("No sibling variant on joined channel");
+    const others = fromOne.filter((each) => each.key !== joined.key).slice(0, 11);
+    expect(others).toHaveLength(11);
+
+    const siblingKey = `${a}:${sibling.id}`;
+    app.writeState((state) => ({
+      ...state,
+      recentChannels: [
+        others[0]!.key,
+        others[1]!.key,
+        siblingKey,
+        ...others.slice(2).map((each) => each.key),
+      ],
+    }));
+
+    watchChannel(app, a, joined.id);
+
+    expect(app.readState().recentChannels).toEqual([joined.key, ...others.map((each) => each.key)]);
+    expect(app.readState().recentChannels).not.toContain(siblingKey);
+  });
+
   it("joins a film both list by TMDB id, its progress kept for each provider's file", async () => {
     const { app, a, b } = await twoProviders();
 

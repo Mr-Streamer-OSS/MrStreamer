@@ -638,7 +638,8 @@ function SeriesPlay({
 }) {
   const viewing = useViewing();
   const viewingStatus = useViewingStatus();
-  const pressed = usePressed(ownedKey(version));
+  const versionKey = ownedKey(version);
+  const pressed = usePressed(versionKey);
 
   const standing = useRead(
     ownedKey(version),
@@ -694,7 +695,8 @@ function Seasons({
   accepted: { readonly current: number };
   onVersions: () => void;
 }) {
-  const pressed = usePressed(ownedKey(version));
+  const versionKey = ownedKey(version);
+  const pressed = usePressed(versionKey);
 
   // The bulk downloads' word: the Resume word, also ended by a version accepted in the menu since,
   // even the same one. Playing or stopping anything else leaves it standing.
@@ -720,6 +722,16 @@ function Seasons({
   } | null>(null);
 
   const [undoing, setUndoing] = useState<number | null>(null);
+  const undoingRef = useRef<number | null>(null);
+  const changeSeq = useRef(0);
+
+  useEffect(
+    () => () => {
+      undoingRef.current = null;
+      changeSeq.current++;
+    },
+    [versionKey],
+  );
 
   // The record goes by the episodes these details list.
   useEffect(() => {
@@ -752,7 +764,10 @@ function Seasons({
   const stateOf = value ? episodeStates(value.progress, value.marks) : null;
   const undoable = undo && value?.undoable === undo.mark.revision ? undo : null;
 
-  const mark = (episode: Episode, watched: boolean) =>
+  const mark = (episode: Episode, watched: boolean) => {
+    const word = pressed();
+    const seq = ++changeSeq.current;
+
     void markEpisode(
       {
         kind: "episode",
@@ -764,15 +779,21 @@ function Seasons({
       },
       watched,
     ).then(
-      (made) => made && setUndo({ mark: made, episode, watched }),
-      (cause: unknown) =>
+      (made) => {
+        if (!word.stands() || changeSeq.current !== seq || !made) return;
+        setUndo({ mark: made, episode, watched });
+      },
+      (cause: unknown) => {
+        if (!word.stands()) return;
         Alert.alert(
           t(watched ? "Couldn't mark {episode} watched" : "Couldn't mark {episode} unwatched", {
             episode: episodeLabel(episode.season, episode.number),
           }),
           describeError(inLanguage(appError(cause))),
-        ),
+        );
+      },
     );
+  };
 
   return (
     <View style={styles.seasons}>
@@ -806,22 +827,39 @@ function Seasons({
             onPress={() => {
               const { mark: target, episode } = undoable;
 
-              if (undoing === target.revision) return;
+              if (undoingRef.current === target.revision) return;
+              const word = pressed();
+              changeSeq.current++;
+              undoingRef.current = target.revision;
               setUndoing(target.revision);
               void undoMark(version, target.revision).then(
                 () => {
+                  if (undoingRef.current === target.revision) undoingRef.current = null;
+
+                  if (!word.stands()) return;
                   setUndoing((current) => (current === target.revision ? null : current));
                   setUndo((current) =>
                     current?.mark.revision === target.revision ? null : current,
                   );
                 },
                 (cause: unknown) => {
+                  if (undoingRef.current === target.revision) undoingRef.current = null;
+
+                  if (!word.stands()) return;
                   setUndoing((current) => (current === target.revision ? null : current));
+                  const error = inLanguage(appError(cause));
+
+                  if (error.kind === "mark-changed") {
+                    setUndo((current) =>
+                      current?.mark.revision === target.revision ? null : current,
+                    );
+                  }
+
                   Alert.alert(
                     t("Couldn't undo {episode}", {
                       episode: episodeLabel(episode.season, episode.number),
                     }),
-                    describeError(inLanguage(appError(cause))),
+                    describeError(error),
                   );
                 },
               );

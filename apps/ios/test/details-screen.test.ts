@@ -1484,4 +1484,133 @@ describe("marking an episode watched or unwatched", () => {
     expect(undoCalls).toEqual([7, 7]);
     expect(page.has("episode-undo")).toBe(false);
   });
+
+  it("shows a localized message and clears the stale Undo banner on mark-changed", async () => {
+    providers("a");
+    setLanguage({ locale: "nl-NL", formats: "nl-NL" });
+    const made: EpisodeMark = { season: 1, episode: 1, watched: true, at: 100, revision: 7 };
+    scenario.viewing = { sequence: 1 };
+    scenario.markEpisode = async () => {
+      scenario.seriesViewing = { progress: [], marks: [made], undoable: made.revision };
+      scenario.viewing = { sequence: 2 };
+
+      return made;
+    };
+
+    scenario.undoMark = async () => {
+      throw new AppFailure({ kind: "mark-changed" });
+    };
+
+    const page = await mountSeries();
+    React.act(() => scenario.longPress.get("episode-101")!());
+    choose("Markeren als bekeken");
+    await settled();
+    page.render();
+    await settled();
+    expect(page.has("episode-undo")).toBe(true);
+
+    page.press("episode-undo");
+    await settled();
+
+    expect(scenario.alerts).toEqual([
+      {
+        title: "Kon S1 A1 niet ongedaan maken",
+        message: "Dit kan niet meer ongedaan worden gemaakt.",
+        buttons: [],
+      },
+    ]);
+    expect(page.has("episode-undo")).toBe(false);
+  });
+
+  it("ignores a double-tap of Undo while pending and keeps newer Undo state when marks resolve out of order", async () => {
+    providers("a");
+    scenario.viewing = { sequence: 1 };
+    const mark1 = Promise.withResolvers<EpisodeMark | null>();
+    const mark2 = Promise.withResolvers<EpisodeMark | null>();
+    let calls = 0;
+    scenario.markEpisode = () => (++calls === 1 ? mark1.promise : mark2.promise);
+
+    const page = await mountSeries();
+    React.act(() => scenario.longPress.get("episode-101")!());
+    choose("Mark watched");
+    React.act(() => scenario.longPress.get("episode-102")!());
+    choose("Mark watched");
+
+    // Second mark resolves first and becomes the active Undo banner.
+    const second: EpisodeMark = { season: 1, episode: 2, watched: true, at: 200, revision: 8 };
+    scenario.seriesViewing = { progress: [], marks: [second], undoable: 8 };
+    scenario.viewing = { sequence: 2 };
+    await React.act(async () => mark2.resolve(second));
+    page.render();
+    await settled();
+    expect(page.text()).toContain("S1 E2 marked watched");
+
+    // Earlier mark resolves late and must NOT overwrite S1 E2's Undo state.
+    const first: EpisodeMark = { season: 1, episode: 1, watched: true, at: 100, revision: 7 };
+    await React.act(async () => mark1.resolve(first));
+    page.render();
+    await settled();
+    expect(page.text()).toContain("S1 E2 marked watched");
+    expect(page.text()).not.toContain("S1 E1 marked watched");
+
+    // Double-tapping Undo while pending triggers undoMark only once.
+    const undoing = Promise.withResolvers<void>();
+    const undoCalls: number[] = [];
+    scenario.undoMark = (_series, revision) => {
+      undoCalls.push(revision);
+
+      return undoing.promise;
+    };
+
+    page.press("episode-undo");
+    page.press("episode-undo");
+    expect(undoCalls).toEqual([8]);
+
+    scenario.seriesViewing = { progress: [], marks: [], undoable: null };
+    scenario.viewing = { sequence: 3 };
+    await React.act(async () => undoing.resolve());
+    page.render();
+    await settled();
+    expect(page.has("episode-undo")).toBe(false);
+  });
+
+  it("suppresses alerts when markEpisode or undoMark rejects after leaving the screen", async () => {
+    providers("a");
+    const pendingMark = Promise.withResolvers<EpisodeMark | null>();
+    scenario.markEpisode = () => pendingMark.promise;
+
+    await mountSeries();
+    React.act(() => scenario.longPress.get("episode-101")!());
+    choose("Mark watched");
+
+    unmount();
+    await React.act(async () => pendingMark.reject(new Error("Disk full")));
+    expect(scenario.alerts).toEqual([]);
+
+    // Same for a pending Undo that rejects after leaving the screen.
+    const made: EpisodeMark = { season: 1, episode: 1, watched: true, at: 100, revision: 7 };
+    scenario.viewing = { sequence: 1 };
+    scenario.markEpisode = async () => {
+      scenario.seriesViewing = { progress: [], marks: [made], undoable: made.revision };
+      scenario.viewing = { sequence: 2 };
+
+      return made;
+    };
+
+    const pendingUndo = Promise.withResolvers<void>();
+    scenario.undoMark = () => pendingUndo.promise;
+
+    const again = await mountSeries();
+    React.act(() => scenario.longPress.get("episode-101")!());
+    choose("Mark watched");
+    await settled();
+    again.render();
+    await settled();
+    expect(again.has("episode-undo")).toBe(true);
+
+    again.press("episode-undo");
+    unmount();
+    await React.act(async () => pendingUndo.reject(new Error("Disk full")));
+    expect(scenario.alerts).toEqual([]);
+  });
 });

@@ -78,7 +78,7 @@ function xtreamMember(account: AccountStatus): Member {
     needsSecret: false,
     live: {
       kind: "ready",
-      value: { channels: [], categories: [] } as never,
+      value: { channels: [], categories: [] },
       from: "provider",
       fetchedAt: 1,
       took: 1,
