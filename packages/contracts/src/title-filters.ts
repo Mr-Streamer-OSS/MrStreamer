@@ -15,7 +15,7 @@ export const TitleFilters = lazy(() =>
     "rating?": { "min?": "0 <= number <= 10", "max?": "0 <= number <= 10" },
     "watched?": "'watched' | 'unwatched' | 'in-progress'",
     "sourceIds?": "string[] > 0",
-    "quality?": "'4k' | 'full-hd' | 'hd' | 'sd' | 'unknown'",
+    "quality?": type.enumerated(...QUALITY_HINTS),
     "language?": "string > 0",
     "verified?": {
       kind: "'audio' | 'subtitles'",

@@ -192,8 +192,6 @@ export type Preferences = Infer<typeof Preferences>;
 
 export type SubtitleLook = NonNullable<Preferences["subtitleLook"]>;
 
-export type LiveView = NonNullable<Preferences["liveView"]>;
-
 export type GuideDensity = NonNullable<Preferences["guideDensity"]>;
 
 /**

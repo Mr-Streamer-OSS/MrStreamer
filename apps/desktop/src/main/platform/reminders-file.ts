@@ -88,23 +88,9 @@ const decodeReminders: Decode<RemindersFile, ReadError> = (data) => {
   const reminders: KeptReminder[] = [];
   const unread = new Map<string, Json[]>();
 
-  const subscriptions =
-    data &&
-    type.keywords.object.root.allows(data) &&
-    !Array.isArray(data) &&
-    "subscriptions" in data
-      ? data.subscriptions
-      : null;
-
   for (const [subscriptionId, entries] of Object.entries(
-    subscriptions &&
-      type.keywords.object.root.allows(subscriptions) &&
-      !Array.isArray(subscriptions)
-      ? subscriptions
-      : {},
-  )) {
-    if (!Array.isArray(entries)) continue;
-
+    head.subscriptions && !Array.isArray(head.subscriptions) ? head.subscriptions : {},
+  ) as [string, Json[]][]) {
     for (const entry of entries) {
       const parsed = Entry()(entry);
 

@@ -1,8 +1,8 @@
 import { Stack } from "expo-router";
 import { useTabScreenOptions } from "../../../header.tsx";
 import { t } from "../../../i18n/live.ts";
-import { t as nav } from "../../../i18n/navigation.ts";
 import { t as page } from "../../../i18n/pages.ts";
+import { sharedScreens } from "../../../tab-stacks.tsx";
 
 /**
  * Home, with the shared top bar (`header.tsx`): Downloads and Settings open on its stack, and
@@ -18,13 +18,7 @@ export default function HomeLayout() {
       <Stack.Screen name="favourites" options={{ title: t("Favourites") }} />
       <Stack.Screen name="schedule" options={{ title: t("Schedule") }} />
       <Stack.Screen name="programme" options={{ title: t("Programme") }} />
-      <Stack.Screen name="downloads" options={{ title: nav("Downloads") }} />
-      <Stack.Screen name="settings" options={{ title: nav("Settings") }} />
-      <Stack.Screen name="provider" options={{ title: "" }} />
-      <Stack.Screen name="licences" options={{ title: page("Licences") }} />
-      <Stack.Screen name="licence" options={{ title: "" }} />
-      <Stack.Screen name="guides" options={{ title: page("Guides") }} />
-      <Stack.Screen name="guide-map" options={{ title: page("Map channels") }} />
+      {sharedScreens()}
     </Stack>
   );
 }

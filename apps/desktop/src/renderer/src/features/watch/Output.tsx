@@ -62,16 +62,24 @@ export async function openChooser(showList: () => void, view: AbortSignal): Prom
   outputs.pick();
 }
 
-/** Seconds since `since`, counted once a second; null while there is nothing to count. */
-function useElapsed(since: number | null): number | null {
+/** Current time (`Date.now()`), updated once a second while `running`. Restarts when `restart` changes. */
+export function useSecondNow(restart: number | null = null, running = true): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (since === null) return;
-    setNow(Date.now());
+    if (!running) return;
+
+    if (restart !== null) setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
 
     return () => clearInterval(timer);
-  }, [since]);
+  }, [restart, running]);
+
+  return now;
+}
+
+/** Seconds since `since`, counted once a second; null while there is nothing to count. */
+function useElapsed(since: number | null): number | null {
+  const now = useSecondNow(since, since !== null);
 
   return since === null ? null : Math.max(0, Math.floor((now - since) / 1000));
 }

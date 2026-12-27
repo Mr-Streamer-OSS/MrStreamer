@@ -170,7 +170,7 @@ export function marked(
 }
 
 /** Whether two name one episode, by its numbers. */
-function sameEpisode(
+export function sameEpisode(
   a: { readonly season: number; readonly episode: number },
   b: { readonly season: number; readonly episode: number },
 ): boolean {

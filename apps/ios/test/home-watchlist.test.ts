@@ -66,11 +66,17 @@ vi.mock("../src/playback.ts", () => ({
   setMuted: () => undefined,
 }));
 
-vi.mock("../src/storage.ts", () => ({ useSavedState: () => ({}) }));
+vi.mock("../src/storage.ts", () => ({
+  useSavedState: () => ({}),
+  useStateStatus: () => ({ kind: "ready" }),
+  retryState: () => true,
+}));
 
 vi.mock("../src/viewing.ts", () => ({
   removeFromContinue: async () => undefined,
   useViewing: () => null,
+  useViewingStatus: () => ({ kind: "ready" }),
+  retryViewing: async () => true,
 }));
 
 vi.mock("../src/errors.ts", () => ({ failureOf: () => ({ headline: "", advice: "" }) }));

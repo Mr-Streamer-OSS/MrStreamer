@@ -1,7 +1,7 @@
 import { AppFailure } from "@mrstreamer/contracts/errors";
-import type { SeriesDetails, TitleRef } from "@mrstreamer/contracts/ondemand";
+import type { SeriesDetails } from "@mrstreamer/contracts/ondemand";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
-import { seriesEpisodeOrder } from "@mrstreamer/core/ondemand/details";
+import { episodesIn, type EpisodeRef, type Scope } from "@mrstreamer/mobile/series-download";
 import { addDownload, downloadOf, replaceMissingDownload, retryDownload } from "./downloads.ts";
 import { appError, describeError } from "./errors.ts";
 import { inLanguage } from "./i18n/downloads.ts";
@@ -26,12 +26,6 @@ import { store, useStore } from "./store.ts";
 // its own login. A retry, and a replacement's new addition, are written only while the run still
 // stands once their lookup or removal ended: those writes are the run's, not yet asked. What was
 // queued stays queued whatever comes after it. One run goes at a time.
-
-export type EpisodeRef = Extract<TitleRef, { kind: "episode" }>;
-
-/** A season of the series, or the whole of it. */
-export type Scope =
-  { readonly kind: "season"; readonly season: number } | { readonly kind: "series" };
 
 /** A bulk download as the viewer is asked to confirm it. */
 export interface Plan {
@@ -144,36 +138,6 @@ function sorted(base: Omit<Plan, "seasons" | "held" | "add" | "retry" | "missing
   const seasons = new Set(base.episodes.map((ref) => ref.season)).size;
 
   return { ...base, seasons, held, add, retry, missing };
-}
-
-/**
- * The episodes `scope` of `details`, the details of series version `version`, covers: only that
- * version's own, by their exact files, once each, in the series' order.
- */
-function episodesIn(details: SeriesDetails, version: OwnedId, scope: Scope): EpisodeRef[] {
-  const seen = new Set<string>();
-  const episodes: EpisodeRef[] = [];
-
-  for (const episode of seriesEpisodeOrder(details)) {
-    if (episode.subscriptionId !== version.subscriptionId || episode.seriesId !== version.id) {
-      continue;
-    }
-
-    if (scope.kind === "season" && episode.season !== scope.season) continue;
-
-    if (seen.has(episode.id)) continue;
-    seen.add(episode.id);
-    episodes.push({
-      kind: "episode",
-      subscriptionId: episode.subscriptionId,
-      id: episode.id,
-      seriesId: episode.seriesId,
-      season: episode.season,
-      episode: episode.number,
-    });
-  }
-
-  return episodes;
 }
 
 /** How many episodes `scope` covers, and how many of them are saved or queued already. */

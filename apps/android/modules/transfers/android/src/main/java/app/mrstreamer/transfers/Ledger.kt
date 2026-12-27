@@ -22,7 +22,6 @@ class Ledger(context: Context) {
   }
 
   fun save(rows: List<JSONObject>) = synchronized(lock) {
-    rows.forEach { it.remove("blocked") }
     val stream = file.startWrite()
     try {
       stream.write(JSONArray(rows).toString().toByteArray())
@@ -88,7 +87,6 @@ class Ledger(context: Context) {
     }
 
     fun reconcile(row: JSONObject, length: Long, readable: Boolean) {
-      row.remove("blocked") // Holds belong to the process, never to durable work.
       if (row.getString("state") == "complete" &&
         (!readable || length <= 0 || length != row.optLong("total"))) {
         row.put("state", "failed").put("reason", if (readable) "file-changed" else "missing")

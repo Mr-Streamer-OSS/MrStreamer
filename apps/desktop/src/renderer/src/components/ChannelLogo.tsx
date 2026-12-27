@@ -35,28 +35,16 @@ export function ChannelLogo({
   }
 
   const hue = hueOf(channel.title);
-
-  if (plain) {
-    return (
-      <span
-        className={cn(
-          "grid h-8 w-12 flex-none place-items-center font-bold tracking-wide",
-          className,
-        )}
-        style={{ color: `hsl(${hue} 55% 78%)` }}
-      >
-        {initials(channel.title)}
-      </span>
-    );
-  }
+  const color = `hsl(${hue} 55% 78%)`;
 
   return (
     <span
       className={cn(
-        "grid h-8 w-12 flex-none place-items-center rounded-lg text-[0.625rem] font-bold tracking-wide",
+        "grid h-8 w-12 flex-none place-items-center font-bold tracking-wide",
+        !plain && "rounded-lg text-[0.625rem]",
         className,
       )}
-      style={{ background: `hsl(${hue} 32% 17%)`, color: `hsl(${hue} 55% 78%)` }}
+      style={plain ? { color } : { background: `hsl(${hue} 32% 17%)`, color }}
     >
       {initials(channel.title)}
     </span>

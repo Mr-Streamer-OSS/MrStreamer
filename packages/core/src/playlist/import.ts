@@ -10,6 +10,8 @@ import type { ProviderDetails, ProviderEpisode, ProviderTitle } from "../provide
 import { t } from "../i18n.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
+  entryGroups,
+  entryHeaders,
   playlistCatalogue,
   streamFormat,
   type ImportedPlaylist,
@@ -17,15 +19,11 @@ import {
 } from "./catalogue.ts";
 import { playlistEpisode } from "./episode.ts";
 import type { PlaylistEntry } from "./m3u.ts";
-import { defined } from "../defined.ts";
 
 export type { ImportedPlaylist } from "./catalogue.ts";
 
 export function playlistGroups(entry: PlaylistEntry): string[] {
-  const groups = (entry.attributes["group-title"] || entry.group || "")
-    .split(";")
-    .map((group) => group.trim())
-    .filter(Boolean);
+  const groups = entryGroups(entry);
 
   return groups.length ? [...new Set(groups)] : [""];
 }
@@ -205,12 +203,7 @@ function classifiedPlaylist(
       format: format!,
       container,
       kind: mode === "movie" ? "movie" : "episode",
-      headers: {
-        ...defined({
-          "User-Agent": entry.userAgent || undefined,
-          Referer: entry.referrer || undefined,
-        }),
-      },
+      headers: entryHeaders(entry),
     });
 
     if (mode === "movie") {
