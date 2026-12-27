@@ -414,14 +414,15 @@ it("offers Try again when working the lists out fails, and shows them once it do
   await until(() => expect(shown.textContent).toContain("Movie 0"));
   expect(shown.textContent).not.toContain("Couldn't");
 
-  // Without a refresh, the next read tries again too, and takes back what it said.
+  // The last lists stay over a later failure, which Retry takes back.
   broken = true;
   await act(() => model.refresh());
   expect(shown.textContent).toContain("Couldn't update movies and series from Test provider.");
   expect(shown.textContent).toContain("Movie 0");
   broken = false;
-  model.made("movie");
+  await act(async () => press(shown, "Retry"));
   await until(() => expect(shown.textContent).not.toContain("Couldn't"));
+  expect(shown.textContent).toContain("Movie 0");
 });
 
 it("restores a paged search once the lists load, without calling it empty before", async () => {

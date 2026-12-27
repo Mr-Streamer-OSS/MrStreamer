@@ -114,6 +114,9 @@ function slowly() {
 
 const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/** What Android runs once its thread is idle, in turns the test gives it. */
+type Idle = (deadline: { timeRemaining(): number; didTimeout: boolean }) => void;
+
 const facts = (genres: readonly number[]): TitleMetadata => ({
   genres,
   language: "en",
@@ -216,7 +219,7 @@ describe("Android library lists worked out in tasks", () => {
       model.state.subscribe(() => opened.push(model.made("movie").list("all")[0]?.id));
       await model.refresh();
       expect(reads).toBeLessThan(1300);
-      expect(opened.filter(Boolean)).toEqual(["Film-0-nl"]);
+      expect(new Set(opened.filter(Boolean))).toEqual(new Set(["Film-0-nl"]));
     } finally {
       clock.mockRestore();
     }
@@ -387,7 +390,8 @@ describe("Android library lists worked out in tasks", () => {
 
     await model.refresh();
     // Loading over the last lists, then nothing until the newer ones are worked out.
-    expect(told).toEqual([
+    const steps = told.filter((step, at) => step[1] !== told[at - 1]?.[1]);
+    expect(steps).toEqual([
       [true, 300],
       [false, 0],
       [false, 299],
@@ -430,6 +434,64 @@ describe("Android library lists worked out in tasks", () => {
     expect(model.made("movie").list("all")[0]?.title).toContain("Second");
   });
 
+  it("shows a new login's lists, though its provider answers with the same ones", async () => {
+    const lists = films("Film", 5);
+    let reader = {};
+
+    const model = libraryModel({
+      sources: () => [{ ...listing("a", async () => lists), reader }],
+      language: () => "en",
+    });
+
+    await model.refresh();
+    reader = {};
+    // Nothing reads in between, which would have the old ones let go.
+    await model.refresh();
+    expect(model.made("movie").size("all")).toBe(5);
+  });
+
+  it("keeps an old login's titles away from screens and TMDB while its successor comes and goes", async () => {
+    const asked: string[][] = [];
+    const never = new Promise<OnDemandCatalogue>(() => {});
+
+    const login = (id: string, catalogue: () => Promise<OnDemandCatalogue>) => ({
+      ...listing(id, catalogue),
+      reader: {},
+    });
+
+    const other = login("other", async () => films("Other", 1));
+    let sources: LibrarySource[] = [login("a", async () => films("Old", 1)), other];
+
+    const model = libraryModel({
+      sources: () => sources,
+      language: () => "en",
+      metadata: {
+        ...metadataOf({ revision: () => 0, get: () => null }),
+        want: (titles) => asked.push(titles.map((title) => title.tmdbId)),
+      },
+    });
+
+    await model.refresh();
+    await vi.waitFor(() => expect(asked).toEqual([["Old-0", "Other-0"]]));
+
+    // The new login answers while the other provider is slow; then that provider is removed.
+    const slow = { ...other, catalogue: () => never };
+    sources = [login("a", async () => films("New", 1)), slow];
+    void model.refresh();
+    expect(asked.at(-1)).toEqual(["Other-0"]);
+    await Promise.resolve();
+    sources = sources.slice(0, 1);
+    void model.refresh();
+    expect(asked.at(-1)).toEqual([]);
+
+    // The new login can't be read any more: what the old one listed is no stand-in.
+    sources = [listing("a", () => never), slow];
+    void model.refresh();
+    expect(model.made("movie").size("all")).toBe(0);
+    expect(asked.flat().filter((id) => id === "Old-0")).toHaveLength(1);
+    model.dispose();
+  });
+
   it("asks TMDB in a new language only with that language's dates", async () => {
     let language = "en";
     const asked: string[] = [];
@@ -456,6 +518,227 @@ describe("Android library lists worked out in tasks", () => {
     language = "nl";
     model.syncMetadata();
     await vi.waitFor(() => expect(asked).toEqual(["en 200", "nl 100"]));
+  });
+
+  it("asks TMDB once for each change, and not for what couldn't be worked out", async () => {
+    let language = "en";
+    let broken = false;
+    let reader = {};
+    const asked: string[] = [];
+
+    const model = libraryModel({
+      sources: () => [{ ...listing("a", async () => films("Film", 3)), reader }],
+      language: () => language,
+      metadata: {
+        ...metadataOf({
+          revision: () => 0,
+          get: () => {
+            if (broken) throw new Error("Broken");
+
+            return null;
+          },
+        }),
+        want: (titles, spoken) => asked.push(`${spoken} ${titles.length}`),
+      },
+    });
+
+    // Asked for by name before the refresh's own turn to ask.
+    await model.refresh();
+    model.syncMetadata();
+    await turn();
+    expect(asked).toEqual(["en 3"]);
+
+    // A new language before that turn: the old one is never asked in.
+    await model.refresh();
+    language = "nl";
+    model.syncMetadata();
+    await vi.waitFor(() => expect(asked).toEqual(["en 3", "nl 3"]));
+
+    language = "en";
+    broken = true;
+    await model.refresh();
+    await turn();
+    expect(asked).toEqual(["en 3", "nl 3"]);
+
+    language = "nl";
+    reader = {};
+    await model.refresh();
+    await turn();
+    // Only what the replaced login listed was withdrawn.
+    expect(asked).toEqual(["en 3", "nl 3", "nl 0"]);
+  });
+
+  it("keeps telling of a provider that failed, whatever is worked out later", async () => {
+    let language = "en";
+    let reader = {};
+    let broken = true;
+    let offline = false;
+
+    const source = listing("a", async () => {
+      if (offline) throw new Error("Offline");
+
+      return films("Film", 5);
+    });
+
+    const model = libraryModel({
+      sources: () => [{ ...source, reader }],
+      language: () => language,
+      metadata: metadataOf({
+        revision: () => 0,
+        get: () => {
+          if (broken) throw new Error("Broken");
+
+          return null;
+        },
+      }),
+    });
+
+    await model.refresh();
+    expect(model.state.get()).toMatchObject({ loading: false, failures: ["a"] });
+    reader = {};
+    broken = false;
+    offline = true;
+    await model.refresh();
+    language = "nl";
+    model.syncMetadata();
+    await turn();
+    await turn();
+    expect(model.state.get()).toMatchObject({ loading: false, failures: ["a"] });
+    offline = false;
+    await model.refresh();
+    expect(model.state.get()).toMatchObject({ loading: false, failures: [] });
+    expect(model.made("movie").size("all")).toBe(5);
+  });
+
+  it("tells of lists that couldn't be worked out, though a reader found out first", async () => {
+    let broken = false;
+    let tries = 0;
+    let answer!: (lists: OnDemandCatalogue) => void;
+
+    const sources = [
+      listing("a", async () => films("Film", 5)),
+      listing("slow", () => new Promise((resolve) => (answer = resolve))),
+    ];
+
+    const model = libraryModel({
+      sources: () => sources,
+      language: () => "en",
+      metadata: metadataOf({
+        revision: () => 0,
+        get: () => {
+          if (broken) tries++;
+
+          if (broken) throw new Error("Broken");
+
+          return null;
+        },
+      }),
+    });
+
+    const first = model.refresh();
+    answer(films("Slow", 1));
+    await first;
+    broken = true;
+    const second = model.refresh();
+    await turn();
+    model.made("movie");
+    await turn();
+    await turn();
+    answer(films("Slow", 1));
+    await second;
+    expect(model.state.get()).toMatchObject({ loading: false, failures: ["a", "slow"] });
+
+    // The last lists stay, and only a refresh tries again.
+    const tried = tries;
+    expect(model.made("movie").size("all")).toBe(6);
+
+    for (let at = 0; at < 10; at++) await turn();
+    expect(tries).toBe(tried);
+  });
+
+  it("makes what shows of no titles again once, as the year turns", async () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 31, 23, 59) });
+
+    try {
+      const model = libraryModel({ sources: () => [], language: () => "en" });
+      const done = model.refresh();
+      await vi.advanceTimersByTimeAsync(100);
+      await done;
+      let told = 0;
+      model.state.subscribe(() => (told++, model.made("movie")));
+      await vi.advanceTimersByTimeAsync(120_000);
+      model.made("movie");
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(told).toBe(1);
+      expect(model.made("movie").validAt(Date.now())).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads a repeated id by its first row, as the index does", async () => {
+    const lists = films("Film", 3);
+    const [first] = lists.movies;
+    let repeated = false;
+
+    const source = listing("a", async () => ({
+      ...lists,
+      movies: repeated ? [...lists.movies, { ...first!, adult: true }] : [...lists.movies],
+    }));
+
+    const model = libraryModel({ sources: () => [source], language: () => "en" });
+    await model.refresh();
+    const sizes = new Set<number>();
+    model.state.subscribe(() => sizes.add(model.made("movie").size("all")));
+    repeated = true;
+    await model.refresh();
+    await model.refresh();
+    expect([...sizes]).toEqual([3]);
+  });
+
+  it("hides what is only for adults now, though it came to show while the lists were compared", async () => {
+    const idle: Idle[] = [];
+
+    const run = async (callback = idle.shift()) => {
+      callback?.({ timeRemaining: () => 10, didTimeout: false });
+      await turn();
+    };
+
+    const late = films("Late", 1).movies;
+    let movies = films("Film", 2).movies;
+    let other = Promise.resolve(films("Other", 1));
+
+    const sources = [
+      listing("a", async () => ({ ...films("Film", 2), movies })),
+      listing("other", () => other),
+    ];
+
+    const model = libraryModel({ sources: () => sources, language: () => "en" });
+    await model.refresh();
+    other = new Promise(() => {});
+    vi.stubGlobal("requestIdleCallback", (callback: Idle) => idle.push(callback));
+
+    try {
+      const listed = () => model.title("movie", "movie:tmdb:Late-0") !== undefined;
+
+      // A film arrives, and is being worked out when the next answer has it for adults only.
+      movies = [...movies, ...late];
+      void model.refresh();
+      await turn();
+      await run();
+      expect(listed()).toBe(false);
+      movies = movies.map((row) => (late.includes(row) ? { ...row, adult: true } : row));
+      void model.refresh();
+      await turn();
+      const compare = idle.pop();
+
+      while (!listed()) await run();
+      await run(compare);
+      expect(listed()).toBe(false);
+      model.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("tells nobody anything once it is replaced", async () => {

@@ -1,5 +1,4 @@
 import type { Title, TitleKind, TitleDetails } from "@mrstreamer/contracts/ondemand";
-import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { adultIn } from "@mrstreamer/core/adult";
 import type { OnDemandCatalogue, ProviderDetails } from "@mrstreamer/core/provider";
 import {
@@ -79,9 +78,8 @@ interface Listed extends CatalogueSource {
   readonly reader: object | undefined;
 }
 
-/** A login entered again takes what the one before it listed with it; one gone missing doesn't. */
-const replaced = (each: Listed, source: LibrarySource) =>
-  source.reader !== undefined && source.reader !== each.reader;
+const sameLogin = (a: Listed, b: Listed) =>
+  a.subscriptionId === b.subscriptionId && a.reader === b.reader;
 
 /** A kind's collections, and the metadata revision they were made with. */
 interface Made {
@@ -99,30 +97,47 @@ interface Shown {
 
 const sameLists = (a: readonly Listed[], b: readonly Listed[]) =>
   a.length === b.length &&
-  a.every(
-    (each, at) =>
-      each.subscriptionId === b[at]?.subscriptionId && each.catalogue === b[at].catalogue,
-  );
+  a.every((each, at) => sameLogin(each, b[at]!) && each.catalogue === b[at]!.catalogue);
 
-/** Whether `lists` keep for adults what `index` still shows as any other title. */
-function* restrictsSteps(
-  index: IndexedCatalogue,
-  { subscriptionId, catalogue }: CatalogueSource,
-): Steps<boolean> {
+/** The ids listed for adults, by the first row of each, as the index reads them. */
+function* adultsSteps(
+  categories: OnDemandCatalogue["movieCategories"],
+  rows: OnDemandCatalogue["movies"],
+): Steps<ReadonlySet<string>> {
+  const due = pacer();
+  const isAdult = adultIn(categories);
+  const seen = new Set<string>();
+  const adults = new Set<string>();
+
+  for (const row of rows) {
+    if (due()) yield;
+
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+
+    if (isAdult(row)) adults.add(row.id);
+  }
+
+  return adults;
+}
+
+/** Whether `next` keeps for adults a title that `last` listed as any other. */
+function* restrictsSteps(last: OnDemandCatalogue, next: OnDemandCatalogue): Steps<boolean> {
   const due = pacer();
 
-  for (const [kind, categories, rows] of [
-    ["movie", catalogue.movieCategories, catalogue.movies],
-    ["series", catalogue.seriesCategories, catalogue.series],
+  for (const [rows, categories] of [
+    ["movies", "movieCategories"],
+    ["series", "seriesCategories"],
   ] as const) {
-    const { byId } = kindOf(index, kind);
-    const isAdult = adultIn(categories);
+    const now = yield* adultsSteps(next[categories], next[rows]);
 
-    for (const row of byId.size > 0 ? rows : []) {
+    if (now.size === 0) continue;
+    const before = yield* adultsSteps(last[categories], last[rows]);
+
+    for (const { id } of last[rows]) {
       if (due()) yield;
 
-      if (isAdult(row) && byId.get(ownedKey({ subscriptionId, id: row.id }))?.adult === false)
-        return true;
+      if (now.has(id) && !before.has(id)) return true;
     }
   }
 
@@ -178,15 +193,14 @@ export function libraryModel(options: {
 
   const now = options.now ?? Date.now;
   let generation = 0;
-  let metadataTimer: ReturnType<typeof setTimeout> | undefined;
-  let againTimer: ReturnType<typeof setTimeout> | undefined;
-  let againAt = 0;
+  let disposed = false;
 
+  /** The sources' lists: not those of a login since replaced, but of one gone missing. */
   const listed = (): Listed[] =>
-    options.sources().flatMap((source) => {
-      const each = kept.get(source.id);
+    options.sources().flatMap(({ id, reader }) => {
+      const each = kept.get(id);
 
-      return each && !replaced(each, source) ? [each] : [];
+      return each && (reader === undefined || reader === each.reader) ? [each] : [];
     });
 
   const revision = () => options.metadata?.revision() ?? 0;
@@ -233,13 +247,16 @@ export function libraryModel(options: {
     };
   }
 
+  const holds = (made: Made) => made.revision === revision() && made.value.validAt(now());
+
   let empty: Shown | null = null;
 
   /** What shows of no lists at all, which takes no work. */
   function nothing(): Shown {
     const language = options.language();
 
-    if (empty?.index.language === language && empty.movie.revision === revision()) return empty;
+    if (empty?.index.language === language && holds(empty.movie) && holds(empty.series))
+      return empty;
     const index = indexCatalogue([], language);
 
     const none = (kind: TitleKind): Made => ({
@@ -251,22 +268,22 @@ export function libraryModel(options: {
   }
 
   let shown = nothing();
-  let working: Promise<void> | null = null;
-  let disposed = false;
 
-  /** How the refresh ended whose lists are being worked out, told once they show. */
-  let ended: Pick<ListState, "loading" | "failures" | "needsLogin"> | null = null;
-
-  /** Sources told as failed because their lists couldn't be worked out, until they are. */
-  let unmade: readonly string[] = [];
+  /** Tells screens that what shows changed. */
+  const tell = () => state.set((s) => ({ ...s, revision: s.revision + 1 }));
 
   /** Whether these are still the lists the sources have, and the viewer's language. */
   const stands = (lists: readonly Listed[], language: string) =>
     language === options.language() && sameLists(lists, listed());
 
-  const holds = (made: Made) => made.revision === revision() && made.value.validAt(now());
-
   const listsStand = () => stands(shown.lists, shown.index.language);
+
+  /** The lists that show whose login a source still has: not one removed, or since replaced. */
+  function allowed() {
+    const now = listed();
+
+    return shown.lists.filter((each) => now.some((other) => sameLogin(each, other)));
+  }
 
   /** `kind`'s collections of `index`: those that show while they hold, else made again. */
   async function make(index: IndexedCatalogue, kind: TitleKind, wanted: () => boolean) {
@@ -274,7 +291,6 @@ export function libraryModel(options: {
 
     if (before && holds(before)) return before;
     const read = revision();
-
     // Finished whatever metadata arrives meanwhile, so answers that keep coming never hold back
     // what they show; a later read has them made again.
     const value = await inTasks(openedSteps(sourceFor(index, kind)), wanted);
@@ -282,85 +298,69 @@ export function libraryModel(options: {
     return value && { revision: read, value };
   }
 
-  /** What the lists show now. Work on lists or a language replaced meanwhile starts over. */
-  async function workOut(): Promise<Shown | null> {
+  /** Has the lists show as they are now. Work on lists or a language since replaced starts over. */
+  async function workOut() {
     while (!disposed) {
       const lists = listed();
       const language = options.language();
-
-      if (lists.length === 0) return nothing();
       const wanted = () => !disposed && stands(lists, language);
+
+      if (lists.length === 0) {
+        shown = nothing();
+
+        return;
+      }
 
       const index = listsStand() ? shown.index : await inTasks(indexSteps(lists, language), wanted);
 
       const movie = index && (await make(index, "movie", wanted));
       const series = movie && (await make(index, "series", wanted));
 
-      if (movie && series && wanted()) return { lists, index, movie, series };
+      if (!movie || !series || !wanted()) continue;
+      shown = { lists, index, movie, series };
+
+      return;
     }
-
-    return null;
   }
 
-  function publish() {
-    const end = ended;
-    ended = null;
-    state.set((s) => ({ ...s, ...end, revision: s.revision + 1 }));
-  }
+  let working: Promise<boolean> | null = null;
 
-  /** Brings what shows up to date in tasks: one piece of work at a time, whoever asks. */
-  function settle(): Promise<void> {
+  /** Runs after the same lists were made again: metadata or time has them wait for it. */
+  let resting: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * Brings what shows up to date in tasks, one piece of work at a time, whoever asks. False when
+   * it fails, and what showed stays.
+   */
+  function settle(): Promise<boolean> {
     working ??= (async () => {
-      const before = shown.index;
-      const next = await workOut().catch(() => "failed" as const);
-      // Before anyone is told: a listener that finds this out of date already starts another.
-      working = null;
+      const { index } = shown;
 
-      if (disposed || !next) return;
-
-      if (next === "failed" ? listsStand() : next.index === before)
-        againAt = performance.now() + AGAIN_MS;
-
-      if (next === "failed") {
-        // What showed stays, and the refresh it was for ends as one whose lists didn't load.
-        if (!ended) return;
-        const { failures } = ended;
-
-        unmade = options
-          .sources()
-          .flatMap(({ id, label }) => (kept.has(id) && !failures.includes(label) ? [label] : []));
-        ended = { ...ended, failures: [...failures, ...unmade] };
-      } else {
-        shown = next;
-
-        if (unmade.length > 0) {
-          const { loading, needsLogin, failures } = state.get();
-          const others = failures.filter((label) => !unmade.includes(label));
-          ended ??= { loading, needsLogin, failures: others };
-          unmade = [];
-        }
-
-        // A refresh asks for its titles itself, once every source has answered.
-        if (next.index !== before && !state.get().loading) askSoon();
+      try {
+        await workOut();
+      } catch {
+        return false;
+      } finally {
+        // Before anyone is told: a listener that finds this out of date starts another.
+        working = null;
       }
 
-      publish();
+      if (disposed) return false;
+
+      if (shown.index === index) {
+        clearTimeout(resting);
+        resting = setTimeout(() => {
+          resting = undefined;
+          showing();
+        }, AGAIN_MS);
+      }
+
+      tell();
+
+      return true;
     })();
 
     return working;
-  }
-
-  /** Has collections that no longer hold made again, unless the lists did so a moment ago. */
-  function holdUp() {
-    if (holds(shown.movie) && holds(shown.series)) return;
-    const wait = againAt - performance.now();
-
-    if (wait <= 0) void settle();
-    else
-      againTimer ??= setTimeout(() => {
-        againTimer = undefined;
-        showing();
-      }, wait);
   }
 
   /**
@@ -369,25 +369,22 @@ export function libraryModel(options: {
    * nothing shows until the rest are ready.
    */
   function showing(): Shown {
-    if (!disposed) {
-      if (listsStand()) holdUp();
-      else void settle();
-    }
+    if (!listsStand() || (!resting && !(holds(shown.movie) && holds(shown.series)))) void settle();
 
-    const sources = options.sources();
-
-    const allowed = (each: Listed) =>
-      sources.some((source) => source.id === each.subscriptionId && !replaced(each, source));
-
-    return shown.lists.every(allowed) ? shown : nothing();
+    return allowed().length === shown.lists.length ? shown : nothing();
   }
 
+  let asking: ReturnType<typeof setTimeout> | undefined;
+
   /**
-   * Asks the metadata port for the non-adult listed titles with TMDB ids, newest first: those of
-   * the lists last worked out that a source still lists, so a removed source's leave demand at once.
+   * Asks the metadata port for the non-adult titles that show and a source still lists, newest
+   * first, in the language they are worked out in: nothing while that isn't the viewer's.
    */
   function ask() {
-    if (!options.metadata?.want) return;
+    clearTimeout(asking);
+
+    if (!options.metadata?.want || shown.index.language !== options.language()) return;
+    const ids = new Set(allowed().map((each) => each.subscriptionId));
     const wanted: Wanted[] = [];
 
     for (const kind of ["movie", "series"] as const) {
@@ -397,7 +394,7 @@ export function libraryModel(options: {
         if (
           title.tmdbId &&
           !title.adult &&
-          title.versions.some((version) => kept.has(version.subscriptionId))
+          title.versions.some((version) => ids.has(version.subscriptionId))
         )
           wanted.push({ kind: tmdbKind, tmdbId: title.tmdbId, addedAt: title.addedAt ?? 0 });
       }
@@ -408,17 +405,17 @@ export function libraryModel(options: {
 
   /** Asks after the render pass that shows the titles. */
   function askSoon() {
-    if (!options.metadata?.want) return;
-    metadataTimer ??= setTimeout(() => {
-      metadataTimer = undefined;
-      ask();
-    }, 0);
+    clearTimeout(asking);
+    asking = setTimeout(ask, 0);
   }
 
-  /** Asks for the titles in the viewer's language, which dates them by the versions that suit it. */
+  /** Asks in the viewer's language, once the lists are worked out in it; a refresh asks itself. */
   function syncMetadata() {
     if (shown.index.language === options.language()) ask();
-    else void settle();
+    else
+      void settle().then((made) => {
+        if (made && !state.get().loading) askSoon();
+      });
   }
 
   const catalogue = () => showing().index;
@@ -434,8 +431,8 @@ export function libraryModel(options: {
     dispose() {
       disposed = true;
       generation += 1;
-      clearTimeout(metadataTimer);
-      clearTimeout(againTimer);
+      clearTimeout(resting);
+      clearTimeout(asking);
     },
     reader(id: string) {
       return options.sources().find((s) => s.id === id)?.reader;
@@ -446,74 +443,76 @@ export function libraryModel(options: {
     },
     async refresh() {
       const run = ++generation;
-
-      clearTimeout(metadataTimer);
-      metadataTimer = undefined;
-      ended = null;
+      clearTimeout(asking);
       state.set((s) => ({ ...s, loading: true }));
       const active = options.sources();
-      let removed = false;
+      const standing = listed();
+      let gone = false;
 
       for (const [id, each] of kept) {
-        const source = active.find((source) => source.id === id);
-
-        if (source && !replaced(each, source)) continue;
+        if (standing.includes(each)) continue;
         kept.delete(id);
-        removed = true;
+        gone = true;
       }
 
-      if (removed) ask();
+      if (gone) ask();
 
-      const results = await Promise.all(
+      const read = await Promise.all(
         active.map(async (source) => {
+          const { id, reader } = source;
+
           try {
-            const each = {
-              subscriptionId: source.id,
-              reader: source.reader,
-              catalogue: await source.catalogue(),
-            };
+            const next = await source.catalogue();
+            const last = kept.get(id)?.catalogue;
 
-            const wanted = () => run === generation;
-            let index: IndexedCatalogue;
-            let restricts: boolean | null;
+            const restricts =
+              last && (await inTasks(restrictsSteps(last, next), () => run === generation));
 
-            // What shows may be replaced while it is looked through.
-            do {
-              index = shown.index;
-              restricts = await inTasks(restrictsSteps(index, each), wanted);
-            } while (index !== shown.index && wanted());
+            if (run !== generation) return true;
+            kept.set(id, { subscriptionId: id, reader, catalogue: next });
 
-            if (wanted() && options.sources().some((s) => s.id === source.id)) {
-              kept.set(source.id, each);
-
-              // As on iOS: a title that is only for adults now leaves with the lists that show it.
-              if (restricts) {
-                shown = nothing();
-                state.set((s) => ({ ...s, revision: s.revision + 1 }));
-              }
+            // As on iOS: a title that is only for adults now leaves with the lists that show it.
+            if (restricts) {
+              shown = nothing();
+              tell();
             }
 
-            return null;
+            return true;
           } catch {
-            return source.label;
+            return false;
           }
         }),
       );
 
       if (run !== generation) return;
-      ended = {
-        loading: false,
-        failures: results.filter((s): s is string => s !== null),
-        needsLogin: active.filter((s) => s.needsLogin).map((s) => s.label),
-      };
-
+      const had = new Set(listed().map((each) => each.subscriptionId));
       // Loading ends with the lists ready to show, not with the work of them still to come. What
       // metadata changes in the same lists doesn't hold it up.
-      if (listsStand()) publish();
-      else await settle();
+      const made = listsStand() || (await settle());
 
-      // Defer metadata demand until after the lists' render pass completes.
-      if (run === generation) askSoon();
+      if (run !== generation) return;
+
+      if (!made) {
+        // As after a read that failed, each login's lists are those that show, for a refresh to
+        // try again.
+        for (const [id, each] of kept) {
+          const last = shown.lists.find((other) => sameLogin(each, other));
+
+          if (last) kept.set(id, last);
+          else kept.delete(id);
+        }
+      }
+
+      state.set((s) => ({
+        loading: false,
+        failures: active
+          .filter(({ id }, at) => !read[at] || (!made && had.has(id)))
+          .map(({ label }) => label),
+        needsLogin: active.filter((source) => source.needsLogin).map(({ label }) => label),
+        revision: s.revision + 1,
+      }));
+
+      if (made) askSoon();
     },
     /** The browse tabs that have titles, in their order. */
     tabs(kind: TitleKind) {
