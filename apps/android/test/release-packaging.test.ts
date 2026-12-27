@@ -1,7 +1,9 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
@@ -24,7 +26,7 @@ import {
   parseApksignerOutput,
   parseKeytoolJarCerts,
 } from "../scripts/release/inspect.ts";
-import { parseArgs, runPreflight } from "../scripts/release/package.ts";
+import { runPreflight } from "../scripts/release/package.ts";
 
 const require = createRequire(import.meta.url);
 const APP_DIR = resolve(import.meta.dirname, "..");
@@ -441,10 +443,60 @@ android {
     expect(plugin.applyReleasePackagingGradle(committed)).toBe(committed);
   });
 
-  it("rejects unknown CLI flags", () => {
-    expect(() => parseArgs(["--mod", "release"], new Set(["mode", "out"]))).toThrow(
-      /Unknown CLI flag: --mod/,
-    );
+  it("parses CLI flags through the public commands and rejects unknown or empty options", () => {
+    const script = resolve(APP_DIR, "scripts/release/package.ts");
+
+    const runCli = (args: readonly string[]) =>
+      spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+
+    const unknown = runCli(["build", "--mod", "release"]);
+    expect(unknown.status).not.toBe(0);
+    expect(unknown.stderr).toContain("Unknown option '--mod'");
+
+    const emptyValue = runCli([
+      "build",
+      "--mode",
+      "ephemeral-test",
+      "--out",
+      join(tmpdir(), "mrstreamer-empty-opt-unused"),
+      "--version-code",
+      "",
+    ]);
+
+    expect(emptyValue.status).not.toBe(0);
+    expect(emptyValue.stderr).toContain("Missing value for --version-code");
+
+    const scratch = mkdtempSync(join(tmpdir(), "mrstreamer-android-cli-test-"));
+
+    try {
+      const prevPath = join(scratch, "prev.json");
+      const nextPath = join(scratch, "next.json");
+      const outPath = join(scratch, "report.json");
+      const receipt = makeReceipt({ versionCode: 1, versionName: "0.1.0" });
+      writeFileSync(prevPath, JSON.stringify(receipt));
+      writeFileSync(nextPath, JSON.stringify(receipt));
+
+      const sameVersion = runCli([
+        "check-compatibility",
+        `--previous=${prevPath}`,
+        "--next",
+        nextPath,
+        "--allow-same-version",
+        `--out=${outPath}`,
+      ]);
+
+      expect(sameVersion.status).toBe(0);
+
+      const written = JSON.parse(readFileSync(outPath, "utf8")) as {
+        readonly compatible: boolean;
+        readonly relation: string;
+      };
+
+      expect(written.compatible).toBe(true);
+      expect(written.relation).toBe("same-version-cross-channel");
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 });
 

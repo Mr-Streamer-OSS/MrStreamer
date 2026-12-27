@@ -100,20 +100,6 @@ export function sha256File(filePath: string): string {
   return sha256Buffer(readFileSync(filePath));
 }
 
-function compareSemverSegments(a: string, b: string): number {
-  const pa = a.split(".").map((part) => Number.parseInt(part, 10) || 0);
-  const pb = b.split(".").map((part) => Number.parseInt(part, 10) || 0);
-  const len = Math.max(pa.length, pb.length);
-
-  for (let i = 0; i < len; i++) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-
-    if (diff !== 0) return diff;
-  }
-
-  return a.localeCompare(b);
-}
-
 /** Discovers installed Android build-tools and JDK signing verification utilities. */
 export function findAndroidSdkTools(): AndroidSdkTools {
   const androidHome = process.env["ANDROID_HOME"] || process.env["ANDROID_SDK_ROOT"] || "";
@@ -129,8 +115,8 @@ export function findAndroidSdkTools(): AndroidSdkTools {
   }
 
   const versions = readdirSync(buildToolsRoot)
-    .filter((entry) => existsSync(join(buildToolsRoot, entry, "apksigner")))
-    .sort(compareSemverSegments);
+    .filter((entry) => /^\d/.test(entry) && existsSync(join(buildToolsRoot, entry, "apksigner")))
+    .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 
   const buildToolsVersion = versions.at(-1);
 
