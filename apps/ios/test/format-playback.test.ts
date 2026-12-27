@@ -508,10 +508,10 @@ it("keeps a local copy's reader handle pending through both native detach and fo
   await settle();
   sessions[0]!.opened.resolve({ kind: "session", playlist: "http://127.0.0.1:1/copy/main.m3u8" });
   await settle();
-  const exact = app.playingItem(playbackState.get().phase)!;
-  const reader = app.playbackReader(exact)!;
+  const readers = app.playbackReaders("copy:local");
+  expect(readers).toHaveLength(1);
   let closed = false;
-  void reader.closed.then(() => {
+  void readers[0]!.then(() => {
     closed = true;
   });
   const pending = deferred<Awaited<ReturnType<typeof fakePlayer.detachObservedAsync>>>();

@@ -30,7 +30,6 @@ const consent = vi.hoisted(() => ({
 }));
 
 vi.mock("../src/telemetry/index.ts", () => ({
-  statisticsChoice: () => consent.choice,
   setStatistics: (enabled: boolean) => {
     consent.choice = enabled ? "on" : "off";
   },

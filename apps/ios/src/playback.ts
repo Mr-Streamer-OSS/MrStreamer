@@ -550,11 +550,6 @@ interface TvPlay {
 let attempts = 0;
 const closing = new Set<Resource>();
 
-/** Capture before Stop. The handle remains bound to these readers, even after another play. */
-export function playbackReader(item: Playing): Readonly<{ closed: Promise<void> }> | null {
-  return current?.item === item ? { closed: current.resource.closed } : null;
-}
-
 /**
  * The readers of item `key` not yet known closed: the one playing, and every retired one still
  * closing, failed or uncertain included. Capture before Stop. Each settles once its native detach
