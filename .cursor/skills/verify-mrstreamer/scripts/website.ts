@@ -4,6 +4,7 @@ import { type as arkType } from "arktype";
 // Real local-site navigation in an isolated browser, for environments without T3 preview.
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,10 @@ import { electronExecutable, freePort, record, stop } from "./session.ts";
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const marketing = join(root, "apps/marketing");
 
-/** Polls until `check` holds, quickly at first. A check that throws is asked again. */
+/**
+ * Polls until `check` holds, quickly at first. A check that throws is asked again, and one still
+ * running at the deadline counts as failed.
+ */
 export async function waitUntil(
   check: () => Promise<boolean>,
   signal: AbortSignal,
@@ -27,7 +31,21 @@ export async function waitUntil(
   do {
     signal.throwIfAborted();
 
-    if (await check().catch(() => false)) return;
+    const answered = new AbortController();
+
+    try {
+      const holds = await Promise.race([
+        check().catch(() => false),
+        delay(Math.max(0, deadline - Date.now()), false, {
+          signal: AbortSignal.any([signal, answered.signal]),
+        }),
+      ]);
+
+      if (holds && Date.now() < deadline) return;
+    } finally {
+      answered.abort();
+    }
+
     await delay(Math.min(pause, Math.max(0, deadline - Date.now())), undefined, { signal });
     pause = Math.min(100, pause * 2);
   } while (Date.now() < deadline);
@@ -45,7 +63,8 @@ export async function cleanUp(tasks: readonly (() => Promise<void>)[]): Promise<
 /**
  * Runs in the page: waits until fonts, scrolling, the images on screen and finite animations rest
  * together for two frames, as a reveal can start only after scrolling stops. Answers "" once they
- * do, or what still moved after `timeoutMs`. Lazy images off screen never load, so they don't count.
+ * do, or what it still waited for after `timeoutMs`, as an image that won't decode. Lazy images off
+ * screen never load, so they don't count.
  */
 export const settledPage = (timeoutMs = 1500) => `(async () => {
   let waitingFor = "fonts";
@@ -57,34 +76,44 @@ export const settledPage = (timeoutMs = 1500) => `(async () => {
     return image.checkVisibility() && box.width > 0 && box.height > 0 &&
       box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
   });
+  const undecoded = () => images().filter((image) => !image.complete || !decoded.has(image));
   const animations = () => document.getAnimations().filter((animation) =>
     animation.effect?.getTiming().iterations !== Infinity &&
     (animation.playState === "running" || animation.pending));
   const rest = async () => {
     await document.fonts.ready;
+    waitingFor = "scrolling or late motion";
     while (!expired) {
-      waitingFor = "images";
-      await Promise.all(images().map(async (image) => {
-        await image.decode().catch(() => undefined);
-        decoded.add(image);
-      }));
-      waitingFor = "animations";
-      await Promise.all(animations().map((animation) => animation.finished.catch(() => undefined)));
-      waitingFor = "scrolling or late motion";
+      const loading = undecoded();
+      if (loading.length) waitingFor = "images";
+      await Promise.all(loading.map((image) =>
+        image.decode().then(() => decoded.add(image), () => undefined)));
+      const moving = animations();
+      if (moving.length) waitingFor = "animations";
+      await Promise.all(moving.map((animation) => animation.finished.catch(() => undefined)));
       const start = scrollY;
       await frame();
       const middle = scrollY;
       await frame();
-      if (start === middle && middle === scrollY && !animations().length &&
-        images().every((image) => image.complete && decoded.has(image))) return "";
+      if (start !== middle || middle !== scrollY || animations().length)
+        waitingFor = "scrolling or late motion";
+      else if (undecoded().length) waitingFor = "images";
+      else return "";
     }
     return waitingFor;
   };
-  const deadline = new Promise((resolve) => setTimeout(() => {
-    expired = true;
-    resolve(waitingFor);
-  }, ${timeoutMs}));
-  return Promise.race([rest(), deadline]);
+  let timer;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      resolve(waitingFor);
+    }, ${timeoutMs});
+  });
+  try {
+    return await Promise.race([rest(), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 })()`;
 
 /**
@@ -105,16 +134,24 @@ export const settledScroll = (from: number, timeoutMs = 1500, startMs = 250) => 
       last = scrollY;
     }
   };
-  const after = (ms, done) => new Promise((resolve) => setTimeout(() => {
-    if (done()) {
-      expired = true;
-      resolve();
-    }
-  }, ms));
-  await Promise.race([rest(), after(${startMs}, () => !started), after(${timeoutMs}, () => true)]);
+  const timers = [];
+  const after = (ms, done) => new Promise((resolve) => {
+    timers.push(setTimeout(() => {
+      if (done()) {
+        expired = true;
+        resolve();
+      }
+    }, ms));
+  });
+  try {
+    await Promise.race([rest(), after(${startMs}, () => !started), after(${timeoutMs}, () => true)]);
+  } finally {
+    timers.forEach((timer) => clearTimeout(timer));
+  }
 })()`;
 
-if (import.meta.main) {
+// By path, as Node 24.0 and 24.1 have no import.meta.main. Node resolves links in its own URL only.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.includes("--help")) {
     console.log(
       "Usage: pnpm verify:website, after pnpm build:marketing. On headless Linux: xvfb-run -a pnpm verify:website. Proof stays in .local/verification/website-<unique>/.",
