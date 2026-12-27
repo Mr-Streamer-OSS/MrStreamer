@@ -295,16 +295,24 @@ it("waits for meaningful DVB page data and keeps independent proven pages select
 });
 
 it("accepts already-observed captions and ignores private data after Stop", async () => {
-  const stream = await open("captions", {
+  await open("captions", {
     ...tracks,
     subtitles: [{ ...tracks.subtitles[0]!, format: "captions", page: 1 }],
   });
 
   expect(player.state().tracks?.subtitles).toHaveLength(1);
+
+  const stream = await open("teletext", tracks);
+  expect(player.state().tracks?.subtitles).toEqual([]);
   player.stop();
   stream.packet(0x300, working, 1);
   await settle();
   expect(player.state().phase.kind).toBe("idle");
+
+  // A post-Stop packet must not linger in the buffer and prove subtitles when playback resumes.
+  await open("teletext", tracks);
+  expect(player.state().tracks?.subtitles).toEqual([]);
+  expect(player.state().subtitleAvailability).toBeNull();
 });
 
 it("lists captions that begin long after the stream started, on the same stream and off until chosen", async () => {

@@ -727,9 +727,17 @@ describe("the channels of several subscriptions", () => {
     expect(entertainment?.channelCount).toBe(listed.length);
     // Either of its categories names the same list.
     expect(await library.channels({ category: of(b, "2") })).toEqual(listed);
+
     // A category only one of them has stays that one's.
-    const kids = categories.filter((each) => each.title === "Kids");
-    expect(kids.every((each) => each.members.length <= 2)).toBe(true);
+    const spanishMovies = categories.find(
+      (each) => each.group === "Spain" && each.title === "Movies",
+    );
+
+    expect(spanishMovies).toMatchObject({ ...of(a, "49"), members: [of(a, "49")] });
+    const spanishMoviesListed = await library.channels({ category: of(a, "49") });
+    expect(spanishMoviesListed.length).toBeGreaterThan(0);
+    expect(spanishMoviesListed.every((each) => each.subscriptionId === a)).toBe(true);
+    expect(spanishMovies?.channelCount).toBe(spanishMoviesListed.length);
     expect(new Set(categories.map((each) => `${each.group}|${each.title}`)).size).toBe(
       categories.length,
     );

@@ -604,11 +604,19 @@ async function receivers(page: Page): Promise<{ ok: boolean; detail: string }> {
   const expected =
     process.platform === "darwin" ? ["airplay"] : process.platform === "win32" ? ["cast"] : [];
 
-  const status = await page.evaluate<{ value?: { offers: string[] } }>(
-    `window.mrStreamer.invoke("output.status")`,
-  );
+  const status = await page.evaluate<
+    | { ok: true; value: { offers: string[] } }
+    | { ok: false; error: { kind: string; detail?: string } }
+  >(`window.mrStreamer.invoke("output.status")`);
 
-  const offers = status.value?.offers ?? [];
+  if (!status.ok) {
+    return {
+      ok: false,
+      detail: `output.status failed: ${status.error.detail ?? status.error.kind}`,
+    };
+  }
+
+  const offers = status.value.offers;
 
   return { ok: offers.join() === expected.join(), detail: offers.join(", ") || "none" };
 }
