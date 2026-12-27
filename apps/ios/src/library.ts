@@ -331,22 +331,38 @@ export function* combineSteps(parts: readonly Labelled[]): Steps<Library> {
 /** How long one task works through steps before it lets taps through; chosen, not measured. */
 const TASK_MS = 8;
 
+/** How many `inTasks` are under way, those that go `last` left out. */
+let ahead = 0;
+
 /**
  * Works `steps` out a few slices per task, starting in the next one, so the JS thread handles
  * taps and paints between them. Resolves null, leaving them unfinished, once `wanted` fails.
+ * Steps that go `last`, which no screen waits for, pause while any others are worked out.
  */
-export async function inTasks<A>(steps: Steps<A>, wanted: () => boolean): Promise<A | null> {
-  for (;;) {
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+export async function inTasks<A>(
+  steps: Steps<A>,
+  wanted: () => boolean,
+  last = false,
+): Promise<A | null> {
+  if (!last) ahead++;
 
-    if (!wanted()) return null;
-    const started = Date.now();
+  try {
+    for (;;) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-    do {
-      const next = steps.next();
+      if (!wanted()) return null;
 
-      if (next.done) return next.value;
-    } while (Date.now() - started < TASK_MS);
+      if (last && ahead > 0) continue;
+      const started = Date.now();
+
+      do {
+        const next = steps.next();
+
+        if (next.done) return next.value;
+      } while (Date.now() - started < TASK_MS);
+    }
+  } finally {
+    if (!last) ahead--;
   }
 }
 

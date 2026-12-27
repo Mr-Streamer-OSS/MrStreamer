@@ -133,4 +133,42 @@ describe("a library worked out in tasks", () => {
     setTimeout(() => (wanted = false), 0);
     expect(await working).toBeNull();
   });
+
+  it("works out steps that go last only while no others are, however those end", async () => {
+    const worked: string[] = [];
+
+    function* steps(name: string, count: number, fails = false) {
+      for (let step = 0; step < count; step++) {
+        worked.push(name);
+        yield;
+      }
+
+      if (fails) throw new Error("Failed");
+
+      return name;
+    }
+
+    // Each task fills with one step.
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10));
+
+    try {
+      const saving = inTasks(steps("save", 4), () => true, true);
+      const showing = inTasks(steps("show", 3), () => true);
+      expect(await showing).toBe("show");
+      expect(worked).toEqual(["show", "show", "show"]);
+
+      // Others that start while it is under way pause it again, and one that fails or stops lets it on.
+      await vi.waitFor(() => expect(worked.at(-1)).toBe("save"));
+      worked.length = 0;
+      const failing = inTasks(steps("fail", 3, true), () => true);
+      const stopping = inTasks(steps("stop", 100), () => worked.length < 6);
+      await expect(failing).rejects.toThrow("Failed");
+      expect(await stopping).toBeNull();
+      expect(worked).not.toContain("save");
+      expect(await saving).toBe("save");
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });

@@ -102,6 +102,7 @@ interface FakeProvider {
   readonly url: string;
   failCatalogue(status: number | null): void;
   failTitles(status: number | null): void;
+  hold(lists: "titles"): { release(): void };
   close(): Promise<void>;
 }
 
@@ -951,6 +952,47 @@ describe("a large provider's lists", () => {
     expect(savedOf(id)).toEqual([`${id}.live.json`, `${id}.titles.json`]);
     // Tens of tasks ran between the lists showing and their copy being written.
     expect((written.get(`${id}.titles.json.next`) ?? -1) - shown.at).toBeGreaterThanOrEqual(20);
+  });
+
+  it("shows the channels, movies and series before it copies them to the phone", async () => {
+    const panel = await panelFor(BIG, SIZE);
+    slowClock();
+    const app = await launch();
+    const showing = new Map<string, boolean>();
+    native.gate = (operation, path) => {
+      const kind = /\.(live|titles)\.json\.next$/.exec(path)?.[1];
+
+      if (operation === "write" && kind)
+        showing.set(
+          kind,
+          kind === "live" ? app.currentCatalogue().kind === "ready" : app.titlesWorkedOut(),
+        );
+
+      return undefined;
+    };
+
+    const id = await added(app, panel, BIG);
+    expect(showing).toEqual(
+      new Map([
+        ["live", true],
+        ["titles", true],
+      ]),
+    );
+    expect(savedOf(id)).toEqual([`${id}.live.json`, `${id}.titles.json`]);
+  });
+
+  it("saves the channels while the movie and series lists don't answer, then those too", async () => {
+    const panel = await panelFor(BIG, SIZE);
+    const held = panel.hold("titles");
+    const app = await launch();
+    const id = await app.add({ server: panel.url, ...BIG });
+
+    if (!id) throw new Error("The add was cancelled");
+    await until(() => savedOf(id).includes(`${id}.live.json`), "the channels saved");
+    expect(member(app, id).titles.kind).toBe("loading");
+    expect(savedOf(id)).toEqual([`${id}.live.json`]);
+    held.release();
+    await until(() => savedOf(id).length === 2, "both lists saved");
   });
 
   it("leaves room for other work while it checks the saved lists, then shows them whole", async () => {
