@@ -196,21 +196,28 @@ export function mediaModel(
 
     const now = owner.state.get();
 
-    if (now.kind === "playing" && now.intent.kind === "file" && offlineResolver)
-      askOffline(now.attempt, offlineResolver(now.intent.path), false, (result) => {
-        if (result.kind === "ready")
-          owner.play({ kind: "file", path: result.path, title: result.row.title });
-      });
-    else if (next) owner.play(next.intent);
+    if (now.kind === "playing" && now.intent.kind === "file" && offlineResolver) {
+      const { path } = now.intent;
+      const resolve = offlineResolver;
+      askOffline(
+        now.attempt,
+        () => resolve(path),
+        false,
+        (result) => {
+          if (result.kind === "ready")
+            owner.play({ kind: "file", path: result.path, title: result.row.title });
+        },
+      );
+    } else if (next) owner.play(next.intent);
   }
 
   /**
-   * Shows what `asked` answers about the next saved episode, then tells `onResult`: only while
+   * Shows what `ask()` answers about the next saved episode, then tells `onResult`: only while
    * `id` still plays, or has still ended if `mustBeEnded`, and nothing cancelled or asked anew.
    */
   function askOffline(
     id: string,
-    asked: Promise<OfflineNext>,
+    ask: () => Promise<OfflineNext>,
     mustBeEnded: boolean,
     onResult?: (result: OfflineNext) => void,
   ) {
@@ -227,7 +234,7 @@ export function mediaModel(
       );
     };
 
-    void asked
+    void ask()
       .then((offline) => {
         if (!stands()) return;
         patch({ offline });
@@ -260,7 +267,9 @@ export function mediaModel(
     )
       return;
     cancelNext();
-    askOffline(now.attempt, offlineResolver(now.intent.path), true);
+    const { path } = now.intent;
+    const resolve = offlineResolver;
+    askOffline(now.attempt, () => resolve(path), true);
   }
 
   /** Writes `value`; a failed write keeps the saved data and leaves `value` for a retry. */
@@ -363,12 +372,19 @@ export function mediaModel(
 
       if (now.intent.kind === "file" && offlineResolver) {
         const id = now.attempt;
-        askOffline(id, offlineResolver(now.intent.path), true, (result) => {
-          if (watching && result.kind === "ready" && cancelled !== id) {
-            let remaining = DEFAULT_NEXT_EPISODE_DELAY;
-            countdown(() => --remaining);
-          }
-        });
+        const { path } = now.intent;
+        const resolve = offlineResolver;
+        askOffline(
+          id,
+          () => resolve(path),
+          true,
+          (result) => {
+            if (watching && result.kind === "ready" && cancelled !== id) {
+              let remaining = DEFAULT_NEXT_EPISODE_DELAY;
+              countdown(() => --remaining);
+            }
+          },
+        );
       }
 
       if (watching && cancelled !== attempt && state.get().next) {
