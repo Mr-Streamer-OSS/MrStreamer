@@ -22,29 +22,15 @@ export const es: Translation = {
   "A channel can't be its own fallback.": "Un canal no puede ser su propio canal de respaldo.",
   "This channel can't keep more fallback channels, counting those you can't see now.":
     "Este canal no puede guardar más canales de respaldo, contando los que ahora no ves.",
-  "Kids · allowed titles only": "Infantil · solo títulos permitidos",
   "Manage profiles": "Gestionar perfiles",
   PIN: "PIN",
   Switch: "Cambiar",
-  "Enter the PIN to switch to {name}.": "Introduce el PIN para cambiar a {name}.",
-  "Enter the PIN to add {name}.": "Introduce el PIN para añadir {name}.",
-  "Enter the PIN to delete {name}.": "Introduce el PIN para eliminar {name}.",
   "Enter the PIN to manage profiles.": "Introduce el PIN para gestionar los perfiles.",
   Unlock: "Desbloquear",
-  "Kids profiles": "Perfiles infantiles",
-  "Kids profile: {name}": "Perfil infantil: {name}",
-  "{count} approved": {
-    one: "{count} permitido",
-    many: "{count} permitidos",
-    other: "{count} permitidos",
-  },
-  "Add a profile first, then make it a kids profile.":
-    "Primero añade un perfil y luego conviértelo en perfil infantil.",
   "What {name} can open": "Lo que {name} puede abrir",
   "Search channels, movies and series": "Buscar canales, películas y series",
   "Approved online": "Permitidos en línea",
   None: "Ninguno",
-  "Set a PIN": "Establecer un PIN",
   "Change PIN": "Cambiar el PIN",
   "New PIN": "PIN nuevo",
   "Confirm PIN": "Confirmar PIN",
@@ -78,7 +64,6 @@ export const es: Translation = {
   Default: "Predeterminado",
   Profiles: "Perfiles",
   "Profile: {name}": "Perfil: {name}",
-  "Profile name": "Nombre del perfil",
   "New profile": "Nuevo perfil",
   "Adding…": "Añadiendo…",
   "Switching…": "Cambiando…",
@@ -86,10 +71,6 @@ export const es: Translation = {
   "Delete {name}": "Eliminar {name}",
   "Retry deleting {name}": "Reintentar eliminar {name}",
   "Deleting didn't finish": "La eliminación no terminó",
-  "Delete {name}? Their lists, progress and settings go. Recordings and downloads stay.":
-    "¿Eliminar {name}? Sus listas, progreso y ajustes se borran. Las grabaciones y descargas se quedan.",
-  "Recordings and downloads are shared. Lists, progress and favourites stay with each profile.":
-    "Las grabaciones y descargas se comparten. Las listas, el progreso y los favoritos son de cada perfil.",
   "Update to {version}": "Actualizar a {version}",
   "You have {version}": "Tienes {version}",
   "Find a setting": "Buscar un ajuste",
@@ -139,7 +120,6 @@ export const es: Translation = {
   "Channel filters": "Filtros de canales",
   "Back to topics": "Volver a temas",
 
-  Customize: "Personalizar",
   "Customize Home": "Personalizar Inicio",
   Rows: "Filas",
   Recommendations: "Recomendaciones",
@@ -194,7 +174,6 @@ export const es: Translation = {
     "Esta aplicación usa TMDB y las API de TMDB, pero no está respaldada, certificada ni aprobada de ningún otro modo por TMDB.",
   "Where titles stream comes from {justWatch}.":
     "Dónde se emiten los títulos lo aporta {justWatch}.",
-  App: "Aplicación",
   "Interface language": "Idioma de la interfaz",
   "System default ({language})": "Sistema ({language})",
   "Channel categories": "Categorías de canales",
@@ -922,14 +901,7 @@ export const es: Translation = {
       "Pistas leídas de {count} archivos actuales en este dispositivo. Filtrar no abre archivos.",
   },
   "{shown} of {total}": "{shown} de {total}",
-  "{count} files": {
-    one: "{count} archivo",
-    many: "{count} de archivos",
-    other: "{count} archivos",
-  },
   Any: "Cualquiera",
-  "More: {choice}": "Más: {choice}",
-  "More…": "Más…",
   "No titles match these filters.": "Ningún título coincide con estos filtros.",
   "Verified tracks come from files played on this device. Filtering opens no files.":
     "Las pistas verificadas proceden de archivos reproducidos en este dispositivo. Filtrar no abre archivos.",
@@ -1443,7 +1415,6 @@ export const es: Translation = {
   "Save diagnostics": "Guardar diagnóstico",
   "Playlist exceeds the {size} MiB mapping limit.":
     "La lista supera el límite de asignación de {size} MiB.",
-  // Downloads.
   "Nothing downloaded yet. Download a movie or an episode from its details.":
     "Aún no has descargado nada. Descarga una película o un episodio desde su ficha.",
   "File missing": "Falta el archivo",
@@ -1510,7 +1481,6 @@ export const es: Translation = {
   "Waiting while {subscription} plays": "Esperando mientras {subscription} reproduce",
   Starting: "Empezando",
   "{received} of {size}": "{received} de {size}",
-  "started again": "empezada de nuevo",
   "started again, the file changed": "empezada de nuevo, el archivo cambió",
   "The file is no longer on this computer.": "El archivo ya no está en este equipo.",
   "Download missing": "Falta la descarga",
@@ -1545,7 +1515,6 @@ export const es: Translation = {
   "Resume download of {title}": "Reanudar descarga de {title}",
   // The close button on a playback error.
   "Close message": "Cerrar mensaje",
-  // Whole-series downloads.
   "Downloading {percent}": "Descargando {percent}",
   "{done} of {count}": "{done} de {count}",
   "{done} of {total} · {count} failed": {
@@ -1611,7 +1580,6 @@ export const es: Translation = {
   },
   "No channels yet.": "Aún no hay canales.",
   "{list}, in the order to save": "{list}, en el orden que se guardará",
-  // Programme reminders.
   "{channel} · now": "{channel} · ahora",
   "{channel} · started {time} ago": "{channel} · empezó hace {time}",
   "Remind me": "Recordármelo",
@@ -1991,7 +1959,6 @@ export const es: Translation = {
     "El momento en pausa ha caducado. La reproducción sigue desde las {time}.",
   "Rewind plays here only": "El retroceso solo funciona aquí",
   "This stream can't rewind": "Este stream no puede retroceder",
-  // Recording rules.
   "Follow programme": "Seguir el programa",
   "Follow {title}": "Seguir {title}",
   "Every match": "Cada emisión",
@@ -2014,7 +1981,6 @@ export const es: Translation = {
   "Turn on rule": "Activar la regla",
   "Stop following": "Dejar de seguir",
   "{count} more": { one: "{count} más", many: "{count} más", other: "{count} más" },
-  // Recording priority.
   Priority: "Prioridad",
   "Priority {priority}": "Prioridad {priority}",
   "The only rule": "La única regla",
@@ -2048,7 +2014,6 @@ export const es: Translation = {
   "The recording rule limit was reached.": "Se alcanzó el máximo de reglas de grabación.",
   "A rule sets this schedule. Change the rule instead.":
     "Una regla define esta programación. Cambia la regla.",
-  // Smart collections and discovery rules
   "rules.source": "Fuente",
   Genre: "Género",
   Year: "Año",
@@ -2131,7 +2096,6 @@ export const es: Translation = {
     "Los títulos aparecen aquí cuando tus fuentes los añaden.",
   "Couldn't refresh your sources. Showing matches from {time}.":
     "No se pudieron actualizar tus fuentes. Se muestran coincidencias de las {time}.",
-  // Multiview.
   Multiview: "Multivista",
   "Add channel": "Añadir canal",
   "In view": "En pantalla",

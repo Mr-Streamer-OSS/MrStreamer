@@ -12,8 +12,6 @@ interface Region {
   clut: number;
   /** Colour indices, a byte a pixel. */
   pixels: Uint8Array;
-  background: number;
-  fill: boolean;
   /** The objects placed in it: id, position. */
   objects: { id: number; x: number; y: number }[];
 }
@@ -132,8 +130,6 @@ export function dvbDecoder(page: number | null) {
         depth,
         clut,
         pixels: new Uint8Array(width * height),
-        background,
-        fill: true,
         objects: [],
       };
       epoch.regions.set(id, region);
@@ -141,8 +137,6 @@ export function dvbDecoder(page: number | null) {
 
     region.depth = depth;
     region.clut = clut;
-    region.background = background;
-    region.fill = fill;
 
     if (fill) region.pixels.fill(background);
     region.objects = [];

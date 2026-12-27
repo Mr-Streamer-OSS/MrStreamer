@@ -144,7 +144,15 @@ const MULTI_NAMES: Readonly<Record<string, PlainKey>> = {
   VO: "Original sound",
 };
 
-/** A provider hint keeps unfamiliar words and never claims a file's observed tracks. */
+/**
+ * What a version sounds like and subtitles, from its provider marks and `madeIn`, the language
+ * TMDB says the title was made in: "English sound, Nederlands subtitles · 1080p", "Deutsch
+ * sound", "Several languages · 4K". A mark for a language that subtitles, as "(NL)", means the
+ * title's own sound with those subtitles, unless the title was made in that language or the mark
+ * says the sound was replaced, as "(NL AUDIO)". A mark for subtitles, as "(ENG SUB)", means the
+ * title's own sound with those subtitles. Without a mark, "Standard". Unfamiliar words stay as
+ * written, and a provider hint never claims a file's observed tracks.
+ */
 export function versionHint(tags: readonly string[], madeIn: string | null) {
   let named = false;
   let asListed = false;
@@ -179,29 +187,4 @@ export function versionHint(tags: readonly string[], madeIn: string | null) {
   });
 
   return { label: parts.join(" · ") || t("Standard"), named, asListed };
-}
-
-/**
- * What each version sounds like, and what it subtitles, from its marks as the provider wrote them
- * and `madeIn`, the language TMDB says the title was made in: "English sound, Nederlands
- * subtitles · 1080p", "Deutsch sound", "Several languages · 4K". A mark for a language that
- * subtitles, as "(NL)", means the title's own sound with those subtitles, unless the title was
- * made in that language or the mark says the sound was replaced, as "(NL AUDIO)". A mark for
- * subtitles, as "(ENG SUB)", means the title's own sound with those subtitles. Without a mark,
- * "Standard". Versions that read the same are numbered, "Deutsch sound 2", so each can be told
- * apart.
- */
-export function versionLabels(
-  versions: readonly { readonly tags: readonly string[] }[],
-  madeIn: string | null,
-): string[] {
-  const labels = versions.map(({ tags }) => versionHint(tags, madeIn).label);
-  const seen = new Map<string, number>();
-
-  return labels.map((label) => {
-    const count = (seen.get(label) ?? 0) + 1;
-    seen.set(label, count);
-
-    return count === 1 ? label : `${label} ${count}`;
-  });
 }
