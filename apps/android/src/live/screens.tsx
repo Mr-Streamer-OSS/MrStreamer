@@ -434,6 +434,17 @@ export function LiveScreen() {
     .map((group) => ({ name: group.name, rows: group.rows.filter((row) => inCountry.has(row)) }))
     .filter((group) => group.rows.length);
 
+  const categoryRow = (group: (typeof categories)[number]) => (
+    <NavRow
+      icon="label-outline"
+      label={group.name}
+      count={count(group.rows.length)}
+      onPress={() =>
+        router.push({ pathname: `${root}/category`, params: { name: group.name, country } })
+      }
+    />
+  );
+
   const forYou = (favourites?.entries ?? []).filter((entry) => {
     const found = resolve(entry, state);
 
@@ -479,17 +490,7 @@ export function LiveScreen() {
             footer={(onLists) =>
               categories.slice(0, 4).map((group) => (
                 <View key={group.name}>
-                  <NavRow
-                    icon="label-outline"
-                    label={group.name}
-                    count={count(group.rows.length)}
-                    onPress={() =>
-                      router.push({
-                        pathname: `${root}/category`,
-                        params: { name: group.name, country },
-                      })
-                    }
-                  />
+                  {categoryRow(group)}
                   {group.rows.slice(0, 6).map((row) => (
                     <Channel key={row.key} entry={identity(row)} onLists={onLists} />
                   ))}
@@ -503,19 +504,7 @@ export function LiveScreen() {
             tabs={scrollingTabs}
             data={categories}
             keyExtractor={(group) => group.name}
-            renderItem={(item) => (
-              <NavRow
-                icon="label-outline"
-                label={item.name}
-                count={count(item.rows.length)}
-                onPress={() =>
-                  router.push({
-                    pathname: `${root}/category`,
-                    params: { name: item.name, country },
-                  })
-                }
-              />
-            )}
+            renderItem={categoryRow}
             footer={loading ? <StillRows count={3} /> : undefined}
             empty={loading ? undefined : (empty ?? undefined)}
           />

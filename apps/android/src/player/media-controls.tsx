@@ -12,7 +12,7 @@ import { lists } from "../live/runtime.ts";
 import { FAVOURITES } from "../live/store.ts";
 import { useStore } from "../platform/store.ts";
 import { useKeyboardFocus } from "../ui/focus.ts";
-import type { IconName } from "../ui/icon-button.tsx";
+import { IconButton, type IconName } from "../ui/icon-button.tsx";
 import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
@@ -142,7 +142,6 @@ function TextControl({
 /** Live's star for the channel that plays, as its row in Live has it. */
 export function Star({ intent }: { intent: Extract<Playing["intent"], { kind: "live" }> }) {
   const saved = useStore(lists.state);
-  const { focused, handlers } = useKeyboardFocus();
 
   if (saved.kind !== "ready") return null;
   const entry = { sourceId: intent.sourceId, channelId: intent.channelId, title: intent.title };
@@ -163,28 +162,11 @@ export function Star({ intent }: { intent: Extract<Playing["intent"], { kind: "l
   };
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={liveT(starred ? "Remove from Favourites" : "Add to Favourites")}
+    <IconButton
+      icon={starred ? "star" : "star-border"}
+      label={liveT(starred ? "Remove from Favourites" : "Add to Favourites")}
       onPress={star}
-      {...handlers}
-      android_ripple={{ color: colors.ripple, borderless: true, radius: 24 }}
-      style={{
-        width: 48,
-        height: 48,
-        borderRadius: 24,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: focused ? colors.focus : undefined,
-      }}
-    >
-      <MaterialIcons
-        importantForAccessibility="no-hide-descendants"
-        name={starred ? "star" : "star-border"}
-        size={24}
-        color={colors.text}
-      />
-    </Pressable>
+    />
   );
 }
 
@@ -478,22 +460,18 @@ export function MediaDialog({ error }: { error: MediaState["error"] }) {
 
   if (!error) return null;
 
-  if (error === "output")
-    return (
-      <PlayerDialog
-        title={castT("Can't change playback on the TV")}
-        body={castT("Play here before playing something else.")}
-        closeLabel={t("OK")}
-        onClose={dismiss}
-        actions={<TextButton label={t("OK")} strong onPress={dismiss} />}
-      />
-    );
-  const [title, body] = DIALOGS[error];
+  const [title, body] =
+    error === "output"
+      ? [
+          castT("Can't change playback on the TV"),
+          castT("Play here before playing something else."),
+        ]
+      : [t(DIALOGS[error][0]), t(DIALOGS[error][1])];
 
   return (
     <PlayerDialog
-      title={t(title)}
-      body={t(body)}
+      title={title}
+      body={body}
       closeLabel={t("OK")}
       onClose={dismiss}
       actions={<TextButton label={t("OK")} strong onPress={dismiss} />}

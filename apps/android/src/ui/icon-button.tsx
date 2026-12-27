@@ -19,6 +19,7 @@ export function IconButton({
   height = 48,
   iconSize = 24,
   background,
+  selected,
 }: {
   icon: IconName;
   label: string;
@@ -28,6 +29,8 @@ export function IconButton({
   height?: number;
   iconSize?: number;
   background?: string;
+  /** Announced by TalkBack; leave it out for a button that has no selected state. */
+  selected?: boolean;
 }) {
   const { focused, handlers } = useKeyboardFocus();
 
@@ -35,6 +38,7 @@ export function IconButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={selected === undefined ? undefined : { selected }}
       onPress={onPress}
       {...handlers}
       android_ripple={{
