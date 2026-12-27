@@ -336,6 +336,10 @@ export function mediaModel(
     resolving = now.phase === "resolving";
 
     if (now.attempt !== attempt || starts) {
+      const { error } = state.get();
+
+      // What its first try refused is no error of this one.
+      if (now.attempt === attempt && error !== "save" && error !== "read") patch({ error: null });
       run++;
       cancelNext();
       attempt = now.attempt;

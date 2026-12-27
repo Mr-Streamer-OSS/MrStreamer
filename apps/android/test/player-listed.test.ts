@@ -778,23 +778,35 @@ describe("a listed address that fails before it played", () => {
     expect(chosen).toEqual(["0:1", null, "0:1", null]);
   });
 
-  it("leaves what was asked of it behind: a late refusal is no error of the one that plays", async () => {
-    const { id, player, native, given, observe, fail, declare } = await playing();
-    const { setAudio } = native;
-    const answer = Promise.withResolvers<boolean>();
-    player.play(live("news.uk", id));
-    await given(1);
-    declare();
-    native.setAudio = () => answer.promise;
-    const choice = player.media.audio("0:1");
-    fail({ status: 404 });
-    await given(2);
-    native.setAudio = setAudio!;
-    observe({ phase: "playing" });
-    answer.resolve(false);
-    expect(await choice).toBe(false);
-    expect(player.media.state.get().error).toBeNull();
-  });
+  it.each(["before its address is let go of", "once the other plays"])(
+    "leaves what was asked of it behind: a refusal %s is no error of the one that plays",
+    async (when) => {
+      const { id, player, native, given, observe, fail, declare, closing } = await playing();
+      const { setAudio } = native;
+      const answer = Promise.withResolvers<boolean>();
+      const released = Promise.withResolvers<void>();
+      closing.until = released.promise;
+      player.play(live("news.uk", id));
+      await given(1);
+      declare();
+      native.setAudio = () => answer.promise;
+      const choice = player.media.audio("0:1");
+      fail({ status: 404 });
+
+      if (when === "before its address is let go of") {
+        answer.resolve(false);
+        await choice;
+      }
+
+      released.resolve();
+      await given(2);
+      native.setAudio = setAudio!;
+      observe({ phase: "playing" });
+      answer.resolve(false);
+      expect(await choice).toBe(false);
+      expect(player.media.state.get().error).toBeNull();
+    },
+  );
 
   it("keeps its attempt, so a movie chosen meanwhile plays once its details are in", async () => {
     const { id, player, reads, host, sealed, urls, given, fail } = await playing();
