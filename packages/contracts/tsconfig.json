@@ -5,5 +5,5 @@
     // Node types for URL, which every app's runtime has.
     "types": ["node"]
   },
-  "include": ["src"]
+  "include": ["src", "test"]
 }

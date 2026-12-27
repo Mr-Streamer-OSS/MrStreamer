@@ -4,3 +4,19 @@
 export type Json = string | number | boolean | null | readonly Json[] | JsonObject;
 
 export type JsonObject = { readonly [field: string]: Json | undefined };
+
+/** `value` when it is text, or null. A String object is not text, and nothing is converted. */
+export function textOf(value: Json | undefined): string | null {
+  return value !== Object(value) && value === String(value) ? value : null;
+}
+
+/** Whether `value` is an array holding only text. An empty one counts. */
+export function isStrings(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+
+  for (let i = 0; i < value.length; i += 1) {
+    if (!(i in value) || textOf(value[i]) === null) return false;
+  }
+
+  return true;
+}
