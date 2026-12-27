@@ -1,5 +1,5 @@
 import { type } from "arktype";
-import { readProbe } from "./probe.ts";
+import { readProbe, text } from "./probe.ts";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
@@ -97,12 +97,6 @@ function run(command: "ffmpeg" | "ffprobe", args: readonly string[], label: stri
   }
 
   return result.stdout;
-}
-
-function text(value: string | undefined): string {
-  if (value === undefined) throw new Error("Missing probe text");
-
-  return value;
 }
 
 function probe(path: string, label: string) {

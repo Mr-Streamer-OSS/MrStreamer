@@ -19,6 +19,8 @@ import { type } from "arktype";
 import { parse } from "yaml";
 import {
   Artifact,
+  Hash,
+  Sha,
   resolvePackageReceipt,
   type PackageRequest,
 } from "../../scripts/package-receipt.ts";
@@ -38,8 +40,8 @@ const ANCESTRIES: readonly History[] = ["ahead", "identical", "behind", "diverge
 const PrivateInput = type({
   repository: type(/^[\w.-]+\/[\w.-]+$/),
   request: {
-    sourceCommit: type(/^[0-9a-f]{40}$/),
-    workflowCommit: type(/^[0-9a-f]{40}$/),
+    sourceCommit: Sha,
+    workflowCommit: Sha,
     appVersion: type(/^\d+\.\d+\.\d+-nightly\.\d{8}\.\d+$/),
     packageVersion: "string",
     platform: "'win-x64'",
@@ -47,7 +49,7 @@ const PrivateInput = type({
     run: {
       id: "number.integer > 0",
       attempt: "number.integer > 0",
-      headCommit: type(/^[0-9a-f]{40}$/),
+      headCommit: Sha,
     },
   },
   artifacts: Artifact.array(),
@@ -118,14 +120,11 @@ export interface GitHub {
   bytes(path: string, accept?: string): Promise<Uint8Array>;
 }
 
-const FullSha = type(/^[0-9a-f]{40}$/);
-const Digest = type(/^[0-9a-f]{64}$/);
-
 const Resolved = type({
   stableTag: "string",
-  stableSha: FullSha,
+  stableSha: Sha,
   candidateTag: "string",
-  candidateSha: FullSha,
+  candidateSha: Sha,
   "+": "reject",
 });
 
@@ -135,9 +134,9 @@ export type Resolved = typeof Resolved.infer;
 const Package = type({
   stage: "'stable' | 'candidate'",
   version: "string",
-  source: FullSha,
+  source: Sha,
   file: "string",
-  sha256: Digest,
+  sha256: Hash,
   bytes: "number.integer > 0",
   provenance: {
     tag: "string",
@@ -146,8 +145,8 @@ const Package = type({
     assetId: "number.integer > 0",
     assetDigest: "string | null",
     metadata: {
-      sha256sums: Digest,
-      latestYml: Digest,
+      sha256sums: Hash,
+      latestYml: Hash,
       sha512: "string",
     },
   },
@@ -331,13 +330,13 @@ export async function resolvePackages(
   check(tagVersion(candidateTag, "nightly"), `${candidateTag} is not a canonical nightly tag.`);
 
   if (candidate.sha !== undefined)
-    check(FullSha.allows(candidate.sha), `${candidate.sha} is not a full commit SHA.`);
+    check(Sha.allows(candidate.sha), `${candidate.sha} is not a full commit SHA.`);
   const branch = type({ default_branch: "string" }).assert(await github.json("")).default_branch;
   check(branch === "main", "The installed upgrade check requires this repository's main branch.");
   const stableTag = await newestStable(github);
 
   const commitOf = async (tag: string) =>
-    type({ sha: FullSha }).assert(await github.json(`/commits/${encodeURIComponent(tag)}`)).sha;
+    type({ sha: Sha }).assert(await github.json(`/commits/${encodeURIComponent(tag)}`)).sha;
 
   const candidateSha = candidate.private?.receipt.sourceCommit ?? (await commitOf(candidateTag));
   check(
