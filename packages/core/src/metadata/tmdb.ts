@@ -341,7 +341,8 @@ export function tmdb(options: TmdbOptions) {
       });
     } catch (cause) {
       if (signal?.aborted) throw cause;
-      throw new TmdbError({ kind: "unavailable", detail: String(cause) });
+      const detail = cause instanceof Error && cause.name ? cause.name : "Invalid response";
+      throw new TmdbError({ kind: "unavailable", detail });
     }
 
     if (response.status === 401) throw new TmdbError({ kind: "refused" });
@@ -363,7 +364,8 @@ export function tmdb(options: TmdbOptions) {
       return body;
     } catch (cause) {
       if (signal?.aborted) throw cause;
-      throw new TmdbError({ kind: "unavailable", detail: String(cause) });
+      const detail = cause instanceof Error && cause.name ? cause.name : "Invalid response";
+      throw new TmdbError({ kind: "unavailable", detail });
     }
   }
 

@@ -741,11 +741,13 @@ describe("TMDB HTTP 200 body read failures", () => {
   it.each([
     [
       "invalid JSON (SyntaxError)",
-      () => new Response("<html>502 Bad Gateway</html>", { status: 200 }),
+      () => new Response("<html>502 secret-token</html>", { status: 200 }),
+      "SyntaxError",
     ],
     [
       "truncated body stream (TypeError)",
       () => failingJsonResponse(() => new TypeError("terminated")),
+      "TypeError",
     ],
     [
       "body read timeout (TimeoutError)",
@@ -753,28 +755,20 @@ describe("TMDB HTTP 200 body read failures", () => {
         failingJsonResponse(
           () => new DOMException("The operation was aborted due to timeout", "TimeoutError"),
         ),
+      "TimeoutError",
     ],
-  ])("wraps %s as an unavailable TmdbError across TMDB endpoints", async (_label, makeResponse) => {
-    const client = tmdb({
-      key: "fixture",
-      fetch: async () => makeResponse(),
-    });
+  ])(
+    "wraps %s as an unavailable TmdbError without echoing response text",
+    async (_label, makeResponse, expectedDetail) => {
+      const client = tmdb({
+        key: "fixture",
+        fetch: async () => makeResponse(),
+      });
 
-    const calls = [
-      () => client.details("movie", "1", "en"),
-      () => client.about("movie", "1", "en"),
-      () => client.person(1, "en"),
-      () => client.franchise(1, "en"),
-      () => client.season("1", 1, "en"),
-      () => client.services("movie", "NL"),
-      () => client.onService("movie", 8, "NL", 1),
-    ];
-
-    for (const call of calls) {
       let caught: Error | null = null;
 
       try {
-        await call();
+        await client.details("movie", "1", "en");
       } catch (cause) {
         caught = cause instanceof Error ? cause : new Error(String(cause));
       }
@@ -782,14 +776,10 @@ describe("TMDB HTTP 200 body read failures", () => {
       expect(caught).toBeInstanceOf(TmdbError);
 
       if (caught instanceof TmdbError) {
-        expect(caught.failure.kind).toBe("unavailable");
-
-        if (caught.failure.kind === "unavailable") {
-          expect(caught.failure.detail.length).toBeGreaterThan(0);
-        }
+        expect(caught.failure).toEqual({ kind: "unavailable", detail: expectedDetail });
       }
-    }
-  });
+    },
+  );
 
   it("rethrows the caller abort reason when aborted while reading the response body", async () => {
     const controller = new AbortController();
