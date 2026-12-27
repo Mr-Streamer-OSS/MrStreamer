@@ -95,17 +95,18 @@ it("keeps the last known cache stale/error after an unreadable save and recovers
   ipc.emit("profiles.preferencesStale", { owner: VIEWER });
   expect(cached()?.revision).toBe(1);
   expect(client.getQueryState(["preferences"])?.isInvalidated).toBe(true);
+  acceptPreferences(client, owned(snapshot(2)));
+  expect(client.getQueryState(["preferences"])?.isInvalidated).toBe(false);
   ipc.refuse("preferences.get", { kind: "unexpected", detail: "read failed" });
   await expect(readPreferences()).rejects.toThrow();
-  expect(cached()?.revision).toBe(1);
-  expect(client.getQueryState(["preferences"])?.isInvalidated).toBe(true);
+  expect(cached()?.revision).toBe(2);
   expect(client.getQueryState(["preferences"])?.isInvalidated).toBe(true);
   await expect(client.fetchQuery(preferenceQuery())).rejects.toThrow();
-  expect(cached()?.revision).toBe(1);
+  expect(cached()?.revision).toBe(2);
   expect(client.getQueryState(["preferences"])?.status).toBe("error");
-  ipc.always("preferences.get", snapshot(2, { analyticsEnabled: false }));
+  ipc.always("preferences.get", snapshot(3, { analyticsEnabled: false }));
   await client.fetchQuery(preferenceQuery());
-  expect(cached()).toEqual(snapshot(2, { analyticsEnabled: false }));
+  expect(cached()).toEqual(snapshot(3, { analyticsEnabled: false }));
 });
 
 it("detaches composition listeners and supports player reads without React", async () => {
