@@ -15,12 +15,113 @@ import { electronExecutable, freePort, record, stop } from "./session.ts";
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const marketing = join(root, "apps/marketing");
 
-if (process.argv.includes("--help")) {
-  console.log(
-    "Usage: pnpm verify:website, after pnpm build:marketing. On headless Linux: xvfb-run -a pnpm verify:website. Proof stays in .local/verification/website-<unique>/.",
-  );
-} else {
-  await run();
+/** Polls until `check` holds, quickly at first. A check that throws is asked again. */
+export async function waitUntil(
+  check: () => Promise<boolean>,
+  signal: AbortSignal,
+  timeoutMs = 10_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let pause = 40;
+
+  do {
+    signal.throwIfAborted();
+
+    if (await check().catch(() => false)) return;
+    await delay(Math.min(pause, Math.max(0, deadline - Date.now())), undefined, { signal });
+    pause = Math.min(100, pause * 2);
+  } while (Date.now() < deadline);
+
+  throw new Error(`Website readiness timed out: ${check.toString()}`);
+}
+
+/** Runs every cleanup at once and returns each error, so one failure never hides another. */
+export async function cleanUp(tasks: readonly (() => Promise<void>)[]): Promise<string[]> {
+  const results = await Promise.allSettled(tasks.map(async (task) => task()));
+
+  return results.flatMap((result) => (result.status === "rejected" ? [String(result.reason)] : []));
+}
+
+/**
+ * Runs in the page: waits until fonts, scrolling, the images on screen and finite animations rest
+ * together for two frames, as a reveal can start only after scrolling stops. Answers "" once they
+ * do, or what still moved after `timeoutMs`. Lazy images off screen never load, so they don't count.
+ */
+export const settledPage = (timeoutMs = 1500) => `(async () => {
+  let waitingFor = "fonts";
+  let expired = false;
+  const decoded = new Set();
+  const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const images = () => [...document.images].filter((image) => {
+    const box = image.getBoundingClientRect();
+    return image.checkVisibility() && box.width > 0 && box.height > 0 &&
+      box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
+  });
+  const animations = () => document.getAnimations().filter((animation) =>
+    animation.effect?.getTiming().iterations !== Infinity &&
+    (animation.playState === "running" || animation.pending));
+  const rest = async () => {
+    await document.fonts.ready;
+    while (!expired) {
+      waitingFor = "images";
+      await Promise.all(images().map(async (image) => {
+        await image.decode().catch(() => undefined);
+        decoded.add(image);
+      }));
+      waitingFor = "animations";
+      await Promise.all(animations().map((animation) => animation.finished.catch(() => undefined)));
+      waitingFor = "scrolling or late motion";
+      const start = scrollY;
+      await frame();
+      const middle = scrollY;
+      await frame();
+      if (start === middle && middle === scrollY && !animations().length &&
+        images().every((image) => image.complete && decoded.has(image))) return "";
+    }
+    return waitingFor;
+  };
+  const deadline = new Promise((resolve) => setTimeout(() => {
+    expired = true;
+    resolve(waitingFor);
+  }, ${timeoutMs}));
+  return Promise.race([rest(), deadline]);
+})()`;
+
+/**
+ * Runs in the page after a wheel event: waits for smooth scrolling to leave `from`, then to hold
+ * still for two frames. The first wait is short, as a page already at its end never moves.
+ */
+export const settledScroll = (from: number, timeoutMs = 1500, startMs = 250) => `(async () => {
+  let expired = false;
+  let started = false;
+  const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const rest = async () => {
+    let last = ${from};
+    let still = 0;
+    while (!expired && still < 2) {
+      await frame();
+      if (scrollY !== last) started = true;
+      still = started && scrollY === last ? still + 1 : 0;
+      last = scrollY;
+    }
+  };
+  const after = (ms, done) => new Promise((resolve) => setTimeout(() => {
+    if (done()) {
+      expired = true;
+      resolve();
+    }
+  }, ms));
+  await Promise.race([rest(), after(${startMs}, () => !started), after(${timeoutMs}, () => true)]);
+})()`;
+
+if (import.meta.main) {
+  if (process.argv.includes("--help")) {
+    console.log(
+      "Usage: pnpm verify:website, after pnpm build:marketing. On headless Linux: xvfb-run -a pnpm verify:website. Proof stays in .local/verification/website-<unique>/.",
+    );
+  } else {
+    await run();
+  }
 }
 
 async function run() {
@@ -91,16 +192,7 @@ async function run() {
       marketing,
     );
 
-    const wait = async (check: () => Promise<boolean>) => {
-      for (let attempt = 0; attempt < 100; attempt++) {
-        abort.signal.throwIfAborted();
-
-        if (await check().catch(() => false)) return;
-        await delay(100, undefined, { signal: abort.signal });
-      }
-
-      throw new Error(`Website readiness timed out: ${check.toString()}`);
-    };
+    const wait = (check: () => Promise<boolean>) => waitUntil(check, abort.signal);
 
     await wait(async () => (await fetch(origin, { signal: AbortSignal.timeout(1000) })).ok);
 
@@ -136,7 +228,7 @@ app.on('window-all-closed', () => app.quit());
       ],
       root,
     );
-    page = await connect(browserPort);
+    page = await connect(browserPort, "page", { pollMs: 40, app: browser });
     const livePage = page;
 
     const send = async (method: string, params: Record<string, Json | undefined> = {}) => {
@@ -190,11 +282,13 @@ app.on('window-all-closed', () => app.quit());
 
     const capture = async (name: string) => {
       // Script-disabled pages cannot schedule the animation-frame callback.
-      if (!pageScriptsDisabled)
-        await livePage.evaluate(
-          "document.fonts.ready.then(async () => { await Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => undefined))); await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); })",
-        );
-      await delay(500, undefined, { signal: abort.signal });
+      if (pageScriptsDisabled) await delay(500, undefined, { signal: abort.signal });
+      else {
+        const moving = await livePage.evaluate<string>(settledPage());
+
+        if (moving) observed[`${name}-unsettled`] = moving;
+      }
+
       const screenshot = await send("Page.captureScreenshot", { format: "png" });
 
       if (!record(screenshot) || !arkType.keywords.string.root.allows(screenshot["data"]))
@@ -225,7 +319,11 @@ app.on('window-all-closed', () => app.quit());
       deviceScaleFactor: 1,
       mobile: true,
     });
-    await delay(250, undefined, { signal: abort.signal });
+    await wait(() =>
+      livePage.evaluate<boolean>(
+        "innerWidth === 390 && innerHeight === 844 && new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))",
+      ),
+    );
 
     const mobile = await livePage.evaluate<{ width: number; contentWidth: number }>(
       "({ width: innerWidth, contentWidth: document.documentElement.scrollWidth })",
@@ -244,8 +342,8 @@ app.on('window-all-closed', () => app.quit());
       let scrolled = false;
       // Scroll when a requested link is below the current viewport.
       await wait(async () => {
-        const box = await livePage.evaluate<{ y: number; height: number }>(
-          `(() => { const box = ${element}.getBoundingClientRect(); return { y: box.y, height: box.height }; })()`,
+        const box = await livePage.evaluate<{ y: number; height: number; scrollY: number }>(
+          `(() => { const box = ${element}.getBoundingClientRect(); return { y: box.y, height: box.height, scrollY }; })()`,
         );
 
         if (box.y >= 0 && box.y + box.height <= 844) return true;
@@ -259,6 +357,10 @@ app.on('window-all-closed', () => app.quit());
           deltaX: 0,
           deltaY,
         });
+
+        // Measure again only at rest: a second wheel during smooth scrolling overshoots.
+        if (pageScriptsDisabled) await delay(500, undefined, { signal: abort.signal });
+        else await livePage.evaluate(settledScroll(box.scrollY));
 
         return false;
       });
@@ -416,17 +518,14 @@ app.on('window-all-closed', () => app.quit());
         Buffer.from(screenshot.result["data"], "base64"),
       );
   } finally {
-    const errors: string[] = [];
-
-    for (const child of [browser, server]) {
-      if (!child) continue;
-
-      try {
-        await stop(child, child === browser ? page : undefined);
-      } catch (error) {
-        errors.push(String(error));
-      }
-    }
+    const errors = await cleanUp([
+      async () => {
+        if (browser) await stop(browser, page);
+      },
+      async () => {
+        if (server) await stop(server, undefined);
+      },
+    ]);
 
     page?.close();
 
