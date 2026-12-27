@@ -135,16 +135,21 @@ export function wordMatcher(words: readonly string[]): (text: string) => boolean
   // before, it would end a Greek word in another letter than `matchRanges` folds it to.
   const fold = (text: string) => text.replace(UNPLAIN, foldOnce).toLowerCase();
 
+  /** `text` folded without the punctuation inside its names; nothing when it has none. */
+  const foldJoined = (text: string) => {
+    const joined = text.replace(JOINER, "");
+
+    return joined === text ? "" : fold(joined);
+  };
+
   return (text) => {
+    if (words.length === 0) return false;
     const folded = fold(text);
-    const missing = words.filter((word) => !folded.includes(word));
+    let joined: string | undefined;
 
-    if (missing.length === 0) return words.length > 0;
-    const withoutJoiners = text.replace(JOINER, "");
-
-    if (withoutJoiners === text) return false;
-    const joined = fold(withoutJoiners);
-
-    return missing.every((word) => joined.includes(word));
+    // Ends at the first word in neither spelling, so a long search costs no more than a short one.
+    return words.every(
+      (word) => folded.includes(word) || (joined ??= foldJoined(text)).includes(word),
+    );
   };
 }
