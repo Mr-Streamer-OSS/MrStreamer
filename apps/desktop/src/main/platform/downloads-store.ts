@@ -84,6 +84,8 @@ const Stored = lazy(() =>
     container: "string",
     /** Parent of this copy's UUID folder; absent for the default app-relative folder. */
     "directory?": "string",
+    /** Identity marker stored in `.mrstreamer-storage` inside a chosen folder. */
+    "directoryMark?": "string",
     /** Incomplete destination owned by a move; directory stays authoritative until commit. */
     "moveTo?": "string",
     /** UUID folder for a moved copy; older copies use their record ID. */
@@ -142,7 +144,13 @@ export interface Inventory {
 }
 
 const StoredText = type("string");
-const Cleanup = type({ path: "string > 0", "token?": "string", "device?": "string" });
+
+const Cleanup = type({
+  path: "string > 0",
+  "token?": "string",
+  "mark?": "string",
+  "device?": "string",
+});
 
 export type PendingCleanup = typeof Cleanup.infer;
 
@@ -166,6 +174,7 @@ export class DownloadStore extends Context.Service<
       pending: readonly PendingCleanup[],
     ): Effect.Effect<void, Failed>;
     forgetCleanup(path: string): Effect.Effect<void, Failed>;
+    removeWithCleanup(id: string, pending: readonly PendingCleanup[]): Effect.Effect<void, Failed>;
     remove(id: string): Effect.Effect<void, Failed>;
   }
 >()("mrstreamer/DownloadStore") {}
@@ -256,6 +265,15 @@ export const downloadStoreLayer = Layer.effect(
             durable(() => {
               deleteCleanup.run(path);
             }),
+          ),
+        removeWithCleanup: (id: string, pending: readonly PendingCleanup[]) =>
+          attempt(() =>
+            durable(() =>
+              transaction(db, () => {
+                for (const item of pending) insertCleanup.run(item.path, JSON.stringify(item));
+                remove.run(id);
+              }),
+            ),
           ),
         folder: attempt(() => {
           const row = db.prepare("select path from download_folder where id = 1").get();
@@ -363,6 +381,7 @@ function closed(detail: () => string): DownloadStore["Service"] {
     cleanups: fail,
     deferCleanup: () => fail,
     forgetCleanup: () => fail,
+    removeWithCleanup: () => fail,
     folder: fail,
     setFolder: () => fail,
     list: fail,

@@ -96,7 +96,10 @@ const AuthorizationView = lazy(() =>
 export type AuthorizationView = Infer<typeof AuthorizationView>;
 
 /** The entries that read: one bad entry hides no other. */
-function readable<T>(parse: Type<T>, values: Json | undefined): Type<T>["infer"][] {
+function readable<T>(
+  parse: Type<T>,
+  values: Json | readonly unknown[] | undefined,
+): Type<T>["infer"][] {
   return (Array.isArray(values) ? values : []).flatMap((value) => {
     const parsed = parse(value);
 
@@ -157,14 +160,7 @@ export interface Fence {
 }
 
 /** Bytes on disk so far for an authorization, and the whole file's size, null until known. */
-export interface Progress {
-  readonly authorization: string;
-  readonly id: string;
-  readonly received: number;
-  readonly expected: number | null;
-  readonly restarted: boolean;
-  readonly resumed: boolean;
-}
+export type Progress = Readonly<Omit<Infer<typeof ProgressEvent>, "version">>;
 
 const ProgressEvent = lazy(() =>
   type({
@@ -410,21 +406,9 @@ export const transfers = {
       foregroundToken: body.foregroundToken,
       blocked: body.blocked,
       sources: body.sources,
-      authorizations: body.authorizations.flatMap((entry) => {
-        const parsed = AuthorizationView()(entry);
-
-        return parsed instanceof type.errors ? [] : [parsed];
-      }),
-      receipts: body.receipts.flatMap((entry) => {
-        const parsed = ReceiptV2()(entry);
-
-        return parsed instanceof type.errors ? [] : [parsed];
-      }),
-      legacy: body.legacy.receipts.flatMap((entry) => {
-        const parsed = LegacyReceipt()(entry);
-
-        return parsed instanceof type.errors ? [] : [parsed];
-      }),
+      authorizations: readable(AuthorizationView(), body.authorizations),
+      receipts: readable(ReceiptV2(), body.receipts),
+      legacy: readable(LegacyReceipt(), body.legacy.receipts),
     };
   },
   finishForegroundReconcile: async (token: string): Promise<void> =>

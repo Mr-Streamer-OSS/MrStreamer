@@ -74,7 +74,7 @@ import { useNow } from "../../lib/clock.ts";
 import { clockTime, endOfDay, pastTime, progressOf, timeLeft } from "../../lib/format.ts";
 import { useOutput } from "../../player/output.ts";
 import { qualitiesLine } from "../../lib/quality.ts";
-import { appError } from "../../lib/errors.ts";
+import { appError, describeError } from "../../lib/errors.ts";
 import { call } from "../../lib/ipc.ts";
 import {
   queries,
@@ -1031,6 +1031,23 @@ function Schedule({
 
   return (
     <div className="rounded-b-lg bg-white/5 py-2 pr-4 pl-[17.5rem]">
+      {schedule.isError && (
+        <p role="alert" className="flex items-baseline gap-3 px-2 py-1.5 text-sm text-destructive">
+          <span>
+            {t("Later programmes couldn't be read.")} {describeError(appError(schedule.error))}
+          </span>
+          <button
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              void schedule.refetch();
+            }}
+            className="flex-none text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {t("Try again")}
+          </button>
+        </p>
+      )}
       {programmes.map((programme) => (
         <ScheduleLine
           key={programme.start}
@@ -1273,6 +1290,14 @@ function ChannelOptions({
   const opened = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
+
+  const changeOpen = (next: boolean) => {
+    if (opened.current === next) return;
+    opened.current = next;
+    setOpen(next);
+    onOpenChange(next);
+  };
+
   useEffect(
     () => () => {
       if (opened.current) onOpenChange(false);
@@ -1310,10 +1335,8 @@ function ChannelOptions({
             setEngaged(true);
           }}
           onClick={() => {
-            opened.current = true;
             setEngaged(true);
-            setOpen(true);
-            onOpenChange(true);
+            changeOpen(true);
           }}
           className={triggerClass}
         >
@@ -1325,14 +1348,7 @@ function ChannelOptions({
 
   return (
     <span onClick={keep} onKeyDown={keep}>
-      <Popover.Root
-        open={open}
-        onOpenChange={(next) => {
-          opened.current = next;
-          setOpen(next);
-          onOpenChange(next);
-        }}
-      >
+      <Popover.Root open={open} onOpenChange={changeOpen}>
         <Popover.Trigger
           ref={triggerRef}
           aria-label={label}
@@ -1355,7 +1371,7 @@ function ChannelOptions({
               onMouseDown={keep}
             >
               {/* A fresh draft each time it opens. */}
-              {open && <ChoicesForm channel={channel} onDone={() => setOpen(false)} />}
+              {open && <ChoicesForm channel={channel} onDone={() => changeOpen(false)} />}
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>

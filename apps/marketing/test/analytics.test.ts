@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { renderPage } from "../scripts/pages.ts";
+import { expandPartials, renderPage } from "../scripts/pages.ts";
 import { INGEST_ROUTE, siteAnalyticsConfiguration } from "../scripts/site-analytics.ts";
 import { CHOICE, DEADLINE_MS, MAX_EVENTS, startSiteAnalytics } from "../src/analytics.ts";
 import { ENTRY } from "../src/referrals.ts";
@@ -54,8 +54,8 @@ const report = (name: "LCP" | "CLS" | "INP", value: number) =>
   });
 
 const root = join(import.meta.dirname, "..");
-const home = readFileSync(join(root, "index.html"), "utf8");
-const missing = readFileSync(join(root, "404.html"), "utf8");
+const home = expandPartials(readFileSync(join(root, "index.html"), "utf8"));
+const missing = expandPartials(readFileSync(join(root, "404.html"), "utf8"));
 
 /** The download page, where every installer link and the Store sit. */
 const download = renderPage("download/index.html", null, null);

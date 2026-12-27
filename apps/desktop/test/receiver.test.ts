@@ -971,13 +971,26 @@ describe.skipIf(!hasTools)("a movie for a receiver", { timeout: 20_000 }, () => 
 });
 
 describe.skipIf(!hasTools)("a channel for a receiver", () => {
-  /** A provider whose channels send a forty-second recording at once and stay open, as a live one does. */
-  const recording = (): FakeProviderOptions => ({
-    streams: (_channel, out) => void out.write(fixture("recording-long-subtitles.mpegts")),
-  });
-
   it("is cut into segments from the one stream, the newest in its playlist", async () => {
-    const { provider, playback, target, own } = await receiver({}, recording());
+    // A provider that sends roughly ten seconds of a forty-second recording and holds the
+    // connection open until the test releases the rest, so the initial playlist stays within its
+    // 6-segment window until the remainder arrives.
+    const data = fixture("recording-long-subtitles.mpegts");
+    const split = Math.floor(data.length / 4 / 188) * 188;
+    const more = Promise.withResolvers<void>();
+
+    const { provider, playback, target, own } = await receiver(
+      {},
+      {
+        streams: (_channel, out, signal) => {
+          out.write(data.subarray(0, split));
+          void more.promise.then(() => {
+            if (!signal.aborted && !out.destroyed) out.write(data.subarray(split));
+          });
+        },
+      },
+    );
+
     const channel = String(provider.catalogue.channels[0]!.streamId);
     const opened = await playback.openReceiver(own(channel), target);
 
@@ -995,12 +1008,18 @@ describe.skipIf(!hasTools)("a channel for a receiver", () => {
     expect(made.startsOnKeyframe).toBe(true);
 
     // The stream goes on: a later playlist has moved, and holds no more than a few segments.
-    const later = await vi.waitFor(async () => {
-      const next = await playlist(opened.url);
-      expect(next.segments.at(-1)!.url).not.toBe(live.segments[0]!.url);
+    more.resolve();
 
-      return next;
-    });
+    const later = await vi.waitFor(
+      async () => {
+        const next = await playlist(opened.url);
+        expect(next.segments.at(-1)!.url).not.toBe(live.segments.at(-1)!.url);
+        expect(next.segments[0]!.url).not.toBe(live.segments[0]!.url);
+
+        return next;
+      },
+      { timeout: 5_000 },
+    );
 
     expect(later.segments.length).toBeLessThanOrEqual(6);
     expect(provider.streamRequests()).toBe(1);

@@ -103,6 +103,9 @@ export const t = catalogue(
     "No episodes listed.": "No episodes listed.",
     "{episode} marked watched": "{episode} marked watched",
     "{episode} marked unwatched": "{episode} marked unwatched",
+    "Couldn't mark {episode} watched": "Couldn't mark {episode} watched",
+    "Couldn't mark {episode} unwatched": "Couldn't mark {episode} unwatched",
+    "Couldn't undo {episode}": "Couldn't undo {episode}",
     Undo: "Undo",
     "Mark watched": "Mark watched",
     "Mark unwatched": "Mark unwatched",
@@ -127,6 +130,10 @@ export const t = catalogue(
       "Your watchlist couldn't be read. Nothing was changed.",
     "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.":
       "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.",
+    "Your viewing history couldn't be read. Nothing was changed.":
+      "Your viewing history couldn't be read. Nothing was changed.",
+    "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.":
+      "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.",
     "Couldn't read your saved state.": "Couldn't read your saved state.",
     "Your app state was saved by a newer version of Mr. Streamer.":
       "Your app state was saved by a newer version of Mr. Streamer.",
@@ -285,6 +292,9 @@ export const t = catalogue(
       "No episodes listed.": "Geen afleveringen.",
       "{episode} marked watched": "{episode} gemarkeerd als bekeken",
       "{episode} marked unwatched": "{episode} gemarkeerd als niet bekeken",
+      "Couldn't mark {episode} watched": "Kon {episode} niet als bekeken markeren",
+      "Couldn't mark {episode} unwatched": "Kon {episode} niet als niet bekeken markeren",
+      "Couldn't undo {episode}": "Kon {episode} niet ongedaan maken",
       Undo: "Ongedaan maken",
       "Mark watched": "Markeren als bekeken",
       "Mark unwatched": "Markeren als niet bekeken",
@@ -309,6 +319,10 @@ export const t = catalogue(
         "Je kijklijst kon niet worden gelezen. Er is niets gewijzigd.",
       "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.":
         "Je kijklijst is bewaard door een nieuwere versie van Mr. Streamer. Er is niets gewijzigd.",
+      "Your viewing history couldn't be read. Nothing was changed.":
+        "Je kijkgeschiedenis kon niet worden gelezen. Er is niets gewijzigd.",
+      "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Je kijkgeschiedenis is bewaard door een nieuwere versie van Mr. Streamer. Er is niets gewijzigd.",
       "Couldn't read your saved state.": "Je bewaarde status kon niet worden gelezen.",
       "Your app state was saved by a newer version of Mr. Streamer.":
         "Je appstatus is bewaard door een nieuwere versie van Mr. Streamer.",
@@ -467,6 +481,9 @@ export const t = catalogue(
       "No episodes listed.": "Aucun épisode.",
       "{episode} marked watched": "{episode} marqué comme vu",
       "{episode} marked unwatched": "{episode} marqué comme non vu",
+      "Couldn't mark {episode} watched": "Impossible de marquer {episode} comme vu",
+      "Couldn't mark {episode} unwatched": "Impossible de marquer {episode} comme non vu",
+      "Couldn't undo {episode}": "Impossible d'annuler pour {episode}",
       Undo: "Annuler",
       "Mark watched": "Marquer comme vu",
       "Mark unwatched": "Marquer comme non vu",
@@ -492,6 +509,10 @@ export const t = catalogue(
         "Impossible de lire votre liste À voir. Rien n’a été modifié.",
       "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.":
         "Votre liste À voir a été enregistrée par une version plus récente de Mr. Streamer. Rien n’a été modifié.",
+      "Your viewing history couldn't be read. Nothing was changed.":
+        "Impossible de lire votre historique de visionnage. Rien n’a été modifié.",
+      "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Votre historique de visionnage a été enregistré par une version plus récente de Mr. Streamer. Rien n’a été modifié.",
       "Couldn't read your saved state.": "Impossible de lire votre état enregistré.",
       "Your app state was saved by a newer version of Mr. Streamer.":
         "L’état de votre app a été enregistré par une version plus récente de Mr. Streamer.",
@@ -651,6 +672,10 @@ export const t = catalogue(
       "No episodes listed.": "Keine Folgen aufgeführt.",
       "{episode} marked watched": "{episode} als gesehen markiert",
       "{episode} marked unwatched": "{episode} als nicht gesehen markiert",
+      "Couldn't mark {episode} watched": "{episode} konnte nicht als gesehen markiert werden",
+      "Couldn't mark {episode} unwatched":
+        "{episode} konnte nicht als nicht gesehen markiert werden",
+      "Couldn't undo {episode}": "{episode} konnte nicht rückgängig gemacht werden",
       Undo: "Widerrufen",
       "Mark watched": "Als gesehen markieren",
       "Mark unwatched": "Als nicht gesehen markieren",
@@ -676,6 +701,10 @@ export const t = catalogue(
         "Deine Merkliste konnte nicht gelesen werden. Es wurde nichts geändert.",
       "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.":
         "Deine Merkliste wurde von einer neueren Version von Mr. Streamer gespeichert. Es wurde nichts geändert.",
+      "Your viewing history couldn't be read. Nothing was changed.":
+        "Dein Wiedergabeverlauf konnte nicht gelesen werden. Es wurde nichts geändert.",
+      "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Dein Wiedergabeverlauf wurde von einer neueren Version von Mr. Streamer gespeichert. Es wurde nichts geändert.",
       "Couldn't read your saved state.": "Dein gespeicherter Stand konnte nicht gelesen werden.",
       "Your app state was saved by a newer version of Mr. Streamer.":
         "Dein App-Stand wurde von einer neueren Version von Mr. Streamer gespeichert.",
@@ -837,6 +866,9 @@ export const t = catalogue(
       "No episodes listed.": "No hay episodios.",
       "{episode} marked watched": "{episode} marcado como visto",
       "{episode} marked unwatched": "{episode} marcado como no visto",
+      "Couldn't mark {episode} watched": "No se pudo marcar {episode} como visto",
+      "Couldn't mark {episode} unwatched": "No se pudo marcar {episode} como no visto",
+      "Couldn't undo {episode}": "No se pudo deshacer {episode}",
       Undo: "Deshacer",
       "Mark watched": "Marcar como visto",
       "Mark unwatched": "Marcar como no visto",
@@ -861,6 +893,10 @@ export const t = catalogue(
         "No se pudo leer tu lista. No se ha cambiado nada.",
       "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.":
         "Tu lista la guardó una versión más reciente de Mr. Streamer. No se ha cambiado nada.",
+      "Your viewing history couldn't be read. Nothing was changed.":
+        "No se pudo leer tu historial de reproducción. No se ha cambiado nada.",
+      "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Tu historial de reproducción lo guardó una versión más reciente de Mr. Streamer. No se ha cambiado nada.",
       "Couldn't read your saved state.": "No se pudo leer tu estado guardado.",
       "Your app state was saved by a newer version of Mr. Streamer.":
         "El estado de tu app lo guardó una versión más reciente de Mr. Streamer.",
@@ -930,9 +966,11 @@ export const t = catalogue(
 const KEPT = [
   "Your watchlist couldn't be read. Nothing was changed.",
   "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.",
+  "Your viewing history couldn't be read. Nothing was changed.",
+  "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.",
 ] as const satisfies readonly Parameters<typeof t>[0][];
 
-/** `error` with watchlist.ts's English storage failure translated into the interface language. */
+/** `error` with watchlist.ts's and viewing.ts's English storage failures translated into the interface language. */
 export function inLanguage(error: AppError): AppError {
   if (error.kind !== "unexpected") return error;
   const kept = KEPT.find((each) => each === error.detail);

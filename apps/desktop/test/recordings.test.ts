@@ -6683,22 +6683,46 @@ describe.skipIf(!hasTools)("recording schedules", () => {
 
     // Hold only `first`'s folder so scheduling order under load cannot stall `second` instead.
     const entered = Promise.withResolvers<number>();
+    void entered.promise.catch(() => {});
     const release = Promise.withResolvers<void>();
     const make = fs.mkdir;
+    const prefix = join(dataDir, "recordings") + sep;
+    const inventory = join(dataDir, "recordings", "recordings.json");
     let held = false;
 
     const opening = vi.spyOn(fs, "mkdir").mockImplementation(async (path, options) => {
       const target = String(path);
 
-      if (
-        !held &&
-        target.startsWith(join(dataDir, "recordings") + sep) &&
-        !target.includes("Sibling") &&
-        !target.includes("Third")
-      ) {
-        held = true;
-        entered.resolve(Date.now());
-        await release.promise;
+      if (!held && target.startsWith(prefix)) {
+        const id = target.slice(prefix.length).split(sep)[0];
+        let saved: Awaited<ReturnType<typeof readRecordings>>;
+
+        try {
+          saved = await readRecordings(inventory);
+        } catch (error) {
+          entered.reject(
+            new Error(`Could not inspect recordings inventory for ${target}: ${String(error)}`),
+          );
+          throw error;
+        }
+
+        if (saved.kind === "refused") {
+          const error = new Error(
+            `Recordings inventory was unreadable while matching ${target} against ${first.id}`,
+          );
+
+          entered.reject(error);
+          throw error;
+        }
+
+        if (
+          !held &&
+          saved.items.some((each) => each.id === id && each.scheduled?.schedule === first.id)
+        ) {
+          held = true;
+          entered.resolve(Date.now());
+          await release.promise;
+        }
       }
 
       return make(path, options);

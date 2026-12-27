@@ -606,6 +606,7 @@ export const fr: Translation = {
   },
   "Not reported": "Non communiqué",
   "{active} in use": "{active} utilisée(s)",
+  "Up to {max}": "Jusqu'à {max}",
   "{active} of {max} in use": "{active} sur {max} utilisées",
   "just now": "à l'instant",
   "{minutes} min ago": "il y a {minutes} min",
@@ -792,6 +793,8 @@ export const fr: Translation = {
   "Move down, or to the bottom with Shift": "Descendre, ou tout en bas avec Maj",
   "{name}, {position} of {count}": "{name}, {position} sur {count}",
   "Couldn't save the order.": "Impossible d'enregistrer l'ordre.",
+  "Couldn't save favourite.": "Impossible d'enregistrer le favori.",
+  "Couldn't save quality.": "Impossible d'enregistrer la qualité.",
   "Option with Up or Down moves the selected row":
     "Option avec Haut ou Bas déplace la ligne choisie",
   "Alt with Up or Down moves the selected row": "Alt avec Haut ou Bas déplace la ligne choisie",
@@ -1451,6 +1454,8 @@ export const fr: Translation = {
   "Destination is inside this copy": "La destination est dans cette copie",
   "Move cancelled; original copy kept": "Déplacement annulé ; copie originale conservée",
   "Destination unavailable": "Destination indisponible",
+  "Download folder unavailable. Reconnect it and try again.":
+    "Dossier de téléchargement indisponible. Reconnectez le disque et réessayez.",
   "Incomplete copy": "Copie incomplète",
   "Copy contains an unsupported file": "La copie contient un fichier non pris en charge",
   "Not a folder": "Ce n’est pas un dossier",
@@ -2054,6 +2059,9 @@ export const fr: Translation = {
   "Add rule": "Ajouter une règle",
   Rule: "Règle",
   "Verified sound or subtitles": "Son ou sous-titres vérifiés",
+  "Verified tracks couldn't be read.": "Impossible de lire les pistes vérifiées.",
+  "The programme guide couldn't be saved. Check available disk space and try again.":
+    "Impossible d'enregistrer le guide des programmes. Vérifiez l'espace disque disponible et réessayez.",
   "A title matches when one of its versions meets every rule.":
     "Un titre correspond quand l'une de ses versions respecte toutes les règles.",
   "{count} titles have no runtime yet and are left out.": {
@@ -2285,4 +2293,13 @@ export const fr: Translation = {
   "You're {name} · Default is Main": "Vous êtes {name} · Par défaut est principal",
   "settings.search.profiles":
     "personnes personne spectateur enfants code pin image avatar principal foyer",
+  "Couldn't go back.": "Impossible de revenir en arrière.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "{count} sur {total} retiré. Impossible de retirer le reste.",
+    other: "{count} sur {total} retirés. Impossible de retirer le reste.",
+  },
+  "Watchlist couldn't be read.": "Impossible de lire la liste À voir.",
+  "Later programmes couldn't be read.": "Impossible de lire les programmes suivants.",
+  "Couldn't reload your favourites.": "Impossible de recharger vos favoris.",
+  "Couldn't reload this list.": "Impossible de recharger cette liste.",
 };

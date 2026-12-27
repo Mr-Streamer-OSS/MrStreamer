@@ -2,7 +2,7 @@
 // SEI messages holds two bytes a field per frame. Channels 1 and 2 share field one, 3 and 4 field
 // two. Captions build up in memory and show as pop-on (a whole caption at once), roll-up (lines
 // scrolling up) or paint-on (letters as they arrive).
-import { unescape } from "../bitstream.ts";
+import { oddParity, unescape } from "../bitstream.ts";
 import type { SubtitleChange } from "./screen.ts";
 
 /**
@@ -349,14 +349,6 @@ export function captionDecoder(channel: number) {
 
 function blank(): Memory {
   return Array.from({ length: ROWS }, () => Array<string>(COLUMNS).fill(" "));
-}
-
-function oddParity(byte: number): boolean {
-  let count = 0;
-
-  for (let rest = byte; rest; rest &= rest - 1) count++;
-
-  return count % 2 === 1;
 }
 
 /** Rows a preamble address code's first byte chooses, by its low three bits. */

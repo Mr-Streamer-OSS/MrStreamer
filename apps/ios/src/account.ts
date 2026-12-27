@@ -7,7 +7,7 @@ import type {
   PlaylistMode,
   PlaylistOmission,
 } from "@mrstreamer/contracts/playlist";
-import type { AccountStatus } from "@mrstreamer/contracts/subscription";
+import { ownedKey, type AccountStatus } from "@mrstreamer/contracts/subscription";
 import type { Quality } from "@mrstreamer/contracts/library";
 import type { Programme } from "@mrstreamer/contracts/guide";
 import type { ArchiveWindow } from "@mrstreamer/contracts/playback";
@@ -1089,14 +1089,6 @@ function demoOperation<A>(run: () => Promise<A>): Promise<A> {
   return next;
 }
 
-export const startDemo = (): Promise<DemoStart> =>
-  demoOperation(async () => {
-    if (!demoReserved() && file.demo.kind === "active") return { kind: "started" };
-    const erased = await eraseDemo();
-
-    return erased.kind === "erased" ? activateDemo() : erased;
-  });
-
 /** Exit removes demo data. Deferred file cleanup remains owned by Downloads. */
 export const endDemo = (): Promise<DemoErase> => demoOperation(eraseDemo);
 
@@ -1854,7 +1846,10 @@ export function playChannel(
     chosen = channel.key;
   }
 
-  rememberChannel(channel.key);
+  rememberChannel(
+    channel.key,
+    channel.variants.map((variant) => ownedKey({ subscriptionId, id: variant.id })),
+  );
   void play(
     {
       id: channel.key,

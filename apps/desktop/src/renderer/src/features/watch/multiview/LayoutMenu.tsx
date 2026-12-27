@@ -301,6 +301,18 @@ export function SaveLayout({ menu, onMenu }: MenuProps) {
   const [saving, setSaving] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const open = menu === "save-layout";
+  const openRef = useRef(open);
+  const openGeneration = useRef(0);
+
+  useEffect(() => {
+    openRef.current = open;
+
+    if (open) openGeneration.current++;
+
+    return () => {
+      openRef.current = false;
+    };
+  }, [open]);
 
   if (!preferences.data) return null;
   const typed = name.trim();
@@ -310,6 +322,7 @@ export function SaveLayout({ menu, onMenu }: MenuProps) {
     event.preventDefault();
 
     if (!typed || saving || channels.length < 2) return;
+    const openedAt = openGeneration.current;
     const layout = { name: typed, channels: [...channels] };
 
     const next = replaces
@@ -320,7 +333,10 @@ export function SaveLayout({ menu, onMenu }: MenuProps) {
 
     try {
       await updatePreferences({ multiviewLayouts: next }, client, profileOwner());
-      onMenu(null);
+
+      if (openRef.current && openGeneration.current === openedAt) {
+        onMenu(null);
+      }
     } catch {
       flash(t("Couldn't save. Try again."));
     } finally {

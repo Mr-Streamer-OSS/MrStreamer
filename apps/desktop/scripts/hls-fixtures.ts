@@ -20,6 +20,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ffmpeg } from "./ffmpeg.ts";
 
 const out = join(import.meta.dirname, "../test/fixtures/hls");
 const SECONDS = 16;
@@ -44,12 +45,6 @@ const SUBTITLES = [
   },
   { file: "subtitles-fr", name: "Français", language: "fr", line: null },
 ] as const;
-
-function ffmpeg(...args: string[]): void {
-  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], {
-    stdio: "inherit",
-  });
-}
 
 /**
  * Cuts `seconds` of what `input` and `codec` make into MPEG-TS segments of four seconds,

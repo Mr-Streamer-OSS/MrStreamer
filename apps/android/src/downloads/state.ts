@@ -121,6 +121,7 @@ export function downloadState(port: TransferPort) {
 
         if (!failedAction || failedKey === key) {
           failedAction = undefined;
+          failedKey = undefined;
           writeFailed = false;
         }
       } catch {

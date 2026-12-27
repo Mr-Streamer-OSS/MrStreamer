@@ -71,7 +71,7 @@ These run on one computer with folders the test owns. They don't establish a rea
 
 ### Interface language
 
-`packages/core/test/i18n.test.ts` has every message in every language with all its values, plurals by each language's rules, and English for a message a language lacks. `preferences` keeps the choice through restarts and a later release's value, `menu` builds the macOS menu bar in it, and `renderer/interface-language` changes the window's text at once. These see DOM text, not painted pixels; the [Language feature entry](../../.cursor/skills/verify-mrstreamer/features/language.md) covers the built app, and an installed Mac build is checked by eye.
+`packages/core/test/i18n.test.ts` has every message in every language with all its values and plurals by each language's rules. `preferences` keeps the choice through restarts and a later release's value, `menu` builds the macOS menu bar in it, and `renderer/interface-language` changes the window's text at once. These see DOM text, not painted pixels; the [Language feature entry](../../.cursor/skills/verify-mrstreamer/features/language.md) covers the built app, and an installed Mac build is checked by eye.
 
 ### Updates and diagnostics
 

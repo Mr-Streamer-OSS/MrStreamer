@@ -592,6 +592,7 @@ export const de: Translation = {
   "{count} days left": { one: "noch {count} Tag", other: "noch {count} Tage" },
   "Not reported": "Nicht gemeldet",
   "{active} in use": "{active} in Gebrauch",
+  "Up to {max}": "Bis zu {max}",
   "{active} of {max} in use": "{active} von {max} in Gebrauch",
   "just now": "gerade eben",
   "{minutes} min ago": "vor {minutes} Min.",
@@ -765,6 +766,8 @@ export const de: Translation = {
   "Move down, or to the bottom with Shift": "Nach unten, mit Umschalt ganz nach unten",
   "{name}, {position} of {count}": "{name}, {position} von {count}",
   "Couldn't save the order.": "Die Reihenfolge konnte nicht gespeichert werden.",
+  "Couldn't save favourite.": "Favorit konnte nicht gespeichert werden.",
+  "Couldn't save quality.": "Qualität konnte nicht gespeichert werden.",
   "Option with Up or Down moves the selected row":
     "Wahltaste mit Auf oder Ab verschiebt die gewählte Zeile",
   "Alt with Up or Down moves the selected row": "Alt mit Auf oder Ab verschiebt die gewählte Zeile",
@@ -1398,6 +1401,8 @@ export const de: Translation = {
   "Destination is inside this copy": "Das Ziel liegt in dieser Kopie",
   "Move cancelled; original copy kept": "Verschieben abgebrochen; Originalkopie behalten",
   "Destination unavailable": "Ziel nicht verfügbar",
+  "Download folder unavailable. Reconnect it and try again.":
+    "Download-Ordner nicht verfügbar. Verbinde das Laufwerk erneut und versuch es noch einmal.",
   "Incomplete copy": "Unvollständige Kopie",
   "Copy contains an unsupported file": "Die Kopie enthält eine nicht unterstützte Datei",
   "Not a folder": "Kein Ordner",
@@ -1977,6 +1982,9 @@ export const de: Translation = {
   "Add rule": "Regel hinzufügen",
   Rule: "Regel",
   "Verified sound or subtitles": "Geprüfter Ton oder Untertitel",
+  "Verified tracks couldn't be read.": "Geprüfte Spuren konnten nicht gelesen werden.",
+  "The programme guide couldn't be saved. Check available disk space and try again.":
+    "Der Programmführer konnte nicht gespeichert werden. Prüfe den freien Speicherplatz und versuch es erneut.",
   "A title matches when one of its versions meets every rule.":
     "Ein Titel passt, wenn eine seiner Versionen jede Regel erfüllt.",
   "{count} titles have no runtime yet and are left out.": {
@@ -2191,4 +2199,13 @@ export const de: Translation = {
   },
   "You're {name} · Default is Main": "Du bist {name} · Standard ist das Hauptprofil",
   "settings.search.profiles": "Personen Person Zuschauer Kinder PIN Bild Avatar Haupt Haushalt",
+  "Couldn't go back.": "Zurückgehen fehlgeschlagen.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "{count} von {total} entfernt. Der Rest konnte nicht entfernt werden.",
+    other: "{count} von {total} entfernt. Der Rest konnte nicht entfernt werden.",
+  },
+  "Watchlist couldn't be read.": "Die Merkliste konnte nicht gelesen werden.",
+  "Later programmes couldn't be read.": "Spätere Sendungen konnten nicht gelesen werden.",
+  "Couldn't reload your favourites.": "Deine Favoriten konnten nicht neu geladen werden.",
+  "Couldn't reload this list.": "Diese Liste konnte nicht neu geladen werden.",
 };

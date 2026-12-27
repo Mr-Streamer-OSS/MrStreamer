@@ -72,7 +72,6 @@ if (process.argv.includes("--help")) {
 }
 
 interface Capture {
-  readonly at: string;
   readonly method: string;
   readonly path: string;
   readonly host: string;
@@ -229,7 +228,6 @@ async function run() {
         req.on("data", (chunk: Buffer) => chunks.push(chunk));
         req.on("end", () => {
           const entry: Capture = {
-            at: new Date().toISOString(),
             method: req.method ?? "",
             path: req.url ?? "",
             host: req.headers.host ?? "",
@@ -328,6 +326,7 @@ app.on('window-all-closed', () => app.quit());
     };
 
     const send = cdpSend(live);
+    const evaluate = <T>(expression: string) => live().evaluate<T>(expression);
 
     const open = async (start: string) => {
       browser = runChild(
@@ -344,10 +343,9 @@ app.on('window-all-closed', () => app.quit());
         { VERIFY_START: start },
       );
       page = await connect(browserPort);
-      const livePage = page;
       await wait(
         () =>
-          livePage.evaluate<boolean>(
+          evaluate<boolean>(
             `location.origin === ${JSON.stringify(origin)} && document.readyState === 'complete'`,
           ),
         "page load",
@@ -359,8 +357,6 @@ app.on('window-all-closed', () => app.quit());
         `--remote-debugging-port=${browserPort}`,
       ]);
     };
-
-    const evaluate = <T>(expression: string) => live().evaluate<T>(expression);
 
     const shot = async (name: string) => {
       await evaluate(
@@ -541,7 +537,7 @@ app.on('window-all-closed', () => app.quit());
       "performance.getEntriesByType('visibility-state').some(e => e.name === 'hidden')",
     );
 
-    if (Object.keys(observed["freshStorage"] as object).length)
+    if (Object.keys(observed["freshStorage"]).length)
       throw new Error("Fresh visit stored something.");
     const os = await evaluate<string>("document.documentElement.dataset.os ?? 'any'");
     observed["detectedSystem"] = os;
@@ -743,9 +739,8 @@ app.on('window-all-closed', () => app.quit());
         .slice(beforeHeld)
         .filter((c) => pageOf(c) === "/docs/subscriptions" && !c.raw.includes('"$pageleave"'));
 
-    const atOff = () => captures.length;
     await click('[data-site-analytics="footer"] button');
-    const turnedOff = atOff();
+    const turnedOff = captures.length;
     await wait(() => held().every((c) => c.aborted), "held requests aborted");
     hold = false;
     observed["heldThenAborted"] = held().map((c) => ({
@@ -759,7 +754,7 @@ app.on('window-all-closed', () => app.quit());
       throw new Error("Off was not stored.");
     observed["offSessionStorage"] = await session();
 
-    if (Object.keys(observed["offSessionStorage"] as object).length)
+    if (Object.keys(observed["offSessionStorage"]).length)
       throw new Error("Turning off left the tab's entry.");
     await narrow();
     await scrollToEnd();

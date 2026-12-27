@@ -1,6 +1,6 @@
 import { preview, providerRequired, isExample } from "../preview/session.ts";
 import { Fragment, createElement as h, useEffect, useState } from "react";
-import { Text, useWindowDimensions, View } from "react-native";
+import { Text, View } from "react-native";
 import type { Programme } from "@mrstreamer/contracts/guide";
 import { t as sharedT } from "@mrstreamer/core/i18n";
 import type { LiveCatalogue, ProviderChannel } from "@mrstreamer/core/provider";
@@ -12,7 +12,7 @@ import { libraryIntents } from "../library/intents.ts";
 import { nativeCredentials } from "../platform/credentials.ts";
 import { useStore } from "../platform/store.ts";
 import { inTasks } from "../platform/tasks.ts";
-import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
+import { colors, useLargeText } from "../ui/theme.ts";
 import { programmeEntry } from "../play-entry/programme.ts";
 import type { ChannelIdentity } from "./routes.ts";
 import { catalogue } from "./catalogue.ts";
@@ -86,6 +86,21 @@ function archiveCatalogue(key: ArchiveAuthority, sourceId: string) {
   return pending;
 }
 
+function listedSource(state: ReturnType<typeof sources.state.get>, identity: ChannelIdentity) {
+  const matches =
+    state.kind === "ready" ? state.sources.filter((s) => s.id === identity.sourceId) : [];
+
+  const source = matches.length === 1 ? matches[0] : undefined;
+  const key = source?.kind === "xtream" ? sources.onDemand(source.id) : source?.channels;
+
+  const listed =
+    source?.channels.kind === "ready" &&
+    source.channels.rows.filter((r) => r.key === `${identity.sourceId}:${identity.channelId}`)
+      .length === 1;
+
+  return { source, key, listed };
+}
+
 /** Live uses the listed channel immediately; archive support is a separate, cached read. */
 export function ProgrammeActions({
   identity,
@@ -101,17 +116,9 @@ export function ProgrammeActions({
 }) {
   const state = useStore(sources.state);
   const { play } = useStore(libraryIntents.state);
-  const stacked = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
+  const stacked = useLargeText();
   const [retry, setRetry] = useState(0);
-
-  const matches =
-    state.kind === "ready" ? state.sources.filter((s) => s.id === identity.sourceId) : [];
-
-  const source = matches.length === 1 ? matches[0] : undefined;
-
-  const rows = source?.channels.kind === "ready" ? source.channels.rows : [];
-  const listed = rows.filter((r) => r.key === `${identity.sourceId}:${identity.channelId}`);
-  const key = source?.kind === "xtream" ? sources.onDemand(source.id) : source?.channels;
+  const { key, listed } = listedSource(state, identity);
 
   const [answer, setAnswer] = useState<{
     key: ArchiveAuthority;
@@ -122,7 +129,7 @@ export function ProgrammeActions({
   }>();
 
   useEffect(() => {
-    if (!key || listed.length !== 1) return;
+    if (!key || !listed) return;
     let active = true;
     void archiveCatalogue(key, identity.sourceId).then(
       (catalogue) => {
@@ -153,44 +160,15 @@ export function ProgrammeActions({
     return () => {
       active = false;
     };
-  }, [key, identity.sourceId, identity.channelId, listed.length, retry]);
+  }, [key, identity.sourceId, identity.channelId, listed, retry]);
 
   if (!play) return null;
 
   const ready =
     answer?.key === key && answer?.channelId === identity.channelId ? answer : undefined;
 
-  const entry =
-    listed.length === 1 || (preview.get() && isExample(identity.sourceId))
-      ? programmeEntry(
-          identity,
-          ready?.channel ?? { id: identity.channelId, catchupDays: null },
-          channelName,
-          programme,
-          Date.now(),
-        )
-      : null;
-
-  const run = (archive: boolean) => {
-    if (providerRequired("play", identity.sourceId)) return;
-    const current = sources.state.get();
-
-    const matches =
-      current.kind === "ready" ? current.sources.filter((s) => s.id === identity.sourceId) : [];
-
-    const source = matches.length === 1 ? matches[0] : undefined;
-
-    const authority = source?.kind === "xtream" ? sources.onDemand(source.id) : source?.channels;
-
-    if (
-      authority !== key ||
-      source?.channels.kind !== "ready" ||
-      source.channels.rows.filter((r) => r.key === `${identity.sourceId}:${identity.channelId}`)
-        .length !== 1
-    )
-      return;
-
-    const currentEntry = programmeEntry(
+  const entryNow = () =>
+    programmeEntry(
       identity,
       ready?.channel ?? { id: identity.channelId, catchupDays: null },
       channelName,
@@ -198,6 +176,15 @@ export function ProgrammeActions({
       Date.now(),
     );
 
+  const entry = listed || (preview.get() && isExample(identity.sourceId)) ? entryNow() : null;
+
+  const run = (archive: boolean) => {
+    if (providerRequired("play", identity.sourceId)) return;
+    const current = listedSource(sources.state.get(), identity);
+
+    if (current.key !== key || !current.listed) return;
+
+    const currentEntry = entryNow();
     const intent = archive ? currentEntry?.archive : currentEntry?.live;
 
     if (archive && !intent) setRetry((n) => n + 1);

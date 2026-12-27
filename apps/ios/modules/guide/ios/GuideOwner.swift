@@ -358,7 +358,7 @@ final class GuideOwner {
             let state = Unmanaged<GuideInflateContext>.fromOpaque(context).takeUnretainedValue()
             do { try state.job.check(); return 0 } catch { return 1 }
           }, Unmanaged.passUnretained(inflateContext).toOpaque())
-          try job.check(); try disk.check()
+          try job.check()
           if result != 0 { throw GuideFailure(result == 2 ? "body" : result == 4 ? "disk" : "gzip") }
           xml = plain
         } else { xml = closed }
@@ -381,7 +381,7 @@ final class GuideOwner {
       let (owner, job) = try context(lease, id)
       job.active.enter(); defer { job.active.leave() }
       guard let candidate = candidates[key], candidate.owner == owner, candidate.job == id else { throw GuideFailure("changed") }
-      try job.check(); try disk.check()
+      try job.check()
       let source = try file(owner, key, part: true), destination = try file(owner, key)
       try FileManager.default.moveItem(at: source, to: destination)
       do { try disk.atomic(JSONEncoder().encode(candidate.generation), to: manifest(owner)) }

@@ -17,7 +17,7 @@ function list(value: Json | undefined): readonly Json[] {
   return value;
 }
 
-function text(value: Json | undefined): string {
+export function text(value: Json | undefined): string {
   if (!type.keywords.string.root.allows(value)) throw new Error("Missing probe text");
 
   return value;

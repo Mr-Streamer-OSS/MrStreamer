@@ -1,18 +1,7 @@
-// Record now through the built window, against the fake provider's one connection. A playable
-// channel previews in Live TV, so Record says the recording shares the connection playing here,
-// and starts it on Watch's own provider request while Watch plays on. Recordings, which stops the
-// preview, shows it under Now still recording. While it records it plays from this computer: the
-// player says how much it has so far, that closing keeps it recording, and Go to latest takes it
-// to the newest picture, with no new provider request; leaving it, Home's Continue watching has it
-// where this viewer got to. Back in Live TV Watch joins it again, and a Stop of the recording leaves
-// Watch playing, all on that one request. A second recording takes Now again; Find a recording
-// looks through both, and the stopped one plays from this computer. Its menu deletes it. Each
-// state is captured at 1280 × 800 and the Recordings page also at 960 × 600. Last, a rule follows
-// the programme on air from the guide: its recording is its own group, named by the rule, its rows
-// by their day. `recordingsHlsScenario` does the same for a live HLS channel
-// of one quality, Watch on hls.js, the provider asked once for each segment, or with `qualities`
-// for one offered in 1080 and 720 lines: the Recording popover says the quality stays fixed, and
-// the provider sends one of them while both read.
+// Record now, shared-connection playback, local playback while recording, search/delete and rule
+// recording through the built window. See features/recordings.md.
+// `recordingsHlsScenario` covers live HLS on one quality, or with `qualities` (1080/720) where the
+// Recording popover fixes quality so the provider sends one variant while both read.
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

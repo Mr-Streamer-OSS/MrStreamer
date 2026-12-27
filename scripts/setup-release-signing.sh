@@ -17,10 +17,20 @@ TOTAL_STAGES=4
 
 cd "$(git rev-parse --show-toplevel)"
 REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+if [[ -z "$REPO" ]]; then
+  printf '%sCould not determine repository name from gh repo view.%s\n' "$RED" "$RESET" >&2
+  exit 1
+fi
 
-# has_repo_secret NAME: whether the repository already has an Actions secret NAME.
-has_repo_secret() {
-  gh secret list --repo "$REPO" --json name --jq '.[].name' 2>/dev/null | grep -qx "$1"
+# list_repo_secrets: prints the repository's Actions secret names, one per line.
+# Fails loudly on stderr if GitHub cannot be queried.
+list_repo_secrets() {
+  local secrets
+  if ! secrets="$(gh secret list --repo "$REPO" --json name --jq '.[].name')"; then
+    printf '%sCould not read Actions secrets for %s (gh secret list failed).%s\n' "$RED" "$REPO" "$RESET" >&2
+    return 1
+  fi
+  printf '%s\n' "$secrets"
 }
 
 banner "Mac release signing for $REPO"
@@ -66,7 +76,11 @@ step "Name: APPLE_API_KEY_P8"
 step "Secret: open AuthKey_${KEY_ID}.p8 in a text editor and paste all of it, BEGIN and END lines included."
 step "Click Add secret. To replace an older key, edit APPLE_API_KEY_P8 in the list instead."
 pause "Press Enter once it is saved."
-until has_repo_secret APPLE_API_KEY_P8; do
+while true; do
+  repo_secrets="$(list_repo_secrets)"
+  if grep -qx "APPLE_API_KEY_P8" <<< "$repo_secrets"; then
+    break
+  fi
   warn "$REPO has no APPLE_API_KEY_P8 secret yet."
   pause "Press Enter to check again."
 done
@@ -76,7 +90,8 @@ pause "Press Enter to continue."
 stage "Developer ID · signing identity"
 say "GitHub Actions signs with its own Developer ID Application certificate. Its private key is"
 say "generated on this machine and stored only in the repository secrets."
-if has_repo_secret MAC_CERTIFICATE_P12 && ! confirm "$REPO already has an identity. Replace it?"; then
+repo_secrets="$(list_repo_secrets)"
+if grep -qx "MAC_CERTIFICATE_P12" <<< "$repo_secrets" && ! confirm "$REPO already has an identity. Replace it?"; then
   say "Keeping the current identity."
 else
   node scripts/ci-signing-identity.ts request || true

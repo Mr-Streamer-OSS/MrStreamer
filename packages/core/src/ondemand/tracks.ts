@@ -90,6 +90,8 @@ export interface AudioFacts extends TrackFacts {
   readonly channels: number | null;
   /** Describes the picture for viewers who can't see it. */
   readonly description: boolean;
+  /** Codec name when known, used to tell otherwise identical tracks apart. */
+  readonly codec?: string | null;
 }
 
 export interface SubtitleFacts extends TrackFacts {
@@ -98,6 +100,8 @@ export interface SubtitleFacts extends TrackFacts {
   readonly format: SubtitleFormat;
   readonly forced: boolean;
   readonly hearingImpaired: boolean;
+  /** Codec name when known, used to tell otherwise identical tracks apart. */
+  readonly codec?: string | null;
 }
 
 /** "English · 5.1", "Español · Stereo · Commentary". */
@@ -269,25 +273,104 @@ const FORMAT_NAMES = {
   captions: "Captions",
 } as const satisfies Record<SubtitleFormat, PlainKey>;
 
-/**
- * Tracks that would read the same get the file's own name after them, or a number when it has
- * none: "Español · 5.1 · Latin American", "Español · 5.1 · 2".
- */
-function distinct<T extends TrackFacts>(
-  labelled: readonly { track: T; label: string }[],
-): { track: T; label: string }[] {
+const CODEC_LABELS: Readonly<Record<string, string>> = {
+  aac: "AAC",
+  "aac-pce": "AAC",
+  "aac-latm": "AAC",
+  mp3: "MP3",
+  mp2: "MP2",
+  ac3: "AC3",
+  eac3: "E-AC-3",
+  dts: "DTS",
+  opus: "Opus",
+  flac: "FLAC",
+  subrip: "SRT",
+  srt: "SRT",
+  ass: "ASS",
+  ssa: "SSA",
+  mov_text: "MOV Text",
+  webvtt: "WebVTT",
+  hdmv_pgs_subtitle: "PGS",
+  dvd_subtitle: "DVD",
+  dvb_subtitle: "DVB",
+  xsub: "XSUB",
+  dvb_teletext: "Teletext",
+  eia_608: "EIA-608",
+};
+
+function codecLabel(codec: string | null | undefined): string | null {
+  const trimmed = codec?.trim();
+
+  if (!trimmed) return null;
+
+  return CODEC_LABELS[trimmed.toLowerCase()] ?? trimmed.toUpperCase();
+}
+
+function countLabels(labelled: readonly { label: string }[]): Map<string, number> {
   const counts = new Map<string, number>();
 
   for (const { label } of labelled) counts.set(label, (counts.get(label) ?? 0) + 1);
-  const seen = new Map<string, number>();
 
-  return labelled.map(({ track, label }) => {
-    if ((counts.get(label) ?? 0) < 2) return { track, label };
-    const index = (seen.get(label) ?? 0) + 1;
-    seen.set(label, index);
+  return counts;
+}
+
+/**
+ * Tracks that would read the same get the file's own name after them, then their codec when that
+ * tells colliding tracks apart, and finally a number when duplicates still remain:
+ * "Español · 5.1 · Surround · AC3", "Español · 5.1 · Surround · DTS", "Español · Full · 2".
+ */
+function distinct<T extends TrackFacts & { readonly codec?: string | null }>(
+  labelled: readonly { track: T; label: string }[],
+): { track: T; label: string }[] {
+  const baseCounts = countLabels(labelled);
+
+  const withName = labelled.map(({ track, label }) => {
+    if ((baseCounts.get(label) ?? 0) < 2) return { track, label };
     const name = track.name?.trim();
 
-    return { track, label: `${label} · ${name && !label.includes(name) ? name : index}` };
+    return name && !label.includes(name)
+      ? { track, label: `${label} · ${name}` }
+      : { track, label };
+  });
+
+  const nameCounts = countLabels(withName);
+  const codecsByLabel = new Map<string, Set<string | null>>();
+
+  for (const { track, label } of withName) {
+    if ((nameCounts.get(label) ?? 0) < 2) continue;
+    let group = codecsByLabel.get(label);
+
+    if (!group) {
+      group = new Set();
+      codecsByLabel.set(label, group);
+    }
+
+    group.add(codecLabel(track.codec));
+  }
+
+  const withCodec = withName.map(({ track, label }) => {
+    if ((codecsByLabel.get(label)?.size ?? 0) < 2) return { track, label };
+    const codec = codecLabel(track.codec);
+
+    return codec && !label.toLowerCase().includes(codec.toLowerCase())
+      ? { track, label: `${label} · ${codec}` }
+      : { track, label };
+  });
+
+  const finalCounts = countLabels(withCodec);
+  const used = new Set(withCodec.map(({ label }) => label));
+  const seen = new Map<string, number>();
+
+  return withCodec.map(({ track, label }) => {
+    if ((finalCounts.get(label) ?? 0) < 2) return { track, label };
+    let index = (seen.get(label) ?? 0) + 1;
+
+    while (used.has(`${label} · ${index}`)) index++;
+    seen.set(label, index);
+    const disambiguated = `${label} · ${index}`;
+    used.add(disambiguated);
+
+    return { track, label: disambiguated };
   });
 }
 

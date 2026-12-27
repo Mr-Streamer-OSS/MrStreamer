@@ -78,12 +78,13 @@ export interface DownloadPresentationAdapter {
   readonly snapshot: () => string;
 }
 
-export function downloadPresentationRegistry() {
-  const state = store<DownloadPresentationAdapter | undefined>(undefined);
+/** Single-adapter store whose unregister removes only the registration it came from. */
+export function adapterRegistry<T>() {
+  const state = store<T | undefined>(undefined);
 
   return {
     state,
-    register(adapter: DownloadPresentationAdapter) {
+    register(adapter: T) {
       state.set(adapter);
 
       return () => {
@@ -93,7 +94,7 @@ export function downloadPresentationRegistry() {
   };
 }
 
-export const libraryDownloads = downloadPresentationRegistry();
+export const libraryDownloads = adapterRegistry<DownloadPresentationAdapter>();
 
 /**
  * A line Details docks above the navigation bar: a kept episode mark with Undo, or a refused one
@@ -136,17 +137,4 @@ export interface ViewingPresentationAdapter {
   play(media: MediaIdentity, episode?: { season: number; number: number }): void;
 }
 
-export const libraryViewing = (() => {
-  const state = store<ViewingPresentationAdapter | undefined>(undefined);
-
-  return {
-    state,
-    register(adapter: ViewingPresentationAdapter) {
-      state.set(adapter);
-
-      return () => {
-        if (state.get() === adapter) state.set(undefined);
-      };
-    },
-  };
-})();
+export const libraryViewing = adapterRegistry<ViewingPresentationAdapter>();

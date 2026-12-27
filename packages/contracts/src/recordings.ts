@@ -3,7 +3,7 @@
 // stay there. Times are epoch milliseconds, as the guide's.
 import type { ActiveProfile } from "./profiles.ts";
 import { type } from "arktype";
-import { lazy } from "./lazy.ts";
+import { lazy, type Infer } from "./lazy.ts";
 import type { OwnedId } from "./subscription.ts";
 
 /** Why a recording ended before its stop time. */
@@ -223,21 +223,23 @@ export type RecordingPlan =
       readonly padding: RecordingPadding;
     };
 
+const paddingSchema = lazy(() =>
+  type({
+    before: `0 <= number.integer <= ${PADDING_MAX}`,
+    after: `0 <= number.integer <= ${PADDING_MAX}`,
+  }),
+);
+
 /**
  * A `RecordingPlan` the window may send and schedules.json may hold: padding within
  * `PADDING_MAX`, a slot on distinct weekdays at a minute of the day, and a padded time within
  * `RECORDING_MAX_MS`.
  */
 export const RecordingPlanSchema = lazy(() => {
-  const padding = type({
-    before: `0 <= number.integer <= ${PADDING_MAX}`,
-    after: `0 <= number.integer <= ${PADDING_MAX}`,
-  });
-
   const common = {
     channel: { subscriptionId: "string > 0", id: "string" },
     title: "string",
-    padding,
+    padding: paddingSchema(),
   } as const;
 
   return type({
@@ -330,10 +332,7 @@ export const RecordingRulePlanSchema = lazy(() =>
       .atMostLength(100),
     "mode?": "'every' | 'new-only'",
     "priority?": `0 <= number.integer <= ${RECORDING_PRIORITY_MAX}`,
-    padding: {
-      before: `0 <= number.integer <= ${PADDING_MAX}`,
-      after: `0 <= number.integer <= ${PADDING_MAX}`,
-    },
+    padding: paddingSchema(),
   }),
 );
 
@@ -385,20 +384,18 @@ export interface RecordingRule {
 /** The most a rule's retention keeps by count, and by age in days. */
 export const RETENTION_LIMITS = { count: 100, days: 365 } as const;
 
-/**
- * Which of a rule's ended recordings its retention keeps: its newest `count`, by start, or those
- * that ended within the last `days`. The rest go, but for those it holds (`RetentionHold`).
- */
-export type RecordingRetention =
-  | { readonly kind: "count"; readonly count: number }
-  | { readonly kind: "days"; readonly days: number };
-
 export const RecordingRetentionSchema = lazy(() =>
   type({ kind: "'count'", count: `1 <= number.integer <= ${RETENTION_LIMITS.count}` }).or({
     kind: "'days'",
     days: `1 <= number.integer <= ${RETENTION_LIMITS.days}`,
   }),
 );
+
+/**
+ * Which of a rule's ended recordings its retention keeps: its newest `count`, by start, or those
+ * that ended within the last `days`. The rest go, but for those it holds (`RetentionHold`).
+ */
+export type RecordingRetention = Infer<typeof RecordingRetentionSchema>;
 
 /**
  * Why retention keeps a recording it would delete, checked again just before each deletion:

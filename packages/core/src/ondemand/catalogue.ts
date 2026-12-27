@@ -9,6 +9,7 @@ import { type } from "arktype";
 // TMDB id is one title with the versions of both, so lists count and show it once, and what plays
 // is still one version of one subscription. Nothing joins by name: a row without a TMDB id stays
 // on its own, whichever subscription lists another of its name, and so does a row for adults.
+import { lazy } from "@mrstreamer/contracts/lazy";
 import type { Title, TitleKind, TitleVersion } from "@mrstreamer/contracts/ondemand";
 import type { TitleFilters } from "@mrstreamer/contracts/title-filters";
 import { ownedKey, type OwnedId } from "@mrstreamer/contracts/subscription";
@@ -63,8 +64,8 @@ export function indexCatalogue(
   sources: readonly CatalogueSource[],
   language: string,
 ): IndexedCatalogue {
-  const movies = once(() => finish(indexKind("movie", sources, language)));
-  const series = once(() => finish(indexKind("series", sources, language)));
+  const movies = lazy(() => finish(indexKind("movie", sources, language)));
+  const series = lazy(() => finish(indexKind("series", sources, language)));
 
   return {
     language,
@@ -299,7 +300,7 @@ function* indexKind(
   return {
     titles: shown,
     byId,
-    byTmdbId: once(
+    byTmdbId: lazy(
       () =>
         new Map(
           shown.flatMap((title) =>
@@ -551,10 +552,4 @@ interface Listed extends Named {
 interface Version extends Listed {
   /** How well it suits the viewer's language: `suitability`. */
   readonly fit: number;
-}
-
-function once<A>(make: () => A): () => A {
-  let value: { readonly made: A } | null = null;
-
-  return () => (value ??= { made: make() }).made;
 }

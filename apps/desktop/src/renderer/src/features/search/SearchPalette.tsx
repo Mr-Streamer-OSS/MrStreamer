@@ -5,6 +5,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, ChevronDown, Search, Star } from "lucide-react";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useId,
@@ -198,6 +199,36 @@ function Palette() {
   const [open, setOpen] = useState<string | null>(null);
   const [selected, select] = useState<string | null>(null);
 
+  const [favouriteError, setFavouriteError] = useState<{
+    readonly channel: string;
+    readonly text: string;
+  } | null>(null);
+
+  const searchInput = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const reportFavouriteError = useCallback((message: string | null, channel: string): boolean => {
+    if (!mounted.current || !useUi.getState().searchOpen) return false;
+    setFavouriteError((current) =>
+      message === null
+        ? current?.channel === channel
+          ? null
+          : current
+        : { channel, text: message },
+    );
+
+    return true;
+  }, []);
+
+  const toggleFavourite = useToggleFavourite(reportFavouriteError);
+
   // The row that searches every guide day comes last, once each source first answered, so it
   // never holds the selection that a result arriving later would have.
   const answered = current && !channels.isPending && !programmes.isPending && !titles.isPending;
@@ -326,6 +357,7 @@ function Palette() {
       <div className="flex flex-none items-center gap-3 border-b border-border px-5">
         <Search className="size-5 text-muted-foreground" />
         <input
+          ref={searchInput}
           autoFocus
           role="combobox"
           aria-label={t("Search channels, movies, series and programmes")}
@@ -530,6 +562,7 @@ function Palette() {
                 }
                 onWatch={() => choose(index)}
                 onSelect={() => setActive(index)}
+                onToggleFavourite={toggleFavourite}
                 onToggle={() => {
                   const selectedRow = results[active];
 
@@ -552,6 +585,27 @@ function Palette() {
               />
             );
           })}
+        </div>
+      )}
+      {favouriteError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 border-t border-border px-5 py-3 text-xs text-destructive"
+        >
+          <span className="min-w-0 select-text">{favouriteError.text}</span>
+          <button
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              const focused = document.activeElement === event.currentTarget;
+              setFavouriteError(null);
+
+              if (focused) searchInput.current?.focus();
+            }}
+            className="flex-none text-white underline underline-offset-4"
+          >
+            {t("Close")}
+          </button>
         </div>
       )}
       {query.trim() && (pending || failed) && (
@@ -596,6 +650,7 @@ function LiveResultRow({
   category,
   onWatch,
   onSelect,
+  onToggleFavourite,
   onToggle,
 }: {
   id: string;
@@ -608,11 +663,11 @@ function LiveResultRow({
   category: string;
   onWatch: () => void;
   onSelect: () => void;
+  onToggleFavourite: (channel: LiveChannel) => void;
   onToggle: () => void;
 }) {
   const nameOf = useSearchSubscriptionNames();
   const favourites = useFavouriteKeys();
-  const toggleFavourite = useToggleFavourite();
   const grouped = !copy && group.copies.length > 1;
   const subscriptionCount = new Set(group.copies.map((copy) => copy.subscriptionId)).size;
   const listing = useQuery({ ...queries.listings([channel]), enabled: copy });
@@ -697,7 +752,7 @@ function LiveResultRow({
             if (event.key === "Enter" || event.key === " ") event.stopPropagation();
           }}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => toggleFavourite(channel)}
+          onClick={() => onToggleFavourite(channel)}
           className="p-3"
         >
           <Star className={cn("size-4", favourites.has(ownedKey(channel)) && "fill-current")} />

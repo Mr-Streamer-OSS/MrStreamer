@@ -120,3 +120,47 @@ describe("connecting", () => {
     expect(screen.textContent?.includes(UNENCRYPTED)).toBe(line);
   });
 });
+
+describe("a list on this computer that can't be read", () => {
+  it("names each failed refresh and keeps focus on Retry while re-reading", async () => {
+    ipc.reset();
+    ipc.always("downloads.list", { items: [], series: {}, bytes: 0, free: null, ended: 0 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = queryView(client);
+    unmount = view.unmount;
+    await view.render(createElement(ConnectScreen));
+    await settled(() => {});
+    const alert = () => view.container.querySelector('[role="alert"]');
+    expect(alert()).toBeNull();
+
+    ipc.refuse("downloads.list", { kind: "unexpected", detail: "Downloads disk busy." });
+    ipc.refuse("recordings.list", { kind: "unexpected", detail: "Recordings disk busy." });
+    await settled(() => void client.refetchQueries());
+
+    const text = alert()?.textContent ?? "";
+    expect(text).toMatch(/Downloads · .*Downloads disk busy\./);
+    expect(text).toMatch(/Recordings · .*Recordings disk busy\./);
+    expect(text).toContain("If Retry fails, quit and reopen Mr. Streamer.");
+
+    const reads = () => [ipc.argsOf("downloads.list").length, ipc.argsOf("recordings.list").length];
+    const [downloads = 0, recordings = 0] = reads();
+    const downloadsRead = ipc.hold("downloads.list");
+    const recordingsRead = ipc.hold("recordings.list");
+    const retry = button(view.container, "Retry");
+    retry?.focus();
+    await click(view.container, "Retry");
+    expect(retry?.getAttribute("aria-busy")).toBe("true");
+    expect(retry?.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(retry);
+
+    // Pressing it again while they are read asks for nothing more.
+    await click(view.container, "Retry");
+    expect(reads()).toEqual([downloads + 1, recordings + 1]);
+
+    await settled(() => {
+      downloadsRead.resolve({ items: [], series: {}, bytes: 0, free: null, ended: 0 });
+      recordingsRead.resolve([]);
+    });
+    expect(alert()).toBeNull();
+  });
+});

@@ -48,7 +48,7 @@ import {
   useMediaPreferences,
 } from "../../../media-preferences.ts";
 import { openLink } from "../../../open-link.ts";
-import { playlistHref, useUnmapped } from "../../../playlist-groups.tsx";
+import { useUnmapped } from "../../../playlist-groups.tsx";
 import { removeSubtitleKey, saveSubtitleKey, useSubtitleKey } from "../../../online-subtitles.ts";
 import { setStatistics, useStatistics } from "../../../telemetry/index.ts";
 import {
@@ -117,8 +117,7 @@ export default function Settings() {
       <Opens
         label={t("Guides")}
         role="button"
-        // Home's at the root, as tabHref places Settings' own screens.
-        onPress={() => router.push(tab === "(home)" ? "/guides" : `/${tab}/guides`)}
+        onPress={() => router.push(tabHref(tab, "guides"))}
         testID="settings-guides"
       />
 
@@ -265,7 +264,7 @@ export default function Settings() {
       <Opens
         label={t("Diagnostics")}
         role="button"
-        onPress={() => router.push(tab === "(home)" ? "/diagnostics" : `/${tab}/diagnostics`)}
+        onPress={() => router.push(tabHref(tab, "diagnostics"))}
         testID="settings-diagnostics"
       />
 
@@ -378,18 +377,37 @@ function chooseMedia<K extends keyof ReturnType<typeof getMediaPreferences>>(
   );
 }
 
-/** Asks for a SubDL key, the one Watch's Find online searches with, never showing one saved. */
 function enterSubtitleKey() {
+  enterKey({
+    title: t("SubDL API key"),
+    message: t("From your account on subdl.com."),
+    save: saveSubtitleKey,
+  });
+}
+
+function manageSubtitleKey() {
+  manageKey({ title: t("SubDL API key"), enter: enterSubtitleKey, remove: removeSubtitleKey });
+}
+
+function enterKey({
+  title,
+  message,
+  save,
+}: {
+  title: string;
+  message: string;
+  save: (key: string) => Promise<void>;
+}) {
   Alert.prompt(
-    t("SubDL API key"),
-    t("From your account on subdl.com."),
+    title,
+    message,
     [
       { text: t("Cancel"), style: "cancel" },
       {
         text: t("Save"),
         onPress: (typed = "") => {
           if (!typed.trim()) return;
-          saveSubtitleKey(typed).catch(() =>
+          save(typed).catch(() =>
             Alert.alert(t("Couldn't save the key"), t("The Keychain refused it. Try again.")),
           );
         },
@@ -400,18 +418,26 @@ function enterSubtitleKey() {
 }
 
 /** A saved key can be replaced, typed again in full, or removed. */
-function manageSubtitleKey() {
+function manageKey({
+  title,
+  enter,
+  remove,
+}: {
+  title: string;
+  enter: () => void;
+  remove: () => Promise<void>;
+}) {
   ActionSheetIOS.showActionSheetWithOptions(
     {
-      title: t("SubDL API key"),
+      title,
       options: [t("Replace"), t("Remove"), t("Cancel")],
       destructiveButtonIndex: 1,
       cancelButtonIndex: 2,
     },
     (index) => {
-      if (index === 0) enterSubtitleKey();
+      if (index === 0) enter();
       else if (index === 1) {
-        removeSubtitleKey().catch(() =>
+        remove().catch(() =>
           Alert.alert(t("Couldn't remove the key"), t("It's still saved. Try again.")),
         );
       }
@@ -442,7 +468,8 @@ function Provider({ member, tab }: { member: Member; tab: Tab }) {
       ? [
           {
             label: t("Playlist groups"),
-            run: () => router.push({ pathname: playlistHref(tab), params: { id: entry.id } }),
+            run: () =>
+              router.push({ pathname: tabHref(tab, "playlist"), params: { id: entry.id } }),
           },
           {
             label: t("Reload playlist"),
@@ -719,45 +746,16 @@ function tmdbStatus(tmdb: MetadataStanding): string {
   }
 }
 
-/** Asks for the viewer's own TMDB key, which TMDB is then asked with, never showing one saved. */
 function enterTmdbKey() {
-  Alert.prompt(
-    t("TMDB API key"),
-    t("From your account settings on themoviedb.org."),
-    [
-      { text: t("Cancel"), style: "cancel" },
-      {
-        text: t("Save"),
-        onPress: (typed = "") => {
-          if (!typed.trim()) return;
-          saveTmdbKey(typed).catch(() =>
-            Alert.alert(t("Couldn't save the key"), t("The Keychain refused it. Try again.")),
-          );
-        },
-      },
-    ],
-    "secure-text",
-  );
+  enterKey({
+    title: t("TMDB API key"),
+    message: t("From your account settings on themoviedb.org."),
+    save: saveTmdbKey,
+  });
 }
 
-/** A saved key can be replaced, typed again in full, or removed, for this build's key again. */
 function manageTmdbKey() {
-  ActionSheetIOS.showActionSheetWithOptions(
-    {
-      title: t("TMDB API key"),
-      options: [t("Replace"), t("Remove"), t("Cancel")],
-      destructiveButtonIndex: 1,
-      cancelButtonIndex: 2,
-    },
-    (index) => {
-      if (index === 0) enterTmdbKey();
-      else if (index === 1) {
-        removeTmdbKey().catch(() =>
-          Alert.alert(t("Couldn't remove the key"), t("It's still saved. Try again.")),
-        );
-      }
-    },
-  );
+  manageKey({ title: t("TMDB API key"), enter: enterTmdbKey, remove: removeTmdbKey });
 }
 
 /** What development builds also show, in English only. Release builds leave it out. */
@@ -800,13 +798,18 @@ function accountLine(account: AccountStatus | AppError | null, server: string): 
       })
     : state;
 
-  return account.maxConnections !== null
+  if (account.maxConnections === null) return until;
+
+  return account.activeConnections !== null
     ? t("{account}, {active} of {max} streams", {
         account: until,
-        active: account.activeConnections ?? 0,
+        active: account.activeConnections,
         max: account.maxConnections,
       })
-    : until;
+    : t("{account}, up to {count} streams", {
+        account: until,
+        count: account.maxConnections,
+      });
 }
 
 function Section({ name }: { name: string }) {

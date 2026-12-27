@@ -28,7 +28,7 @@ import {
   type PlaylistReport,
 } from "./account.ts";
 import { appError, failureOf, type Failure } from "./errors.ts";
-import { useTabs, type Tab } from "./header.tsx";
+import { tabHref, useTabs } from "./header.tsx";
 import { useLocale } from "./i18n/catalogue.ts";
 import { t } from "./i18n/pages.ts";
 import { NO_SHORTCUTS, useShortcuts, type Shortcut } from "./key-commands.ts";
@@ -66,9 +66,6 @@ const PAGE = 50;
 const escape = (): readonly Shortcut<"playlist-back">[] => [
   { id: "playlist-back", input: "escape", command: false, title: t("Back to the group") },
 ];
-
-/** Where the playlist screen opens on `tab`: Home's at the root, the others' under their tab. */
-export const playlistHref = (tab: Tab) => (tab === "(home)" ? "/playlist" : `/${tab}/playlist`);
 
 /** What the screen shows: every group, one group by its id, or the entries left out. */
 export type PlaylistView =
@@ -284,7 +281,7 @@ function Groups({ id, ...detail }: Detail & { id: string }) {
   );
 
   const push = (params: { group: string } | { left: "1" }) =>
-    router.push({ pathname: playlistHref(tab), params: { id, ...params } });
+    router.push({ pathname: tabHref(tab, "playlist"), params: { id, ...params } });
 
   const list = (
     <FlatList

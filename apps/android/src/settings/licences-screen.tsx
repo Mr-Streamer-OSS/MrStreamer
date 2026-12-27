@@ -1,4 +1,3 @@
-import { currentLanguage } from "@mrstreamer/core/i18n";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { router, useLocalSearchParams } from "expo-router";
 import { useRef, type ComponentRef } from "react";
@@ -20,7 +19,7 @@ import { t } from "./copy.ts";
 import { useInterfaceLanguage } from "./language.ts";
 import licences from "../../licenses/manifest.json";
 import { PaneTitle } from "./pane-title.tsx";
-import { Pressed, useSnackbar } from "./parts.tsx";
+import { Pressed, SectionLabel, useSnackbar } from "./parts.tsx";
 
 type Component = (typeof licences)[number];
 
@@ -187,18 +186,7 @@ function LicencePane({
           borderColor: colors.hairline,
         }}
       >
-        <Text
-          accessibilityRole="header"
-          style={{
-            color: colors.secondary,
-            fontSize: 12,
-            lineHeight: 16,
-            fontWeight: "700",
-            letterSpacing: 0.72,
-          }}
-        >
-          {t("Notice").toLocaleUpperCase(currentLanguage().locale)}
-        </Text>
+        <SectionLabel>{t("Notice")}</SectionLabel>
         <Text selectable style={{ color: colors.text, fontSize: 14, lineHeight: 20 }}>
           {component.notice}
         </Text>

@@ -47,7 +47,7 @@ import { SearchField } from "../../components/ui/search-field.tsx";
 import { WindowBar } from "../../components/WindowBar.tsx";
 import { useNow } from "../../lib/clock.ts";
 import { appError, describeError } from "../../lib/errors.ts";
-import { clockTime, pastTime, progressOf, timeLeft } from "../../lib/format.ts";
+import { pastTime, progressOf, timeLeft } from "../../lib/format.ts";
 import { Message } from "../../lib/message.tsx";
 import { call } from "../../lib/ipc.ts";
 import { showSelection, useKeyboardMode } from "../../lib/input-mode.ts";
@@ -65,6 +65,7 @@ import { Picture } from "../../player/Picture.tsx";
 import { player, usePlayer } from "../../player/player.ts";
 import { RemindersMenu } from "../reminders/RemindersMenu.tsx";
 import { RecordButton } from "../recordings/RecordButton.tsx";
+import { Flash, flashNote } from "../watch/Flash.tsx";
 import { numberEntry, NumberEntry } from "../watch/NumberEntry.tsx";
 import { rowPlays, searchChannelRows } from "./search-rows.ts";
 import { BrowseFilters } from "./BrowseFilters.tsx";
@@ -72,9 +73,10 @@ import { ChannelTable } from "./ChannelTable.tsx";
 import { GuideGrid, type GridKeys } from "./GuideGrid.tsx";
 import { GUIDE_DENSITIES } from "./guide-grid.ts";
 import { closeGuideSearch, openGuideSearch, GuideSearch, useGuideSearch } from "./GuideSearch.tsx";
-import { ListPicker, listKey } from "./ListPicker.tsx";
+import { ListPicker } from "./ListPicker.tsx";
 import {
   resolveDiscovery,
+  listKey,
   listTitle,
   useListChannels,
   useListPicker,
@@ -143,6 +145,14 @@ export function GuidePage({ active }: { active: boolean }) {
   // Something covers the list: Watch or a details sheet, which end `active`, Settings, Search or
   // the update dialog.
   const covered = useUi((ui) => !active || !!ui.settings || ui.searchOpen || !!ui.updateDialog);
+  useEffect(
+    () => () => {
+      const { watching, playingTitle } = useUi.getState();
+
+      if (!watching && !playingTitle) flashNote(null);
+    },
+    [],
+  );
   const [filterOpen, setFilterOpen] = useState(false);
   const client = useQueryClient();
   const customLists = useQuery(queries.customLists());
@@ -761,8 +771,11 @@ export function GuidePage({ active }: { active: boolean }) {
   const notice = catalogueState({ data: categories.data, error: categories.error ?? error });
   const title = listTitle(list, categoryMap, customLists.data);
   const waiting = waits(draft);
+
   /** The order was refused: its list changed, and is read again when the viewer says so. */
-  const changed = draft?.status === "changed" || draft?.status === "reading";
+  const changed =
+    draft?.status === "changed" || draft?.status === "reading" || draft?.status === "reload-failed";
+
   const subscriptionNames = new Map(subscriptions.map((each) => [each.id, subscriptionName(each)]));
   const filters = list.filters ?? EMPTY_LIVE_FILTERS;
 
@@ -873,6 +886,11 @@ export function GuidePage({ active }: { active: boolean }) {
                   {draft ? (
                     <>
                       <span
+                        role={
+                          draft.status === "failed" || draft.status === "reload-failed"
+                            ? "alert"
+                            : undefined
+                        }
                         className={cn(
                           "min-w-0 truncate text-[0.8125rem]",
                           draft.status === "failed" || changed
@@ -882,13 +900,17 @@ export function GuidePage({ active }: { active: boolean }) {
                       >
                         {draft.status === "failed"
                           ? t("Couldn't save the order.")
-                          : changed
+                          : draft.status === "reload-failed"
                             ? list.kind === "custom"
-                              ? t("This list changed.")
-                              : t("Your favourites changed.")
-                            : isMac
-                              ? t("Option with Up or Down moves the selected row")
-                              : t("Alt with Up or Down moves the selected row")}
+                              ? t("Couldn't reload this list.")
+                              : t("Couldn't reload your favourites.")
+                            : changed
+                              ? list.kind === "custom"
+                                ? t("This list changed.")
+                                : t("Your favourites changed.")
+                              : isMac
+                                ? t("Option with Up or Down moves the selected row")
+                                : t("Alt with Up or Down moves the selected row")}
                       </span>
                       <div className="ml-auto flex flex-none items-center gap-2">
                         <Button onClick={order.cancel} disabled={waiting}>
@@ -1176,6 +1198,7 @@ export function GuidePage({ active }: { active: boolean }) {
         </div>
       )}
       {active && <NumberEntry onChannel={watchLive} />}
+      {!covered && <Flash />}
     </div>
   );
 }
@@ -1208,7 +1231,7 @@ function SourceNotices() {
             {failure.kind === "unreachable" && failedAt !== null
               ? t("{host} hasn't answered since {time}.", {
                   host: name,
-                  time: clockTime(failedAt, now),
+                  time: pastTime(failedAt, now),
                 })
               : `${name}: ${describeError(failure)}`}
             {fetchedAt !== null && ` ${t("Its channels show as they were then.")}`}

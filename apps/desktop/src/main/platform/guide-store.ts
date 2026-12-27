@@ -39,6 +39,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { failedWith } from "@mrstreamer/core/failure";
+import { t } from "@mrstreamer/core/i18n";
 import {
   GuideStore,
   type Copied,
@@ -49,7 +50,7 @@ import {
 import { type } from "arktype";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { removeFile } from "./json-file.ts";
+import { isMissing, removeFile } from "./json-file.ts";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import { defined } from "@mrstreamer/core/defined";
 
@@ -180,9 +181,6 @@ async function exists(path: string): Promise<boolean> {
     throw cause;
   }
 }
-
-const isMissing = (cause: unknown) =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
 /**
  * Writes `text` to `path` whole or not at all, in a folder that is there: unlike `writeJsonFile`
@@ -408,7 +406,21 @@ export const guideStoreLayer: Layer.Layer<GuideStore> = Layer.succeed(GuideStore
         return {
           file: name,
           write: async (bytes: Uint8Array) => {
-            await file.write(bytes);
+            let offset = 0;
+
+            while (offset < bytes.byteLength) {
+              const { bytesWritten } = await file.write(bytes, offset, bytes.byteLength - offset);
+
+              if (bytesWritten <= 0) {
+                throw new Error(
+                  t(
+                    "The programme guide couldn't be saved. Check available disk space and try again.",
+                  ),
+                );
+              }
+
+              offset += bytesWritten;
+            }
           },
           close,
           discard: async () => {

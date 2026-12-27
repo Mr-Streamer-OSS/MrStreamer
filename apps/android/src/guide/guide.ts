@@ -402,7 +402,13 @@ export function createGuide(
           // Only an authoritative provider answer clears availability.
           native.revoke(key);
 
-          if (!(await native.forget(key))) throw new GuideFault("disk");
+          let forgotten = false;
+
+          try {
+            forgotten = await native.forget(key);
+          } catch {
+            forgotten = false;
+          }
 
           if (!stands(key, entry)) return;
 
@@ -412,13 +418,28 @@ export function createGuide(
             if (stands(key, entry)) {
               cancelEntry(entry);
               entries.delete(key);
-              update(key, { availability: "none", activity: "idle", error: "unavailable" });
+              update(
+                key,
+                forgotten
+                  ? { availability: "none", activity: "idle", error: "unavailable" }
+                  : { availability: "unknown", activity: "idle", error: "disk" },
+              );
             }
 
             return;
           }
 
           if (!stands(key, entry)) return;
+
+          if (!forgotten) {
+            entry.generation = entry.activation.generation;
+            invalidate(entry);
+
+            if (!usable(entry.generation) && status(key).availability === "available")
+              update(key, { availability: "unknown" });
+            throw new GuideFault("disk");
+          }
+
           entry.generation = null;
           invalidate(entry);
           entry.failedAt = now();

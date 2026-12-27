@@ -583,6 +583,7 @@ export const nl: Translation = {
   "{count} days left": { one: "nog {count} dag", other: "nog {count} dagen" },
   "Not reported": "Niet gemeld",
   "{active} in use": "{active} in gebruik",
+  "Up to {max}": "Maximaal {max}",
   "{active} of {max} in use": "{active} van {max} in gebruik",
   "just now": "zojuist",
   "{minutes} min ago": "{minutes} min geleden",
@@ -754,6 +755,8 @@ export const nl: Translation = {
   "Move down, or to the bottom with Shift": "Omlaag, of met Shift naar onder",
   "{name}, {position} of {count}": "{name}, {position} van {count}",
   "Couldn't save the order.": "De volgorde kon niet worden bewaard.",
+  "Couldn't save favourite.": "Favoriet kon niet worden bewaard.",
+  "Couldn't save quality.": "Kwaliteit kon niet worden bewaard.",
   "Option with Up or Down moves the selected row":
     "Option met Omhoog of Omlaag verplaatst de gekozen rij",
   "Alt with Up or Down moves the selected row":
@@ -1386,6 +1389,8 @@ export const nl: Translation = {
   "Destination is inside this copy": "De bestemming staat in deze kopie",
   "Move cancelled; original copy kept": "Verplaatsen geannuleerd; originele kopie behouden",
   "Destination unavailable": "Bestemming niet beschikbaar",
+  "Download folder unavailable. Reconnect it and try again.":
+    "Downloadmap niet beschikbaar. Sluit de schijf opnieuw aan en probeer het opnieuw.",
   "Incomplete copy": "Onvolledige kopie",
   "Copy contains an unsupported file": "De kopie bevat een niet-ondersteund bestand",
   "Not a folder": "Geen map",
@@ -1962,6 +1967,9 @@ export const nl: Translation = {
   "Add rule": "Regel toevoegen",
   Rule: "Regel",
   "Verified sound or subtitles": "Gecontroleerd geluid of ondertitels",
+  "Verified tracks couldn't be read.": "Gecontroleerde sporen konden niet worden gelezen.",
+  "The programme guide couldn't be saved. Check available disk space and try again.":
+    "De programmagids kon niet worden opgeslagen. Controleer de beschikbare schijfruimte en probeer het opnieuw.",
   "A title matches when one of its versions meets every rule.":
     "Een titel past als een van zijn versies aan elke regel voldoet.",
   "{count} titles have no runtime yet and are left out.": {
@@ -2178,4 +2186,13 @@ export const nl: Translation = {
   },
   "You're {name} · Default is Main": "Je bent {name} · Standaard is het hoofdprofiel",
   "settings.search.profiles": "mensen persoon kijker kinderen pincode foto avatar hoofd gezin",
+  "Couldn't go back.": "Kon niet teruggaan.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "{count} van {total} verwijderd. De rest kon niet worden verwijderd.",
+    other: "{count} van {total} verwijderd. De rest kon niet worden verwijderd.",
+  },
+  "Watchlist couldn't be read.": "De kijklijst kon niet worden gelezen.",
+  "Later programmes couldn't be read.": "Latere programma's konden niet worden gelezen.",
+  "Couldn't reload your favourites.": "Je favorieten konden niet opnieuw worden geladen.",
+  "Couldn't reload this list.": "Deze lijst kon niet opnieuw worden geladen.",
 };

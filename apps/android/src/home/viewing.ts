@@ -23,6 +23,7 @@ import type { MediaIdentity } from "../library/intents.ts";
 import type { LibraryModel } from "../library/model.ts";
 import { Snapshot } from "./snapshot.ts";
 import { store } from "../platform/store.ts";
+import { titleWith } from "./titles.ts";
 
 const Saved = type({
   sourceId: "string",
@@ -74,13 +75,7 @@ export function viewingOwner(
 
   const active = () => saved.filter((entry) => owners().includes(entry.sourceId));
 
-  const titleOf = (of: OwnedId) =>
-    library()
-      .made("series")
-      .list("all", "title")
-      .find((t) =>
-        t.versions.some((v) => v.subscriptionId === of.subscriptionId && v.id === of.id),
-      );
+  const titleOf = (of: OwnedId) => titleWith(library().made("series"), of);
 
   function persist(record: ViewingSnapshot | null, watchlist = saved) {
     // The JSON boundary strips optional undefined fields before the platform writes a whole file.
@@ -111,7 +106,10 @@ export function viewingOwner(
                     const title = titleOf(of);
 
                     if (!title) throw new Error("title-not-found");
-                    const result = await library().details({ ...title, ...of });
+
+                    const result = await library().details({ ...title, ...of }, undefined, {
+                      metadata: false,
+                    });
 
                     if (result.providerFailed || result.value?.kind !== "series")
                       throw new Error("details");

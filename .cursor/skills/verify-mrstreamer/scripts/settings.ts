@@ -30,7 +30,7 @@ export async function settingsScenario(d: Driver): Promise<void> {
     );
 
   const type = async (field: string, value: string) => {
-    await d.click(`Type into ${value ? "setting" : "search"}`, field);
+    await d.click("Type into field", field);
     await replaceText(d.send, value);
   };
 
@@ -89,12 +89,6 @@ export async function settingsScenario(d: Driver): Promise<void> {
     "Closing Settings did not restore its opener",
   );
   await settings();
-  d.observed["qualityKeyboardSave"] = {
-    saved: "hd",
-    focusRetained: true,
-    tabTo: "own-quality",
-    escapeRestoredOpener: true,
-  };
 
   const order = [
     "General",
@@ -252,7 +246,6 @@ export async function settingsScenario(d: Driver): Promise<void> {
       "TMDB refusal lost focus or the credential draft",
     );
     await d.capture("tmdb-refused-focused");
-    d.observed["tmdbRefusalFocus"] = { focusRetained: true, draftRetained: true };
     await d.key("Escape", 27);
     await nav("Live TV");
     await choose(quality, "SD");
@@ -306,22 +299,6 @@ export async function settingsScenario(d: Driver): Promise<void> {
       await rename(backup, path);
     }
   }
-
-  d.observed["persistenceFailure"] = {
-    boundary: "actual rename to directory in owned profile",
-    savedBefore: 60,
-    refused: 29,
-    retrySaved: 29,
-    oldFileIntact: true,
-    select: {
-      before: "hd",
-      refused: "sd",
-      retried: "sd",
-      focusRetained: true,
-      keyboardRetry: true,
-    },
-    delayFocusRetained: true,
-  };
 
   await nav("Movies and series");
   await d.click("Edit own TMDB key", shown("[data-setting=tmdb] button"));

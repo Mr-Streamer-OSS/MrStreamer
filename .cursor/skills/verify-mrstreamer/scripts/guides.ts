@@ -1,15 +1,6 @@
 import { type as arkType } from "arktype";
-// Settings > Guides: XMLTV guides of the viewer's own, which every subscription reads after its
-// own guide, in their order.
-//
-// `guides`: two fake guide hosts, North and South, each list a channel the other doesn't and one
-// both do; the provider's channel list names those three channels by ids its own guide doesn't
-// have. Both are added through the field and Add, and each row is seen moving through its states
-// as it downloads and is read. Live TV then shows the merged guide: the provider's own channels
-// keep its programmes, North's and South's channels show theirs, and the shared one shows the
-// first source's. Moving South up gives the shared channel South's programmes. A download of
-// North that fails says why in red and since when, and its last download stays in use. Each
-// state is captured at 1280 px wide, and the result at 1280 and 900.
+// Settings > Guides: XMLTV guides of the viewer's own, their merge order, reordering and failure
+// handling across two fake guide hosts (North and South). See features/live-tv/guides.md.
 import type { GuideHost } from "../../../../apps/desktop/test/fake-guide-host.ts";
 import { byText, expect, size, xmltvTime } from "./helpers.ts";
 import type { Driver } from "./language.ts";

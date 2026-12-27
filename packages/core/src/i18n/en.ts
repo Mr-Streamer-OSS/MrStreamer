@@ -574,6 +574,7 @@ export const en = {
   "{count} days left": { one: "{count} day left", other: "{count} days left" },
   "Not reported": "Not reported",
   "{active} in use": "{active} in use",
+  "Up to {max}": "Up to {max}",
   "{active} of {max} in use": "{active} of {max} in use",
   "just now": "just now",
   "{minutes} min ago": "{minutes} min ago",
@@ -745,6 +746,8 @@ export const en = {
   "Move down, or to the bottom with Shift": "Move down, or to the bottom with Shift",
   "{name}, {position} of {count}": "{name}, {position} of {count}",
   "Couldn't save the order.": "Couldn't save the order.",
+  "Couldn't save favourite.": "Couldn't save favourite.",
+  "Couldn't save quality.": "Couldn't save quality.",
   "Option with Up or Down moves the selected row": "Option with Up or Down moves the selected row",
   "Alt with Up or Down moves the selected row": "Alt with Up or Down moves the selected row",
   "Reorder (R)": "Reorder (R)",
@@ -1359,6 +1362,8 @@ export const en = {
   "Destination is inside this copy": "Destination is inside this copy",
   "Move cancelled; original copy kept": "Move cancelled; original copy kept",
   "Destination unavailable": "Destination unavailable",
+  "Download folder unavailable. Reconnect it and try again.":
+    "Download folder unavailable. Reconnect it and try again.",
   "Incomplete copy": "Incomplete copy",
   "Copy contains an unsupported file": "Copy contains an unsupported file",
   "Not a folder": "Not a folder",
@@ -1912,6 +1917,9 @@ export const en = {
   "Add rule": "Add rule",
   Rule: "Rule",
   "Verified sound or subtitles": "Verified sound or subtitles",
+  "Verified tracks couldn't be read.": "Verified tracks couldn't be read.",
+  "The programme guide couldn't be saved. Check available disk space and try again.":
+    "The programme guide couldn't be saved. Check available disk space and try again.",
   "A title matches when one of its versions meets every rule.":
     "A title matches when one of its versions meets every rule.",
   "{count} titles have no runtime yet and are left out.": {
@@ -2121,4 +2129,13 @@ export const en = {
   "You're {name} · Default is Main": "You're {name} · Default is Main",
   "settings.search.profiles":
     "people person viewer viewers kids children pin picture avatar main household",
+  "Couldn't go back.": "Couldn't go back.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "Removed {count} of {total}. Couldn't remove the rest.",
+    other: "Removed {count} of {total}. Couldn't remove the rest.",
+  },
+  "Watchlist couldn't be read.": "Watchlist couldn't be read.",
+  "Later programmes couldn't be read.": "Later programmes couldn't be read.",
+  "Couldn't reload your favourites.": "Couldn't reload your favourites.",
+  "Couldn't reload this list.": "Couldn't reload this list.",
 } as const satisfies Readonly<Record<string, string | Plural>>;

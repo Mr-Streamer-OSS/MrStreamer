@@ -9,7 +9,10 @@ import { openHlsTsInput } from "../src/main/playback/hls-ts-input.ts";
 import { createInspector, createTableInspector } from "../src/main/playback/inspect.ts";
 import { inspectStart } from "../src/main/playback/live-start.ts";
 import { createTimestampShift } from "../src/main/playback/ts-shift.ts";
+import { readMp4Start } from "../src/renderer/src/player/mp4.ts";
 import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   appendFile,
   rename,
@@ -1478,13 +1481,12 @@ describe("live captures", () => {
     }
   });
 
-  it("expires retained arrival time even below the disk cap and limits retention to an hour", async () => {
+  it("expires retained arrival time even below the disk cap, after thirty minutes", async () => {
     const store = historyStore({
       folder: await tempDir(),
       bytes: 4096,
       pieceBytes: 188,
       keepFree: 0,
-      retentionMs: 120 * 60_000,
     });
 
     const history = store.create();
@@ -1493,13 +1495,13 @@ describe("live captures", () => {
     try {
       now.mockReturnValue(1_000);
       history.append(new Uint8Array(188));
-      now.mockReturnValue(1_000 + 59 * 60_000);
+      now.mockReturnValue(1_000 + 29 * 60_000);
       history.append(new Uint8Array(1));
       expect(history.bounds()!.start).toBe(1_000);
-      now.mockReturnValue(1_001 + 60 * 60_000);
+      now.mockReturnValue(1_001 + 30 * 60_000);
       history.append(new Uint8Array(1));
       expect(await history.read(0)).toBe("evicted");
-      expect(history.bounds()!.start).toBe(1_000 + 59 * 60_000);
+      expect(history.bounds()!.start).toBe(1_000 + 29 * 60_000);
       expect(history.offsetAt(1_000)).toBe(188);
     } finally {
       now.mockRestore();
@@ -1515,9 +1517,9 @@ describe("live captures", () => {
       bytes: 4096,
       pieceBytes: 188,
       keepFree: 0,
-      retentionMs: 10_000,
     }).create();
 
+    const minute = 60_000;
     const now = vi.spyOn(Date, "now");
 
     const arrive = async (time: number, oldest: number) => {
@@ -1528,13 +1530,13 @@ describe("live captures", () => {
     };
 
     try {
-      await arrive(100_000, 0);
-      await arrive(90_000, 0);
-      await arrive(95_000, 0);
+      await arrive(300 * minute, 0);
+      await arrive(270 * minute, 0);
+      await arrive(285 * minute, 0);
       // The second piece is too old now, and goes with the one before it.
-      await arrive(100_001, 188 * 2);
-      await arrive(105_000, 188 * 2);
-      await arrive(105_001, 188 * 3);
+      await arrive(300 * minute + 1, 188 * 2);
+      await arrive(315 * minute, 188 * 2);
+      await arrive(315 * minute + 1, 188 * 3);
     } finally {
       now.mockRestore();
       await history.close();
@@ -2824,6 +2826,132 @@ describe("growing copy readers", () => {
     },
   );
 
+  it.skipIf(!hasFfmpeg).each([
+    {
+      label: "mid-GOP cut at 15%",
+      fraction: 0.15,
+      expectedSkewS: 2.4 - 1.741333,
+      expectedXStartS: 2.4 - 1.741333,
+      seek: 1.7,
+    },
+    {
+      label: "mid-GOP cut at 40%",
+      fraction: 0.4,
+      expectedSkewS: 3.4 - 2.829333,
+      // A subtitle packet at 2.4 s sets format.start_time (probe.origin), so x-start is 3.4 - 2.4.
+      expectedXStartS: 1,
+      seek: null,
+    },
+  ])(
+    "aligns video and audio tfdt timelines on a $label recording",
+    async ({ fraction, expectedSkewS, expectedXStartS, seek }) => {
+      const full = fixture("h264-subtitles.mpegts");
+      const packets = Math.floor(full.length / 188);
+      const cut = full.subarray(Math.floor(packets * fraction) * 188);
+      const file = await growing(cut);
+      file.update({ final: true, status: { kind: "complete" } });
+      const runtime = copyRuntime(file.root);
+      const local = await promised(runtime, Playback);
+
+      try {
+        const copy = await local.openCopy(
+          {
+            id: `aligned-${Math.round(fraction * 100)}`,
+            kind: "recording",
+            path: file.path,
+            container: "ts",
+            title: { kind: "movie", id: "aligned-recording" },
+            progress: null,
+            recording: indexRecording(file.path, recordingFile(file.path, file.source)),
+          },
+          LINUX,
+        );
+
+        const atZero = await fetch(copy.url, { signal: AbortSignal.timeout(4000) });
+        expect(atZero.status).toBe(200);
+        const body0 = Buffer.from(await atZero.arrayBuffer());
+        const moofs0 = mp4FragmentDecodeTimes(body0);
+        expect(moofs0.length).toBeGreaterThanOrEqual(2);
+        // Chromium MSE ignores leading empty edits in moov/elst (what ffmpeg emitted without
+        // frag_discont), so moof[0] tfdt must preserve the real track-start skew (first video IDR
+        // minus first audio packet) rather than resetting both tracks to 0, and subsequent
+        // fragments must share one timeline.
+        expect(moofs0[0]!.vide! - moofs0[0]!.soun!).toBeCloseTo(expectedSkewS, 1);
+        expect(Math.abs(moofs0[1]!.soun! - moofs0[1]!.vide!)).toBeLessThan(0.1);
+        expect(readMp4Start(body0).firstFragment).toBeCloseTo(moofs0[0]!.vide!, 3);
+        expect(Number(atZero.headers.get("x-start"))).toBeCloseTo(expectedXStartS, 2);
+
+        if (seek !== null) {
+          const sought = await fetch(`${copy.url}?start=${seek}`, {
+            signal: AbortSignal.timeout(4000),
+          });
+
+          expect(sought.status).toBe(200);
+          const bodySeek = Buffer.from(await sought.arrayBuffer());
+          const moofsSeek = mp4FragmentDecodeTimes(bodySeek);
+          expect(moofsSeek.length).toBeGreaterThanOrEqual(2);
+          expect(Math.abs(moofsSeek[1]!.soun! - moofsSeek[1]!.vide!)).toBeLessThan(0.1);
+          expect(readMp4Start(bodySeek).firstFragment).toBeCloseTo(moofsSeek[0]!.vide!, 3);
+        }
+      } finally {
+        await runtime.dispose();
+        await file.clean();
+      }
+    },
+  );
+
+  it.skipIf(!hasFfmpeg)(
+    "keeps negative-DTS titles non-negative and anchors B-frame seeks on presentation time",
+    async () => {
+      const root = await tempDir();
+      const mp4Path = join(root, "primed.mp4");
+      await writeFile(mp4Path, fixture("title-h264-aac.mp4"));
+      const runtime = copyRuntime(root);
+      const local = await promised(runtime, Playback);
+
+      try {
+        const primed = await local.openCopy(
+          {
+            id: "primed-mp4",
+            kind: "download",
+            path: mp4Path,
+            container: "mp4",
+            title: { kind: "movie", id: "primed-mp4" },
+            progress: null,
+          },
+          LINUX,
+        );
+
+        // Starting at 0 with negative AAC priming DTS must stay bounded and non-negative in tfdt
+        // (no uint64 underflow under frag_discont).
+        const atZero = await fetch(primed.url, { signal: AbortSignal.timeout(4000) });
+        expect(atZero.status).toBe(200);
+        const moofs0 = mp4FragmentDecodeTimes(Buffer.from(await atZero.arrayBuffer()));
+        expect(moofs0.length).toBeGreaterThanOrEqual(2);
+        expect(moofs0[0]!.vide!).toBeGreaterThanOrEqual(0);
+        expect(moofs0[0]!.vide!).toBeLessThan(1);
+        expect(moofs0[0]!.soun!).toBeGreaterThanOrEqual(0);
+        expect(moofs0[0]!.soun!).toBeLessThan(1);
+        expect(Math.abs(moofs0[1]!.soun! - moofs0[1]!.vide!)).toBeLessThan(0.1);
+
+        // Seeking a copied B-frame title (keyframe DTS 5.920 s, PTS 6.000 s) emits a single
+        // positive media-time edit that Chromium applies, so x-start must report the keyframe's
+        // presentation time (6.000 s) to keep subtitles and saved positions on the title clock.
+        const sought = await fetch(`${primed.url}?start=7`, { signal: AbortSignal.timeout(4000) });
+        expect(sought.status).toBe(200);
+        const bodySeek = Buffer.from(await sought.arrayBuffer());
+        const moofsSeek = mp4FragmentDecodeTimes(bodySeek);
+        expect(moofsSeek.length).toBeGreaterThanOrEqual(2);
+        expect(Number(sought.headers.get("x-start"))).toBeCloseTo(6, 3);
+        expect(readMp4Start(bodySeek).firstFragment).toBeCloseTo(moofsSeek[0]!.vide!, 3);
+        expect(Math.abs(moofsSeek[1]!.soun! - moofsSeek[1]!.vide!)).toBeLessThan(0.1);
+      } finally {
+        await runtime.dispose();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.skipIf(!hasFfmpeg)(
     "binds state to the exact session owner and recording identity, retaining unknown media facts",
     async () => {
@@ -3354,6 +3482,219 @@ describe("pane playback", () => {
     } finally {
       first.stop();
       second.stop();
+    }
+  });
+
+  it("does not admit a recording share on a backup format after the primary format's failure window expires", async ({
+    onTestFinished,
+  }) => {
+    const packet = fixture("h264-aac.mpegts");
+    let primaryHits = 0;
+    let primaryReady = false;
+    const intervals = new Set<NodeJS.Timeout>();
+
+    const server = createServer((request, response) => {
+      const { pathname } = new URL(request.url ?? "/", "http://127.0.0.1");
+
+      if (pathname === "/playlist.m3u") {
+        response
+          .writeHead(200, { "Content-Type": "audio/x-mpegurl" })
+          .end(
+            [
+              "#EXTM3U",
+              '#EXTINF:-1 tvg-id="mix" group-title="Test",Mixed HD',
+              `${origin}/primary.m3u8`,
+              '#EXTINF:-1 tvg-id="mix" group-title="Test",Mixed SD',
+              `${origin}/backup.ts`,
+              "",
+            ].join("\n"),
+          );
+
+        return;
+      }
+
+      if (pathname === "/primary.m3u8") {
+        primaryHits++;
+
+        if (!primaryReady) {
+          response.writeHead(404).end();
+
+          return;
+        }
+
+        response
+          .writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl" })
+          .end(
+            [
+              "#EXTM3U",
+              "#EXT-X-VERSION:3",
+              "#EXT-X-TARGETDURATION:3",
+              "#EXT-X-MEDIA-SEQUENCE:0",
+              "#EXTINF:3.000,",
+              "segment.ts",
+              "",
+            ].join("\n"),
+          );
+
+        return;
+      }
+
+      if (pathname === "/backup.ts" || pathname === "/segment.ts") {
+        response.writeHead(200, { "Content-Type": "video/mp2t" });
+        response.write(packet);
+
+        const timer = setInterval(() => {
+          if (!response.destroyed) response.write(packet);
+        }, 50);
+
+        intervals.add(timer);
+        response.on("close", () => {
+          clearInterval(timer);
+          intervals.delete(timer);
+        });
+
+        return;
+      }
+
+      response.writeHead(404).end();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    onTestFinished(async () => {
+      for (const timer of intervals) clearInterval(timer);
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    });
+
+    const runtime = runtimeFor(
+      Playback.layer({ userAgent, ffmpeg: null }).pipe(
+        Layer.provideMerge(PlaybackCoordination.layer),
+        Layer.provideMerge(
+          LiveCaptures.layer({ folder: await tempDir(), keepFree: 0 }).pipe(
+            Layer.provide(PlaybackCoordination.layer),
+          ),
+        ),
+        Layer.provideMerge(
+          Subscriptions.layer({
+            dataDir: await tempDir(),
+            secrets: testSecrets,
+            providerOptions: { userAgent },
+          }),
+        ),
+      ),
+    );
+
+    const subscriptions = await promised(runtime, Subscriptions);
+    const playback = await promised(runtime, Playback);
+    const coordination = await promised(runtime, PlaybackCoordination);
+    const captures = await promised(runtime, LiveCaptures);
+
+    const { id: subscriptionId } = await subscriptions.add({
+      server: `${origin}/playlist.m3u`,
+      username: "",
+      password: "",
+    });
+
+    const source = await subscriptions.sourceOf(subscriptionId);
+    const { channels } = await source.provider.liveCatalogue();
+    const [primary, backup] = channels;
+    const channel = { subscriptionId, id: primary!.id };
+    const variants = [primary!.id, backup!.id];
+
+    const startNow = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(startNow);
+    onTestFinished(() => nowSpy.mockRestore());
+
+    // First open picks primary HLS (A); A fails with 404 and records failedAt(urlA) = startNow.
+    const first = await playback.open(channel, LINUX, { variants });
+    expect(first.format).toBe("hls");
+    const firstAnswer = await fetch(first.url);
+    expect(firstAnswer.status).toBe(404);
+    await firstAnswer.body?.cancel();
+    await playback.close(first.sessionId);
+    expect(primaryHits).toBe(1);
+
+    // Reopen falls back to MPEG-TS backup (B).
+    const second = await playback.open(channel, LINUX, { variants });
+    expect(second.format).toBe("mpegts");
+    const secondRead = await firstBytes(second.url);
+    expect(secondRead.status).toBe(200);
+
+    // A recording holds the account's sole connection on B's capture while the player closes.
+    const backupStream = await source.provider.liveStream(backup!.id);
+
+    const keyB = captureKey({
+      subscriptionId,
+      revision: source.revision,
+      channelId: channel.id,
+      variantId: backup!.id,
+      format: backupStream.format,
+      url: backupStream.url,
+      headers: backupStream.headers ?? {},
+    });
+
+    const recording = await coordination.hold(subscriptionId, Effect.succeed(1), false, keyB);
+    expect(recording.kind).toBe("held");
+    const recordAbort = new AbortController();
+
+    const recordResponse = await captures.request(
+      keyB,
+      "recording",
+      (signal) => source.provider.request(backupStream.url, { signal }, backupStream.url),
+      recordAbort.signal,
+    );
+
+    await recordResponse.body!.getReader().read();
+    secondRead.stop();
+    await playback.close(second.sessionId);
+    expect(captures.reading(keyB)).toBe(true);
+
+    try {
+      // Within two minutes of A failing, reopening still shares B's recording capture and
+      // resolves each variant only once even if the playlist would change on a second read.
+      nowSpy.mockReturnValue(startNow + 60_000);
+      const originalLiveStream = source.provider.liveStream.bind(source.provider);
+      const liveStreamCalls = new Map<string, number>();
+
+      const liveStreamSpy = vi
+        .spyOn(source.provider, "liveStream")
+        .mockImplementation(async (id, signal) => {
+          const count = (liveStreamCalls.get(id) ?? 0) + 1;
+          liveStreamCalls.set(id, count);
+          const stream = await originalLiveStream(id, signal);
+
+          return count > 1 && id === primary!.id
+            ? { ...stream, url: `${origin}/primary.m3u8?rotated=${count}` }
+            : stream;
+        });
+
+      const shared = await playback.open(channel, LINUX, { variants });
+      liveStreamSpy.mockRestore();
+      expect(liveStreamCalls.get(primary!.id)).toBe(1);
+      expect(liveStreamCalls.get(backup!.id)).toBe(1);
+      expect(shared.format).toBe("mpegts");
+      const sharedRead = await firstBytes(shared.url);
+      expect(sharedRead.status).toBe(200);
+      sharedRead.stop();
+      await playback.close(shared.sessionId);
+      expect(primaryHits).toBe(1);
+
+      // More than two minutes pass after A failed, with no other live channel opened since.
+      primaryReady = true;
+      nowSpy.mockReturnValue(startNow + 2 * 60_000 + 1_000);
+
+      // Reopening on Automatic must not admit as sharing B and then open A as a second connection.
+      await expect(playback.open(channel, LINUX, { variants })).rejects.toMatchObject({
+        error: { kind: "recording-holds" },
+      });
+      expect(primaryHits).toBe(1);
+    } finally {
+      recordAbort.abort();
+      await captures.idle("recording");
+
+      if (recording.kind === "held") recording.held.release();
     }
   });
 
@@ -4137,3 +4478,89 @@ describe("MPEG-TS video timestamp shift for earlier sound", () => {
     20_000,
   );
 });
+
+/** Reads each `moof` fragment's video and audio `tfdt` decode times in seconds (ignoring `elst`). */
+function mp4FragmentDecodeTimes(bytes: Uint8Array): { vide?: number; soun?: number }[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  const fourCC = (at: number) =>
+    String.fromCharCode(
+      view.getUint8(at),
+      view.getUint8(at + 1),
+      view.getUint8(at + 2),
+      view.getUint8(at + 3),
+    );
+
+  function* boxes(start: number, end: number) {
+    let at = start;
+
+    while (at + 8 <= end) {
+      let size = view.getUint32(at);
+      let header = 8;
+
+      if (size === 1) {
+        if (at + 16 > end) return;
+        size = Number(view.getBigUint64(at + 8));
+        header = 16;
+      }
+
+      if (size < header || at + size > end) return;
+      yield { type: fourCC(at + 4), start: at + header, end: at + size };
+      at += size;
+    }
+  }
+
+  const child = (parent: { start: number; end: number }, name: string) => {
+    for (const box of boxes(parent.start, parent.end)) if (box.type === name) return box;
+
+    return undefined;
+  };
+
+  const tracks = new Map<number, { handler: string; timescale: number }>();
+  const fragments: { vide?: number; soun?: number }[] = [];
+
+  for (const box of boxes(0, bytes.byteLength)) {
+    if (box.type === "moov") {
+      for (const trak of boxes(box.start, box.end)) {
+        if (trak.type !== "trak") continue;
+        const tkhd = child(trak, "tkhd");
+        const mdia = child(trak, "mdia");
+        const mdhd = mdia && child(mdia, "mdhd");
+        const hdlr = mdia && child(mdia, "hdlr");
+
+        if (!tkhd || !mdhd || !hdlr) continue;
+        const id = view.getUint32(tkhd.start + (view.getUint8(tkhd.start) === 1 ? 20 : 12));
+        const timescale = view.getUint32(mdhd.start + (view.getUint8(mdhd.start) === 1 ? 20 : 12));
+        const handler = fourCC(hdlr.start + 8);
+
+        if (handler === "vide" || handler === "soun") tracks.set(id, { handler, timescale });
+      }
+    } else if (box.type === "moof") {
+      const entry: { vide?: number; soun?: number } = {};
+
+      for (const traf of boxes(box.start, box.end)) {
+        if (traf.type !== "traf") continue;
+        const tfhd = child(traf, "tfhd");
+        const tfdt = child(traf, "tfdt");
+
+        if (!tfhd || !tfdt) continue;
+        const track = tracks.get(view.getUint32(tfhd.start + 4));
+
+        if (!track) continue;
+        const version = view.getUint8(tfdt.start);
+
+        const ticks =
+          version === 1
+            ? Number(view.getBigUint64(tfdt.start + 4))
+            : view.getUint32(tfdt.start + 4);
+
+        if (track.handler === "vide") entry.vide = ticks / track.timescale;
+        else if (track.handler === "soun") entry.soun = ticks / track.timescale;
+      }
+
+      fragments.push(entry);
+    }
+  }
+
+  return fragments;
+}

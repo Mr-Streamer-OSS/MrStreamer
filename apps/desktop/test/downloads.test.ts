@@ -26,6 +26,7 @@ import type { OperationObserver } from "../src/main/analytics/operations.ts";
 import type { AnalyticsFailure } from "@mrstreamer/contracts/analytics";
 import type { OperationOutcome } from "../src/main/analytics/operations.ts";
 import { fileDisk, type Disk } from "../src/main/downloads/transfer.ts";
+import { resourceKey } from "../src/main/playback/source-identity.ts";
 import { Database, databaseLayer } from "../src/main/platform/database.ts";
 import {
   DownloadStore,
@@ -208,6 +209,11 @@ async function copyOf(dataDir: string, id: string): Promise<Buffer> {
   if (!media) throw new Error(`No copy in ${names.join(", ")}`);
 
   return readFile(join(dataDir, "downloads", id, media));
+}
+
+/** Copy folders inside a chosen download directory, excluding the `.mrstreamer-storage` identity marker. */
+async function copyFolders(dir: string): Promise<string[]> {
+  return (await readdir(dir)).filter((name) => name !== ".mrstreamer-storage");
 }
 
 /** The bytes in a download's partial file, or null without one. */
@@ -533,10 +539,21 @@ function serveSubdl() {
 
     if (url.hostname === "api.subdl.com") {
       requests++;
+      const filmName = url.searchParams.get("film_name");
+      const year = url.searchParams.get("year");
+
+      const result: { tmdb_id: number; type: string; name?: string; year?: number } = {
+        tmdb_id: Number(url.searchParams.get("tmdb_id")),
+        type: "movie",
+      };
+
+      if (filmName) result.name = filmName;
+
+      if (year) result.year = Number(year);
 
       return Response.json({
         status: true,
-        results: [{ tmdb_id: Number(url.searchParams.get("tmdb_id")), type: "movie" }],
+        results: [result],
         subtitles: [
           {
             language: "English",
@@ -714,7 +731,7 @@ describe.skipIf(!hasTools)("downloads", () => {
       }
 
       const recovered = await app(dataDir);
-      expect(await readdir(destination)).toEqual([]);
+      expect(await copyFolders(destination)).toEqual([]);
       await recovered.quit();
     },
     LONG,
@@ -1037,7 +1054,7 @@ describe.skipIf(!hasTools)("downloads", () => {
         if (cancelled) {
           expect(await downloads.copy(second.id)).toEqual(before[1]);
           expect(await readFile(before[1].path)).toEqual(bytes[1]);
-          expect(await readdir(destination)).toEqual([]);
+          expect(await copyFolders(destination)).toEqual([]);
         } else {
           const moved = await downloads.copy(second.id);
           expect(moved.path.startsWith(destination + sep)).toBe(true);
@@ -1181,13 +1198,13 @@ describe.skipIf(!hasTools)("downloads", () => {
 
       await downloads.remove(saved.id);
       expect(await find(saved.id)).toBeUndefined();
-      expect(await readdir(destination)).toEqual([]);
+      expect(await copyFolders(destination)).toEqual([]);
       await started.quit();
       await files.rename(unplugged, old);
       const again = await app(dataDir);
 
       try {
-        expect(await readdir(old)).toEqual([]);
+        expect(await copyFolders(old)).toEqual([]);
       } finally {
         await again.quit();
       }
@@ -1372,7 +1389,7 @@ describe.skipIf(!hasTools)("downloads", () => {
 
       try {
         expect((await downloads.bulk([saved.id], "move")).failed).toHaveLength(1);
-        expect(await readdir(destination)).toEqual([]);
+        expect(await copyFolders(destination)).toEqual([]);
         expect(await downloads.copy(saved.id)).toEqual(before);
       } finally {
         database.exec("rollback");
@@ -4888,3 +4905,730 @@ it("reads many copies' positions at once for the owner asked, seeding only what 
   expect(await positions("default")).toEqual(ofDefault);
   expect(await positions("other")).toEqual(ofOther);
 });
+
+it("preserves a saved partial and fails cleanly when stat on the partial fails with a transient error", async () => {
+  const dir = await tempDir();
+  const part = join(dir, "media.mp4.part");
+  const full = Buffer.from("0123456789abcdefghijklmnopqrstuvwxyz");
+  const partialBytes = full.subarray(0, 10);
+  await writeFile(part, partialBytes);
+
+  const known = {
+    resource: resourceKey("http://provider.test/film.mp4"),
+    mark: 'etag "film-v1"',
+    size: full.length,
+  };
+
+  // ENOENT still counts as 0 bytes.
+  expect(await fileDisk.size(join(dir, "missing.part"))).toBe(0);
+
+  for (const code of ["EIO", "EBUSY", "EACCES"] as const) {
+    const statSpy = vi.spyOn(files, "stat").mockImplementationOnce(async () => {
+      throw Object.assign(new Error(`transient ${code}`), { code });
+    });
+
+    const request = vi.fn<TransferRequest["request"]>();
+    const identify = vi.fn<TransferRequest["identify"]>();
+
+    try {
+      const outcome = await transfer({
+        url: "http://provider.test/film.mp4",
+        headers: {},
+        request,
+        userAgent: "MrStreamerTest",
+        part,
+        known,
+        signal: new AbortController().signal,
+        progress: () => {},
+        identify,
+      });
+
+      expect(outcome).toEqual({
+        kind: "failed",
+        failure: { kind: "folder", detail: expect.stringContaining(`transient ${code}`) },
+      });
+      expect(request).not.toHaveBeenCalled();
+      expect(identify).not.toHaveBeenCalled();
+      expect(await readFile(part)).toEqual(partialBytes);
+    } finally {
+      statSpy.mockRestore();
+    }
+  }
+
+  // Aborting while disk.size fails treats the transfer as stopped, never failed.
+  const aborting = new AbortController();
+
+  const stopped = await transfer({
+    url: "http://provider.test/film.mp4",
+    headers: {},
+    request: vi.fn<TransferRequest["request"]>(),
+    userAgent: "MrStreamerTest",
+    part,
+    known,
+    signal: aborting.signal,
+    disk: {
+      ...fileDisk,
+      size: async () => {
+        aborting.abort();
+        throw Object.assign(new Error("transient EIO"), { code: "EIO" });
+      },
+    },
+    progress: () => {},
+    identify: () => {},
+  });
+
+  expect(stopped).toEqual({ kind: "stopped" });
+  expect(await readFile(part)).toEqual(partialBytes);
+
+  // Once the transient stat error clears, retrying resumes from byte 10 without restarting.
+  let seenRange: string | null = null;
+
+  const resumed = await transfer({
+    url: "http://provider.test/film.mp4",
+    headers: {},
+    request: async (url, init) => {
+      seenRange = new Headers(init?.headers).get("range");
+
+      const response = new Response(full.subarray(10), {
+        status: 206,
+        headers: {
+          "Content-Range": `bytes 10-${full.length - 1}/${full.length}`,
+          ETag: '"film-v1"',
+        },
+      });
+
+      Object.defineProperty(response, "url", { value: url });
+
+      return response;
+    },
+    userAgent: "MrStreamerTest",
+    part,
+    known,
+    signal: new AbortController().signal,
+    progress: () => {},
+    identify: () => {},
+  });
+
+  expect(seenRange).toBe("bytes=10-");
+  expect(resumed).toEqual({ kind: "complete", size: full.length, identity: known });
+  expect(await readFile(part)).toEqual(full);
+});
+
+it(
+  "refuses to drop a missing copy on an unplugged chosen drive and deletes it once reconnected",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, find } = started;
+    const external = await tempDir();
+    await downloads.setFolder(external);
+
+    const saved = await downloads.add(
+      movie(provider, subscriptionId, "TEST | Two sound tracks").ref,
+    );
+
+    await vi.waitFor(async () => expect((await find(saved.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+
+    const unplugged = external + "-unplugged";
+    await files.rename(external, unplugged);
+
+    try {
+      expect((await find(saved.id))?.status.kind).toBe("missing");
+
+      await expect(downloads.remove(saved.id)).rejects.toMatchObject({
+        error: {
+          kind: "unexpected",
+          detail: "Download folder unavailable. Reconnect it and try again.",
+        },
+      });
+
+      // Recreate an empty mount directory at the same path (simulating an unmounted POSIX mount
+      // point or a reused Windows drive letter): deletion must still be refused.
+      await mkdir(external, { recursive: true });
+      await expect(downloads.remove(saved.id)).rejects.toMatchObject({
+        error: {
+          kind: "unexpected",
+          detail: "Download folder unavailable. Reconnect it and try again.",
+        },
+      });
+
+      // Even a different `.mrstreamer-storage` marker on a replacement drive must be refused.
+      await writeFile(join(external, ".mrstreamer-storage"), randomUUID());
+
+      expect(await downloads.bulk([saved.id], "remove")).toEqual({
+        succeeded: [],
+        failed: [
+          {
+            id: saved.id,
+            error: {
+              kind: "unexpected",
+              detail: "Download folder unavailable. Reconnect it and try again.",
+            },
+          },
+        ],
+      });
+
+      // Row stays tracked while the drive is unplugged.
+      expect((await find(saved.id))?.status.kind).toBe("missing");
+    } finally {
+      await rm(external, { recursive: true, force: true });
+      await files.rename(unplugged, external);
+    }
+
+    // Reconnected: the copy is back, and deleting now removes both the files on disk and the row.
+    expect((await find(saved.id))?.status.kind).toBe("complete");
+    await downloads.remove(saved.id);
+    expect(await find(saved.id)).toBeUndefined();
+    expect(await copyFolders(external)).toEqual([]);
+
+    // When the chosen drive IS connected and only the copy's own folder was removed, Delete still cleans up the row.
+    const second = await downloads.add(
+      movie(provider, subscriptionId, "TEST | Index at the end").ref,
+    );
+
+    await vi.waitFor(async () => expect((await find(second.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+    await rm(join(external, second.id), { recursive: true, force: true });
+    expect((await find(second.id))?.status.kind).toBe("missing");
+    await downloads.remove(second.id);
+    expect(await find(second.id)).toBeUndefined();
+
+    await started.quit();
+  },
+  LONG,
+);
+
+it(
+  "defers unfinished download folder cleanup during subscription removal when a chosen drive is unplugged",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, roster, subscriptions, find, dataDir } = started;
+    const external = await tempDir();
+    await downloads.setFolder(external);
+    const film = movie(provider, subscriptionId, "TEST | Two sound tracks");
+    provider.stallMovieFile(film.id, 30_000, 60_000);
+    const queued = await downloads.add(film.ref);
+    await vi.waitFor(
+      async () =>
+        expect((await find(queued.id))?.status).toMatchObject({
+          kind: "transferring",
+          received: 30_000,
+        }),
+      { timeout: LONG },
+    );
+    await downloads.pause(queued.id);
+    expect((await find(queued.id))?.status.kind).toBe("paused");
+    expect(await copyFolders(external)).toEqual([queued.id]);
+
+    const unplugged = external + "-unplugged";
+    await files.rename(external, unplugged);
+    // Simulate a surviving empty mount point at the unplugged path.
+    await mkdir(external, { recursive: true });
+
+    try {
+      await roster.remove(subscriptionId, false);
+      expect(await subscriptions.list()).toEqual([]);
+      expect((await downloads.list()).items).toEqual([]);
+    } finally {
+      await started.quit();
+      await rm(external, { recursive: true, force: true });
+      await files.rename(unplugged, external);
+    }
+
+    // Reconnected on relaunch: the deferred partial folder is swept automatically.
+    const again = await app(dataDir);
+
+    try {
+      expect((await again.downloads.list()).items).toEqual([]);
+      expect(await copyFolders(external)).toEqual([]);
+    } finally {
+      await again.quit();
+    }
+  },
+  LONG,
+);
+
+it(
+  "keeps startup completion recovery pending on a transient stat error without redownloading over the copy",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, find, dataDir } = started;
+    const film = movie(provider, subscriptionId, "TEST | Index at the end");
+    const done = await downloads.add(film.ref);
+    await vi.waitFor(async () => expect((await find(done.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+    await started.quit();
+
+    // Simulate a crash after renaming media.mp4 into place, before writing state: "complete".
+    const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+
+    try {
+      const row = db.prepare("select record from downloads where id = ?").get(done.id);
+      const parsed = arkType({ "[string]": JsonValue }).assert(JSON.parse(String(row?.["record"])));
+      const { completedAt: _completedAt, ...rest } = parsed;
+      db.prepare("update downloads set record = ? where id = ?").run(
+        JSON.stringify({ ...rest, state: "queued", completedAt: null, size: film.bytes.length }),
+        done.id,
+      );
+    } finally {
+      db.close();
+    }
+
+    const beforeRequests = provider.fileRequests();
+
+    const broken = await app(dataDir, {
+      ...fileDisk,
+      size: async (path) => {
+        if (path.endsWith("media.mp4")) {
+          throw Object.assign(new Error("transient EIO"), { code: "EIO" });
+        }
+
+        return fileDisk.size(path);
+      },
+    });
+
+    try {
+      await expect(broken.downloads.list()).rejects.toMatchObject({
+        error: { kind: "unexpected" },
+      });
+      // Queue stays halted; no redownload overwrites the recovered copy.
+      expect(provider.fileRequests()).toBe(beforeRequests);
+      expect(digest(await copyOf(dataDir, done.id))).toBe(digest(film.bytes));
+    } finally {
+      await broken.quit();
+    }
+
+    // Next healthy restart completes recovery without touching the provider.
+    const recovered = await app(dataDir);
+
+    try {
+      expect((await recovered.find(done.id))?.status.kind).toBe("complete");
+      expect(provider.fileRequests()).toBe(beforeRequests);
+      expect(digest(await copyOf(dataDir, done.id))).toBe(digest(film.bytes));
+    } finally {
+      await recovered.quit();
+    }
+  },
+  LONG,
+);
+
+it(
+  "does not mint markers on an empty mount at launch or relocate, and captures the real marker after reconnecting",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, find, dataDir } = started;
+
+    // Keep one copy in the default root so we can test relocate against an empty mount point.
+    const firstFilm = movie(provider, subscriptionId, "TEST | Index at the end");
+    const inDefault = await downloads.add(firstFilm.ref);
+    await vi.waitFor(async () => expect((await find(inDefault.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+
+    const external = await tempDir();
+    await downloads.setFolder(external);
+    await started.quit();
+
+    // Unplug the chosen drive and leave an empty mount directory at its path before launch.
+    const unplugged = external + "-unplugged";
+    await files.rename(external, unplugged);
+    await mkdir(external, { recursive: true });
+
+    const launched = await app(dataDir);
+
+    try {
+      // Startup must NOT mint `.mrstreamer-storage` inside the empty mount directory.
+      expect(await readdir(external)).toEqual([]);
+
+      // Moving a copy onto the unmarked empty mount must refuse and still leave it untouched.
+      expect(await launched.downloads.bulk([inDefault.id], "move")).toEqual({
+        succeeded: [],
+        failed: [
+          {
+            id: inDefault.id,
+            error: { kind: "unexpected", detail: "Destination unavailable" },
+          },
+        ],
+      });
+      expect(await readdir(external)).toEqual([]);
+
+      // Reconnect the real chosen drive, then add a new download and delete it cleanly.
+      await rm(external, { recursive: true, force: true });
+      await files.rename(unplugged, external);
+
+      const secondFilm = movie(provider, subscriptionId, "TEST | Two sound tracks");
+      const added = await launched.downloads.add(secondFilm.ref);
+      await vi.waitFor(
+        async () => expect((await launched.find(added.id))?.status.kind).toBe("complete"),
+        { timeout: LONG },
+      );
+
+      // Unplugging again with an empty mount proves the newly added download captured the real marker.
+      await files.rename(external, unplugged);
+      await mkdir(external, { recursive: true });
+
+      try {
+        await expect(launched.downloads.remove(added.id)).rejects.toMatchObject({
+          error: {
+            kind: "unexpected",
+            detail: "Download folder unavailable. Reconnect it and try again.",
+          },
+        });
+      } finally {
+        await rm(external, { recursive: true, force: true });
+        await files.rename(unplugged, external);
+      }
+
+      await launched.downloads.remove(added.id);
+      expect(await launched.find(added.id)).toBeUndefined();
+      expect(await copyFolders(external)).toEqual([]);
+    } finally {
+      await launched.quit();
+    }
+  },
+  LONG,
+);
+
+it(
+  "treats EACCES on a chosen folder or its marker as a retryable error rather than a disconnected drive",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, roster, subscriptions, find } = started;
+    const external = await tempDir();
+    await downloads.setFolder(external);
+
+    const film = movie(provider, subscriptionId, "TEST | Two sound tracks");
+    provider.stallMovieFile(film.id, 30_000, 60_000);
+    const queued = await downloads.add(film.ref);
+    await vi.waitFor(
+      async () =>
+        expect((await find(queued.id))?.status).toMatchObject({
+          kind: "transferring",
+          received: 30_000,
+        }),
+      { timeout: LONG },
+    );
+    await downloads.pause(queued.id);
+
+    // EACCES while reading `.mrstreamer-storage` must fail both remove and roster.remove (never defer/succeed).
+    const markerDenied = vi.spyOn(files, "readFile").mockImplementation(async (path, options) => {
+      if (String(path) === join(external, ".mrstreamer-storage")) {
+        throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+      }
+
+      return actualFiles.readFile(path, options);
+    });
+
+    try {
+      await expect(downloads.remove(queued.id)).rejects.toMatchObject({
+        error: {
+          kind: "unexpected",
+          detail: "The downloads folder can't be written. Retry, or check the disk.",
+        },
+      });
+      await expect(roster.remove(subscriptionId, false)).rejects.toMatchObject({
+        error: {
+          kind: "unexpected",
+          detail: "The downloads folder can't be written. Retry, or check the disk.",
+        },
+      });
+      expect(await subscriptions.list()).toHaveLength(1);
+      expect((await find(queued.id))?.status.kind).toBe("failed");
+    } finally {
+      markerDenied.mockRestore();
+    }
+
+    // Once EACCES clears, retrying subscription removal deletes both the partial folder and login.
+    await roster.remove(subscriptionId, false);
+    expect(await subscriptions.list()).toEqual([]);
+    expect((await downloads.list()).items).toEqual([]);
+    expect(await copyFolders(external)).toEqual([]);
+    await started.quit();
+  },
+  LONG,
+);
+
+it(
+  "holds back only the chosen-folder record on a transient startup stat error without locking Downloads or blocking roster.remove",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, find, dataDir } = started;
+    const external = await tempDir();
+    await downloads.setFolder(external);
+
+    const film = movie(provider, subscriptionId, "TEST | Index at the end");
+    const done = await downloads.add(film.ref);
+    await vi.waitFor(async () => expect((await find(done.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+    await started.quit();
+
+    // Simulate a crash after renaming media.mp4 on the chosen drive, before writing state: "complete".
+    const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+
+    try {
+      const row = db.prepare("select record from downloads where id = ?").get(done.id);
+      const parsed = arkType({ "[string]": JsonValue }).assert(JSON.parse(String(row?.["record"])));
+      const { completedAt: _completedAt, ...rest } = parsed;
+      db.prepare("update downloads set record = ? where id = ?").run(
+        JSON.stringify({ ...rest, state: "queued", completedAt: null, size: film.bytes.length }),
+        done.id,
+      );
+    } finally {
+      db.close();
+    }
+
+    const beforeRequests = provider.fileRequests();
+
+    const degraded = await app(dataDir, {
+      ...fileDisk,
+      size: async (path) => {
+        if (path.startsWith(external)) {
+          throw Object.assign(new Error("stale NFS handle"), { code: "ESTALE" });
+        }
+
+        return fileDisk.size(path);
+      },
+    });
+
+    try {
+      // Downloads stays usable; only the chosen-folder record is held failed and not redownloaded.
+      const listed = await degraded.downloads.list();
+      expect(listed.items).toMatchObject([{ id: done.id, status: { kind: "failed" } }]);
+      expect(provider.fileRequests()).toBe(beforeRequests);
+      expect(digest(await readFile(join(external, done.id, "media.mp4")))).toBe(digest(film.bytes));
+
+      // Removing the subscription still works even while that chosen-folder record failed startup stat.
+      await degraded.roster.remove(subscriptionId, false);
+      expect(await degraded.subscriptions.list()).toEqual([]);
+      expect((await degraded.downloads.list()).items).toEqual([]);
+      expect(await copyFolders(external)).toEqual([]);
+    } finally {
+      await degraded.quit();
+    }
+  },
+  LONG,
+);
+
+it(
+  "backfills `.mrstreamer-storage` onto legacy unmarked chosen-folder records once seen on disk at launch",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, find, dataDir } = started;
+    const external = await tempDir();
+    await downloads.setFolder(external);
+
+    const film = movie(provider, subscriptionId, "TEST | Index at the end");
+    const done = await downloads.add(film.ref);
+    await vi.waitFor(async () => expect((await find(done.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+    await started.quit();
+
+    // Simulate a legacy pre-marker record and folder: strip directoryMark and remove `.mrstreamer-storage`.
+    await rm(join(external, ".mrstreamer-storage"), { force: true });
+    const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+
+    try {
+      const row = db.prepare("select record from downloads where id = ?").get(done.id);
+      const parsed = arkType({ "[string]": JsonValue }).assert(JSON.parse(String(row?.["record"])));
+      const { directoryMark: _stripped, ...legacy } = parsed;
+      db.prepare("update downloads set record = ? where id = ?").run(
+        JSON.stringify(legacy),
+        done.id,
+      );
+    } finally {
+      db.close();
+    }
+
+    // Launching with the real drive connected backfills the marker onto both disk and the record.
+    const upgraded = await app(dataDir);
+
+    try {
+      expect((await upgraded.find(done.id))?.status.kind).toBe("complete");
+      expect(await readFile(join(external, ".mrstreamer-storage"), "utf8")).not.toEqual("");
+
+      // Now an empty mount directory at the unplugged path refuses deletion.
+      const unplugged = external + "-unplugged";
+      await files.rename(external, unplugged);
+      await mkdir(external, { recursive: true });
+
+      try {
+        await expect(upgraded.downloads.remove(done.id)).rejects.toMatchObject({
+          error: {
+            kind: "unexpected",
+            detail: "Download folder unavailable. Reconnect it and try again.",
+          },
+        });
+      } finally {
+        await rm(external, { recursive: true, force: true });
+        await files.rename(unplugged, external);
+      }
+
+      await upgraded.downloads.remove(done.id);
+      expect(await upgraded.find(done.id)).toBeUndefined();
+      expect(await copyFolders(external)).toEqual([]);
+    } finally {
+      await upgraded.quit();
+    }
+  },
+  LONG,
+);
+
+it(
+  "prefers stored chosen-folder identity over a replacement drive marker at startup and refuses relocate",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads, find, dataDir } = started;
+
+    const firstFilm = movie(provider, subscriptionId, "TEST | Index at the end");
+    const inDefault = await downloads.add(firstFilm.ref);
+    await vi.waitFor(async () => expect((await find(inDefault.id))?.status.kind).toBe("complete"), {
+      timeout: LONG,
+    });
+
+    const external = await tempDir();
+    await downloads.setFolder(external);
+    const secondFilm = movie(provider, subscriptionId, "TEST | Two sound tracks");
+    const onExternal = await downloads.add(secondFilm.ref);
+    await vi.waitFor(
+      async () => expect((await find(onExternal.id))?.status.kind).toBe("complete"),
+      { timeout: LONG },
+    );
+    await started.quit();
+
+    // Mount a replacement drive with a different `.mrstreamer-storage` marker at `external` BEFORE launch.
+    const originalDrive = external + "-original";
+    await files.rename(external, originalDrive);
+    await mkdir(external, { recursive: true });
+    await writeFile(join(external, ".mrstreamer-storage"), randomUUID());
+
+    const launched = await app(dataDir);
+
+    try {
+      expect(await launched.downloads.bulk([inDefault.id], "move")).toEqual({
+        succeeded: [],
+        failed: [
+          {
+            id: inDefault.id,
+            error: { kind: "unexpected", detail: "Destination unavailable" },
+          },
+        ],
+      });
+      expect(await copyFolders(external)).toEqual([]);
+      expect(digest(await copyOf(dataDir, inDefault.id))).toBe(digest(firstFilm.bytes));
+    } finally {
+      await launched.quit();
+      await rm(external, { recursive: true, force: true });
+      await files.rename(originalDrive, external);
+    }
+  },
+  LONG,
+);
+
+it(
+  "deduplicates concurrent adds for the same title when reading a chosen folder marker",
+  async () => {
+    const started = await connected();
+    const { provider, subscriptionId, downloads } = started;
+    const external = await tempDir();
+    await downloads.setFolder(external);
+
+    const film = movie(provider, subscriptionId, "TEST | Index at the end");
+    const firstRead = Promise.withResolvers<void>();
+    const releaseRead = Promise.withResolvers<void>();
+    let markerReads = 0;
+
+    const slowMarker = vi.spyOn(files, "readFile").mockImplementation(async (path, options) => {
+      if (String(path) === join(external, ".mrstreamer-storage")) {
+        markerReads++;
+
+        if (markerReads === 1) {
+          firstRead.resolve();
+          await releaseRead.promise;
+        }
+      }
+
+      return actualFiles.readFile(path, options);
+    });
+
+    try {
+      const firstAdd = downloads.add(film.ref);
+      await firstRead.promise;
+      const secondAdd = downloads.add(film.ref);
+      releaseRead.resolve();
+      const [first, second] = await Promise.all([firstAdd, secondAdd]);
+      expect(first.id).toBe(second.id);
+      expect((await downloads.list()).items).toHaveLength(1);
+    } finally {
+      slowMarker.mockRestore();
+      await started.quit();
+    }
+  },
+  LONG,
+);
+
+it(
+  "does not resurrect a download removed concurrently while retry checks media size",
+  async () => {
+    let failTransfer = true;
+    const sizeStarted = Promise.withResolvers<void>();
+    const releaseSize = Promise.withResolvers<void>();
+    let holdMediaSize = false;
+
+    const disk: Disk = {
+      ...fileDisk,
+      size: async (path) => {
+        if (holdMediaSize && path.endsWith("media.mp4")) {
+          holdMediaSize = false;
+          sizeStarted.resolve();
+          await releaseSize.promise;
+        }
+
+        return fileDisk.size(path);
+      },
+      write: (path, start) => {
+        if (failTransfer) {
+          failTransfer = false;
+
+          return new Writable({
+            write(_chunk, _enc, done) {
+              done(Object.assign(new Error("transient EIO"), { code: "EIO" }));
+            },
+          });
+        }
+
+        return fileDisk.write(path, start);
+      },
+    };
+
+    const started = await connected({}, disk);
+    const { provider, subscriptionId, downloads, find } = started;
+    const film = movie(provider, subscriptionId, "TEST | Index at the end");
+    const failed = await downloads.add(film.ref);
+    await vi.waitFor(async () => expect((await find(failed.id))?.status.kind).toBe("failed"), {
+      timeout: LONG,
+    });
+
+    holdMediaSize = true;
+    const retrying = downloads.retry(failed.id);
+    await sizeStarted.promise;
+    const removing = downloads.remove(failed.id);
+    const settled = Promise.allSettled([retrying, removing]);
+    releaseSize.resolve();
+
+    const [retried, removed] = await settled;
+    expect(removed.status).toBe("fulfilled");
+    expect(retried.status).toBe("rejected");
+    expect(retried.status === "rejected" ? retried.reason : null).toMatchObject({
+      error: { kind: "unexpected" },
+    });
+    expect(await find(failed.id)).toBeUndefined();
+    expect((await downloads.list()).items).toEqual([]);
+    await started.quit();
+  },
+  LONG,
+);

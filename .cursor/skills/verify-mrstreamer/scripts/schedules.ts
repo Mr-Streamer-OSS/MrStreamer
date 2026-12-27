@@ -1,12 +1,7 @@
-// Scheduling through the built window, against the fake provider's one connection: Record's At a
-// time, the guide grid's schedule panel for a programme once and on its weekday, the conflict the
-// channel below shows at the same time, Scheduled in Recordings with Edit and Cancel schedule, and
-// a missed and a late row. Those two are written into recordings.json while the app is closed, as
-// the Recordings service writes them (apps/desktop/test/recordings.test.ts proves the service
-// does). Each state is captured at 1280 × 800, 960 × 600, with a quarter larger text, and in German.
-//   First, a rule followed from a programme while a schedule on the channel below holds that
-// connection: its airing clashes until Priority puts the rule ahead, and the schedule then shows
-// the connection in use by the rule.
+// Scheduled recordings, weekday/rule conflicts, priority and Scheduled list management against the
+// fake provider's single connection. See features/recordings/schedules.md.
+// The missed and late rows are written into recordings.json while the app is closed, as the
+// Recordings service writes them (apps/desktop/test/recordings.test.ts proves the service does).
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { byText, expect, playChannel, size } from "./helpers.ts";

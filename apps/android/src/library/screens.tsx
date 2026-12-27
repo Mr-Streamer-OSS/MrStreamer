@@ -73,7 +73,7 @@ import {
 } from "./parts.tsx";
 import { useLibraryModel } from "./runtime.ts";
 import { collectionId, routeChoices } from "./route.ts";
-import { chosenVersion, versionMemory } from "./versions.ts";
+import { chosenVersion, readableFallbackVersion, versionMemory } from "./versions.ts";
 
 const sorts = {
   added: "Recently added",
@@ -105,13 +105,19 @@ function useMargins() {
   return { width, rail, inset: rail ? 24 : 16 };
 }
 
-function openTitle(destination: DestinationRoute, title: Title, requested = false) {
+function openTitle(
+  destination: DestinationRoute,
+  title: Title,
+  requested: boolean | { readonly subscriptionId: string; readonly id: string } = false,
+) {
+  const chosen = requested === true ? title : requested === false ? undefined : requested;
+
   router.push({
     pathname: `/${destination}/library/details`,
     params: {
       kind: title.kind,
       title: title.key,
-      requested: requested ? ownedKey(title) : "",
+      requested: chosen ? ownedKey(chosen) : "",
     },
   });
 }
@@ -353,7 +359,20 @@ export function BrowseScreen({
   };
 
   const counted = collectionTab && result.total > 0;
-  const open = (title: Title, requested = false) => openTitle(destination, title, requested);
+
+  const open = (title: Title, requested = false) => {
+    const listed = model.title(title.kind, title.key) ?? title;
+    const isReadable = (sourceId: string) => model.reader(sourceId) !== undefined;
+    const hasReadable = listed.versions.some((version) => isReadable(version.subscriptionId));
+
+    const chosen =
+      requested && isReadable(title.subscriptionId)
+        ? title
+        : (readableFallbackVersion(listed, isReadable, savedVersions().get(title.key)) ??
+          (requested && !hasReadable));
+
+    openTitle(destination, title, chosen);
+  };
 
   const body = !made.size("all") ? (
     <ListRecovery model={model} empty={t("Nothing here.")} />

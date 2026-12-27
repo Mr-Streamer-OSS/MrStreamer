@@ -139,15 +139,16 @@ export async function startLinuxListing(toolsDirectory: string, evidence: string
 
     writeFileSync(join(evidence, "x-session.json"), JSON.stringify(identity, null, 2));
 
-    const ownedWindow = (pid: number) => {
-      const windows = run("wmctrl", ["-lp"]);
-
-      const owned = windows
+    const ownedRows = (windows: string, pid: number) =>
+      windows
         .split("\n")
         .filter(
           (row) => Number(row.trim().split(/\s+/)[2]) === pid && row.endsWith("Mr. Streamer"),
         );
 
+    const ownedWindow = (pid: number) => {
+      const windows = run("wmctrl", ["-lp"]);
+      const owned = ownedRows(windows, pid);
       const id = owned[0]?.split(/\s+/)[0];
 
       if (owned.length !== 1 || !id)
@@ -162,13 +163,7 @@ export async function startLinuxListing(toolsDirectory: string, evidence: string
       close,
       async resize(pid: number) {
         // CDP can connect before ready-to-show maps the native window into the WM's client list.
-        await waitFor(async () =>
-          run("wmctrl", ["-lp"])
-            .split("\n")
-            .some(
-              (row) => Number(row.trim().split(/\s+/)[2]) === pid && row.endsWith("Mr. Streamer"),
-            ),
-        );
+        await waitFor(async () => ownedRows(run("wmctrl", ["-lp"]), pid).length > 0);
         const { id } = ownedWindow(pid);
         run("wmctrl", ["-ir", id, "-b", "remove,maximized_vert,maximized_horz"]);
         run("wmctrl", ["-ir", id, "-e", "0,100,100,1000,700"]);

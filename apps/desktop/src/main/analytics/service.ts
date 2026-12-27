@@ -20,6 +20,7 @@ import {
   WINDOW_MS,
   SUMMARY_TTL_MS,
   OUTBOX_BYTES,
+  isLegacyLifecycle,
   type SummaryBlock,
   type LifecycleBlock,
   type VersionObservation,
@@ -200,15 +201,7 @@ export class Analytics {
 
     this.paused = true;
     const revision = ++this.revision;
-    this.incoming = [];
-    this.usageIncoming = [];
-    this.summariesIncoming = [];
-    this.journal = null;
-    this.journalDirty = false;
-    this.sealRequested = false;
-    this.clearWindow();
-    this.request?.abort();
-    this.clearRetry();
+    this.discardUnsaved();
 
     const changed = this.exclusive(async () => {
       if (!this.available || !this.record || this.closing)
@@ -299,22 +292,21 @@ export class Analytics {
   }
 
   /** A transaction's note counts only in the consent generation that began it. */
-  actionObserver(action: AnalyticsAction): () => void {
+  private consented(note: () => void): () => void {
     const consent = this.revision;
     const enabled = this.canCapture();
 
     return () => {
-      if (enabled && consent === this.revision) this.noteAction(action);
+      if (enabled && consent === this.revision) note();
     };
   }
 
-  settingObserver(setting: AnalyticsSetting): () => void {
-    const consent = this.revision;
-    const enabled = this.canCapture();
+  actionObserver(action: AnalyticsAction): () => void {
+    return this.consented(() => this.noteAction(action));
+  }
 
-    return () => {
-      if (enabled && consent === this.revision) this.noteSetting(setting);
-    };
+  settingObserver(setting: AnalyticsSetting): () => void {
+    return this.consented(() => this.noteSetting(setting));
   }
 
   noteAction(action: AnalyticsAction): void {
@@ -1335,6 +1327,11 @@ export class Analytics {
   private unavailable(): void {
     this.available = false;
     this.paused = true;
+    this.discardUnsaved();
+    this.directRetry.clear();
+  }
+
+  private discardUnsaved(): void {
     this.incoming = [];
     this.usageIncoming = [];
     this.summariesIncoming = [];
@@ -1344,7 +1341,6 @@ export class Analytics {
     this.clearWindow();
     this.request?.abort();
     this.clearRetry();
-    this.directRetry.clear();
   }
 
   private clearRetry(): void {
@@ -1363,10 +1359,6 @@ function queuedDurable<Event extends SummaryEvent | VersionObservation>(event: E
 
 function emptyLifecycle(installationId: string): LifecycleBlock {
   return { version: 1, installationId, baseline: null, pending: [], legacyRetries: [] };
-}
-
-function isLegacyLifecycle(event: CaptureEvent): boolean {
-  return event.event === "installation_observed" || event.event === "app_active_day";
 }
 
 /** Only proven pre-body failures refund a durable reservation. All other uncertainty spends it. */

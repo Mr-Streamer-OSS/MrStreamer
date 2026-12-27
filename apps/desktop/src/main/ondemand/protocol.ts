@@ -95,13 +95,16 @@ export interface WorkerStatus {
 }
 
 /** Which page of the watchlist, in which order. */
-export interface SavedQuery {
+export interface WatchlistQuery {
   readonly home?: boolean;
-  /** Everything the subscriptions saved: the lists say which to show, and in what order. */
-  readonly members: readonly SavedMember[];
   readonly sort: WatchlistSort;
   readonly offset: number;
   readonly limit: number;
+}
+
+export interface SavedQuery extends WatchlistQuery {
+  /** Everything the subscriptions saved: the lists say which to show, and in what order. */
+  readonly members: readonly SavedMember[];
 }
 
 /** Each call and what it answers. */

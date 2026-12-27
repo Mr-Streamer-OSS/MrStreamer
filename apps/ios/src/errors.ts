@@ -18,6 +18,8 @@ export function describeError(error: AppError): string {
       return error.detail;
     case "keychain-refused":
       return t("Your system's keychain would not store your password.");
+    case "mark-changed":
+      return t("This can no longer be undone.");
     case "stream":
       // A download's generic network failure saves no detail of its own.
       if (error.failure.kind === "network" && !error.failure.detail)

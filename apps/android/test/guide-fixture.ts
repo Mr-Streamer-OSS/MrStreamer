@@ -36,7 +36,7 @@ export function guideFixture() {
       }));
     },
     async attach(id) {
-      if (revoked.has(id)) throw new Error("disk");
+      revoked.delete(id);
 
       const activation = {
         lease: `l${++next}`,

@@ -365,7 +365,15 @@ function SearchResults({
         }
       />
       {found.error ? (
-        <p className="text-sm text-destructive">{describeError(appError(found.error))}</p>
+        <p className="text-sm text-destructive">
+          {describeError(appError(found.error))}{" "}
+          <button
+            className="text-white underline underline-offset-4"
+            onClick={() => void found.refetch()}
+          >
+            {t("Try again")}
+          </button>
+        </p>
       ) : (
         found.data && (
           <p className="mb-4 text-[0.9375rem] font-medium tabular-nums">
@@ -383,26 +391,27 @@ function SearchResults({
           </p>
         )
       )}
-      {total === 0 && found.data && Object.keys(filters).length > 0 ? (
-        <FilterEmpty filters={filters} />
-      ) : (
-        <div
-          inert={found.isPlaceholderData || debounced !== query ? true : undefined}
-          className="flex min-h-0 flex-1 flex-col"
-        >
-          <TitleGrid
-            key={`${debounced}:${JSON.stringify(filters)}`}
-            titles={titles}
-            ready={found.data !== undefined && !found.isPlaceholderData && debounced === query}
-            active={active && !found.isPlaceholderData && debounced === query}
-            caption={searchCaption}
-            asked={Object.keys(filters).length > 0}
-            takeFocus={takeFocus}
-            onFocusTaken={onFocusTaken}
-            kept={kept}
-          />
-        </div>
-      )}
+      {!found.error &&
+        (total === 0 && found.data && Object.keys(filters).length > 0 ? (
+          <FilterEmpty filters={filters} />
+        ) : (
+          <div
+            inert={found.isPlaceholderData || debounced !== query ? true : undefined}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <TitleGrid
+              key={`${debounced}:${JSON.stringify(filters)}`}
+              titles={titles}
+              ready={found.data !== undefined && !found.isPlaceholderData && debounced === query}
+              active={active && !found.isPlaceholderData && debounced === query}
+              caption={searchCaption}
+              asked={Object.keys(filters).length > 0}
+              takeFocus={takeFocus}
+              onFocusTaken={onFocusTaken}
+              kept={kept}
+            />
+          </div>
+        ))}
       <p className="flex-none py-4 text-[0.8125rem] text-muted-foreground">
         {kind === "series"
           ? t("Channels, movies and programmes for “{query}”", { query })
@@ -557,7 +566,7 @@ function Rows({
       )}
       {featured && <Featured title={featured} resume={resume ?? null} />}
       <div className="space-y-9">
-        {tab === "for-you" && mine.length > 0 && (
+        {tab === "for-you" && (mine.length > 0 || continuing.error) && (
           <div>
             <Section title={t("Continue watching")} columns={stills}>
               {mine.slice(0, stills).map((entry) => (
@@ -575,6 +584,17 @@ function Rows({
             {removal.error && (
               <p className="mt-3 text-sm text-destructive">
                 {describeError(appError(removal.error))}
+              </p>
+            )}
+            {continuing.error && (
+              <p role="alert" className="mt-3 flex items-baseline gap-3 text-sm text-destructive">
+                {t("Couldn't read what you watched.")} {describeError(appError(continuing.error))}
+                <button
+                  onClick={continuing.retry}
+                  className="text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {t("Try again")}
+                </button>
               </p>
             )}
           </div>

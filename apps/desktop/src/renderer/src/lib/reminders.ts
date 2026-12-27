@@ -1,7 +1,7 @@
 // Programme reminders as the window reads and changes them. The main process keeps them, tells
 // when they told or changed (`reminders.changed`), and decides which notices show; the list is
-// read again then, and when the preferences change, which say whether reminders of channels for
-// adults show. A programme finds its reminder by its channel, by any of its streams, and its start.
+// read again then, and reset by `preferences.ts` whenever `adultTitles` changes. A programme finds
+// its reminder by its channel, by any of its streams, and its start.
 import {
   queryOptions,
   useMutation,
@@ -25,8 +25,9 @@ export const remindersQuery = () =>
   });
 
 /**
- * Reads the list again once the main process says it changed, or the preferences did. A read
- * still under way asked before the change, so it is dropped first.
+ * Reads the list again once the main process says it changed. A read still under way asked before
+ * the change, so it is dropped first. Adult-visibility preference changes reset the query in
+ * `preferences.ts`.
  */
 export function syncReminders(client: QueryClient): () => void {
   const { queryKey } = remindersQuery();
@@ -34,13 +35,7 @@ export function syncReminders(client: QueryClient): () => void {
   const read = () =>
     void client.cancelQueries({ queryKey }).then(() => client.invalidateQueries({ queryKey }));
 
-  const stopChanges = listen("reminders.changed", read);
-  const stopPreferences = listen("preferences.changed", read);
-
-  return () => {
-    stopChanges();
-    stopPreferences();
-  };
+  return listen("reminders.changed", read);
 }
 
 export function useReminders() {

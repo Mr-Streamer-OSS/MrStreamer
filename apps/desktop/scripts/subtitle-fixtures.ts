@@ -29,6 +29,8 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ffmpeg } from "./ffmpeg.ts";
+import { crc32, u16, u32 } from "../test/fake-provider.ts";
 
 const fixtures = join(import.meta.dirname, "../test/fixtures");
 const work = mkdtempSync(join(tmpdir(), "mr-streamer-subtitles-"));
@@ -324,12 +326,6 @@ function writeCaptionTrack(): void {
   );
   const twice = (pair: readonly [number, number]) => [pair, pair];
 
-  const letters = (text: string) =>
-    Array.from({ length: Math.ceil(text.length / 2) }, (_, index): readonly [number, number] => [
-      text.charCodeAt(index * 2),
-      text.charCodeAt(index * 2 + 1) || 0,
-    ]);
-
   /** Resume caption loading, then row 15: what follows goes into the hidden memory. */
   const load = (text: string) => [...twice([0x14, 0x20]), ...twice([0x14, 0x70]), ...letters(text)];
   const captions = join(work, "captions.scc");
@@ -399,12 +395,6 @@ function writeChannel(): void {
       { at: 3, erase: true, rows: [] },
     ]),
   );
-}
-
-function ffmpeg(...args: string[]): void {
-  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], {
-    stdio: "inherit",
-  });
 }
 
 // ---- Pictures ------------------------------------------------------------------------------
@@ -579,6 +569,17 @@ function pgsRle(pixels: Uint8Array, width: number, height: number): number[] {
 
 // ---- Closed captions -----------------------------------------------------------------------
 
+/** CEA-608 character pairs for `text`, zero-padded when odd. */
+function letters(text: string): (readonly [number, number])[] {
+  return Array.from(
+    { length: Math.ceil(text.length / 2) },
+    (_, index): readonly [number, number] => [
+      text.charCodeAt(index * 2),
+      text.charCodeAt(index * 2 + 1) || 0,
+    ],
+  );
+}
+
 /** CEA-608 byte pairs for channel 1, one per frame at 25 frames a second: a pop-on caption. */
 function captionPairs(): (readonly [number, number])[] {
   const frames: (readonly [number, number])[] = Array.from({ length: 100 }, () => [0x80, 0x80]);
@@ -587,12 +588,7 @@ function captionPairs(): (readonly [number, number])[] {
   // Resume caption loading, row 15 at the left, the text, then end of caption to show it.
   twice([0x14, 0x20]);
   twice([0x14, 0x70]);
-  const text = "HELLO CAPTIONS";
-
-  for (let i = 0; i < text.length; i += 2) {
-    sequence.push([text.charCodeAt(i), i + 1 < text.length ? text.charCodeAt(i + 1) : 0]);
-  }
-
+  sequence.push(...letters("HELLO CAPTIONS"));
   twice([0x14, 0x2f]);
   // Shown from 1 s once the last pair arrives; erased at 3 s.
   const start = 25 - sequence.length;
@@ -621,11 +617,7 @@ function swappedCaptionPairs(rate: number, seconds: number): (readonly [number, 
     const twice = (pair: readonly [number, number]) => sequence.push(pair, pair);
     twice([0x14, 0x20]);
     twice([0x14, 0x70]);
-
-    for (let i = 0; i < text.length; i += 2) {
-      sequence.push([text.charCodeAt(i), i + 1 < text.length ? text.charCodeAt(i + 1) : 0]);
-    }
-
+    sequence.push(...letters(text));
     twice([0x14, 0x2f]);
     sequence.forEach((pair, index) => (frames[at * rate - sequence.length + index] = pair));
   };
@@ -1007,28 +999,8 @@ function ptsBytes(pts: number): number[] {
   ];
 }
 
-function crc32(bytes: readonly number[]): number {
-  let crc = 0xffffffff;
-
-  for (const byte of bytes) {
-    crc ^= byte << 24;
-
-    for (let bit = 0; bit < 8; bit++) crc = crc & 0x80000000 ? (crc << 1) ^ 0x04c11db7 : crc << 1;
-  }
-
-  return crc >>> 0;
-}
-
-function u16(value: number): number[] {
-  return [(value >> 8) & 0xff, value & 0xff];
-}
-
 function u24(value: number): number[] {
   return [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff];
-}
-
-function u32(value: number): number[] {
-  return [(value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff];
 }
 
 try {

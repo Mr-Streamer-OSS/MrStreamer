@@ -26,7 +26,16 @@
 //   and the profile avatar.
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Check, ChevronDown, Minus, Pause, Play } from "lucide-react";
-import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type {
   Download,
   DownloadBulkAction,
@@ -379,8 +388,8 @@ export function DownloadsPage({ standalone = false }: { standalone?: boolean }) 
 }
 
 /**
- * Accessible Retry alert matching Connect's failed-read advice for persistent storage failures.
- * Keeps keyboard focus on Retry while a refetch is in flight rather than disabling it.
+ * Accessible Retry alert for persistent storage failures, shared by the app shell, Connect and
+ * Downloads. Keeps keyboard focus on Retry while a refetch is in flight rather than disabling it.
  */
 export function RecoveryAlert({
   message,
@@ -388,7 +397,7 @@ export function RecoveryAlert({
   onRetry,
   className,
 }: {
-  message: string;
+  message: ReactNode;
   busy?: boolean;
   onRetry: () => void;
   className?: string;
@@ -396,7 +405,7 @@ export function RecoveryAlert({
   return (
     <div role="alert" className={cn("flex flex-wrap items-center gap-3 text-sm", className)}>
       <div className="min-w-0 flex-1 wrap-anywhere text-destructive select-text">
-        <p>{message}</p>
+        <div>{message}</div>
         <p className="mt-1 text-muted-foreground">
           {t("If Retry fails, quit and reopen Mr. Streamer.")}
         </p>

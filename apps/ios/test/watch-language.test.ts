@@ -4,7 +4,7 @@ import * as React from "react";
 import type { Locale } from "@mrstreamer/contracts/language";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import type { ObservedTrackSnapshot } from "expo-video";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Playing } from "../src/playback.ts";
 import { keychain } from "./keychain.ts";
 
@@ -19,12 +19,33 @@ const native = vi.hoisted(() => ({
   made: 0,
   views: [] as number[],
   port: null as ReturnType<typeof nativePlayer> | null,
+  nowPlaying: null as { title: string; subtitle: string; live: boolean } | null,
   sheets: [] as Array<{
     title?: string;
     options: readonly string[];
     pick: (index: number) => void;
   }>,
 }));
+
+const globalHost: { expo?: unknown } = globalThis;
+const hadExpo = Object.prototype.hasOwnProperty.call(globalHost, "expo");
+const previousExpo = globalHost.expo;
+
+Object.assign(globalThis, {
+  expo: {
+    modules: {
+      MediaControls: {
+        set: (info: { title: string; subtitle: string; live: boolean }) => {
+          native.nowPlaying = info;
+        },
+        clear: () => {
+          native.nowPlaying = null;
+        },
+        addListener: () => ({ remove: () => undefined }),
+      },
+    },
+  },
+});
 
 vi.mock("../src/downloads.ts", () => ({
   useDownloads: () => ({ items: [], series: {}, bytes: 0, free: null, ended: 0 }),
@@ -172,12 +193,19 @@ let unmount = () => {};
 
 beforeEach(() => {
   native.sheets = [];
+  native.nowPlaying = null;
 });
 
 afterEach(async () => {
   unmount();
   await stop();
+  native.nowPlaying = null;
   setLanguage({ locale: "en-US", formats: "en-US" });
+});
+
+afterAll(() => {
+  if (hadExpo) globalHost.expo = previousExpo;
+  else delete globalHost.expo;
 });
 
 /** Watch shows `movie` playing, at 1.5×, its Dutch sound chosen. */
@@ -263,4 +291,54 @@ it("says why a play failed in the language picked", async () => {
   expect(playbackState.get().phase.kind).toBe("failed");
   expect(document.body.textContent).toContain("Mr. Streamer no puede reproducir este archivo.");
   expect(label("watch-retry")).toBe("Reintentar");
+});
+
+it("translates Catch-up in Now Playing across all locales and updates on language change", async () => {
+  const catchup: Playing = {
+    id: "p1",
+    subscriptionId: "a",
+    title: "Morning Tide",
+    place: "NL | News",
+    live: false,
+    past: { start: 1_700_000_000_000, stop: 1_700_003_600_000 },
+    next: false,
+    versions: false,
+  };
+
+  speak("nl-NL");
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => root.render(React.createElement(WatchLayer)));
+  unmount = () => {
+    act(() => root.unmount());
+    container.remove();
+  };
+
+  await act(() =>
+    play(catchup, { kind: "file", originalLanguage: null, open }, { watch: true, login: [] }),
+  );
+  act(() => {
+    port().ready();
+    port().state(true);
+  });
+  await settle();
+
+  expect(native.nowPlaying).toMatchObject({
+    title: "Morning Tide",
+    subtitle: "Terugkijken",
+    live: false,
+  });
+
+  speak("fr-FR");
+  expect(native.nowPlaying?.subtitle).toBe("Replay");
+
+  speak("de-DE");
+  expect(native.nowPlaying?.subtitle).toBe("Replay");
+
+  speak("es-ES");
+  expect(native.nowPlaying?.subtitle).toBe("Ver emitidos");
+
+  speak("en-US");
+  expect(native.nowPlaying?.subtitle).toBe("Catch-up");
 });

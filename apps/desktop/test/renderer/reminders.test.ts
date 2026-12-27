@@ -9,11 +9,14 @@ import { act, createElement, Fragment } from "react";
 import { queryView } from "./mount.ts";
 import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
+import { defaultPreferences } from "@mrstreamer/contracts/preferences";
 import type { Reminder, ReminderList } from "@mrstreamer/contracts/reminders";
 import { formatDate } from "@mrstreamer/core/i18n";
 import { useUi } from "../../src/renderer/src/app/ui-store.ts";
 import { ReminderBanners } from "../../src/renderer/src/features/reminders/ReminderBanners.tsx";
 import { RemindersMenu } from "../../src/renderer/src/features/reminders/RemindersMenu.tsx";
+import { selectProfileOwner } from "../../src/renderer/src/lib/ipc.ts";
+import { syncPreferences, updatePreferences } from "../../src/renderer/src/lib/preferences.ts";
 import { syncReminders } from "../../src/renderer/src/lib/reminders.ts";
 import { player } from "../../src/renderer/src/player/player.ts";
 
@@ -58,6 +61,7 @@ let unmount = () => {};
 
 afterEach(() => {
   unmount();
+  selectProfileOwner(null);
   player.reset();
 });
 
@@ -96,6 +100,7 @@ async function shown(list: ReminderList, before: () => void = () => {}) {
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const stop = syncReminders(client);
+  const stopPreferences = syncPreferences(client, () => {});
   const mounted = queryView(client);
   const { container } = mounted;
 
@@ -110,6 +115,7 @@ async function shown(list: ReminderList, before: () => void = () => {}) {
   await mounted.render(tree(true));
   unmount = () => {
     mounted.unmount();
+    stopPreferences();
     stop();
   };
 
@@ -124,6 +130,7 @@ async function shown(list: ReminderList, before: () => void = () => {}) {
     )!;
 
   return {
+    client,
     bell,
     /** The main process's list is now `next`, and it hasn't said so yet. */
     serve: (next: ReminderList) => {
@@ -328,6 +335,112 @@ describe("reminders", () => {
     expect(watch?.disabled).toBe(true);
     await page.click("Dismiss", page.banner()!);
     expect(ipc.argsOf("reminders.dismiss")).toEqual([{ id: "Late Film" }]);
+  });
+
+  it("resets adult reminders immediately when hiding adult titles, preserves error/Retry, and skips unrelated preference writes", async () => {
+    const adultProfile = { id: "adult-2", revision: 1 };
+    const otherProfile = { id: "adult-3", revision: 1 };
+
+    const page = await shown(
+      {
+        notifications: null,
+        reminders: [
+          reminder("Adult Late Show", 0, {
+            banner: true,
+            status: { kind: "told", at: NOW },
+          }),
+          reminder("Evening News", 60),
+        ],
+      },
+      () => {
+        selectProfileOwner(adultProfile);
+        ipc.answer("library.channel", () => channel);
+      },
+    );
+
+    // Seed the profile's initial preferences with adultTitles enabled.
+    await act(async () => {
+      ipc.emit("profiles.preferencesChanged", {
+        owner: adultProfile,
+        snapshot: ipc.snapshot({ ...defaultPreferences, adultTitles: true }),
+      });
+    });
+
+    await page.open();
+    await ready(() => {
+      expect(page.rows().map(([title]) => title)).toEqual(["Adult Late Show", "Evening News"]);
+      expect(page.banner()?.textContent).toContain("Adult Late Show");
+    });
+
+    // Another profile's preference change and an unrelated preference change for this profile
+    // must not refetch reminders.
+    const callsBefore = ipc.argsOf("reminders.list").length;
+    await act(async () => {
+      ipc.emit("profiles.preferencesChanged", {
+        owner: otherProfile,
+        snapshot: ipc.snapshot({ ...defaultPreferences, adultTitles: false }),
+      });
+      ipc.emit("profiles.preferencesChanged", {
+        owner: adultProfile,
+        snapshot: ipc.snapshot({ ...defaultPreferences, adultTitles: true, volume: 0.4 }),
+      });
+    });
+    await page.settled();
+    expect(ipc.argsOf("reminders.list")).toHaveLength(callsBefore);
+
+    // Hiding adult titles via updatePreferences + its matching event resets reminders once and
+    // drops the visible adult banner immediately while the refresh is still pending.
+    const hiddenSnapshot = ipc.snapshot({ ...defaultPreferences, adultTitles: false });
+    ipc.answer("preferences.update", () => hiddenSnapshot);
+    const heldRefresh = ipc.hold("reminders.list");
+
+    await act(async () => {
+      await updatePreferences({ adultTitles: false }, page.client, adultProfile);
+      ipc.emit("profiles.preferencesChanged", {
+        owner: adultProfile,
+        snapshot: hiddenSnapshot,
+      });
+    });
+
+    await ready(() => {
+      expect(page.banner()).toBeNull();
+      expect(page.rows()).toEqual([]);
+    });
+    expect(ipc.argsOf("reminders.list")).toHaveLength(callsBefore + 1);
+
+    // If that refresh fails, the adult banner stays hidden and Retry recovers cleanly.
+    await act(async () => {
+      heldRefresh.reject({ kind: "reminder", reason: "unreadable" });
+    });
+
+    await ready(() => {
+      expect(page.banner()).toBeNull();
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        "Couldn't read your reminders.",
+      );
+    });
+
+    page.serve({ notifications: null, reminders: [reminder("Evening News", 60)] });
+    await page.click("Retry");
+    await ready(() => expect(page.rows().map(([title]) => title)).toEqual(["Evening News"]));
+
+    // Turning adult titles back on via profiles.preferencesChanged refreshes reminders once.
+    const callsBeforeShow = ipc.argsOf("reminders.list").length;
+    page.serve({
+      notifications: null,
+      reminders: [reminder("Adult Late Show", 30), reminder("Evening News", 60)],
+    });
+    await act(async () => {
+      ipc.emit("profiles.preferencesChanged", {
+        owner: adultProfile,
+        snapshot: ipc.snapshot({ ...defaultPreferences, adultTitles: true }),
+      });
+    });
+
+    await ready(() =>
+      expect(page.rows().map(([title]) => title)).toEqual(["Adult Late Show", "Evening News"]),
+    );
+    expect(ipc.argsOf("reminders.list")).toHaveLength(callsBeforeShow + 1);
   });
 });
 

@@ -6,6 +6,7 @@
 // unless it says otherwise, as "(NL AUDIO)". A mark followed by "SUB" names the subtitles in any
 // language: "(ENG SUB)" is the film's own sound with English subtitles.
 
+import type { Json } from "@mrstreamer/contracts/json";
 import { languageName } from "./tracks.ts";
 import { type PlainKey, t } from "../i18n.ts";
 
@@ -48,13 +49,13 @@ export const TITLE_LANGUAGES = [
 
 export type TitleLanguage = (typeof TITLE_LANGUAGES)[number]["code"];
 
+export const knownLanguage = (value: Json | undefined) =>
+  TITLE_LANGUAGES.find(({ code }) => code === value)?.code;
+
 /** English until the viewer picks another. */
 export const DEFAULT_TITLE_LANGUAGE: TitleLanguage = "en";
 
 const WORD_END = /[\s-]/;
-
-/** Provider conventions used by existing catalogue suitability ranking. */
-const MULTI = new Set(["MULTI", "MULTI AUDIO", "MULTISUB", "MULTI SUB", "VO"]);
 
 /** Only these name marks hint at several audio languages in a filter. */
 const MULTI_AUDIO = new Set(["MULTI", "MULTI AUDIO"]);
@@ -118,7 +119,7 @@ export function suitability(tags: readonly string[], language: string): number {
 
     if (marked?.code === language) return 4;
 
-    if (MULTI.has(mark)) multi = true;
+    if (Object.hasOwn(MULTI_NAMES, mark)) multi = true;
     else if (marked && subtitles) subtitled = true;
     else if (marked) dubbed = true;
   }

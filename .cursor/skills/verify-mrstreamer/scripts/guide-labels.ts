@@ -1,17 +1,7 @@
 import type { Json } from "../../../../packages/contracts/src/json.ts";
-// Settings > Guides with two guides from one host, which only their names tell apart.
-//
-// `guide-labels`: one fake guide host serves /a.xml and /b.xml, each behind the host's key, and
-// each lists a channel of `TEST | Formats and failures` the other doesn't. Both are added
-// unnamed, so their rows read as the host with the start of each one's id. A is renamed
-// "Netherlands" with Enter, B "Netherlands" too by leaving the field, which tags both again;
-// Escape on B keeps that, and Enter renames it "United Kingdom". Every row and button reads
-// differently in each of those. Move United Kingdom up keeps the keyboard on its other arrow; the
-// subscription's Guide row and the mapping sheet use the same names; a restart keeps them; B
-// failing with HTTP 503 says so as Retry United Kingdom. The names are read in all five interface
-// languages at 1280 and 900 px. Back in English, A's name is cleared, B is removed, the keyboard
-// lands on A's Remove, and B is added again with a name from the add form. Neither the paths nor
-// the key show in the page's text, its attributes or its accessibility tree.
+// `guide-labels`: two guides from one host distinguished by name (including case-insensitive
+// clashes such as "Netherlands" / "netherlands"), keyboard focus, failure states, five locales and
+// keeping paths/keys out of the DOM and accessibility tree. See features/live-tv/guides.md.
 import { LANGUAGE_NAMES, type Locale } from "../../../../packages/contracts/src/language.ts";
 import {
   translate,

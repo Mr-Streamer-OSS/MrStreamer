@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Linking, Pressable, Text, View, type GestureResponderEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocale } from "../live/catalogue.ts";
-import { SheetTitle, TextButton } from "../live/chrome.tsx";
+import { SheetRow, SheetTitle, TextButton } from "../live/chrome.tsx";
 import { useStore } from "../platform/store.ts";
 import { t as playerT } from "../player/copy.ts";
 import { DIM, PlayerDialog } from "../player/dialog.tsx";
@@ -426,84 +426,15 @@ function TvRow({
   connecting?: boolean;
   onPress: () => void;
 }) {
-  const trailing = connecting ? t("Connecting") : tv.model;
-
   return (
-    <Row
+    <SheetRow
       icon="tv"
       label={tv.name}
-      accessibilityLabel={trailing ? `${tv.name}, ${trailing}` : tv.name}
+      selected
+      trailing={connecting ? t("Connecting") : (tv.model ?? undefined)}
+      emphasizeTrailing={connecting}
       onPress={onPress}
-    >
-      {trailing ? (
-        <Text
-          accessibilityLiveRegion={connecting ? "polite" : "none"}
-          style={{
-            color: connecting ? colors.text : colors.secondary,
-            fontSize: 14,
-            lineHeight: 18,
-            fontWeight: connecting ? "500" : "400",
-          }}
-        >
-          {trailing}
-        </Text>
-      ) : null}
-    </Row>
-  );
-}
-
-/** A sheet's 56dp action row: a 24dp icon, a 16sp label and an optional trailing lane. */
-function Row({
-  icon,
-  label,
-  accessibilityLabel,
-  onPress,
-  children,
-}: {
-  icon: IconName;
-  label: string;
-  accessibilityLabel?: string;
-  onPress: () => void;
-  children?: ReactNode;
-}) {
-  const { focused, handlers } = useKeyboardFocus();
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      onPress={onPress}
-      {...handlers}
-      android_ripple={{ color: colors.ripple }}
-      style={{
-        minHeight: 56,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 16,
-        paddingHorizontal: 24,
-        backgroundColor: focused ? colors.focus : undefined,
-      }}
-    >
-      <MaterialIcons
-        importantForAccessibility="no-hide-descendants"
-        name={icon}
-        size={24}
-        color={colors.text}
-      />
-      <Text
-        style={{
-          flex: 1,
-          paddingVertical: 8,
-          color: colors.text,
-          fontSize: 16,
-          lineHeight: 20,
-          fontWeight: "500",
-        }}
-      >
-        {label}
-      </Text>
-      {children}
-    </Pressable>
+    />
   );
 }
 
@@ -595,7 +526,12 @@ function Connected({ tv, now, onPlayHere }: { tv: Tv; now: Playing; onPlayHere: 
         </Text>
       </View>
       {volume ? <VolumeRow level={volume.level} muted={volume.muted} /> : null}
-      <Row icon="smartphone" label={t("Disconnect and play here")} onPress={onPlayHere} />
+      <SheetRow
+        icon="smartphone"
+        label={t("Disconnect and play here")}
+        selected
+        onPress={onPlayHere}
+      />
       <View
         style={{
           minHeight: 40,
@@ -728,7 +664,12 @@ function OnTvSubtitles({ now, onPlayHere }: { now: Playing; onPlayHere: () => vo
           </Text>
         ) : null}
       </View>
-      <Row icon="smartphone" label={t("Disconnect and play here")} onPress={onPlayHere} />
+      <SheetRow
+        icon="smartphone"
+        label={t("Disconnect and play here")}
+        selected
+        onPress={onPlayHere}
+      />
     </>
   );
 }

@@ -77,7 +77,7 @@ final class GuideIndex {
     try bind(statement, 4, title); try bind(statement, 5, description)
     if sqlite3_step(statement) != SQLITE_DONE { try job.check(); throw GuideFailure("disk") }
     count += 1
-    if count % 512 == 0 { try job.check(); try execute("COMMIT; BEGIN IMMEDIATE;"); try disk.check() }
+    if count % 512 == 0 { try job.check(); try execute("COMMIT; BEGIN IMMEDIATE;") }
   }
   func finish(now: Double, from: Double, until: Double) throws -> Double {
     sqlite3_finalize(insertStatement); insertStatement = nil
@@ -117,7 +117,6 @@ final class GuideIndex {
       try verified.integrity()
     }()
     try disk.replace(compact, with: file)
-    try disk.check()
     return last
   }
   func integrity() throws {

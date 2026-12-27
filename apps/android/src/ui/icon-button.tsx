@@ -17,6 +17,8 @@ export function IconButton({
   color = colors.text,
   width = 48,
   height = 48,
+  iconSize = 24,
+  background,
 }: {
   icon: IconName;
   label: string;
@@ -24,6 +26,8 @@ export function IconButton({
   color?: string;
   width?: number;
   height?: number;
+  iconSize?: number;
+  background?: string;
 }) {
   const { focused, handlers } = useKeyboardFocus();
 
@@ -42,7 +46,7 @@ export function IconButton({
         width,
         height,
         borderRadius: Math.min(width, height) / 2,
-        backgroundColor: focused ? colors.focus : undefined,
+        backgroundColor: focused ? colors.focus : background,
         flexShrink: 0,
         alignItems: "center",
         justifyContent: "center",
@@ -51,7 +55,7 @@ export function IconButton({
       <MaterialIcons
         importantForAccessibility="no-hide-descendants"
         name={icon}
-        size={24}
+        size={iconSize}
         color={color}
       />
     </Pressable>
