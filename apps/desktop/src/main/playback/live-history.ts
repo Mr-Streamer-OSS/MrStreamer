@@ -260,6 +260,8 @@ class HistoryState {
   made = false;
   sealed: (piece: Piece) => void = () => {};
   private waiters = new Set<() => void>();
+  /** No piece kept arrived before this; one that has gone since may have. */
+  private oldest = Infinity;
   readonly folder: string;
   readonly pieceBytes: number;
   /** Hears of bytes evicted files take until they are removed: more, then fewer once gone. */
@@ -296,17 +298,29 @@ class HistoryState {
   append(chunk: Uint8Array) {
     if (this.closed || this.done) return;
     this.latest = Date.now();
-    const expired = this.pieces.findLast((piece) => piece.at < this.latest - this.retentionMs());
+    const cutoff = this.latest - this.retentionMs();
 
-    if (expired) void this.evictThrough(expired);
+    // A slow line brings a packet at a time, so this runs a thousand times a second: the hundreds
+    // of pieces kept are looked through only once one of them can go.
+    if (this.oldest < cutoff) {
+      const expired = this.pieces.findLast((piece) => piece.at < cutoff);
+
+      if (expired) void this.evictThrough(expired);
+      this.oldest = Math.min(...this.pieces.map((piece) => piece.at));
+    }
 
     // Once the view leaves, a continuing recording need not keep consumed files until the
     // next piece fills. Retain the partial writer piece and anything a reader still needs.
-    const consumed = this.pieces.findLast(
-      (piece) => piece.bytes >= this.pieceBytes && piece.offset + piece.bytes <= this.needed(),
-    );
+    const needed = this.needed();
+    const first = this.pieces[0];
 
-    if (consumed) void this.evictThrough(consumed);
+    if (first && first.offset + first.bytes <= needed) {
+      const consumed = this.pieces.findLast(
+        (piece) => piece.bytes >= this.pieceBytes && piece.offset + piece.bytes <= needed,
+      );
+
+      if (consumed) void this.evictThrough(consumed);
+    }
 
     let rest = chunk;
 
@@ -316,6 +330,7 @@ class HistoryState {
       if (!current?.chunks || current.file || current.bytes >= this.pieceBytes) {
         current = { offset: this.end, at: Date.now(), marks: [], bytes: 0, chunks: [], file: null };
         this.pieces.push(current);
+        this.oldest = Math.min(this.oldest, current.at);
       }
 
       const last = current.marks.at(-1);
@@ -403,17 +418,11 @@ class HistoryState {
     const within = offset - piece.offset;
 
     if (piece.chunks) {
-      let at = 0;
+      // From the end, where a reader at the live edge finds its bytes among thousands of chunks.
+      let at = piece.bytes;
+      const chunk = piece.chunks.findLast((each) => (at -= each.length) <= within)!;
 
-      for (const chunk of piece.chunks) {
-        if (within < at + chunk.length) {
-          return chunk.subarray(within - at, Math.min(chunk.length, within - at + READ_BYTES));
-        }
-
-        at += chunk.length;
-      }
-
-      return "ahead";
+      return chunk.subarray(within - at, within - at + READ_BYTES);
     }
 
     if (!piece.file) return "evicted";

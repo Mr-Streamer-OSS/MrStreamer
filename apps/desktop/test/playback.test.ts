@@ -1507,6 +1507,81 @@ describe("live captures", () => {
     }
   });
 
+  it("expires each piece in its turn, also when the computer's clock stepped back", async () => {
+    const folder = await tempDir();
+
+    const history = historyStore({
+      folder,
+      bytes: 4096,
+      pieceBytes: 188,
+      keepFree: 0,
+      retentionMs: 10_000,
+    }).create();
+
+    const now = vi.spyOn(Date, "now");
+
+    const arrive = async (time: number, oldest: number) => {
+      now.mockReturnValue(time);
+      history.append(new Uint8Array(188));
+      expect(history.offsetAt(-Infinity)).toBe(oldest);
+      await vi.waitFor(async () => expect(await bytesIn(folder)).toBe(history.end() - oldest));
+    };
+
+    try {
+      await arrive(100_000, 0);
+      await arrive(90_000, 0);
+      await arrive(95_000, 0);
+      // The second piece is too old now, and goes with the one before it.
+      await arrive(100_001, 188 * 2);
+      await arrive(105_000, 188 * 2);
+      await arrive(105_001, 188 * 3);
+    } finally {
+      now.mockRestore();
+      await history.close();
+    }
+  });
+
+  it("answers a rewound reader and one at the live edge from the piece being filled", async () => {
+    const history = historyStore({
+      folder: await tempDir(),
+      bytes: 4_000_000,
+      pieceBytes: 2_000_000,
+      keepFree: 0,
+    }).create();
+
+    const sent = Uint8Array.from({ length: 700_000 }, (_, at) => at * 31 + (at >> 8));
+    const readers = [0, 1000, 1448, 300_000].map((from) => ({ from, cursor: from }));
+    let arrived = 0;
+
+    try {
+      // Packets as a slow line brings them, and one chunk larger than a read answers.
+      for (const size of [188, 1448, 1, 1448, 600_000, 1316, 7, 1448]) {
+        history.append(sent.subarray(arrived, arrived + size));
+        arrived += size;
+
+        for (const reader of readers) {
+          for (;;) {
+            const read = await history.read(reader.cursor);
+
+            if (!(read instanceof Uint8Array)) {
+              expect(read).toBe("ahead");
+              break;
+            }
+
+            expect(read.length).toBeLessThanOrEqual(256 * 1024);
+            const expected = sent.subarray(reader.cursor, reader.cursor + read.length);
+            expect(Buffer.compare(read, expected)).toBe(0);
+            reader.cursor += read.length;
+          }
+
+          expect(reader.cursor).toBe(Math.max(reader.from, arrived));
+        }
+      }
+    } finally {
+      await history.close();
+    }
+  });
+
   it("reads one provider request for every reader of the exact source, and ends it with the last", async () => {
     const { captures, key, otherKey, provider, requests, open } = await capturing();
     const watch = new AbortController();
