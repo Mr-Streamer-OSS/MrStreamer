@@ -1200,7 +1200,6 @@ describe("titles for adults on the watchlist", { timeout: 30_000 }, () => {
     await saving.settings.update({ adultTitles: true });
     const first = await saving.save("series", FORMATS_ENGLISH);
     expect((await saving.list()).entries).toMatchObject([{ title: { id: FORMATS_ENGLISH } }]);
-    await later();
 
     // The version in front goes, and the other is listed without its TMDB id: it is saved apart.
     relist(provider, { series: { [FORMATS_ENGLISH]: null, [FORMATS]: { tmdb: "" } } });
