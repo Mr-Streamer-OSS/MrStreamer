@@ -993,13 +993,10 @@ static TitleHlsResult plan(TitleHls *title, char *detail, size_t detail_size) {
     say(detail, detail_size, "The file lists no keyframes to cut at.");
     return TITLE_HLS_UNSUPPORTED;
   }
-  // Matroska says how long the file is; MP4 says how long each track is.
   int64_t end = AV_NOPTS_VALUE;
   if (title->input->duration > 0) {
     int64_t start = title->input->start_time == AV_NOPTS_VALUE ? 0 : title->input->start_time;
     end = av_rescale_q(start + title->input->duration, AV_TIME_BASE_Q, title->video_base);
-  } else if (video->duration > 0) {
-    end = (video->start_time == AV_NOPTS_VALUE ? 0 : video->start_time) + video->duration;
   }
   if (end == AV_NOPTS_VALUE) {
     say(detail, detail_size, "The file doesn't say how long it is.");
