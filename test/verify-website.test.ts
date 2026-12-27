@@ -1,15 +1,26 @@
 import { execFile } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { access, mkdtemp } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { launch, teardownWebsite } from "../.cursor/skills/verify-mrstreamer/scripts/session.ts";
 import {
   cleanUp,
   settledPage,
   settledScroll,
   waitUntil,
 } from "../.cursor/skills/verify-mrstreamer/scripts/website.ts";
+import {
+  assertUnknownAddressStatus,
+  installInterruptHandlers,
+  withAbort,
+} from "../.cursor/skills/verify-mrstreamer/scripts/website-analytics.ts";
 
 /** A page at rest whose `onFrame` runs before each animation frame. `timers` holds its live timers. */
 function fakePage(onFrame: (frame: number) => void = () => undefined) {
@@ -99,6 +110,80 @@ describe("the command", () => {
     const { stdout } = await promisify(execFile)(process.execPath, [script, "--help"]);
     expect(stdout).toContain("Usage: pnpm verify:website");
   });
+
+  it("prints website-analytics usage", async () => {
+    const script = fileURLToPath(
+      new URL("../.cursor/skills/verify-mrstreamer/scripts/website-analytics.ts", import.meta.url),
+    );
+
+    const { stdout } = await promisify(execFile)(process.execPath, [script, "--help"]);
+    expect(stdout).toContain("MR_STREAMER_SITE_ANALYTICS_RELEASE_BUILD=1");
+  });
+});
+
+describe("website analytics checks and signal teardown", () => {
+  it("requires HTTP 404 for unknown addresses", () => {
+    expect(() => assertUnknownAddressStatus(404)).not.toThrow();
+    expect(() => assertUnknownAddressStatus(200)).toThrow("HTTP 200, expected 404");
+    expect(() => assertUnknownAddressStatus(0)).toThrow("HTTP 0, expected 404");
+  });
+
+  it.each(["SIGINT", "SIGTERM"] as const)(
+    "aborts pending work and tears down owned resources on %s",
+    async (signal) => {
+      const target = new EventEmitter();
+      const abort = new AbortController();
+      const seen: NodeJS.Signals[] = [];
+      const stopListening = installInterruptHandlers(abort, (name) => seen.push(name), target);
+      const scratch = await mkdtemp(join(tmpdir(), "mrstreamer-website-analytics-"));
+      const logs: string[] = [];
+
+      const child = launch(logs, process.env)(
+        process.execPath,
+        ["-e", "setInterval(() => {}, 1000)"],
+        process.cwd(),
+      );
+
+      const server = createServer((_req, res) => res.end());
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+      let failure: unknown;
+
+      try {
+        const pending = withAbort(new Promise<void>(() => undefined), abort.signal);
+        target.emit(signal);
+        await pending;
+      } catch (error) {
+        failure = error;
+      } finally {
+        stopListening();
+
+        const cleanup = await teardownWebsite({
+          browser: undefined,
+          server: child,
+          page: undefined,
+          scratch,
+          closeExtra: () => {
+            server.close();
+            server.closeAllConnections();
+          },
+        });
+
+        expect(cleanup).toEqual({
+          browserExited: true,
+          serverExited: true,
+          scratchRemoved: true,
+          errors: [],
+        });
+      }
+
+      expect(seen).toEqual([signal]);
+      expect(String(failure)).toContain(`interrupted (${signal})`);
+      expect(target.listenerCount("SIGINT")).toBe(0);
+      expect(target.listenerCount("SIGTERM")).toBe(0);
+      await expect(access(scratch)).rejects.toThrow();
+    },
+  );
 });
 
 describe("waitUntil", () => {

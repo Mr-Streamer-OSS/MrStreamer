@@ -69,12 +69,29 @@ if [ "$*" = whoami ]; then
   echo "channels: \${CHANNELS:-no restrictions}"
   exit
 fi
-if [ "$*" = "revisions mr-streamer --arch amd64" ]; then cat revisions; exit; fi
+if [ "$*" = "revisions mr-streamer --arch amd64" ]; then
+  if [ -f delayed-edge ]; then
+    count=$(cat delayed-edge)
+    if [ "$count" -gt 0 ]; then
+      echo $((count - 1)) >delayed-edge
+      cat revisions
+      exit
+    fi
+    rm -f delayed-edge
+    echo '${candidate}latest/edge*' >>revisions
+  fi
+  cat revisions
+  exit
+fi
 echo "$*" >>writes
 case "$*" in
   "upload --release=edge mr-streamer_0.0.25_amd64.snap")
     sed 's|latest/edge\\*|latest/edge|' revisions >next && mv next revisions
-    echo '${candidate}latest/edge*' >>revisions
+    if [ -n "\${DELAYED_EDGE:-}" ]; then
+      echo "$DELAYED_EDGE" >delayed-edge
+    else
+      echo '${candidate}latest/edge*' >>revisions
+    fi
     if [ -n "\${INTERRUPTED:-}" ]; then exit 1; fi ;;
   "release mr-streamer 2 stable")
     if [ -n "\${UNCHANGED:-}" ]; then exit 0; fi
@@ -106,6 +123,21 @@ esac
     expect(run("edge").code).toBe(0);
     store(previous.replace("latest/edge*,", ""), candidate + "latest/edge");
     expect(run("stable").code).not.toBe(0);
+    expect(writes()).toEqual(["upload --release=edge mr-streamer_0.0.25_amd64.snap"]);
+  });
+
+  it("retries reading revisions after uploading to a closed Edge before failing", () => {
+    store(previous.replace("latest/edge*,", ""));
+    expect(run("edge", { DELAYED_EDGE: "2" })).toMatchObject({ code: 0 });
+    expect(readFileSync(join(dir, "output"), "utf8")).toContain("revision=2");
+    expect(writes()).toEqual(["upload --release=edge mr-streamer_0.0.25_amd64.snap"]);
+  });
+
+  it("reports Check Edge before retrying when a closed Edge never opens across retries", () => {
+    store(previous.replace("latest/edge*,", ""));
+    const result = run("edge", { DELAYED_EDGE: "5" });
+    expect(result.code).not.toBe(0);
+    expect(result.message).toContain("Check Edge before retrying");
     expect(writes()).toEqual(["upload --release=edge mr-streamer_0.0.25_amd64.snap"]);
   });
 

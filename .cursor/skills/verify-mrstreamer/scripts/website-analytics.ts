@@ -11,10 +11,11 @@ import { execFileSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
+import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { connect, type Page } from "../../../../apps/desktop/test/e2e/app.ts";
 import {
@@ -63,12 +64,72 @@ const COOKIELESS = "$posthog_cookieless";
 /** The long guide whose measurements the run causes and checks. */
 const MEASURED = "/docs/movies-and-series";
 
-if (process.argv.includes("--help")) {
-  console.log(
-    "Usage: MR_STREAMER_SITE_ANALYTICS_RELEASE_BUILD=1 MR_STREAMER_SITE_ANALYTICS_HOST=https://eu.i.posthog.com MR_STREAMER_SITE_ANALYTICS_PROJECT_TOKEN=phc_mrstreamer_verification pnpm build:marketing, then xvfb-run -a node .cursor/skills/verify-mrstreamer/scripts/website-analytics.ts. Proof stays in .local/verification/website-analytics-<unique>/.",
-  );
-} else {
-  await run();
+/** Unknown addresses must return HTTP 404 rather than silently succeeding with another status. */
+export function assertUnknownAddressStatus(status: number): void {
+  if (status !== 404) throw new Error(`Unknown address answered HTTP ${status}, expected 404.`);
+}
+
+interface SignalTarget {
+  once(signal: NodeJS.Signals, listener: () => void): void;
+  off(signal: NodeJS.Signals, listener: () => void): void;
+}
+
+/**
+ * Aborts `controller` on SIGINT/SIGTERM so `finally` tears down owned servers, browser and temp
+ * directory before exiting, and returns a disposer to remove the listeners.
+ */
+export function installInterruptHandlers(
+  controller: AbortController,
+  onSignal?: (signal: NodeJS.Signals) => void,
+  target: SignalTarget = process,
+): () => void {
+  const handle = (signal: NodeJS.Signals) => {
+    onSignal?.(signal);
+
+    if (!controller.signal.aborted)
+      controller.abort(new Error(`Website analytics verification interrupted (${signal}).`));
+  };
+
+  const onSigint = () => handle("SIGINT");
+  const onSigterm = () => handle("SIGTERM");
+  target.once("SIGINT", onSigint);
+  target.once("SIGTERM", onSigterm);
+
+  return () => {
+    target.off("SIGINT", onSigint);
+    target.off("SIGTERM", onSigterm);
+  };
+}
+
+/** Rejects immediately with `signal.reason` if `signal` aborts before `promise` settles. */
+export function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+// By path, as Node 24.0 and 24.1 have no import.meta.main. Node resolves links in its own URL only.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes("--help")) {
+    console.log(
+      "Usage: MR_STREAMER_SITE_ANALYTICS_RELEASE_BUILD=1 MR_STREAMER_SITE_ANALYTICS_HOST=https://eu.i.posthog.com MR_STREAMER_SITE_ANALYTICS_PROJECT_TOKEN=phc_mrstreamer_verification pnpm build:marketing, then xvfb-run -a node .cursor/skills/verify-mrstreamer/scripts/website-analytics.ts. Proof stays in .local/verification/website-analytics-<unique>/.",
+    );
+  } else {
+    await run();
+  }
 }
 
 interface Capture {
@@ -127,10 +188,6 @@ async function run() {
   };
 
   const key = /"(phc_[A-Za-z0-9_-]+)"/.exec(bundle)?.[1] ?? "";
-  await mkdir(join(root, ".local/verification"), { recursive: true });
-  const evidence = await mkdtemp(join(root, ".local/verification/website-analytics-"));
-  const scratch = await mkdtemp(join(tmpdir(), "mrstreamer-website-analytics-"));
-  const profile = join(scratch, "profile");
   const logs: string[] = [];
   const actions: { action: string; at: string }[] = [];
 
@@ -166,6 +223,13 @@ async function run() {
     throw new Error(
       `The package routes /ingest wrongly: ${JSON.stringify(observed["packagedRoutes"])}`,
     );
+  await mkdir(join(root, ".local/verification"), { recursive: true });
+  const evidence = await mkdtemp(join(root, ".local/verification/website-analytics-"));
+  const scratch = await mkdtemp(join(tmpdir(), "mrstreamer-website-analytics-"));
+  const profile = join(scratch, "profile");
+  const abort = new AbortController();
+  const stopOnSignal = installInterruptHandlers(abort);
+  const delay = (ms: number) => sleep(ms, undefined, { signal: abort.signal });
   const captures: Capture[] = [];
   const refusedTunnels: string[] = [];
   let hold = false;
@@ -190,7 +254,16 @@ async function run() {
 
   const wait = async (check: () => Promise<boolean> | boolean, what: string, tries = 100) => {
     for (let attempt = 0; attempt < tries; attempt++) {
-      if (await Promise.resolve(check()).catch(() => false)) return;
+      abort.signal.throwIfAborted();
+
+      const ready = await withAbort(
+        Promise.resolve()
+          .then(check)
+          .catch(() => false),
+        abort.signal,
+      );
+
+      if (ready) return;
       await delay(100);
     }
 
@@ -285,7 +358,12 @@ async function run() {
     const origin = `http://127.0.0.1:${serverPort}`;
     server = startPreview(runChild, marketing, serverPort);
     await wait(
-      async () => (await fetch(origin, { signal: AbortSignal.timeout(1000) })).ok,
+      async () =>
+        (
+          await fetch(origin, {
+            signal: AbortSignal.any([AbortSignal.timeout(1000), abort.signal]),
+          })
+        ).ok,
       "preview",
     );
     const shell = join(scratch, "browser.cjs");
@@ -327,7 +405,10 @@ app.on('window-all-closed', () => app.quit());
       return page;
     };
 
-    const send = cdpSend(live);
+    const sendRaw = cdpSend(live, abort.signal);
+
+    const send: typeof sendRaw = (method, params) =>
+      withAbort(sendRaw(method, params), abort.signal);
 
     const open = async (start: string) => {
       browser = runChild(
@@ -343,7 +424,7 @@ app.on('window-all-closed', () => app.quit());
         root,
         { VERIFY_START: start },
       );
-      page = await connect(browserPort);
+      page = await withAbort(connect(browserPort, "page", { app: browser }), abort.signal);
       const livePage = page;
       await wait(
         () =>
@@ -360,7 +441,8 @@ app.on('window-all-closed', () => app.quit());
       ]);
     };
 
-    const evaluate = <T>(expression: string) => live().evaluate<T>(expression);
+    const evaluate = <T>(expression: string) =>
+      withAbort(live().evaluate<T>(expression), abort.signal);
 
     const shot = async (name: string) => {
       await evaluate(
@@ -930,9 +1012,13 @@ app.on('window-all-closed', () => app.quit());
       () => captures.some((c) => c.raw.includes('"$pageview"') && c.raw.includes('"/404"')),
       "404 view",
     );
-    observed["unknownAddressStatus"] = await evaluate<number>(
+
+    const unknownAddressStatus = await evaluate<number>(
       "performance.getEntriesByType('navigation')[0]?.responseStatus ?? 0",
     );
+
+    observed["unknownAddressStatus"] = unknownAddressStatus;
+    assertUnknownAddressStatus(unknownAddressStatus);
 
     // 7. GPC, Do Not Track and failing storage keep a stored on from sending.
     const refusals = {
@@ -1209,7 +1295,8 @@ app.on('window-all-closed', () => app.quit());
     ];
   } catch (error) {
     failure = error;
-    await saveFailureShot(page, evidence);
+
+    if (!abort.signal.aborted) await saveFailureShot(page, evidence);
   } finally {
     const cleanup = await teardownWebsite({
       browser,
@@ -1217,11 +1304,15 @@ app.on('window-all-closed', () => app.quit());
       page,
       scratch,
       closeExtra: () => {
-        for (const owned of servers) owned.close();
+        for (const owned of servers) {
+          owned.close();
+          owned.closeAllConnections?.();
+        }
       },
     });
 
     if (cleanup.errors.length) failure ??= new Error(cleanup.errors.join("\n"));
+    stopOnSignal();
     await writeFile(join(evidence, "session.log"), logs.join(""));
     await writeFile(
       join(evidence, "proof.json"),

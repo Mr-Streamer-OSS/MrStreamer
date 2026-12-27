@@ -13,6 +13,12 @@ import type { Driver } from "./language.ts";
 const AUTOPLAY = `document.querySelector('[role=checkbox][aria-label="Next episode"]')`;
 const LANGUAGE = `document.querySelector('main section select:has(option[value="en-US"])')`;
 
+/** End-of-episode text scoped to the title player view, excluding Settings. */
+export const TITLE_TEXT = "document.querySelector('[data-view=title]')?.innerText ?? ''";
+
+/** The end-of-episode Next episode action button inside the title player view, outside Settings. */
+export const NEXT_EPISODE_ACTION = byText("[data-view=title] button", "Next episode");
+
 export async function nextEpisodeScenario(
   d: Driver,
   files: () => { requests: number; mostAtOnce: number; streams: number; active: number },
@@ -29,7 +35,7 @@ export async function nextEpisodeScenario(
       return reply.value.preferences;
     })()`);
 
-  const endText = () => d.evaluate<string>("document.body.innerText");
+  const endText = () => d.evaluate<string>(TITLE_TEXT);
 
   const media = () =>
     d.evaluate(`(() => {
@@ -181,7 +187,7 @@ export async function nextEpisodeScenario(
   // The real video ended behind Settings. Its next episode must wait for release.
   await new Promise((resolve) => setTimeout(resolve, 1200));
   expect(files().requests === instantFiles.requests, "Instant opened behind Settings");
-  expect((await endText()).includes("Next episode"), "Held Instant has no Next episode action");
+  expect(await d.exists(NEXT_EPISODE_ACTION), "Held Instant has no Next episode action");
   expect(!(await endText()).includes("Plays in 0"), "Held Instant displays a zero countdown");
   await d.capture("instant-held");
   const releasedAt = Date.now();

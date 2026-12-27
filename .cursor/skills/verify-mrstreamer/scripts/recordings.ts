@@ -149,6 +149,35 @@ interface RecordingFixture {
   streams(): { requests: number; active: number };
 }
 
+/**
+ * Lower bound in seconds for a recording row's saved resume position ("at 20 s", "at 1 min",
+ * "at 1 h 5 min", "at 1:05", etc.). Throws when no resume position can be parsed.
+ */
+export function resumePlaceSeconds(row: string): number {
+  const clock = /\bat (\d+):(\d{2})(?::(\d{2}))?\b/.exec(row);
+
+  if (clock) {
+    return clock[3] !== undefined
+      ? Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3])
+      : Number(clock[1]) * 60 + Number(clock[2]);
+  }
+
+  const units =
+    /\bat (?:(\d+)\s*h(?:\s+(\d+)\s*min)?(?:\s+(\d+)\s*s)?|(\d+)\s*min(?:\s+(\d+)\s*s)?|(\d+)\s*s)\b/.exec(
+      row,
+    );
+
+  if (units) {
+    const hours = Number(units[1] ?? 0);
+    const minutes = Number(units[2] ?? units[4] ?? 0);
+    const seconds = Number(units[3] ?? units[5] ?? units[6] ?? 0);
+
+    return hours * 3600 + minutes * 60 + seconds;
+  }
+
+  throw new Error(`Could not parse resume position from recording row: ${JSON.stringify(row)}`);
+}
+
 export async function recordingsScenario(d: Driver, fixture: RecordingFixture) {
   await size(d, 1280, 800);
   // The channel plays from Search, then previews behind Live TV.
@@ -272,7 +301,8 @@ export async function recordingsScenario(d: Driver, fixture: RecordingFixture) {
     60_000,
   );
   d.observed["resumedAt"] = await titleState(d);
-  const place = Number(/at (\d+) s/.exec(String(d.observed["stoppedRow"]))?.[1] ?? 0);
+  const place = resumePlaceSeconds(String(d.observed["stoppedRow"]));
+  expect(place > 0, "Saved resume position was not above 0 s", d.observed["stoppedRow"]);
   expect(
     (d.observed["resumedAt"] as { time: number }).time >= place - 6,
     "It didn't go on from where it was left",
