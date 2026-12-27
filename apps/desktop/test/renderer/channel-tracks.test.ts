@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import type { ChannelTracks, SubtitleTrack } from "@mrstreamer/contracts/playback";
 import { selectProfileOwner } from "../../src/renderer/src/lib/ipc.ts";
-import { player, rememberSubtitles } from "../../src/renderer/src/player/player.ts";
+import { player } from "../../src/renderer/src/player/player.ts";
+import { rememberSubtitles } from "../../src/renderer/src/player/subtitle-preferences.ts";
 import { addTextCue, subtitleLayer } from "../../src/renderer/src/player/subtitles.ts";
 
 const channel = (id: string): LiveChannel => ({

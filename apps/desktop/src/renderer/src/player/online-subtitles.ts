@@ -35,8 +35,8 @@ const empty = {
 const store = createStore<SearchState>(() => empty);
 let request = 0;
 
-export function useOnlineSubtitles<T>(select: (state: SearchState) => T): T {
-  return useStore(store, select);
+export function useOnlineSubtitles(): SearchState {
+  return useStore(store);
 }
 
 export const onlineSubtitles = {

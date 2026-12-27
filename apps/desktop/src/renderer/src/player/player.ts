@@ -110,10 +110,6 @@ import { rememberSubtitles } from "./subtitle-preferences.ts";
 import { hydrateSubtitleLook } from "./subtitle-look.ts";
 import { defined } from "@mrstreamer/core/defined";
 
-export { STABLE_PLAYBACK_MS } from "./recovery-policy.ts";
-
-export { rememberSubtitles } from "./subtitle-preferences.ts";
-
 import {
   addTextCue,
   clearSubtitles,
@@ -1778,7 +1774,6 @@ function createLiveController(video: HTMLVideoElement) {
     if (change) shown.presenter.show(change);
   }
 
-  /** Shows `track`, or nothing. */
   function choose(track: SubtitleTrack | null): void {
     store.setState({ subtitle: track });
 

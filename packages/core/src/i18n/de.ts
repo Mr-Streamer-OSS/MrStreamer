@@ -55,7 +55,6 @@ export const de: Translation = {
     "Der Profilwechsel ist noch nicht verfügbar.",
   "Finish deleting the pending profile before erasing a source.":
     "Schließe das Löschen des Profils ab, bevor du eine Quelle löschst.",
-  "Profile isolation is not ready.": "Profile sind noch nicht verfügbar.",
   "Viewing profile changed; retry this subtitle choice.":
     "Das Profil wurde gewechselt. Wähle die Untertitel erneut.",
 

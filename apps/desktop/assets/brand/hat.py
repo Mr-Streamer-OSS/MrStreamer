@@ -45,10 +45,6 @@ def quad(p0, p1, p2, steps):
     return out
 
 
-def reset():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-
-
 def material(name, color, roughness, coat=0.0, sheen=0.0):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
@@ -64,7 +60,7 @@ def material(name, color, roughness, coat=0.0, sheen=0.0):
     return m
 
 
-def revolve(name, profile, segments=256, close_top=False):
+def revolve(name, profile, segments=256):
     """A surface of revolution from (radius, z) points, scaled to an oval in depth."""
     mesh = bpy.data.meshes.new(name)
     bm = bmesh.new()
@@ -79,8 +75,6 @@ def revolve(name, profile, segments=256, close_top=False):
         for i in range(segments):
             j = (i + 1) % segments
             bm.faces.new((upper[i], upper[j], lower[j], lower[i]))
-    if close_top:
-        bm.faces.new(list(reversed(rings[0])))
     bm.normal_update()
     bm.to_mesh(mesh)
     bm.free()
@@ -103,7 +97,7 @@ def crown_profile():
 
 def build_crown(white):
     profile = crown_profile()
-    crown = revolve("crown", profile[1:], close_top=False)
+    crown = revolve("crown", profile[1:])
     # Close the top with a fan to the centre point.
     bm = bmesh.new()
     bm.from_mesh(crown.data)
@@ -137,7 +131,6 @@ def build_band(black):
         front = max(0.0, -v.co.y / (radius_at(64) * DEPTH))
         v.co.z -= 0.2 * front**2
     band.data.materials.append(black)
-    return band
 
 
 def build_brim(white):
@@ -179,7 +172,6 @@ def build_brim(white):
     bevel.width = 0.06
     bevel.segments = 4
     brim.data.materials.append(white)
-    return brim
 
 
 def cut_play(crown):
@@ -217,22 +209,19 @@ def cut_play(crown):
     crown.modifiers.clear()
     crown.data = mesh
     mesh.set_sharp_from_angle(angle=math.radians(30))
-    return play
 
 
-def light(name, kind, location, energy, size, color=(1, 1, 1)):
-    data = bpy.data.lights.new(name, kind)
+def light(name, location, energy, size, color=(1, 1, 1)):
+    data = bpy.data.lights.new(name, "AREA")
     data.energy = energy
     data.color = color
-    if kind == "AREA":
-        data.shape = "DISK"
-        data.size = size
+    data.shape = "DISK"
+    data.size = size
     obj = bpy.data.objects.new(name, data)
     bpy.context.collection.objects.link(obj)
     obj.location = location
     direction = Vector((0, 0, 3.2)) - Vector(location)
     obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
-    return obj
 
 
 def scene_setup():
@@ -267,21 +256,20 @@ def camera(scene):
     target = Vector((0, 0, 3.3))
     cam.location = Vector((distance * math.sin(yaw), -distance * math.cos(yaw), height))
     cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
-    return cam
 
 
-reset()
+bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = scene_setup()
 white = material("white satin", (0.9, 0.9, 0.89), 0.3, coat=0.35, sheen=0.25)
 black = material("black satin", (0.008, 0.008, 0.009), 0.32, coat=0.4)
 crown = build_crown(white)
-band = build_band(black)
-brim = build_brim(white)
+build_band(black)
+build_brim(white)
 cut_play(crown)
-light("key", "AREA", (-9, -7, 13), 2200, 6)
-light("fill", "AREA", (10, -9, 3), 120, 12, (0.9, 0.94, 1))
-light("rim", "AREA", (7, 8, 10), 2600, 4)
-light("rim left", "AREA", (-8, 7, 6), 1400, 4)
+light("key", (-9, -7, 13), 2200, 6)
+light("fill", (10, -9, 3), 120, 12, (0.9, 0.94, 1))
+light("rim", (7, 8, 10), 2600, 4)
+light("rim left", (-8, 7, 6), 1400, 4)
 camera(scene)
 scene.render.filepath = args.out
 bpy.ops.render.render(write_still=True)

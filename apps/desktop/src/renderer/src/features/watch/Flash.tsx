@@ -10,8 +10,6 @@ import { usePlayer } from "../../player/player.ts";
 import { CloseMessage, useClosed } from "./CloseMessage.tsx";
 import { flash, useFlash } from "./flash-state.ts";
 
-export { flash, flashNote } from "./flash-state.ts";
-
 const SHOWN_MS = 1500;
 
 export function Flash() {

@@ -130,7 +130,6 @@ export function writeStorage(path: string, storage: KeptStorage): Promise<void> 
   return writeJsonFile(path, { version: VERSION, ...storage });
 }
 
-/** A schedule as kept. */
 export type KeptSchedule = {
   readonly id: string;
   readonly plan: RecordingPlan;
@@ -198,7 +197,6 @@ async function readOurs<S, A>(
   }
 }
 
-/** Reads recordings.json at `path`. */
 export function readRecordings(path: string): Promise<Read<StoredRecording>> {
   return readOurs(path, File(), (parsed) => ({
     version: parsed.version,
@@ -210,7 +208,6 @@ export function readRecordings(path: string): Promise<Read<StoredRecording>> {
   }));
 }
 
-/** Reads schedules.json at `path`. */
 export function readSchedules(path: string): Promise<Read<KeptSchedule>> {
   return readOurs(path, Schedules(), (parsed) => ({
     version: parsed.version,

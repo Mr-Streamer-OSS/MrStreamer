@@ -54,7 +54,6 @@ export const es: Translation = {
     "El cambio de perfil aún no está disponible.",
   "Finish deleting the pending profile before erasing a source.":
     "Termina de eliminar el perfil antes de borrar una fuente.",
-  "Profile isolation is not ready.": "Los perfiles aún no están disponibles.",
   "Viewing profile changed; retry this subtitle choice.":
     "El perfil ha cambiado. Vuelve a elegir los subtítulos.",
 

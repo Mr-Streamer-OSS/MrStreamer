@@ -64,7 +64,7 @@ function words(progress: Progress): string {
 }
 
 /** What the notice says, in the window's language; `quiet` unless it tells of a transfer or a failure. */
-export type DownloadsStatus = { readonly text: string; readonly quiet: boolean };
+type DownloadsStatus = { readonly text: string; readonly quiet: boolean };
 
 /** What the notice says now, or null while there is nothing to say. */
 export function useDownloadsStatus(): DownloadsStatus | null {

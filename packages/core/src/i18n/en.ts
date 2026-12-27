@@ -55,7 +55,6 @@ export const en = {
     "Profile switching is not enabled until interactive isolation is ready.",
   "Finish deleting the pending profile before erasing a source.":
     "Finish deleting the pending profile before erasing a source.",
-  "Profile isolation is not ready.": "Profile isolation is not ready.",
   "Viewing profile changed; retry this subtitle choice.":
     "Viewing profile changed; retry this subtitle choice.",
 

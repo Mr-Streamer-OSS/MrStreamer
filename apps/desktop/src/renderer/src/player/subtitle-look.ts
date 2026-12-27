@@ -15,7 +15,7 @@ export function hydrateSubtitleLook(look: SubtitleLook): void {
 /** Merge against the latest intent across editors. Superseded failures have no feedback. */
 export async function updateSubtitleLook(
   patch: Partial<SubtitleLook>,
-  { client, onError }: { client?: QueryClient; onError?: (cause: unknown) => void } = {},
+  { client }: { client?: QueryClient } = {},
 ): Promise<void> {
   const next = {
     ...(pending ?? currentPreferences(client)?.subtitleLook ?? DEFAULT_SUBTITLE_LOOK),
@@ -40,7 +40,6 @@ export async function updateSubtitleLook(
       if (pending === next) {
         pending = null;
         setSubtitleLook(currentPreferences(client)?.subtitleLook ?? DEFAULT_SUBTITLE_LOOK);
-        onError?.(error);
         throw error;
       }
     }

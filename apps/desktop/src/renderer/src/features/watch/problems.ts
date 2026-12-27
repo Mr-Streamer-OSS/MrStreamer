@@ -12,7 +12,8 @@ import { describeError } from "../../lib/errors.ts";
 import { clockTime } from "../../lib/format.ts";
 import { qualityChoices } from "../../lib/quality.ts";
 import { outputs } from "../../player/output.ts";
-import { STABLE_PLAYBACK_MS, type PlaybackProblem, type PlayerState } from "../../player/player.ts";
+import type { PlaybackProblem, PlayerState } from "../../player/player.ts";
+import { STABLE_PLAYBACK_MS } from "../../player/recovery-policy.ts";
 import { receiverProblem } from "./Output.tsx";
 
 export type FailedPhase = Extract<PlayerState["phase"], { kind: "failed" }>;

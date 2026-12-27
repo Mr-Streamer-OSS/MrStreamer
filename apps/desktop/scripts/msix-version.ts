@@ -5,9 +5,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import { type } from "arktype";
 import { packageVersion } from "@mrstreamer/contracts/package-version";
 
-// package-receipt.ts checks a Store receipt's package version with it.
-export { packageVersion };
-
 /** Sets the version in the manifest electron-builder wrote, from the app's package.json. */
 export default async function setPackageVersion(manifestPath: string): Promise<void> {
   const app = type({ version: "string" }).assert(

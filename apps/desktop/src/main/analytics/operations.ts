@@ -2,9 +2,6 @@ import { appFailure, streamFailure, type AnalyticsFailure } from "@mrstreamer/co
 import type { DownloadFailure } from "@mrstreamer/contracts/downloads";
 import type { CheckFailure } from "@mrstreamer/contracts/updates";
 
-// The playback classifiers live in contracts, shared with the iOS app.
-export { appFailure, streamFailure };
-
 export type OperationOutcome = "success" | "failed" | "interrupted";
 
 /** A start returns its consent-bound terminal note. No request data crosses this port. */

@@ -1435,7 +1435,7 @@ async function start(): Promise<void> {
         },
       }),
       ...reminderHandlers({ reminders }),
-      ...profileHandlers({ profiles, sessions: profileSessions, enabled: true }),
+      ...profileHandlers({ profiles, sessions: profileSessions }),
       ...recordingHandlers({
         recordings,
         library,
