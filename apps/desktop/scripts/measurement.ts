@@ -45,7 +45,6 @@ const Result = type({
     node: "string",
     electron: "string",
     ffmpeg: "string",
-    "fixtureFfmpeg?": "string",
     "playerFfmpeg?": "string",
     "appVersion?": "string",
     "buildHashScope?": "string",
@@ -135,18 +134,15 @@ export function environment(
     loadAverage: loadavg(),
     node: process.version,
     electron: options.electron ?? "not-used",
-    // Compatibility alias: this has always measured the fixture encoder, not the player bundle.
+    // The fixture encoder, not the player bundle.
     ffmpeg: fixtureFfmpeg,
-    fixtureFfmpeg,
     playerFfmpeg,
     appVersion: builtCheckout
-      ? String(
-          (
-            JSON.parse(readFileSync(resolve(options.appDirectory!, "package.json"), "utf8")) as {
-              version: string;
-            }
-          ).version,
-        )
+      ? (
+          JSON.parse(readFileSync(resolve(options.appDirectory!, "package.json"), "utf8")) as {
+            version: string;
+          }
+        ).version
       : "unavailable",
     revision:
       options.revision ??
@@ -411,12 +407,6 @@ export const validateMeasurement = Result.pipe((result) => {
   )
     throw new Error("Invalid environment metadata");
 
-  if (
-    result.environment.fixtureFfmpeg !== undefined &&
-    result.environment.fixtureFfmpeg !== result.environment.ffmpeg
-  )
-    throw new Error("Fixture FFmpeg alias mismatch");
-
   for (const observation of result.observations ?? [])
     if (
       Object.values(observation).some(
@@ -610,7 +600,6 @@ export function compareMeasurements(baseline: unknown[], candidate: unknown[]) {
       baselineSpread: spread(a),
       candidateSpread: spread(b),
       noise,
-      observationFloor: noise,
       observedRangeGap,
       withinBuildSpread,
       insufficientSamples,
