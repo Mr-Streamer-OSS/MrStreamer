@@ -1783,6 +1783,144 @@ describe("searching the list Live TV shows", () => {
   });
 });
 
+describe("what a list search asks the guide again for", () => {
+  const FIRST = [own("1"), own("2")];
+  const LAST = [own("3"), own("4")];
+
+  const listedAs = (ids: readonly { id: string }[], tag = "") =>
+    ids.map(({ id }) => {
+      const listed = CHANNELS.find((each) => each.id === id)!;
+
+      return { ...listed, title: listed.title + tag };
+    });
+
+  /** Live TV on a category of two channels, next to another category of two. */
+  async function categories() {
+    const p = await live();
+    ipc.always("guide.cancelSearch", null);
+    await act(async () => {
+      p.client.setQueryData(
+        queries.categories().queryKey,
+        ["first", "last"].map((id) => ({
+          ...own(id),
+          members: [own(id)],
+          name: id,
+          title: id,
+          group: null,
+          channelCount: 2,
+        })),
+      );
+      p.client.setQueryData(browseChannels(own("first")).queryKey, browseResult(listedAs(FIRST)));
+      p.client.setQueryData(browseChannels(own("last")).queryKey, browseResult(listedAs(LAST)));
+    });
+
+    const show = (id: string) =>
+      act(async () => useUi.setState({ list: { kind: "category", category: own(id) } }));
+
+    await show("first");
+
+    return { ...p, show, asked: () => ipc.argsOf("guide.searchList") };
+  }
+
+  it("keeps the programmes found when the same channels are listed anew", async () => {
+    const p = await categories();
+    await searched(p, "quiz", ["ITV1"], { "2": laterMatch("Pub Quiz") });
+
+    const listed = holdCurrentBrowse();
+    await updateCatalogue(SUBSCRIPTION, CHANNELS.length);
+    listed.resolve(browseResult(listedAs(FIRST, " HD")));
+
+    // A second search would never be answered here, and this name alone doesn't match.
+    await ready(() => expect(p.names()).toEqual(["ITV1 HD"]));
+    expect(p.text()).toContain("Pub Quiz");
+    await settled(150);
+    expect(p.names()).toEqual(["ITV1 HD"]);
+    expect(p.asked()).toHaveLength(1);
+  });
+
+  it("asks for another list of as many channels, and drops the search still under way", async () => {
+    const p = await categories();
+    const first = ipc.hold("guide.searchList");
+    await p.type("quiz");
+    await ready(() => expect(p.asked()).toHaveLength(1));
+
+    const last = ipc.hold("guide.searchList");
+    await act(async () =>
+      p.client.setQueryData(browseChannels(own("first")).queryKey, browseResult(listedAs(LAST))),
+    );
+    await ready(() => expect(p.asked().map(({ channels }) => channels)).toEqual([FIRST, LAST]));
+    expect(ipc.argsOf("guide.cancelSearch")).toEqual([p.asked()[0]!.request]);
+
+    first.resolve(found({ "3": laterMatch("Late answer") }));
+    last.resolve(found({ "4": laterMatch("Pub Quiz") }));
+    await ready(() => expect(p.names()).toEqual(["BBC News"]));
+    await settled();
+    expect(p.names()).toEqual(["BBC News"]);
+  });
+
+  it("asks again when the same channels come in another order", async () => {
+    const p = await categories();
+    await searched(p, "quiz", ["ITV1"], { "2": laterMatch("Pub Quiz") });
+
+    await act(async () =>
+      p.client.setQueryData(
+        browseChannels(own("first")).queryKey,
+        browseResult(listedAs(FIRST.toReversed())),
+      ),
+    );
+    await ready(() =>
+      expect(p.asked().map(({ channels }) => channels)).toEqual([FIRST, FIRST.toReversed()]),
+    );
+  });
+
+  it("shows an earlier list's fresh answer at once, also when its channels were listed anew", async () => {
+    const p = await categories();
+    await searched(p, "quiz", ["ITV1"], { "2": laterMatch("Pub Quiz") });
+    await p.show("last");
+    await searched(p, "quiz", ["BBC News"], { "4": laterMatch("News Quiz") });
+
+    await act(async () =>
+      p.client.setQueryData(
+        browseChannels(own("first")).queryKey,
+        browseResult(listedAs(FIRST, " HD")),
+      ),
+    );
+    await p.show("first");
+    await p.type("quiz");
+    await ready(() => expect(p.names()).toEqual(["ITV1 HD"]));
+    expect(p.text()).toContain("Pub Quiz");
+    expect(p.asked()).toHaveLength(2);
+  });
+
+  it("asks a new guide once for the open search, with its rows kept, and for others as they return", async () => {
+    const p = await categories();
+    const stopGuide = syncGuideUpdates(p.client);
+
+    try {
+      await searched(p, "drama", ["BBC One"], { "1": laterMatch("Drama") });
+      await searched(p, "quiz", ["ITV1"], { "2": laterMatch("Pub Quiz") });
+
+      const refreshed = ipc.hold("guide.searchList");
+      await act(async () => ipc.emit("guide.updated", null));
+      await ready(() =>
+        expect(p.asked().map(({ query }) => query)).toEqual(["drama", "quiz", "quiz"]),
+      );
+      expect(p.names()).toEqual(["ITV1"]);
+      refreshed.resolve(found({ "1": laterMatch("Pub Quiz") }));
+      await ready(() => expect(p.names()).toEqual(["BBC One"]));
+
+      const returned = ipc.hold("guide.searchList");
+      await p.type("drama");
+      await ready(() => expect(p.asked().at(-1)).toMatchObject({ query: "drama" }));
+      expect(p.asked()).toHaveLength(4);
+      returned.resolve(found({ "2": laterMatch("Drama") }));
+      await ready(() => expect(p.names()).toEqual(["ITV1"]));
+    } finally {
+      stopGuide();
+    }
+  });
+});
+
 it("finds joined channel spellings in Live without changing list order or programme scope", async () => {
   const p = await live([
     channel("1", "O’Brien"),

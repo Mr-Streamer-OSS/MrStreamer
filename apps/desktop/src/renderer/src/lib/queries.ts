@@ -72,6 +72,40 @@ export const savedAs = (subscriptions: readonly { readonly id: string }[] | unde
 export const rosterOf = (client: QueryClient) =>
   savedAs(client.getQueryData(queries.subscriptions().queryKey));
 
+/** How many lists keep their number: more than a viewer searches while an answer stays cached. */
+const NUMBERED_LISTS = 8;
+
+/** The lists last searched, newest first, each with the number it goes by in query keys. */
+let numberedLists: readonly { readonly channels: readonly OwnedId[]; readonly number: number }[] =
+  [];
+
+let lastListNumber = 0;
+
+/**
+ * A number that stands for a list's channels in a query key. React Query hashes a key on every
+ * render, and hashing each id of a large list takes longer than drawing its rows. The same ids in
+ * the same order have the same number, whichever array holds them; any other list has its own.
+ */
+function listNumber(channels: readonly OwnedId[]): number {
+  const [latest] = numberedLists;
+
+  if (latest?.channels === channels) return latest.number;
+
+  const known = numberedLists.find(
+    (list) =>
+      list.channels.length === channels.length &&
+      list.channels.every((channel, index) => sameOwned(channel, channels[index])),
+  );
+
+  const number = known?.number ?? ++lastListNumber;
+  numberedLists = [{ channels, number }, ...numberedLists.filter((list) => list !== known)].slice(
+    0,
+    NUMBERED_LISTS,
+  );
+
+  return number;
+}
+
 export const queries = {
   /** Every saved subscription, in the order added. Changed only by what Settings does to them. */
   subscriptions: () =>
@@ -317,7 +351,13 @@ export const queries = {
     until: number,
   ) =>
     queryOptions({
-      queryKey: ["guide", "searchList", list, query, until],
+      queryKey: [
+        "guide",
+        "searchList",
+        { ...list, channels: list.channels && listNumber(list.channels) },
+        query,
+        until,
+      ],
       queryFn: async ({ signal }) => ({
         query,
         matches: await searchCall("guide.searchList", { ...list, query, until }, signal, "live"),

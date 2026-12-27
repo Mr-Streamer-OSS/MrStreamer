@@ -214,7 +214,8 @@ export function useListSearch(
   const until = endOfDay(useNow());
   const searching = text.trim() !== "";
 
-  // Disabled queries still hash their keys on render. Empty search needs no channel scope.
+  // One array per list: its query key is worked out from it on each render. Without a search it
+  // needs no channels.
   const scope = useMemo(
     () => ({ channels: searching ? channels.map(ownedId) : [] }),
     [channels, searching],
@@ -234,7 +235,7 @@ export function useListSearch(
     enabled: visible && actionable && query !== "",
     queryKey: actionable
       ? programmeSearch.queryKey
-      : ["guide", "searchList", "paused", scope, query, until],
+      : ["guide", "searchList", "paused", query, until],
     placeholderData: (previous) => (actionable ? undefined : previous),
   });
 
