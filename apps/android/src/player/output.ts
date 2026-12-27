@@ -75,6 +75,25 @@ export function playerOutput(
   let remote = false;
   let selecting = false;
   let selectedAudio = false;
+  let activeSelect: AbortController | null = null;
+  let session = 0;
+
+  type StopReason = Exclude<Extract<OutputState, { kind: "stopped" }>["reason"], "returning">;
+
+  let interrupted: {
+    readonly controller: AbortController;
+    readonly reason: StopReason;
+    readonly observeFailed: boolean;
+  } | null = null;
+
+  let replacing: Promise<unknown> = Promise.resolve();
+
+  let restoring: {
+    readonly session: number;
+    readonly token: object;
+    readonly promise: Promise<boolean>;
+  } | null = null;
+
   // The local render may not resume until all relay readers are confirmed closed.
   let closing: Promise<void> = Promise.resolve();
   const retired = new Set<Relay>();
@@ -159,6 +178,51 @@ export function playerOutput(
     for (const listener of listeners) listener(last);
   }
 
+  function recordPosition(timeSeconds: number | null | undefined) {
+    if (!last || !admission || timeSeconds === null || timeSeconds === undefined) return;
+    last = { ...last, positionMs: Math.max(0, timeSeconds * 1000) };
+    void local.remotePosition?.(admission.attempt, last.positionMs);
+  }
+
+  function restoreLocal(tv: Tv, request: Admission, startSession: number): Promise<boolean> {
+    if (restoring?.session === startSession) return restoring.promise;
+    state.set({ kind: "stopped", tv, reason: "returning", detached: true });
+    const token = {};
+
+    const promise = (async () => {
+      try {
+        await close();
+        await replacing;
+
+        if (admission !== request || session !== startSession) return false;
+
+        const accepted =
+          (await local.localOutput?.(request.attempt, last?.positionMs ?? request.startMs)) ??
+          false;
+
+        if (admission !== request || session !== startSession) return false;
+
+        if (accepted) {
+          remote = false;
+          state.set({ kind: "local" });
+        } else state.set({ kind: "stopped", tv, reason: "restore", detached: true });
+
+        return accepted;
+      } catch {
+        if (admission === request && session === startSession)
+          state.set({ kind: "stopped", tv, reason: "restore", detached: true });
+
+        return false;
+      } finally {
+        if (restoring?.token === token) restoring = null;
+      }
+    })();
+
+    restoring = { session: startSession, token, promise };
+
+    return promise;
+  }
+
   const cast: CastOutput = {
     state,
     volume,
@@ -166,12 +230,15 @@ export function playerOutput(
       if (!admission || !last || remote || operation || selecting) return false;
       selecting = true;
       const request = admission;
+      const startSession = session;
       const controller = new AbortController();
       operation = controller;
+      activeSelect = controller;
+      interrupted = null;
       state.set({ kind: "connecting", tv });
 
-      let detached = false;
       const progress: { stage: "connect" | "preflight" | "load" } = { stage: "connect" };
+      const stopped = () => (interrupted?.controller === controller ? interrupted : null);
 
       const active = () =>
         operation === controller && admission === request && !controller.signal.aborted;
@@ -213,6 +280,7 @@ export function playerOutput(
           relay = served;
           void served.failed?.then(() => {
             if (relay !== served) return;
+            interrupted ??= { controller, reason: "failed", observeFailed: true };
             state.set({ kind: "stopped", tv, reason: "failed", detached: remote });
             void close().catch(() => {});
           });
@@ -232,6 +300,7 @@ export function playerOutput(
         stopVolume = connected.volume.subscribe(() => volume.set(connected.volume.get()));
         void connected.lost.then((reason) => {
           if (link !== connected) return;
+          interrupted ??= { controller, reason, observeFailed: true };
           state.set({ kind: "stopped", tv, reason, detached: remote });
           observe({ state: "failed", time: (last?.positionMs ?? 0) / 1000, duration: null });
           void close(false).catch(() => {});
@@ -253,7 +322,8 @@ export function playerOutput(
           playing = resolve;
         });
 
-        let latest: TvStatus | null = null;
+        const status: { latest: TvStatus | null } = { latest: null };
+
         loaded = await connected.load(
           {
             address: relay.address,
@@ -263,25 +333,35 @@ export function playerOutput(
             title: request.title ?? "",
             from: last.positionMs / 1000,
           },
-          (status) => {
+          (update) => {
             if (!active()) return;
-            latest = status;
+            status.latest =
+              update.time === null && status.latest
+                ? {
+                    ...update,
+                    time: status.latest.time,
+                    duration: update.duration ?? status.latest.duration,
+                  }
+                : update;
 
-            if (status.state === "playing") playing();
+            if (update.state === "playing") playing();
 
-            if (remote) observe(status);
+            if (remote) observe(update);
 
-            if (["failed", "stopped", "taken", "ended"].includes(status.state)) {
+            if (["failed", "stopped", "taken", "ended"].includes(update.state)) {
+              const reason =
+                update.state === "ended" || update.state === "taken" || update.state === "stopped"
+                  ? update.state
+                  : "failed";
+
+              interrupted ??= { controller, reason, observeFailed: false };
               state.set({
                 kind: "stopped",
                 tv,
-                reason:
-                  status.state === "ended" || status.state === "taken" || status.state === "stopped"
-                    ? status.state
-                    : "failed",
+                reason,
                 detached: remote,
               });
-              void close(status.state !== "taken").catch(() => {});
+              void close(update.state !== "taken").catch(() => {});
             }
           },
           controller.signal,
@@ -304,41 +384,55 @@ export function playerOutput(
 
         if (!active() || !(await local.remoteOutput?.(request.attempt)))
           throw new Error("Output changed");
-        detached = true;
+
+        // Native detached local playback; a newer admit or stop already retired this attempt.
+        if (admission !== request || session !== startSession) return false;
         remote = true;
 
-        if (!active()) throw new Error("Output changed");
+        if (!active()) {
+          await replacing;
+
+          if (admission !== request || session !== startSession) return false;
+          const stop = stopped();
+
+          if (stop) {
+            state.set({ kind: "stopped", tv, reason: stop.reason, detached: true });
+
+            if (stop.observeFailed)
+              observe({
+                state: "failed",
+                time: status.latest?.time ?? (last?.positionMs ?? 0) / 1000,
+                duration: null,
+              });
+            else if (status.latest) observe(status.latest);
+
+            return false;
+          }
+
+          // Cancelled while waiting for remoteOutput: preserve confirmed TV time and return here.
+          recordPosition(status.latest?.time);
+          await restoreLocal(tv, request, startSession);
+
+          return false;
+        }
+
         state.set({ kind: "remote", tv });
 
-        if (latest) observe(latest);
+        if (status.latest) observe(status.latest);
 
         return true;
       } catch (cause) {
         const current = active();
 
         if (!current) return false;
-        let drained = false;
 
         try {
           await close();
-          drained = true;
         } catch {
           /* The native hold remains unconfirmed. */
         }
 
-        if (detached && drained && admission === request) {
-          const restored = await local.localOutput?.(
-            request.attempt,
-            last?.positionMs ?? request.startMs,
-          );
-
-          if (restored) {
-            remote = false;
-            state.set({ kind: "local" });
-          }
-        }
-
-        if (current)
+        if (admission === request && session === startSession)
           state.set({
             kind: "refused",
             tv,
@@ -354,6 +448,7 @@ export function playerOutput(
 
         return false;
       } finally {
+        activeSelect = null;
         selecting = false;
       }
     },
@@ -364,41 +459,30 @@ export function playerOutput(
     },
     async playHere() {
       const request = admission;
-      const position = last?.positionMs ?? 0;
-      const previous = state.get();
+      const startSession = session;
+
+      if (restoring?.session === startSession) return restoring.promise;
+      let previous = state.get();
 
       if (!remote) {
         await close();
 
-        if (admission !== request) return false;
-        state.set({ kind: "local" });
+        if (admission !== request || session !== startSession) return false;
 
-        return true;
-      }
+        if (restoring?.session === startSession) return restoring.promise;
 
-      if (previous.kind === "local") return false;
-      state.set({ kind: "stopped", tv: previous.tv, reason: "returning", detached: true });
-
-      try {
-        await close();
-
-        if (!request || admission !== request) return false;
-        const accepted = (await local.localOutput?.(request.attempt, position)) ?? false;
-
-        if (admission !== request) return false;
-
-        if (accepted) {
-          remote = false;
+        if (!remote) {
           state.set({ kind: "local" });
-        } else state.set({ kind: "stopped", tv: previous.tv, reason: "restore", detached: true });
 
-        return accepted;
-      } catch {
-        if (admission === request)
-          state.set({ kind: "stopped", tv: previous.tv, reason: "restore", detached: true });
+          return true;
+        }
 
-        return false;
+        previous = state.get();
       }
+
+      if (!request || previous.kind === "local") return false;
+
+      return restoreLocal(previous.tv, request, startSession);
     },
     setVolume(level) {
       if (Number.isFinite(level)) link?.setVolume(Math.max(0, Math.min(1, level)));
@@ -408,8 +492,12 @@ export function playerOutput(
   onLeftApp(() => {
     const now = state.get();
 
-    if (now.kind === "remote" || now.kind === "connecting")
+    if (now.kind === "remote" || now.kind === "connecting") {
+      if (activeSelect)
+        interrupted ??= { controller: activeSelect, reason: "foreground", observeFailed: true };
       state.set({ kind: "stopped", tv: now.tv, reason: "foreground", detached: remote });
+    }
+
     observe({ state: "failed", time: (last?.positionMs ?? 0) / 1000, duration: null });
     void close().catch(() => {});
   });
@@ -431,6 +519,7 @@ export function playerOutput(
     addListener,
     admit(request) {
       const admit = () => {
+        session++;
         remote = false;
         admission = request;
         selectedAudio = false;
@@ -440,12 +529,23 @@ export function playerOutput(
         return local.admit(request);
       };
 
-      return operation || link || relay || retired.size > 0 ? close().then(admit) : admit();
+      if (!operation && !link && !relay && retired.size === 0) return admit();
+      const target = activeSelect;
+
+      const run = close().then(admit, (cause: unknown) => {
+        if (target) interrupted ??= { controller: target, reason: "restore", observeFailed: true };
+        throw cause;
+      });
+
+      replacing = run.catch(() => {});
+
+      return run;
     },
     stop(attempt) {
       if (admission?.attempt !== attempt) return local.stop(attempt);
 
       const stop = () => {
+        session++;
         remote = false;
         admission = null;
         state.set({ kind: "local" });
@@ -455,10 +555,14 @@ export function playerOutput(
 
       if (!operation && !link && !relay && retired.size === 0) return stop();
 
-      return close().then(stop, async (cause: unknown) => {
+      const run = close().then(stop, async (cause: unknown) => {
         await stop();
         throw cause;
       });
+
+      replacing = run.catch(() => {});
+
+      return run;
     },
     async pause(attempt) {
       if (!remote) return local.pause(attempt);
