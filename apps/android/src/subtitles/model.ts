@@ -2,6 +2,7 @@ import type { Json } from "@mrstreamer/contracts/json";
 import {
   DEFAULT_SUBTITLE_TIMING,
   SavedSubtitle,
+  SUBTITLE_FRAME_RATES,
   SubtitleTiming,
   type DownloadedSubtitle,
 } from "@mrstreamer/contracts/online-subtitles";
@@ -49,22 +50,7 @@ export interface SubtitleState {
   readonly error: SubtitleFailureReason | null;
 }
 
-const FPS = [
-  { fps: 24000 / 1001, name: "23.976" },
-  { fps: 24, name: "24" },
-  { fps: 25, name: "25" },
-];
-
-export const FRAME_RATES = [
-  { label: "Original", speed: 1 },
-  ...FPS.flatMap((from) =>
-    FPS.flatMap((to) =>
-      from === to ? [] : [{ label: `${from.name} → ${to.name} fps`, speed: from.fps / to.fps }],
-    ),
-  ),
-];
-
-export const TIMING_STEPS = [-1, -0.1, 0.1, 1] as const;
+export const FRAME_RATES = [{ label: "Original", speed: 1 }, ...SUBTITLE_FRAME_RATES];
 
 /** One play's work is cancelled before another play or selection can use it. Errors contain reasons only. */
 export function subtitleModel(options: {

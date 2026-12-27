@@ -523,6 +523,42 @@ describe("B021: state.json strict read and recovery", () => {
     },
   );
 
+  it.each([
+    ["null", null],
+    ["an array", [validState]],
+    ["text", "state"],
+    ["a subscription without its server", { ...validState, subscription: { id: "a" } }],
+    ["no recent channels", { ...validState, recent: undefined }],
+    ["recent channels that aren't text", { ...validState, recentChannels: [1] }],
+    ["a region that isn't text", { ...validState, region: 1 }],
+  ])("refuses a state.json holding %s, at launch and in the registry", async (_what, saved) => {
+    writeFileSync(docPath("state.json"), JSON.stringify(saved));
+    vi.resetModules();
+    const storage = await import("../src/storage.ts");
+    const { loadRegistry } = await import("../src/subscriptions.ts");
+
+    expect(storage.readState()).toEqual({ subscription: null, recent: [], region: null });
+    expect(storage.stateStatus()).toEqual({ kind: "failed", reason: "unreadable" });
+    expect(loadRegistry()).toEqual({ kind: "failed", reason: "corrupt" });
+  });
+
+  it.each([
+    ["as this build writes it", validState],
+    [
+      "as beta 2 wrote it, with a field this build doesn't know",
+      { subscription: validState.subscription, recent: ["10"], region: null, later: { kept: 1 } },
+    ],
+    ["with no subscription", { subscription: null, recent: [], region: null }],
+  ])("reads state.json %s whole, at launch and in the registry", async (_what, saved) => {
+    writeFileSync(docPath("state.json"), JSON.stringify(saved));
+    vi.resetModules();
+    const storage = await import("../src/storage.ts");
+    const { loadRegistry } = await import("../src/subscriptions.ts");
+
+    expect(storage.readState()).toEqual(saved);
+    expect(loadRegistry()).toEqual({ kind: "absent", legacyState: saved });
+  });
+
   it("never falls back past corrupt state.json and treats cut-short first-save .next as missing while refusing wrong-shape .next", async () => {
     writeFileSync(docPath("state.json"), "{corrupt primary");
     writeFileSync(docPath("state.json.next"), JSON.stringify(validState));

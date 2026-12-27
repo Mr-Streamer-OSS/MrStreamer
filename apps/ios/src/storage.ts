@@ -1,12 +1,11 @@
 import { AppFailure } from "@mrstreamer/contracts/errors";
-import type { Json } from "@mrstreamer/contracts/json";
+import { isJsonObject, type Json } from "@mrstreamer/contracts/json";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import type { Title } from "@mrstreamer/contracts/ondemand";
 import type { FileRead } from "@mrstreamer/contracts/persisted-file";
 import { ownedId, sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
 import { type } from "arktype";
 import {
-  isJsonObject,
   isNewerVersion,
   readJsonResult,
   writeJson,
@@ -22,7 +21,7 @@ import { store, useStore } from "./store.ts";
 // An unreadable, malformed or newer state.json is kept untouched on disk, refuses writes, surfaces
 // a retryable status, and reloads cleanly once readable again.
 
-const State = lazy(() =>
+export const State = lazy(() =>
   type({
     /**
      * The subscription private beta 2 knew, the first added: kept for an older build to show,

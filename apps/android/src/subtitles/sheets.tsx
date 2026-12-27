@@ -1,6 +1,7 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import {
   DEFAULT_SUBTITLE_TIMING,
+  SUBTITLE_TIMING_STEPS,
   type SubtitleTiming,
 } from "@mrstreamer/contracts/online-subtitles";
 import { languageName } from "@mrstreamer/core/ondemand/tracks";
@@ -17,7 +18,7 @@ import { useKeyboardFocus } from "../ui/focus.ts";
 import type { IconName } from "../ui/icon-button.tsx";
 import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
-import { FRAME_RATES, TIMING_STEPS, type SubtitleModel } from "./model.ts";
+import { FRAME_RATES, type SubtitleModel } from "./model.ts";
 import type { SubtitleFailureReason } from "./service.ts";
 
 // Paper A's online subtitles in Watch ("Android online subtitles"): the downloaded subtitle, Find
@@ -254,7 +255,7 @@ function Timing({
       <View
         style={{ minHeight: 64, flexDirection: "row", alignItems: "center", paddingHorizontal: 12 }}
       >
-        {TIMING_STEPS.map((step, index) => (
+        {SUBTITLE_TIMING_STEPS.map((step, index) => (
           <Step
             key={step}
             label={

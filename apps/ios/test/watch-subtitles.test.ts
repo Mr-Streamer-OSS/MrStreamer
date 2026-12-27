@@ -248,10 +248,27 @@ describe("Watch's online subtitles", () => {
     await pick(await openSubtitles(), "Find online");
     await pick(sheets.at(-1)!, "Movie.2001");
     await pick(await openSubtitles(), "Adjust timing");
+    expect(sheets.at(-1)?.options).toEqual([
+      "1 s earlier",
+      "0.1 s earlier",
+      "0.1 s later",
+      "1 s later",
+      "Frame rate",
+      "Done",
+    ]);
     await pick(sheets.at(-1)!, "Frame rate");
     const rates = sheets.at(-1)!;
     expect(rates.message).toBe("Subtitle fps → video fps");
-    expect(rates.options[0]).toBe("✓ Original");
+    expect(rates.options).toEqual([
+      "✓ Original",
+      "23.976 → 24 fps",
+      "23.976 → 25 fps",
+      "24 → 23.976 fps",
+      "24 → 25 fps",
+      "25 → 23.976 fps",
+      "25 → 24 fps",
+      "Cancel",
+    ]);
     await pick(rates, "25 → 23.976 fps");
     expect(subtitles.shownSubtitle()?.timing.speed).toBeCloseTo(25 / (24000 / 1001));
     expect(sheets.at(-1)?.message).toBe("Frame rate 25 → 23.976 fps");
