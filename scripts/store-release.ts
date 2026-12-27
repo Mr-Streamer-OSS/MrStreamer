@@ -1,4 +1,4 @@
-import { textOf, type Json, type JsonObject } from "../packages/contracts/src/json.ts";
+import { isJsonObject, textOf, type Json } from "../packages/contracts/src/json.ts";
 // The GitHub side of a Microsoft Store submission: whether the package a release run built carries
 // the Store's identity, whether the Store jobs may run, which release it is for, and whether
 // the package a release run kept is that release's. scripts/store-submission.ts is the Microsoft
@@ -426,7 +426,7 @@ export function verifyPackage(
   if (!existsSync(`${path}.json`)) throw new Error("The artifact holds no record of the package.");
   // Records written by PowerShell, before packageRecord wrote them, may start with a byte order mark.
   const record: Json = JSON.parse(readFileSync(`${path}.json`, "utf8").replace(/^\uFEFF/, ""));
-  const recorded = isRecord(record) ? record : {};
+  const recorded = isJsonObject(record) ? record : {};
   differs("The record's release", recorded["version"], release.version);
   differs("The record's commit", recorded["commit"], release.commit);
   differs("The record's package version", recorded["packageVersion"], release.packageVersion);
@@ -447,25 +447,20 @@ export function verifyPackage(
   };
 }
 
-/** Whether `value` is a JSON object, whose fields are still to be checked. */
-export function isRecord(value: Json | undefined): value is JsonObject {
-  return value !== null && value === Object(value) && !Array.isArray(value);
-}
-
 /** The release file `release` wrote, with the package once `verify` added it. */
 export function readStoreRelease(path: string): StoreRelease {
   const file: Json = JSON.parse(readFileSync(path, "utf8"));
 
   const text = (from: Json | undefined, key: string) => {
-    const value = isRecord(from) ? textOf(from[key]) : null;
+    const value = isJsonObject(from) ? textOf(from[key]) : null;
 
     if (value === null) throw new Error(`${path} names no ${key}.`);
 
     return value;
   };
 
-  const checked = isRecord(file) ? file["package"] : undefined;
-  const run = isRecord(file) ? file["run"] : undefined;
+  const checked = isJsonObject(file) ? file["package"] : undefined;
+  const run = isJsonObject(file) ? file["run"] : undefined;
 
   return {
     version: text(file, "version"),

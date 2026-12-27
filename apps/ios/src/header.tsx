@@ -1,3 +1,4 @@
+import type { PlainKey } from "@mrstreamer/core/i18n";
 import {
   router,
   useNavigation,
@@ -148,7 +149,7 @@ export function openSearch() {
 
 const ACTIONS: readonly {
   readonly screen: "search" | "downloads" | "settings";
-  readonly label: Parameters<typeof t>[0];
+  readonly label: PlainKey;
   readonly symbol: SFSymbol;
 }[] = [
   { screen: "search", label: "Search", symbol: "magnifyingglass" },

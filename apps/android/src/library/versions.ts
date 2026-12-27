@@ -1,5 +1,5 @@
 import { type } from "arktype";
-import type { Json, JsonObject } from "@mrstreamer/contracts/json";
+import { isJsonObject, type Json, type JsonObject } from "@mrstreamer/contracts/json";
 import type { Title, TitleVersion } from "@mrstreamer/contracts/ondemand";
 import type { Decode, FileRead, FileWrite } from "@mrstreamer/contracts/persisted-file";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
@@ -30,12 +30,9 @@ interface VersionMemoryStorage {
   readonly writeJson: (name: string, value: Json) => void;
 }
 
-const isPlainObject = (value: Json | undefined): value is JsonObject =>
-  type.keywords.object.root.allows(value) && !Array.isArray(value);
-
 /** Validates `library-versions.json`: must be a JSON object, preserving unknown entries. */
 const decodeVersionPicks: Decode<JsonObject, "unreadable"> = (raw) => {
-  if (!isPlainObject(raw)) return { kind: "unreadable", error: "unreadable" };
+  if (!isJsonObject(raw)) return { kind: "unreadable", error: "unreadable" };
 
   return { kind: "read", value: Object.fromEntries(Object.entries(raw)) };
 };

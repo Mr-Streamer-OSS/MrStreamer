@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { ScrollView, Text, View, useWindowDimensions } from "react-native";
-import { useLocale } from "../guide/catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { localDay } from "../guide/guide.ts";
 import { dayLabel, programmeRange } from "../guide/present.ts";
 import { BESIDE, programmeHref } from "../guide/routes.ts";

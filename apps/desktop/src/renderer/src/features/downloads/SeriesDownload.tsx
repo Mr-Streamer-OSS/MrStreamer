@@ -7,7 +7,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Download, DownloadList } from "@mrstreamer/contracts/downloads";
 import type { SeriesDetails, TitleRef } from "@mrstreamer/contracts/ondemand";
 import type { TitleProgress, EpisodeMark } from "@mrstreamer/contracts/viewing";
-import { episodeFileVersion, seriesEpisodeOrder } from "@mrstreamer/core/ondemand/details";
+import {
+  episodeFileVersion,
+  episodeRef,
+  seriesEpisodeOrder,
+} from "@mrstreamer/core/ondemand/details";
 import { episodeStates } from "@mrstreamer/core/viewing/episodes";
 import { episodeLabel } from "@mrstreamer/core/ondemand/names";
 import { t } from "@mrstreamer/core/i18n";
@@ -19,7 +23,6 @@ import { downloadOf, downloadsQuery, transferred } from "../../lib/downloads.ts"
 import { appError, describeError } from "../../lib/errors.ts";
 import { call } from "../../lib/ipc.ts";
 import { cn } from "../../lib/utils.ts";
-import { episodeRef } from "../../player/title-player.ts";
 import { DownloadPill } from "./DownloadControls.tsx";
 
 /** In the queue, paused or not: already queued for the series' counts, and what Cancel the rest ends. */

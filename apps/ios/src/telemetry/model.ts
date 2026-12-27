@@ -1,6 +1,7 @@
 import { type } from "arktype";
 import {
   analyticsFailures,
+  captureEvent,
   type AnalyticsAction,
   type AnalyticsFeature,
 } from "@mrstreamer/contracts/analytics";
@@ -65,36 +66,23 @@ type CommonProperties = Infer<typeof Common>;
 const Day = /^\d{4}-\d{2}-\d{2}$/;
 const StreamType = lazy(() => type("'live' | 'vod'"));
 
-function event<const Name extends string, Properties extends object>(
-  name: type.Any<Name>,
-  properties: type.Any<Properties>,
-) {
-  return type({
-    uuid: "string.uuid",
-    distinct_id: "string.uuid",
-    timestamp: "string.date.iso",
-    event: name,
-    properties,
-  }).onUndeclaredKey("delete");
-}
-
 /** Every capture: one fixed name with its own fixed property set. Unknown keys are deleted. */
 export const CaptureEvent = lazy(() =>
-  event(type.unit("installation_observed"), Common())
+  captureEvent(type.unit("installation_observed"), Common())
     .or(
-      event(
+      captureEvent(
         type.unit("app_active_day"),
         Common().merge({ activity_date: Day }).onUndeclaredKey("delete"),
       ),
     )
     .or(
-      event(
+      captureEvent(
         type.unit("stream_started"),
         Common().merge({ stream_type: StreamType() }).onUndeclaredKey("delete"),
       ),
     )
     .or(
-      event(
+      captureEvent(
         type.unit("stream_stopped"),
         Common()
           .merge({
@@ -108,16 +96,16 @@ export const CaptureEvent = lazy(() =>
       ),
     )
     .or(
-      event(
+      captureEvent(
         type.unit("stream_error"),
         Common()
           .merge({ stream_type: StreamType(), error_type: type.enumerated(...analyticsFailures) })
           .onUndeclaredKey("delete"),
       ),
     )
-    .or(event(type.enumerated(...iosActions), Common()))
+    .or(captureEvent(type.enumerated(...iosActions), Common()))
     .or(
-      event(
+      captureEvent(
         type.unit("feature_opened"),
         Common()
           .merge({ feature: type.enumerated(...iosFeatures) })

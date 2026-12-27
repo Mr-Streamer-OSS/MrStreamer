@@ -8,7 +8,7 @@ import {
   type AndroidAction,
   type AndroidFeature,
 } from "./model.ts";
-import type { CaptureTransport } from "./transport.ts";
+import type { CaptureTransport } from "@mrstreamer/mobile/telemetry/transport";
 
 /** Android's current observations only. Every queued event must hold on disk before delivery. */
 export function androidAnalytics(ports: {
@@ -17,7 +17,7 @@ export function androidAnalytics(ports: {
   readonly revocation?: { load(): boolean; save(pending: boolean): boolean };
   readonly uuid: () => string;
   readonly build: AndroidBuild;
-  readonly transport: CaptureTransport | null;
+  readonly transport: Pick<CaptureTransport<CaptureEvent>, "send"> | null;
 }) {
   const consent = statisticsConsent<CaptureEvent>({
     load() {

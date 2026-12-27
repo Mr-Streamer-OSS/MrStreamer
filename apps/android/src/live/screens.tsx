@@ -16,7 +16,7 @@ import { IconButton, type IconName } from "../ui/icon-button.tsx";
 import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
 import { TopAppBar } from "../ui/top-app-bar.tsx";
-import { useLocale } from "./catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import {
   Bar,
   Body,

@@ -8,7 +8,7 @@ import { useStore } from "../platform/store.ts";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import { IconButton, type IconName } from "../ui/icon-button.tsx";
 import { colors } from "../ui/theme.ts";
-import { useLocale } from "./catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import {
   Bar,
   Body,

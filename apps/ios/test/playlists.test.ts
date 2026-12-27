@@ -823,7 +823,7 @@ describe("a playlist's guide", () => {
       return { kind: "ok", value: { kind: "redirect", location: moved } };
     };
 
-    const { ingest } = await import("../src/guide-native.ts");
+    const { ingest } = await import("@mrstreamer/mobile/guide/native");
     const { playlistSecrets } = await import("../src/playlist.ts");
     await expect(
       ingest(

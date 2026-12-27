@@ -1,4 +1,4 @@
-import type { Json, JsonObject } from "../../../../../packages/contracts/src/json.ts";
+import { isJsonObject, type Json } from "../../../../../packages/contracts/src/json.ts";
 import { type } from "arktype";
 // Build an export from known fields, never by copying or trying to scrub a raw log. Older or
 // damaged records can contain anything, so even string fields have an explicit set of values.
@@ -121,10 +121,7 @@ function record(line: string): string | null {
     return null;
   }
 
-  const object = (input: Json): input is JsonObject =>
-    type.keywords.object.root.allows(input) && !Array.isArray(input);
-
-  if (!object(value)) return null;
+  if (!isJsonObject(value)) return null;
   const raw = value;
   const known = Object.entries(FIELDS).find(([key]) => key === raw["op"]);
 

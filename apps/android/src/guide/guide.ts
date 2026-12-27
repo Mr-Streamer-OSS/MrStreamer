@@ -3,18 +3,16 @@ import type { Listing, Programme } from "@mrstreamer/contracts/guide";
 import {
   GuideFault,
   ingest,
-  nativeGuide,
-  type Activation,
   type Generation,
-  type GuideNative,
   type GuideProblem,
   type Match,
   type Query,
   type Result,
-} from "./guide-native.ts";
+  type SourceLogin,
+} from "@mrstreamer/mobile/guide/native";
+import { nativeGuide, type Activation, type GuideNative } from "./guide-native.ts";
 import type { Provider } from "@mrstreamer/core/provider";
 import { searchWords } from "@mrstreamer/core/text";
-import type { SourceLogin } from "./guide-native.ts";
 import { store } from "../platform/store.ts";
 import { defined } from "@mrstreamer/core/defined";
 

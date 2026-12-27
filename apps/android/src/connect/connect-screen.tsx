@@ -19,7 +19,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AppError } from "@mrstreamer/contracts/errors";
 import type { LoginInput } from "@mrstreamer/contracts/ipc";
-import { useLocale } from "../live/catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import { describeFailure } from "./failure.ts";

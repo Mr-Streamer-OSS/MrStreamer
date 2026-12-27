@@ -30,6 +30,7 @@ import type {
   MarksChanged,
   SeriesViewing,
 } from "@mrstreamer/contracts/viewing";
+import { episodeRef } from "@mrstreamer/core/ondemand/details";
 import { episodeLabel } from "@mrstreamer/core/ondemand/names";
 import type { EpisodeState } from "@mrstreamer/core/viewing/episodes";
 import { t } from "@mrstreamer/core/i18n";
@@ -103,14 +104,7 @@ export function useEpisodeMarks(
       : call("viewing.markEpisode", {
           commandId,
           watched,
-          episode: {
-            kind: "episode",
-            subscriptionId: episode.subscriptionId,
-            id: episode.id,
-            seriesId: episode.seriesId,
-            season: episode.season,
-            episode: episode.number,
-          },
+          episode: episodeRef(episode),
         });
 
     void stored

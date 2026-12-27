@@ -1,3 +1,4 @@
+import { randomUuid } from "@mrstreamer/mobile/telemetry/uuid";
 import { build } from "../settings/build.ts";
 import { preferences } from "../platform/preferences.ts";
 import { androidAnalytics } from "./analytics.ts";
@@ -20,12 +21,7 @@ export const statistics = androidAnalytics({
     },
     save: (pending) => files.write("statistics-revocation.json", pending),
   },
-  uuid: () =>
-    "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (letter) => {
-      const random = Math.floor(Math.random() * 16);
-
-      return (letter === "x" ? random : (random & 3) | 8).toString(16);
-    }),
+  uuid: randomUuid,
   build: androidBuild(build.release, build.version, build.code),
   transport: analyticsTransport({
     development: __DEV__,

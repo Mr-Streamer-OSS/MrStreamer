@@ -11,7 +11,7 @@ import { Screen } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { colors, useLargeText } from "../ui/theme.ts";
-import { useLocale } from "./catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { guides } from "./guide-sources.ts";
 import { localDay, type GuideStatus, type ScheduleItem } from "./guide.ts";
 import { useGuideStart, useListingRevision, useProgramme, useSchedule } from "./hooks.ts";

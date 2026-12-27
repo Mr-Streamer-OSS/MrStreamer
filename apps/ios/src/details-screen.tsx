@@ -13,6 +13,7 @@ import type { EpisodeMark, SeriesViewing, TitleProgress } from "@mrstreamer/cont
 import { versionOptions } from "@mrstreamer/core/ondemand/version-options";
 import { automaticVersion, runtime, timeLeftOf } from "@mrstreamer/core/viewing/continue";
 import { continuation, episodeStates } from "@mrstreamer/core/viewing/episodes";
+import { episodeRef } from "@mrstreamer/core/ondemand/details";
 import { episodeLabel } from "@mrstreamer/core/ondemand/names";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -768,17 +769,7 @@ function Seasons({
     const word = pressed();
     const seq = ++changeSeq.current;
 
-    void markEpisode(
-      {
-        kind: "episode",
-        subscriptionId: episode.subscriptionId,
-        id: episode.id,
-        seriesId: episode.seriesId,
-        season: episode.season,
-        episode: episode.number,
-      },
-      watched,
-    ).then(
+    void markEpisode(episodeRef(episode), watched).then(
       (made) => {
         if (!word.stands() || changeSeq.current !== seq || !made) return;
         setUndo({ mark: made, episode, watched });
@@ -917,14 +908,7 @@ function EpisodeRow({
   onPlay: () => void;
   onMark: (watched: boolean) => void;
 }) {
-  const ref: TitleRef = {
-    kind: "episode",
-    subscriptionId: episode.subscriptionId,
-    id: episode.id,
-    seriesId: episode.seriesId,
-    season: episode.season,
-    episode: episode.number,
-  };
+  const ref = episodeRef(episode);
 
   const download = useDownloadOf(ref);
   const named = `${name} · ${episodeLabel(episode.season, episode.number)}`;

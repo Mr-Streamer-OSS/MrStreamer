@@ -6,6 +6,7 @@ import { sources } from "../bootstrap/sources.ts";
 import { library } from "../library/runtime.ts";
 import { libraryIntents, libraryViewing, type MediaIdentity } from "../library/intents.ts";
 import { player } from "../player/instance.ts";
+import { episodeRef } from "@mrstreamer/core/ondemand/details";
 import { continuation } from "@mrstreamer/core/viewing/episodes";
 import { resumePoint } from "@mrstreamer/core/viewing/continue";
 import { writeJson } from "../platform/storage.ts";
@@ -275,17 +276,7 @@ export function startViewing(): () => void {
                   episode: episode.number,
                 }),
             async () => {
-              const mark = await viewing.markEpisode(
-                {
-                  kind: "episode",
-                  subscriptionId: episode.subscriptionId,
-                  id: episode.id,
-                  seriesId: episode.seriesId,
-                  season: episode.season,
-                  episode: episode.number,
-                },
-                !watched,
-              );
+              const mark = await viewing.markEpisode(episodeRef(episode), !watched);
 
               marks.clear();
 

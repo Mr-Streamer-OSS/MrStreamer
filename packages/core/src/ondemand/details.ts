@@ -15,6 +15,7 @@ import type {
   Season,
   SeriesDetails,
   Title,
+  TitleRef,
 } from "@mrstreamer/contracts/ondemand";
 import { GENRES, tmdbImage, type EpisodeAbout, type TitleAbout } from "../metadata/tmdb.ts";
 import type { ProviderDetails, ProviderEpisode } from "../provider.ts";
@@ -184,6 +185,18 @@ export function episodeFileVersion(episode: Episode, id: string | undefined): Ep
   const version: EpisodeVersion | undefined = episode.versions?.find((each) => each.id === id);
 
   return version ? { ...episode, id: version.id, duration: version.duration } : episode;
+}
+
+/** The exact file of an episode, as playing, marking and downloading name it. */
+export function episodeRef(episode: Episode): Extract<TitleRef, { kind: "episode" }> {
+  return {
+    kind: "episode",
+    subscriptionId: episode.subscriptionId,
+    id: episode.id,
+    seriesId: episode.seriesId,
+    season: episode.season,
+    episode: episode.number,
+  };
 }
 
 /** One authoritative order for episode lists, continuation and automatic next. */

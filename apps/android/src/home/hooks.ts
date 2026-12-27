@@ -10,7 +10,7 @@ import { useGuideStart, useListingRevision } from "../guide/hooks.ts";
 import type { MetadataLookupState } from "../library/model.ts";
 import { useLibraryModel } from "../library/runtime.ts";
 import { lists } from "../live/runtime.ts";
-import { useLocale } from "../library/catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { useStore } from "../platform/store.ts";
 import { homeModel } from "./model.ts";
 import { viewing } from "./index.ts";
