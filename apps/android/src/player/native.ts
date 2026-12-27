@@ -102,14 +102,6 @@ export interface Release {
   readonly outcome: "file-closed" | "connections-closed" | "unconfirmed";
 }
 
-/** What this phone declares it decodes, by MIME type, and the containers the player reads. */
-export interface Capabilities {
-  readonly containers: readonly string[];
-  readonly decoders: Readonly<
-    Record<string, { readonly decoder: boolean; readonly hardware: boolean }>
-  >;
-}
-
 type Listener<T> = (event: T) => void;
 
 export interface NativePlayer {
@@ -142,7 +134,6 @@ export interface NativePlayer {
   enterPip?(): Promise<boolean>;
   reconcile?(): Promise<void>;
   stop(attempt: string): Promise<boolean>;
-  capabilities(): Capabilities;
   addListener(
     event: "onOutputCommand",
     listener: Listener<{

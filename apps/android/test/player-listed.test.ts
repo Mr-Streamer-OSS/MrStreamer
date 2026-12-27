@@ -15,7 +15,7 @@ import type {
 } from "../src/player/native.ts";
 import { playerOwner, type Settled } from "../src/player/player.ts";
 import { listedFirst } from "../src/player/listed.ts";
-import type { MediaPreferences } from "../src/player/media.ts";
+import type { MediaPreferences } from "../src/player/preferences.ts";
 import { sourceStreams } from "../src/player/resolve.ts";
 import { fixture } from "./library-fixture.ts";
 
@@ -277,7 +277,6 @@ async function playing(withList = true) {
 
       return true;
     },
-    capabilities: () => ({ containers: [], decoders: {} }),
     addListener: (event: string, listener: (event: never) => void) => {
       if (event === "onState") observers.add(listener as (event: Observation) => void);
 

@@ -70,7 +70,7 @@ Only Evidence opens the shared `Pixel_9_API_37` x86_64 emulator on forge's devic
 fleet-android install app/build/outputs/apk/release/app-release.apk
 ```
 
-The install prints `Success`. The release carries its JavaScript bundle and needs no Metro. Its native code must include x86_64; the project configures `arm64-v8a,x86_64`. Confirm the expected app state with `device_screenshot`. Record its source SHA, APK hash, package/version and device/API/ABI. If available through the approved device workflow, record the platform media codec inventory; the release UI does not expose `capabilities()`. Keep installed, physical device, receiver and store results separate. Source and JVM checks do not qualify decoding.
+The install prints `Success`. The release carries its JavaScript bundle and needs no Metro. Its native code must include x86_64; the project configures `arm64-v8a,x86_64`. Confirm the expected app state with `device_screenshot`. Record its source SHA, APK hash, package/version and device/API/ABI. If available through the approved device workflow, record the platform media codec inventory; the release UI does not expose a codec inventory API. Keep installed, physical device, receiver and store results separate. Source and JVM checks do not qualify decoding.
 
 Start the named-file panel from the repository root, with Node 24+, ffmpeg and ffprobe:
 

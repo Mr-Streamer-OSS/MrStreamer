@@ -4,7 +4,9 @@ import type { OfflineNext } from "../downloads/offline-next.ts";
 import { store, type Store } from "../platform/store.ts";
 import type { PlayIntent } from "./intent.ts";
 import type { NativePlayer, Track } from "./native.ts";
+import { onTvOrConnecting } from "./output.ts";
 import type { PlayerOwner } from "./player.ts";
+import type { MediaPreferences } from "./preferences.ts";
 
 export type EpisodeIntent = Extract<PlayIntent, { kind: "title" }> & { readonly media: "episode" };
 
@@ -16,13 +18,6 @@ export interface NextEpisode {
 export type NextEpisodeResolver = (current: EpisodeIntent) => NextEpisode | undefined;
 
 type Choice = Pick<Track, "language" | "label" | "codec" | "height" | "bitrate">;
-
-export type MediaPreferences = {
-  readonly speed?: number;
-  readonly audio?: Choice;
-  readonly text?: Choice | "off";
-  readonly quality?: Choice | "automatic";
-};
 
 export interface MediaPersistence {
   /** Throws on failed reads, including invalid saved data. */
@@ -189,13 +184,7 @@ export function mediaModel(
   }
 
   function playNext() {
-    const output = owner.cast.state.get();
-
-    if (
-      output.kind === "connecting" ||
-      output.kind === "remote" ||
-      (output.kind === "stopped" && output.detached)
-    ) {
+    if (onTvOrConnecting(owner.cast.state.get())) {
       cancelNext();
       patch({ error: "output" });
 
@@ -208,34 +197,63 @@ export function mediaModel(
     const now = owner.state.get();
 
     if (now.kind === "playing" && now.intent.kind === "file" && offlineResolver) {
-      const attempt = now.attempt;
-      const request = offlineRequest;
-      void offlineResolver(now.intent.path)
-        .then((result) => {
-          const current = owner.state.get();
-
-          if (
-            current.kind !== "playing" ||
-            current.attempt !== attempt ||
-            request !== offlineRequest
-          )
-            return;
-          patch({ offline: result });
-
+      const { path } = now.intent;
+      const resolve = offlineResolver;
+      askOffline(
+        now.attempt,
+        () => resolve(path),
+        false,
+        (result) => {
           if (result.kind === "ready")
             owner.play({ kind: "file", path: result.path, title: result.row.title });
-        })
-        .catch(() => {
-          const current = owner.state.get();
-
-          if (
-            current.kind === "playing" &&
-            current.attempt === attempt &&
-            request === offlineRequest
-          )
-            patch({ offline: { kind: "read" } });
-        });
+        },
+      );
     } else if (next) owner.play(next.intent);
+  }
+
+  /**
+   * Shows what `ask()` answers about the next saved episode, then tells `onResult`: only while
+   * `id` still plays, or has still ended if `mustBeEnded`, and nothing cancelled or asked anew.
+   */
+  function askOffline(
+    id: string,
+    ask: () => Promise<OfflineNext>,
+    mustBeEnded: boolean,
+    onResult?: (result: OfflineNext) => void,
+  ) {
+    const request = offlineRequest;
+
+    const stands = () => {
+      const now = owner.state.get();
+
+      return (
+        now.kind === "playing" &&
+        now.attempt === id &&
+        (!mustBeEnded || now.phase === "ended") &&
+        request === offlineRequest
+      );
+    };
+
+    void ask()
+      .then((offline) => {
+        if (!stands()) return;
+        patch({ offline });
+        onResult?.(offline);
+      })
+      .catch(() => {
+        if (stands()) patch({ offline: { kind: "read" } });
+      });
+  }
+
+  /** Counts down to the next episode by what `left` says each second, then plays it. */
+  function countdown(left: () => number) {
+    patch({ remaining: DEFAULT_NEXT_EPISODE_DELAY });
+    timer = setInterval(() => {
+      const remaining = left();
+
+      if (remaining <= 0) playNext();
+      else patch({ remaining });
+    }, 1000);
   }
 
   function refreshOfflineNext() {
@@ -249,27 +267,9 @@ export function mediaModel(
     )
       return;
     cancelNext();
-    const request = offlineRequest;
-    const id = now.attempt;
-
-    const currentRequest = () => {
-      const current = owner.state.get();
-
-      return (
-        current.kind === "playing" &&
-        current.attempt === id &&
-        current.phase === "ended" &&
-        request === offlineRequest
-      );
-    };
-
-    void offlineResolver(now.intent.path)
-      .then((offline) => {
-        if (currentRequest()) patch({ offline });
-      })
-      .catch(() => {
-        if (currentRequest()) patch({ offline: { kind: "read" } });
-      });
+    const { path } = now.intent;
+    const resolve = offlineResolver;
+    askOffline(now.attempt, () => resolve(path), true);
   }
 
   /** Writes `value`; a failed write keeps the saved data and leaves `value` for a retry. */
@@ -360,13 +360,7 @@ export function mediaModel(
 
     if (now.phase === "paused" || now.phase === "failed") cancelNext();
 
-    const output = owner.cast.state.get();
-
-    if (
-      output.kind === "connecting" ||
-      output.kind === "remote" ||
-      (output.kind === "stopped" && output.detached)
-    ) {
+    if (onTvOrConnecting(owner.cast.state.get())) {
       cancelNext();
 
       return;
@@ -378,51 +372,24 @@ export function mediaModel(
 
       if (now.intent.kind === "file" && offlineResolver) {
         const id = now.attempt;
-        const request = offlineRequest;
-        void offlineResolver(now.intent.path)
-          .then((result) => {
-            const current = owner.state.get();
-
-            if (
-              current.kind !== "playing" ||
-              current.attempt !== id ||
-              current.phase !== "ended" ||
-              request !== offlineRequest
-            )
-              return;
-            patch({ offline: result });
-
+        const { path } = now.intent;
+        const resolve = offlineResolver;
+        askOffline(
+          id,
+          () => resolve(path),
+          true,
+          (result) => {
             if (watching && result.kind === "ready" && cancelled !== id) {
               let remaining = DEFAULT_NEXT_EPISODE_DELAY;
-              patch({ remaining });
-              timer = setInterval(() => {
-                if (--remaining <= 0) playNext();
-                else patch({ remaining });
-              }, 1000);
+              countdown(() => --remaining);
             }
-          })
-          .catch(() => {
-            const current = owner.state.get();
-
-            if (
-              current.kind === "playing" &&
-              current.attempt === id &&
-              current.phase === "ended" &&
-              request === offlineRequest
-            )
-              patch({ offline: { kind: "read" } });
-          });
+          },
+        );
       }
 
       if (watching && cancelled !== attempt && state.get().next) {
         const deadline = Date.now() + DEFAULT_NEXT_EPISODE_DELAY * 1000;
-        patch({ remaining: DEFAULT_NEXT_EPISODE_DELAY });
-        timer = setInterval(() => {
-          const remaining = Math.ceil((deadline - Date.now()) / 1000);
-
-          if (remaining <= 0) playNext();
-          else patch({ remaining });
-        }, 1000);
+        countdown(() => Math.ceil((deadline - Date.now()) / 1000));
       }
     }
   });

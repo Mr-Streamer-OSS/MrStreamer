@@ -18,6 +18,8 @@ const preferences = type({
   "quality?": choice.or("'automatic'"),
 });
 
+export type MediaPreferences = typeof preferences.infer;
+
 const NAME = "media-preferences.json";
 
 /** A missing file is new state; an unreadable file is an error and is never overwritten. */

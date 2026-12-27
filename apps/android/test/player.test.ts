@@ -69,7 +69,6 @@ function fakeNative() {
 
       return true;
     },
-    capabilities: () => ({ containers: [], decoders: {} }),
     addListener: ((event: string, listener: (event: never) => void) => {
       const set = listeners.get(event) ?? new Set();
       listeners.set(event, set.add(listener));

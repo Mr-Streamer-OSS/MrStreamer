@@ -32,7 +32,6 @@ async function setup() {
     setSpeed: async () => true,
     setQuality: async () => true,
     stop: async () => true,
-    capabilities: () => ({ containers: [], decoders: {} }),
     addListener: () => ({ remove() {} }),
   };
 

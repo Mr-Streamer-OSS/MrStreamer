@@ -1,5 +1,5 @@
 import { preview, isExample, playSource, providerRequired } from "../preview/session.ts";
-import { playerOutput, type CastOutput } from "./output.ts";
+import { onTvOrConnecting, playerOutput, type CastOutput } from "./output.ts";
 import type { SubtitleModel } from "../subtitles/model.ts";
 import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
 import { withoutAddresses } from "@mrstreamer/core/provider";
@@ -7,7 +7,6 @@ import { store, type Store } from "../platform/store.ts";
 import { intentKey, type PlayIntent } from "./intent.ts";
 import type { Listed } from "./listed.ts";
 import type {
-  Capabilities,
   HoldRef,
   NativeFailure,
   NativePhase,
@@ -98,9 +97,6 @@ export interface PlayerOwner {
   pause(): Promise<boolean>;
   resume(): Promise<boolean>;
   seek(positionMs: number): Promise<boolean>;
-  setSpeed(speed: number): Promise<boolean>;
-  /** A video track's id from the state's tracks, or null to let the player choose. */
-  setQuality(trackId: string | null): Promise<boolean>;
   stop(): Promise<void>;
   /**
    * Tries a failed attempt again as a new one, its address worked out afresh (a login changed
@@ -119,7 +115,6 @@ export interface PlayerOwner {
    * native player says (none when nothing held one).
    */
   release(matches: (hold: HoldRef) => boolean): Promise<readonly Release[]>;
-  capabilities(): Capabilities;
 }
 
 const holdOf = (intent: PlayIntent): HoldRef =>
@@ -295,6 +290,12 @@ export function playerOwner(
     admitted.delete(release.attempt);
   });
 
+  /** Forgets an attempt the native player failed or refused: what it still holds is unknown. */
+  function abandon(attempt: string, intent: PlayIntent) {
+    admitted.get(attempt)?.settle({ attempt, hold: holdOf(intent), outcome: "unconfirmed" });
+    admitted.delete(attempt);
+  }
+
   /** Lets go of a listed address that failed before it played, then resolves its channel. */
   async function playResolved(attempt: string, entry: Admitted, failure: NativeFailure) {
     // To the viewer it prepares still.
@@ -386,19 +387,13 @@ export function playerOwner(
             });
 
             if (accepted === false) {
-              admitted
-                .get(attempt)
-                ?.settle({ attempt, hold: holdOf(intent), outcome: "unconfirmed" });
-              admitted.delete(attempt);
+              abandon(attempt, intent);
               previewState.set((now) =>
                 now.kind === "previewing" && now.attempt === attempt ? { kind: "idle" } : now,
               );
             }
           } catch {
-            admitted
-              .get(attempt)
-              ?.settle({ attempt, hold: holdOf(intent), outcome: "unconfirmed" });
-            admitted.delete(attempt);
+            abandon(attempt, intent);
             previewState.set((now) =>
               now.kind === "previewing" && now.attempt === attempt
                 ? { ...now, phase: "failed" }
@@ -434,14 +429,8 @@ export function playerOwner(
 
     play(intent, attempt = `${++attempts}-${Date.now().toString(36)}`) {
       if (intent.kind !== "file" && providerRequired("play", playSource(intent))) return "";
-      const output = cast.state.get();
 
-      if (
-        intent.kind === "catch-up" &&
-        (output.kind === "connecting" ||
-          output.kind === "remote" ||
-          (output.kind === "stopped" && output.detached))
-      ) {
+      if (intent.kind === "catch-up" && onTvOrConnecting(cast.state.get())) {
         owner.media.refuseOutput();
 
         throw new PlaybackRefused();
@@ -494,10 +483,7 @@ export function playerOwner(
             })
             .catch((cause: unknown) => {
               // Whatever the native player opened before it failed is unknown: say so.
-              admitted
-                .get(attempt)
-                ?.settle({ attempt, hold: holdOf(intent), outcome: "unconfirmed" });
-              admitted.delete(attempt);
+              abandon(attempt, intent);
               failed(cause);
             });
         },
@@ -522,8 +508,6 @@ export function playerOwner(
 
       return command((attempt) => native.seek(attempt, positionMs));
     },
-    setSpeed: (speed) => owner.media.speed(speed),
-    setQuality: (trackId) => owner.media.quality(trackId),
     stop: end,
 
     retry() {
@@ -558,8 +542,6 @@ export function playerOwner(
 
       return Promise.all(holding.map((entry) => entry.released));
     },
-
-    capabilities: () => native.capabilities(),
   };
 
   const media = mediaModel(owner, native, persistence);

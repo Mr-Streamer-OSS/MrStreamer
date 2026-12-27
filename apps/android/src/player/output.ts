@@ -48,6 +48,14 @@ export type OutputState =
       readonly reason: TvRefused["refusal"] | "unavailable" | "playback";
     };
 
+/** Whether the TV holds playback: playing there, or stopped there until Play here. */
+export const onTv = (output: OutputState) =>
+  output.kind === "remote" || (output.kind === "stopped" && output.detached);
+
+/** Whether the TV holds playback, or is being asked to take it. */
+export const onTvOrConnecting = (output: OutputState) =>
+  output.kind === "connecting" || onTv(output);
+
 /** One output of the admitted player. UI state never contains a source or relay address. */
 export interface CastOutput {
   readonly state: Store<OutputState>;
@@ -284,8 +292,6 @@ export function playerOutput(
             state.set({ kind: "stopped", tv, reason: "failed", detached: remote });
             void close().catch(() => {});
           });
-
-          if (!active()) throw new Error("Output changed");
           progress.stage = "connect";
         });
 
@@ -309,12 +315,6 @@ export function playerOutput(
         // A preflighted relay must exist before receiver LOAD.
         if (!relay) throw new TvRefused("unreadable");
         progress.stage = "load";
-
-        if (!active()) {
-          await close();
-
-          return false;
-        }
 
         let playing!: () => void;
 
@@ -422,9 +422,7 @@ export function playerOutput(
 
         return true;
       } catch (cause) {
-        const current = active();
-
-        if (!current) return false;
+        if (!active()) return false;
 
         try {
           await close();
@@ -610,7 +608,6 @@ export function playerOutput(
         : (local.setSidecar?.(attempt, text, language, offset, speed) ?? Promise.resolve(false)),
     enterPip: () =>
       remote ? Promise.resolve(false) : (local.enterPip?.() ?? Promise.resolve(false)),
-    capabilities: () => local.capabilities(),
     setSubtitleInset: (fraction) => local.setSubtitleInset?.(fraction) ?? Promise.resolve(),
     setSubtitleSize: (size) => local.setSubtitleSize?.(size) ?? Promise.resolve(),
     unpackSubtitle: (bytes) =>
