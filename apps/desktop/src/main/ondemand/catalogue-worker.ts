@@ -195,12 +195,16 @@ function relatedFactsOf(found: Shown, kind: TitleKind, subscriptionId: string) {
 }
 
 /**
- * What ranks titles like the one listed under `version`, as collections show them. Null when no
- * list holds it now, or it is for adults.
+ * What ranks titles like the one listed under `version` among `titles`, all of its kind as
+ * collections show them. Null when no list holds it now, or it is for adults.
  */
-function relatedSourceOf(found: Shown, kind: TitleKind, version: OwnedId): RelatedSource | null {
+function relatedSourceOf(
+  found: Shown,
+  kind: TitleKind,
+  version: OwnedId,
+  titles: readonly Title[],
+): RelatedSource | null {
   const key = kindOf(found.index, kind).byId.get(ownedKey(version))?.key;
-  const titles = collectionsOf(found, kind).list("all");
   const opened = titles.find((title) => title.key === key);
   const listed = opened?.versions.find((each) => sameOwned(each, version));
 
@@ -1070,6 +1074,16 @@ const handlers: {
       return title && !title.adult ? [{ kind, key: title.key, version }] : [];
     });
 
+    // Read once for the whole request: what TMDB said of a title can expire while it runs.
+    const listed = new Map<TitleKind, readonly Title[]>();
+
+    const titlesOf = (kind: TitleKind) => {
+      const titles = listed.get(kind) ?? collectionsOf(found, kind).list("all");
+      listed.set(kind, titles);
+
+      return titles;
+    };
+
     const excluded = new Set(recent.map(({ key }) => key));
     const used = new Set<string>();
     const results: HomeRecommendation[] = [];
@@ -1077,7 +1091,7 @@ const handlers: {
     for (const { kind, key, version } of recent) {
       if (used.has(key)) continue;
       used.add(key);
-      const source = relatedSourceOf(found, kind, version);
+      const source = relatedSourceOf(found, kind, version, titlesOf(kind));
 
       if (!source) continue;
       let contributed = 0;
@@ -1099,7 +1113,8 @@ const handlers: {
   },
   related: async ({ language, kind, version, owners, metadata: about }) => {
     const found = await catalogueOf(owners, language);
-    const source = relatedSourceOf(found, kind, version);
+    const titles = collectionsOf(found, kind).list("all");
+    const source = relatedSourceOf(found, kind, version, titles);
 
     if (!source) return { basis: null, titles: [] };
 
