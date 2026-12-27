@@ -92,7 +92,10 @@ function retryProviders() {
     for (const source of state.sources)
       if (source.channels.kind === "failed" && source.channels.error.kind !== "needs-secret")
         sources.retry(source.id);
-  void library().refresh();
+  const active = library();
+  void active.refresh();
+
+  if (active.metadata?.lookupState?.() === "failed") active.metadata.retry?.();
 }
 
 /** Favourites' footer, as Live's: the channels it can't show yet, by provider and reason. */
@@ -615,6 +618,18 @@ export function HomeScreen() {
       </View>
     );
 
+  const metadataNotice =
+    home.metadataStatus === "failed" ? (
+      <Notice
+        message={t("TMDB isn't answering.")}
+        actions={
+          <TextButton label={t("Try again")} onPress={() => library().metadata?.retry?.()} />
+        }
+      />
+    ) : home.metadataStatus === "refused" ? (
+      <Notice message={t("TMDB refused the key.")} actions={null} />
+    ) : null;
+
   const moviesSection = home.movies.length ? (
     <View style={{ paddingTop: 12 }}>
       <ShelfHeading
@@ -630,6 +645,7 @@ export function HomeScreen() {
           })
         }
       />
+      {metadataNotice}
       {large ? (
         home.movies
           .slice(0, 10)

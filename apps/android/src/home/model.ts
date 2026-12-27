@@ -10,19 +10,22 @@ import type { ViewingState, SavedTitle } from "./viewing.ts";
 
 type Unopenable = "loading" | "failed" | "needs-secret" | "not-listed";
 
+function readableSources(sources: Sources, library: LibraryModel): ReadonlySet<string> {
+  if (sources.kind !== "ready") return new Set();
+
+  return new Set(
+    sources.sources.flatMap((source) =>
+      library.reader(source.id) !== undefined ? [source.id] : [],
+    ),
+  );
+}
+
 function eligibleVersion(
   title: Title,
-  sources: Sources,
-  library: LibraryModel,
+  opens: ReadonlySet<string>,
   preferred?: { subscriptionId: string; id: string },
 ): TitleVersion | undefined {
-  if (sources.kind !== "ready") return;
-
-  const eligible = title.versions.filter((version) => {
-    const source = sources.sources.find((s) => s.id === version.subscriptionId);
-
-    return source && library.reader(source.id) !== undefined;
-  });
+  const eligible = title.versions.filter((version) => opens.has(version.subscriptionId));
 
   return eligible.find((v) => preferred && sameOwned(v, preferred)) ?? eligible[0];
 }
@@ -34,6 +37,7 @@ export function watchlistRows(
   sort: "saved" | "title" = "saved",
 ) {
   const ids = new Set(sources.kind === "ready" ? sources.sources.map((s) => s.id) : []);
+  const opens = readableSources(sources, library);
 
   const members = state.watchlist
     .filter((entry) => ids.has(entry.sourceId))
@@ -60,7 +64,7 @@ export function watchlistRows(
         .find((title) => sameTitle(saved, factsOf(title, saved.sourceId)));
 
       const version = title
-        ? eligibleVersion(title, sources, library, {
+        ? eligibleVersion(title, opens, {
             subscriptionId: saved.sourceId,
             id: saved.titleId,
           })
@@ -122,12 +126,14 @@ export function homeModel(
   const findTitle = (kind: Title["kind"], version: { subscriptionId: string; id: string }) =>
     titles(kind).find((title) => title.versions.some((v) => sameOwned(v, version)));
 
+  const opens = readableSources(sources, library);
+
   const continuing = state.viewing
     ? continueEntries(
         state.viewing,
         (kind, version) => {
           const title = findTitle(kind, version);
-          const eligible = title && eligibleVersion(title, sources, library, version);
+          const eligible = title && eligibleVersion(title, opens, version);
 
           return eligible && sameOwned(eligible, version) ? title : undefined;
         },
@@ -138,17 +144,24 @@ export function homeModel(
   if (state.viewing)
     for (const entry of continueEntries(state.viewing, findTitle, 20)) {
       if (continuing.some((shown) => shown.key === entry.key)) continue;
-      const version = eligibleVersion(entry.title, sources, library, entry.version);
+      const version = eligibleVersion(entry.title, opens, entry.version);
 
       if (version) continuing.push({ ...entry, version, progress: null, line: "", done: null });
     }
 
   const watchlist = watchlistRows(state, sources, library);
   const movies = library.made("movie");
-  const recommended = library.metadata ? movies.list("popular", "popular") : [];
-  // The fallback is the All tab's default addition order, with the same language policy.
+
+  const eligible = (list: readonly Title[]) =>
+    list.filter((t) => t.versions.some((v) => opens.has(v.subscriptionId)));
+
+  const recommended = library.metadata ? eligible(movies.list("popular", "popular")) : [];
+  // The fallback is the All tab's default addition order, with the same language policy and no ratings.
   const moviesTab = recommended.length ? "popular" : "all";
-  const movieFallback = recommended.length ? recommended : movies.list("all", "added");
+
+  const movieShelf = recommended.length
+    ? recommended
+    : eligible(movies.list("all", "added")).map((t) => ({ ...t, rating: null }));
 
   const stage =
     recent[0] ?? live.countries.find((group) => group.name === country)?.rows[0] ?? null;
@@ -167,9 +180,8 @@ export function homeModel(
     watchlist,
     watchlistCount: watchlist.length,
     moviesTab,
-    movies: movieFallback
-      .filter((t) => eligibleVersion(t, sources, library))
-      .map((t) => (library.metadata ? t : { ...t, rating: null })),
+    movies: movieShelf,
+    metadataStatus: library.metadata?.lookupState?.() ?? ("idle" as const),
     loading: [
       ...new Set([
         ...live.loading,
