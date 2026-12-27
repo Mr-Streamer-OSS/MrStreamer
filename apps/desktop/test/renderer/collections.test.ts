@@ -1221,6 +1221,61 @@ it("drops obsolete failed commands when one of the selected identities is desele
   expect(button("Remove from Films").hasAttribute("disabled")).toBe(false);
 });
 
+it("surfaces a partial removal failure with Retry and keeps the remaining selected titles", async () => {
+  ipc.reset();
+  ipc.always("subscription.list", [SAVED]);
+
+  const main = mainCollections([{ name: "Films", members: [member(kite), member(canyon), gone] }]);
+
+  await mountTab();
+  await poster("Kite Season, Movie, 2022");
+  await pick("Kite Season");
+  await pick("Canyon Hours");
+  await pick("Blue Hour");
+  expect(document.querySelector("[role=group]")?.getAttribute("aria-label")).toBe("3 selected");
+
+  let calls = 0;
+  ipc.answer("collections.change", (change) => {
+    calls += 1;
+
+    if (calls === 2) throw new AppFailure({ kind: "unexpected", detail: "disk write failed" });
+
+    if (change.kind === "member") {
+      const collection = main.find(change.id);
+      const key = collectionKey(change.title);
+
+      if (collection)
+        collection.members = collection.members.filter((each) => collectionKey(each) !== key);
+    }
+
+    return null;
+  });
+
+  await act(async () => button("Remove from Films").click());
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=group]")?.getAttribute("aria-label")).toBe("2 selected"),
+  );
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "Removed 1 of 3. Couldn't remove the rest.",
+    ),
+  );
+  expect(button("Retry")).toBeTruthy();
+  expect(main.find("c0")?.members.map((each) => each.titleId)).toEqual(["s7", "19"]);
+
+  await act(async () => button("Retry").click());
+  await vi.waitFor(() => expect(document.body.textContent).toContain("0 titles"));
+  expect(main.find("c0")?.members).toEqual([]);
+  expect(document.querySelector("[role=alert]")).toBeNull();
+  expect(document.querySelector("[role=group]")).toBeNull();
+  // First attempt: Kite (ok), Canyon (refused). Retry: only Canyon and Blue Hour.
+  expect(
+    ipc
+      .argsOf("collections.change")
+      .map((each) => (each.kind === "member" ? each.title.titleId : null)),
+  ).toEqual(["41", "s7", "s7", "19"]);
+});
+
 it.each([false, true])(
   "retains an allowed removal refusal across privacy loading: %s",
   async (marked) => {

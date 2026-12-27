@@ -181,6 +181,7 @@ export function useContinueWatching(
   readonly entries: readonly ContinueEntry[];
   readonly loading: boolean;
   readonly error: Error | null;
+  readonly retry: () => void;
 } {
   const visible = usePresentationVisible();
   const viewing = useQuery(queries.viewing());
@@ -227,7 +228,15 @@ export function useContinueWatching(
     limit,
   );
 
-  return { entries, loading, error: viewing.error };
+  const retry = () => {
+    if (viewing.isError) void viewing.refetch();
+
+    if (movies.isError) void movies.refetch();
+
+    if (series.isError) void series.refetch();
+  };
+
+  return { entries, loading, error: viewing.error ?? movies.error ?? series.error, retry };
 }
 
 /** Rises with every resume, so only the latest acts once its details arrive. */

@@ -167,10 +167,12 @@ function Home({ active, onHistory }: { active: boolean; onHistory: () => void })
   );
 
   // Home's first Watchlist page always excludes adult saves; the full list has its own query.
-  const saved = useQuery({
+  const watchlist = useQuery({
     ...queries.watchlist("saved", 0, PAGE, true),
     enabled: onDemand && needs("watchlist"),
-  }).data;
+  });
+
+  const saved = watchlist.data;
 
   // Followed series with news lead the title rows, while any series lists are there to follow.
   const alerts = useNewEpisodes(onDemand && visible);
@@ -278,6 +280,8 @@ function Home({ active, onHistory }: { active: boolean; onHistory: () => void })
 
   const entries = continued.slice(0, columns);
   const recordingsUnread = recordingPlaces.isError;
+  const viewingUnread = onDemand && allowed("continue") && Boolean(continuing.error);
+  const watchlistUnread = watchlist.isError;
   const compact = (count: number) => (count <= 3 ? Math.min(3, posters) : undefined);
 
   const channelSections = {
@@ -299,7 +303,7 @@ function Home({ active, onHistory }: { active: boolean; onHistory: () => void })
   };
 
   const content: Record<HomeRowId, ReactNode> = {
-    continue: (entries.length > 0 || recordingsUnread) && (
+    continue: (entries.length > 0 || recordingsUnread || viewingUnread) && (
       <div>
         <Section
           title={t("Continue watching")}
@@ -339,6 +343,17 @@ function Home({ active, onHistory }: { active: boolean; onHistory: () => void })
         {removal.error && (
           <p className="mt-3 text-sm text-destructive">{describeError(appError(removal.error))}</p>
         )}
+        {viewingUnread && continuing.error && (
+          <p role="alert" className="mt-3 flex items-baseline gap-3 text-sm text-destructive">
+            {t("Couldn't read what you watched.")} {describeError(appError(continuing.error))}
+            <button
+              onClick={continuing.retry}
+              className="text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {t("Try again")}
+            </button>
+          </p>
+        )}
         {recordingsUnread && (
           <p role="alert" className="mt-3 flex items-baseline gap-3 text-sm text-destructive">
             {t("Your place in some recordings couldn't be read.")}
@@ -352,46 +367,61 @@ function Home({ active, onHistory }: { active: boolean; onHistory: () => void })
         )}
       </div>
     ),
-    watchlist: saved && saved.total > 0 && (
-      <Section
-        title={t("Watchlist")}
-        count={saved.total}
-        onAll={() => openView("watchlist")}
-        tileRem={POSTER_REM}
-        compact={compact(saved.total)}
-      >
-        {saved.entries.slice(0, posters).map((entry) =>
-          saved.total <= 3 ? (
-            <HomeTitle
-              key={ownedKey(entry)}
-              name={entry.title?.title ?? entry.name}
-              artworkUrl={entry.title?.posterUrl ?? entry.artworkUrl}
-              unavailable={entry.listed && !entry.title}
-              line={
-                entry.listed && !entry.title
-                  ? t("Unavailable")
-                  : [
-                      kindLabel(entry.kind),
-                      entry.title?.year ?? entry.year,
-                      entry.title && sourceOf(entry.title),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")
-              }
-              onOpen={() => openSaved(entry)}
-              onPlay={
-                entry.title?.kind === "movie"
-                  ? () => {
-                      if (entry.title) playMovie(entry.title);
-                    }
-                  : undefined
-              }
-            />
-          ) : (
-            <SavedTile key={ownedKey(entry)} entry={entry} brief />
-          ),
+    watchlist: ((saved && saved.total > 0) || watchlistUnread) && (
+      <div>
+        <Section
+          title={t("Watchlist")}
+          count={saved && saved.total > 0 ? saved.total : undefined}
+          onAll={() => openView("watchlist")}
+          tileRem={POSTER_REM}
+          compact={saved && saved.total > 0 ? compact(saved.total) : undefined}
+        >
+          {saved &&
+            saved.total > 0 &&
+            saved.entries.slice(0, posters).map((entry) =>
+              saved.total <= 3 ? (
+                <HomeTitle
+                  key={ownedKey(entry)}
+                  name={entry.title?.title ?? entry.name}
+                  artworkUrl={entry.title?.posterUrl ?? entry.artworkUrl}
+                  unavailable={entry.listed && !entry.title}
+                  line={
+                    entry.listed && !entry.title
+                      ? t("Unavailable")
+                      : [
+                          kindLabel(entry.kind),
+                          entry.title?.year ?? entry.year,
+                          entry.title && sourceOf(entry.title),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                  }
+                  onOpen={() => openSaved(entry)}
+                  onPlay={
+                    entry.title?.kind === "movie"
+                      ? () => {
+                          if (entry.title) playMovie(entry.title);
+                        }
+                      : undefined
+                  }
+                />
+              ) : (
+                <SavedTile key={ownedKey(entry)} entry={entry} brief />
+              ),
+            )}
+        </Section>
+        {watchlistUnread && (
+          <p role="alert" className="mt-3 flex items-baseline gap-3 text-sm text-destructive">
+            {t("Watchlist couldn't be read.")} {describeError(appError(watchlist.error))}
+            <button
+              onClick={() => void watchlist.refetch()}
+              className="text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {t("Try again")}
+            </button>
+          </p>
         )}
-      </Section>
+      </div>
     ),
     favourites: shown.favourites.length > 0 && (
       <Section

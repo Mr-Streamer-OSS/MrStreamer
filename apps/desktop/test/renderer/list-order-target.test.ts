@@ -269,4 +269,33 @@ describe("a new order and the list it was made in", () => {
     expect(page.drafting()).toBe(false);
     expect(page.rows()).toEqual(titles(["1", "2"]));
   });
+
+  it("keeps the order editor open with Reload when reloading a changed custom list fails", async () => {
+    const page = await sameChannelsPage({ kind: "custom", id: "alpha" });
+    await page.click("Reorder");
+    await page.click("Move Channel 1 down");
+    const refused = ipc.hold("customLists.arrange");
+    await page.click("Save");
+    await act(async () => refused.reject({ kind: "list-changed" }));
+    await settled();
+    expect(page.button("Reload")).toBeDefined();
+
+    const failedLists = ipc.hold("customLists.get");
+    await page.click("Reload");
+    await act(async () => failedLists.reject({ kind: "unexpected", detail: "list read failed" }));
+    await settled();
+
+    expect(page.button("Reload")).toBeDefined();
+    expect(page.button("Cancel")).toBeDefined();
+    expect(document.body.textContent).toContain("Couldn't reload this list.");
+    expect(page.rows()).toEqual(titles(["2", "1"]));
+
+    const freshLists = [list("alpha", "Alpha", ["2", "1"], 3), list("beta", "Beta", ["1", "2"])];
+    const okLists = ipc.hold("customLists.get");
+    await page.click("Reload");
+    await act(async () => okLists.resolve(freshLists));
+    await settled();
+    expect(page.button("Save")).toBeDefined();
+    expect(page.rows()).toEqual(titles(["2", "1"]));
+  });
 });

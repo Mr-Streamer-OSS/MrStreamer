@@ -81,7 +81,7 @@ import { useNow } from "../../lib/clock.ts";
 import { clockTime, endOfDay, pastTime, progressOf, timeLeft } from "../../lib/format.ts";
 import { useOutput } from "../../player/output.ts";
 import { qualitiesLine } from "../../lib/quality.ts";
-import { appError } from "../../lib/errors.ts";
+import { appError, describeError } from "../../lib/errors.ts";
 import { call } from "../../lib/ipc.ts";
 import {
   queries,
@@ -1038,6 +1038,23 @@ function Schedule({
 
   return (
     <div className="rounded-b-lg bg-white/5 py-2 pr-4 pl-[17.5rem]">
+      {schedule.isError && (
+        <p role="alert" className="flex items-baseline gap-3 px-2 py-1.5 text-sm text-destructive">
+          <span>
+            {t("Later programmes couldn't be read.")} {describeError(appError(schedule.error))}
+          </span>
+          <button
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              void schedule.refetch();
+            }}
+            className="flex-none text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {t("Try again")}
+          </button>
+        </p>
+      )}
       {programmes.map((programme) => (
         <ScheduleLine
           key={programme.start}

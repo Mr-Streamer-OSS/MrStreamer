@@ -178,7 +178,10 @@ function Members({
   collection: CollectionSummary | null;
   others: readonly CollectionSummary[];
   active: boolean;
-  commit: (change: CollectionChange | readonly CollectionChange[]) => Promise<void>;
+  commit: (
+    change: CollectionChange | readonly CollectionChange[],
+    onApplied?: (change: CollectionChange) => void,
+  ) => Promise<void>;
 }) {
   const { pages, load } = usePages(id);
 
@@ -190,6 +193,8 @@ function Members({
   const total = byPage.get(0)?.total ?? null;
   const error = loaded.find((each) => each.error)?.error ?? null;
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  // Increments only on explicit user pick/unpick so partial removals keep the failure bar mounted.
+  const [selectionRevision, setSelectionRevision] = useState(0);
 
   const complete = !!collection && loaded.every((each) => each.isSuccess);
 
@@ -211,7 +216,8 @@ function Members({
       setPicked(new Set(selected.map(collectionKey)));
   });
 
-  const pick = (member: CollectionMember) =>
+  const pick = (member: CollectionMember) => {
+    setSelectionRevision((current) => current + 1);
     setPicked((now) => {
       const next = new Set(now);
       const key = collectionKey(member);
@@ -220,6 +226,7 @@ function Members({
 
       return next;
     });
+  };
 
   const rules = collection?.rules;
   // Matches already shown stay while a later read of them fails; they were admitted when read.
@@ -261,7 +268,7 @@ function Members({
     <>
       {picked.size > 0 && (
         <Picked
-          key={JSON.stringify([...picked])}
+          key={selectionRevision}
           collection={collection}
           ready={!!collection && selected.length === picked.size}
           others={others}
@@ -419,7 +426,10 @@ function Picked({
   ready: boolean;
   others: readonly CollectionSummary[];
   picked: readonly CollectionMember[];
-  commit: (changes: readonly CollectionChange[]) => Promise<void>;
+  commit: (
+    changes: readonly CollectionChange[],
+    onApplied?: (change: CollectionChange) => void,
+  ) => Promise<void>;
   onDone: () => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -434,9 +444,24 @@ function Picked({
 
   const [failed, setFailed] = useState<{
     readonly targets: readonly { id: string; present: boolean; key: string }[];
+    readonly completed: number;
+    readonly total: number;
+    readonly removing: boolean;
     readonly problem: CollectionProblem;
     readonly then: () => void;
   } | null>(null);
+
+  const pickedByKey = new Map(picked.map((each) => [collectionKey(each), each]));
+
+  const failedReady =
+    failed !== null &&
+    failed.targets.length > 0 &&
+    failed.targets.every((target) => pickedByKey.has(target.key));
+
+  // Drop obsolete retry payloads if an external change (e.g. privacy reset) removed a pending target.
+  useEffect(() => {
+    if (ready && failed && !failedReady) setFailed(null);
+  }, [ready, failed, failedReady]);
 
   // `then` follows once they are all stored, after Retry too.
   const send = async (changes: readonly CollectionChange[], then = () => {}) => {
@@ -444,20 +469,28 @@ function Picked({
     busy.current = true;
     setSaving(true);
     setFailed(null);
+    const applied = new Set<string>();
 
     try {
-      await commit(changes);
+      await commit(changes, (change) => {
+        if (change.kind === "member") applied.add(collectionKey(change.title));
+      });
 
       if (mounted.current) then();
     } catch (cause) {
       if (!mounted.current) return;
 
+      const unapplied = changes.flatMap((change) =>
+        change.kind === "member" && !applied.has(collectionKey(change.title))
+          ? [{ id: change.id, present: change.present, key: collectionKey(change.title) }]
+          : [],
+      );
+
       setFailed({
-        targets: changes.flatMap((change) =>
-          change.kind === "member"
-            ? [{ id: change.id, present: change.present, key: collectionKey(change.title) }]
-            : [],
-        ),
+        targets: unapplied,
+        completed: applied.size,
+        total: changes.length,
+        removing: changes.every((change) => change.kind === "member" && !change.present),
         problem: problemOf(cause),
         then,
       });
@@ -534,20 +567,25 @@ function Picked({
           {t("Done")}
         </Button>
       </div>
-      {failed && (
+      {failed && failedReady && (
         <p role="alert" className="flex items-baseline gap-3 pt-1 text-xs">
-          <span className="text-destructive">{failed.problem.text}</span>
+          <span className="text-destructive">
+            {failed.removing && failed.completed > 0 && failed.problem.retry
+              ? t("Removed {removed} of {total}. Couldn't remove the rest.", {
+                  removed: failed.completed,
+                  total: failed.total,
+                })
+              : failed.problem.text}
+          </span>
           <button
             onClick={() =>
               failed.problem.retry
                 ? void send(
-                    failed.targets.map((target) =>
-                      member(
-                        target.id,
-                        picked.find((each) => collectionKey(each) === target.key)!,
-                        target.present,
-                      ),
-                    ),
+                    failed.targets.flatMap((target) => {
+                      const found = pickedByKey.get(target.key);
+
+                      return found ? [member(target.id, found, target.present)] : [];
+                    }),
                     failed.then,
                   )
                 : setFailed(null)

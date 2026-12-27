@@ -482,3 +482,130 @@ it("sparse saved titles keep their resolved owner and unavailable-entry action w
   );
   expect(useUi.getState().savedEntry).toEqual(unavailable);
 });
+
+it("shows Watchlist and Continue watching read errors with Try again and keeps existing titles on refresh failure", async () => {
+  const { HomeScreen } = await import("../../src/renderer/src/features/home/HomeScreen.tsx");
+  const { SAVED, SUBSCRIPTION } = await import("./support.ts");
+  const { queries } = await import("../../src/renderer/src/lib/queries.ts");
+
+  const film = {
+    kind: "movie" as const,
+    key: "movie:continuing",
+    subscriptionId: SUBSCRIPTION,
+    id: "film",
+    name: "Continuing film",
+    title: "Continuing film",
+    originalTitle: null,
+    originalLanguage: null,
+    tags: [],
+    year: 2024,
+    posterUrl: null,
+    backdropUrl: null,
+    rating: null,
+    addedAt: null,
+    adult: false,
+    tmdbId: null,
+    genres: [],
+    versions: [{ subscriptionId: SUBSCRIPTION, id: "film", tags: [] }],
+  };
+
+  const savedEntry = {
+    subscriptionId: SUBSCRIPTION,
+    id: "saved",
+    kind: "movie" as const,
+    name: film.name,
+    year: film.year,
+    savedAt: 1,
+    title: film,
+    artworkUrl: null,
+    sources: [SUBSCRIPTION],
+    listed: true,
+  };
+
+  ipc.reset();
+  ipc.always("subscription.list", [SAVED]);
+  ipc.always("library.categories", []);
+  ipc.always("library.browse", browseResult([]));
+  ipc.always("library.status", []);
+  ipc.always("ondemand.collection", { name: "All", total: 0, titles: [] });
+  ipc.always("ondemand.titles", [film]);
+  ipc.refuse("watchlist.list", { kind: "unexpected", detail: "watchlist file unreadable" });
+  ipc.refuse("viewing.get", { kind: "unexpected", detail: "viewing record unreadable" });
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(queries.subscriptions().queryKey, [SAVED]);
+  const mounted = queryView(client);
+  const { container } = mounted;
+  unmount = mounted.unmount;
+
+  await mounted.render(
+    createElement(TooltipProvider, null, createElement(HomeScreen, { active: true })),
+  );
+  await settle();
+
+  const watchlistRow = () => container.querySelector("[data-home-row=watchlist]");
+  const continueRow = () => container.querySelector("[data-home-row=continue]");
+
+  expect(watchlistRow()?.querySelector('[role="alert"]')?.textContent).toContain(
+    "Watchlist couldn't be read.",
+  );
+  expect(watchlistRow()?.querySelector('[role="alert"]')?.textContent).toContain(
+    "watchlist file unreadable",
+  );
+  expect(continueRow()?.querySelector('[role="alert"]')?.textContent).toContain(
+    "Couldn't read what you watched.",
+  );
+  expect(continueRow()?.querySelector('[role="alert"]')?.textContent).toContain(
+    "viewing record unreadable",
+  );
+
+  // Retrying recovers both rows cleanly.
+  ipc.always("watchlist.list", { total: 1, entries: [savedEntry] });
+  ipc.always("viewing.get", {
+    favourites: [],
+    recent: [],
+    continueWatching: [
+      {
+        title: { kind: "movie", subscriptionId: SUBSCRIPTION, id: "film" },
+        position: 500,
+        duration: 1000,
+        finished: false,
+        at: 1,
+        since: 1,
+      },
+    ],
+    marked: [],
+    sequence: 1,
+  });
+
+  await act(async () =>
+    watchlistRow()?.querySelector<HTMLButtonElement>('[role="alert"] button')?.click(),
+  );
+  await act(async () =>
+    continueRow()?.querySelector<HTMLButtonElement>('[role="alert"] button')?.click(),
+  );
+  await settle();
+
+  expect(watchlistRow()?.querySelector('[role="alert"]')).toBeNull();
+  expect(watchlistRow()?.textContent).toContain("Continuing film");
+  expect(continueRow()?.querySelector('[role="alert"]')).toBeNull();
+  expect(continueRow()?.textContent).toContain("Continuing film");
+
+  // A later refresh failure keeps existing data visible alongside the error and Try again.
+  ipc.refuse("watchlist.list", { kind: "unexpected", detail: "watchlist refresh failed" });
+  ipc.refuse("viewing.get", { kind: "unexpected", detail: "viewing refresh failed" });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["watchlist"] });
+    await client.invalidateQueries({ queryKey: ["viewing"] });
+  });
+  await settle();
+
+  expect(watchlistRow()?.textContent).toContain("Continuing film");
+  expect(watchlistRow()?.querySelector('[role="alert"]')?.textContent).toContain(
+    "watchlist refresh failed",
+  );
+  expect(continueRow()?.textContent).toContain("Continuing film");
+  expect(continueRow()?.querySelector('[role="alert"]')?.textContent).toContain(
+    "viewing refresh failed",
+  );
+});

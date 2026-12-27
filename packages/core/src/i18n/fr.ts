@@ -2285,4 +2285,11 @@ export const fr: Translation = {
   "You're {name} · Default is Main": "Vous êtes {name} · Par défaut est principal",
   "settings.search.profiles":
     "personnes personne spectateur enfants code pin image avatar principal foyer",
+  "Couldn't go back.": "Impossible de revenir en arrière.",
+  "Removed {removed} of {total}. Couldn't remove the rest.":
+    "{removed} sur {total} retirés. Impossible de retirer le reste.",
+  "Watchlist couldn't be read.": "Impossible de lire la liste À voir.",
+  "Later programmes couldn't be read.": "Impossible de lire les programmes suivants.",
+  "Couldn't reload your favourites.": "Impossible de recharger vos favoris.",
+  "Couldn't reload this list.": "Impossible de recharger cette liste.",
 };

@@ -65,9 +65,9 @@ interface Draft {
    * `saving` until the main process answered and the list it names is read, and nothing moves
    * meanwhile. `failed` keeps the draft to send again. `changed` when the favourites or the list
    * are no longer the ones read: the draft can't be saved, only read again, which `reading` waits
-   * for.
+   * for, and `reload-failed` keeps the editor open so Reload can be tried again.
    */
-  readonly status: "editing" | "saving" | "failed" | "changed" | "reading";
+  readonly status: "editing" | "saving" | "failed" | "changed" | "reading" | "reload-failed";
   /**
    * The id the order is sent under: again for a retry, another once the order changed. While
    * the favourites are read again, what names that read.
@@ -367,7 +367,9 @@ export function useListOrder(
 
   /**
    * Starts over from the favourites or the list as the main process has them, which refused the
-   * order: what this page holds of them may be as old as the draft.
+   * order: what this page holds of them may be as old as the draft. Reads go directly to IPC first
+   * and only update the cache once both the list and its channels succeed, so a failed reload keeps
+   * the existing list data and leaves the editor open for Retry/Reload.
    */
   const reload = (from: Draft) => {
     const token = crypto.randomUUID();
@@ -376,27 +378,80 @@ export function useListOrder(
       const { channel, asked } = from.focus;
       const kept = from.ordered;
 
+      const browseFor = async (
+        viewing: Viewing | undefined,
+        customLists: readonly CustomList[] | undefined,
+      ) => {
+        const request = browseQuery(
+          useUi.getState().list,
+          viewing,
+          "viewer",
+          currentPreferences(client),
+          customLists,
+        );
+
+        if (request.scope.kind === "channels" && request.scope.channels.length === 0)
+          return { key: null, result: null };
+
+        return {
+          key: queries.browse(request).queryKey,
+          result: await call("library.browse", request),
+        };
+      };
+
       // Only what the draft orders is read again, then the channels it shows.
       if (kept.kind === "favourites") {
-        const viewing = await client.fetchQuery({ ...queries.viewing(), staleTime: 0 });
-        const listed = await read(viewing, client.getQueryData(queries.customLists().queryKey));
+        const viewing = await call("viewing.get");
 
-        if (!listed || !connected(from.saved)) return null;
+        if (!connected(from.saved)) return null;
+
+        const browsed = await browseFor(
+          viewing,
+          client.getQueryData(queries.customLists().queryKey),
+        );
+
+        if (!connected(from.saved)) return null;
+
+        if (browsed.key && browsed.result) client.setQueryData(browsed.key, browsed.result);
+        client.setQueryData(queries.viewing().queryKey, viewing);
+
+        const listed = browsed.key ? client.getQueryData(browsed.key)?.channels : [];
+
+        if (!listed) return null;
         const ordered = { kind: "favourites", original: viewing.favourites } as const;
 
         return drafted(from.saved, ordered, listed, channel, asked + 1);
       }
 
-      const lists = await client.fetchQuery({ ...queries.customLists(), staleTime: 0 });
-      const own = lists.find((each) => each.id === kept.list.id);
-      const listed = await read(client.getQueryData(queries.viewing().queryKey), lists);
+      const lists = await call("customLists.get");
 
-      if (!own || !listed || !connected(from.saved)) return null;
+      if (!connected(from.saved)) return null;
+      const own = lists.find((each) => each.id === kept.list.id);
+
+      if (!own) {
+        client.setQueryData(queries.customLists().queryKey, lists);
+
+        return null;
+      }
+
+      const browsed = await browseFor(client.getQueryData(queries.viewing().queryKey), lists);
+
+      if (!connected(from.saved)) return null;
+
+      if (browsed.key && browsed.result) client.setQueryData(browsed.key, browsed.result);
+      client.setQueryData(queries.customLists().queryKey, lists);
+
+      const listed = browsed.key ? client.getQueryData(browsed.key)?.channels : [];
+
+      if (!listed) return null;
 
       return drafted(from.saved, { kind: "custom", list: own }, listed, channel, asked + 1);
     })().then(
       (fresh) => answer(token, () => fresh),
-      () => answer(token, () => null),
+      () =>
+        answer(token, (sent) =>
+          connected(sent.saved) ? { ...sent, status: "reload-failed" } : null,
+        ),
     );
   };
 
@@ -446,7 +501,7 @@ export function useListOrder(
     confirm: () => {
       if (!draft || waiting) return;
 
-      if (draft.status === "changed") reload(draft);
+      if (draft.status === "changed" || draft.status === "reload-failed") reload(draft);
       else save(draft);
     },
     cancel: () => {

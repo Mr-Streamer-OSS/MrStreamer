@@ -463,6 +463,76 @@ describe("putting the favourites in another order", () => {
     });
   });
 
+  it("keeps the order editor open with Reload when reloading changed favourites fails, and closes on Escape or Cancel", async () => {
+    const page = await favouritesPage(4);
+    await page.click("Reorder");
+    await page.click("Move Channel 1 down", { shift: true });
+    const refused = ipc.hold("viewing.reorderFavourites");
+    await page.click("Save");
+    await act(async () => refused.reject({ kind: "favourites-changed" }));
+    expect(page.text()).toContain("Your favourites changed.");
+
+    // Reading the favourites fails on Reload: the editor stays open with an error and Reload.
+    const failedViewing = ipc.hold("viewing.get");
+    await page.click("Reload");
+    await act(async () => failedViewing.reject({ kind: "unexpected", detail: "disk read error" }));
+    await settled();
+
+    expect(page.button("Reload")).toBeDefined();
+    expect(page.button("Cancel")).toBeDefined();
+    expect(page.text()).toContain("Couldn't reload your favourites.");
+    expect(page.rows()).toEqual(titles(["2", "3", "4", "1"]));
+    // Rows stay locked from moving until reload succeeds.
+    await page.press("ArrowUp", { alt: true });
+    expect(page.rows()).toEqual(titles(["2", "3", "4", "1"]));
+
+    // Retrying with Enter fails on channel read: still open in error state, and Escape closes cleanly.
+    const okViewing = ipc.hold("viewing.get");
+    const failedBrowse = ipc.hold("library.browse", (query) => query.scope.kind === "channels");
+    await page.press("Enter");
+
+    const fresh: Viewing = {
+      favourites: ["1", "adult", "2", "3", "gone"].map(own),
+      recent: [],
+      continueWatching: [],
+      marked: [],
+      sequence: 2,
+    };
+
+    await act(async () => okViewing.resolve(fresh));
+    await act(async () =>
+      failedBrowse.reject({ kind: "unexpected", detail: "channels unreadable" }),
+    );
+    await settled();
+
+    expect(page.button("Reload")).toBeDefined();
+    expect(page.text()).toContain("Couldn't reload your favourites.");
+
+    // Retrying Reload now succeeds into editing mode.
+    const retryViewing = ipc.hold("viewing.get");
+    const retryBrowse = ipc.hold("library.browse", (query) => query.scope.kind === "channels");
+    await page.click("Reload");
+    await act(async () => retryViewing.resolve(fresh));
+    await act(async () => retryBrowse.resolve(browseResult(["1", "2", "3"].map(channel))));
+    await settled();
+    expect(page.button("Save")).toBeDefined();
+    expect(page.rows()).toEqual(titles(["1", "2", "3"]));
+
+    // Escape still closes cleanly from reload-failed.
+    await page.click("Move Channel 1 down");
+    const secondRefused = ipc.hold("viewing.reorderFavourites");
+    await page.click("Save");
+    await act(async () => secondRefused.reject({ kind: "favourites-changed" }));
+    const failAgain = ipc.hold("viewing.get");
+    await page.click("Reload");
+    await act(async () => failAgain.reject({ kind: "unexpected", detail: "offline" }));
+    await settled();
+    expect(page.text()).toContain("Couldn't reload your favourites.");
+    await page.press("Escape");
+    expect(page.button("Reload")).toBeUndefined();
+    expect(page.button("Reorder")).toBeDefined();
+  });
+
   it("throws the draft away on Cancel, on Escape and when the list or its channels change", async () => {
     const page = await favouritesPage(4);
     const inOrder = titles(["1", "2", "3", "4"]);
