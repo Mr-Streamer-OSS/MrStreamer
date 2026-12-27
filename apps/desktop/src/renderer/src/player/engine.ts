@@ -352,8 +352,8 @@ function mpegtsEngine(
       return {
         ...elementInfo(video),
         fps: numberOr(media.fps),
-        videoCodec: stringOr(media.videoCodec),
-        audioCodec: stringOr(media.audioCodec),
+        videoCodec: media.videoCodec || null,
+        audioCodec: media.audioCodec || null,
         audioChannels: numberOr(media["audioChannelCount"]),
       };
     },
@@ -1002,8 +1002,4 @@ function elementInfo(video: HTMLVideoElement): StreamInfo {
 
 function numberOr(value: number | undefined): number | null {
   return value !== undefined && Number.isFinite(value) && value > 0 ? value : null;
-}
-
-function stringOr(value: string | undefined): string | null {
-  return value || null;
 }

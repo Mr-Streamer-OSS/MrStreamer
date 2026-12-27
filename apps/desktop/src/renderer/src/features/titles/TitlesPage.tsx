@@ -348,9 +348,7 @@ function SearchResults({
 } & TitleFilterControls) {
   const debounced = useDebounced(query, 120);
 
-  const found = useQuery({
-    ...queries.titleSearchIn(kind, debounced, filters),
-  });
+  const found = useQuery(queries.titleSearchIn(kind, debounced, filters));
 
   const titles = found.data?.titles ?? [];
   const total = found.data?.total ?? 0;

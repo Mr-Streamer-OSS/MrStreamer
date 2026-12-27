@@ -189,7 +189,7 @@ export function recordingGroups(
 
     const schedule = rule
       ? undefined
-      : schedules.find((each) => each.id === scheduled?.schedule && scheduled?.rule === undefined);
+      : schedules.find((each) => each.id === scheduled?.schedule && scheduled.rule === undefined);
 
     return {
       key,
@@ -367,9 +367,9 @@ export function coverageStart(recording: Recording): number {
  * one still going on to now, added up before it is rounded down to whole minutes, so it never
  * claims more than it has; a complete one shorter than a minute counts one, so its meter reads
  * full.
- * The bar shows the same spans as they were, as fractions of the planned time: hatched at the
- * start up to `late`, a late schedule's from when it was owed to when it began, or all of a missed
- * one, and over each of the `gaps` since, white up to where it `reached`.
+ * The bar shows the same spans as fractions of the planned time: missed spans at the start up to
+ * `late` (a late schedule's from when it was owed to when it began, or all of a missed one) and
+ * over each of the `gaps` since, captured up to `reached`.
  */
 export function coverage(
   recording: Recording,

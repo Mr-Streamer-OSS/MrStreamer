@@ -477,8 +477,7 @@ function YearMenu({
  * stays a choice, so it can be seen and removed.
  */
 export function useRuleChoices(kind: TitleKind, filters: TitleFilters) {
-  const available = useQuery(queries.titleFilterOptions(kind));
-  const options = available.data;
+  const options = useQuery(queries.titleFilterOptions(kind)).data;
   const subscriptions = useSubscriptions();
 
   const languages = new Set(options?.languages ?? []);
@@ -560,7 +559,7 @@ export function useRuleChoices(kind: TitleKind, filters: TitleFilters) {
     }
   };
 
-  return { available, options, choices, valueOf };
+  return { options, choices, valueOf };
 }
 
 /** The rules a filter sets, in the bar's order. */

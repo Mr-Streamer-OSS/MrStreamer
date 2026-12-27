@@ -18,16 +18,11 @@ import {
 // default). The speed lasts for the title, and carries on when another episode of its series opens
 // from it, as Next episode does; live channels always play at their own.
 //
-// An episode knows the next one in its series: the next the viewer hasn't watched, in the version
-// that plays, since one played or marked watched already is passed over. At its end that one
-// plays after a countdown, unless the viewer turned it off or cancels; Next plays it at once.
-// If saving progress fails, the countdown stops. The viewer can retry the save or choose
-// Continue without saving. The viewing record determines the next episode. The player reads it
-// when the episode opens, when the record changes, at the end and once more before the next
-// one opens, so a mark made meanwhile counts, and while the record doesn't answer none is offered
-// and none opens. A mark alone never stops, moves or starts anything that plays. Watching an
-// episode into its credits records that the series is finished once no numbered episode is left
-// to watch: one before it that isn't watched keeps the series in Continue watching.
+// An episode knows the next unwatched one in its series and plays it after a countdown or on Next
+// (see `refreshNext` and `playNext`). A mark alone never stops, moves or starts anything that
+// plays. Watching an episode into its credits records that the series is finished only once no
+// numbered episode is left to watch: one before it that isn't watched keeps the series in Continue
+// watching.
 //
 // With a receiver on the network connected (see output.ts), a title plays there instead: it is
 // opened and loaded through the main process, the controls here command the receiver, and the
@@ -38,15 +33,10 @@ import {
 // title: it is opened and loaded there afresh, where it was, paused when it was. Wherever it
 // plays, it is the one play the viewer began, and its progress is saved as that play's.
 //
-// A downloaded copy plays the same way from this computer, as its own title: its progress is kept
-// with the copy, and it never moves to a receiver. Nothing about it asks a provider, the catalogue
-// or the viewing record. An episode's copy goes on to the copy of the very next episode of its
-// series on this computer (see @mrstreamer/core/downloads/series): main's list of downloads is
-// read as the copy opens, at its end and once more before the next opens, and followed as main
-// says it changed. The countdown, Next and their setting work as online, and the next copy opens
-// only once main kept this one's progress: a save it refused keeps this copy, says so and leaves
-// Next to try again. A next episode whose copy isn't complete, or isn't on this computer, stops it
-// there, this copy left as it was; a copy queued before downloads kept their series has no next.
+// A downloaded copy plays from this computer as its own title: its progress is kept with the copy,
+// it never moves to a receiver, and nothing about it asks a provider, the catalogue or the viewing
+// record. An episode's copy advances to the next episode's copy on this computer once main keeps
+// its progress (see `playNextCopy` and `@mrstreamer/core/downloads/series`).
 //
 // A sleep timer pauses what plays: after a number of minutes on the clock, or at the end of the
 // title, where the next episode then doesn't start. It belongs to the player, not to one title: it
@@ -387,8 +377,6 @@ export function useSubtitleNote(): "loading" | "unavailable" | null {
 
 type Range = RecordingSessionState["seekable"][number];
 
-const NO_RANGES: readonly Range[] = [];
-
 /**
  * Where a run of the open recording may start other than at 0 with the chosen tracks: the chosen
  * sound's own ranges where it has them, else the session's, and none with a subtitle the session
@@ -397,7 +385,7 @@ const NO_RANGES: readonly Range[] = [];
 function recordingRanges(state: TitlePlayerState): readonly Range[] {
   const { recording, audioId, subtitle } = state;
 
-  if (!recording || (subtitle && !recording.subtitleSeek)) return NO_RANGES;
+  if (!recording || (subtitle && !recording.subtitleSeek)) return [];
 
   return audioRanges(recording, audioId);
 }
@@ -608,7 +596,6 @@ let saving: Promise<void> = Promise.resolve();
 let providerSaveSeq = 0;
 
 let activeProviderSave: {
-  readonly seq: number;
   readonly play: number;
   readonly position: number;
   readonly duration: number;
@@ -899,7 +886,7 @@ function save(): Promise<boolean> {
     },
   );
 
-  pending = { seq: mySave, play: myPlay, position: clamped, duration, kept };
+  pending = { play: myPlay, position: clamped, duration, kept };
   activeProviderSave = pending;
   saving = kept.then(() => {});
 
@@ -1202,12 +1189,8 @@ async function playNextProvider({
 
   if (!known || !next) return stopCountdown();
   skipCloseSave = true;
-
-  try {
-    void titlePlayer.open(episodeNow(series, next), 0, true);
-  } finally {
-    skipCloseSave = false;
-  }
+  void titlePlayer.open(episodeNow(series, next), 0, true);
+  skipCloseSave = false;
 }
 
 /**
@@ -1611,7 +1594,7 @@ async function openOnReceiver(
 
   // One that played to its end stays there, open on this receiver for Play again.
   if (store.getState().phase.kind === "ended") return;
-  await loadOnReceiver(from, receiver?.paused ?? paused);
+  await loadOnReceiver(from, receiver.paused);
 }
 
 /** Has the receiver play the open title from `start` seconds with the chosen tracks. */
@@ -1630,8 +1613,6 @@ async function loadOnReceiver(start: number, paused = false): Promise<void> {
 
   try {
     const measurement = observation.measurement();
-
-    if (mine !== generation || !receiver) return;
     observation.remote();
 
     const media = await call("output.playTitle", {
@@ -2185,8 +2166,6 @@ export const titlePlayer = {
     // Which episode comes next, the record says: none is offered until it has.
     void refreshNext();
     const measurement = observation.measurement();
-
-    if (mine !== generation) return;
 
     if (outputs.remote() && now.kind === "provider") {
       observation.remote();
@@ -2768,9 +2747,9 @@ export const titlePlayer = {
    * Saves how far the title got, then closes it and its provider connection. One that plays on a
    * receiver is only let go of here: the receiver plays on, or what is played next takes its place.
    */
-  close(keepObservation = false): void {
+  close(): void {
     try {
-      closeTitle(keepObservation);
+      closeTitle();
     } finally {
       endSleep();
       claim.release();

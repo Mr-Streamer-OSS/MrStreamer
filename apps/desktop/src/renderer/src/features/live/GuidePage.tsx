@@ -2,40 +2,22 @@ import { updatePreferences } from "../../lib/preferences.ts";
 import { useSearchUsage } from "../../app/analytics.ts";
 // Live TV: the lists on the left, the chosen list's channels with what's on now and next, and the
 // current stream, muted, on top. A click on a channel opens Watch; Back returns here unchanged.
-//   Guide beside Watch, or G, shows the same channels as a grid by time instead, and List, G or
-// Escape goes back: see ./GuideGrid.tsx for its keys, which take the place of the list's. Which of
+//   Guide beside Watch shows the same channels as a grid by time (see ./GuideGrid.tsx). Which of
 // the two shows is a preference, kept across restarts, and so is how many hours the grid shows
-// across, from the magnifiers in the title row. A search shows one row per channel it
-// found in the grid, its copies folded into the one Enter plays in the list.
-//   Up and Down move the selection; PageUp, PageDown, Home and End jump. Enter watches. Right opens
-//   the rest of the day and Left closes it; Left again moves to the lists and Right comes back.
-//   The focus going into the lists, or into the grid, gives them the keys too.
+// across, from the magnifiers in the title row. A search shows one row per channel it found in
+// the grid, its copies folded into the one Enter plays in the list.
 //   A programme that aired, listed before it where the provider's catch-up keeps it, plays from
-//   its start in Watch.
+// its start in Watch.
 //   Search folds safe matches for display. Right opens their canonical copies; Left returns to
-//   the group. Enter on a group uses a favourite copy, then saved subscription order.
-//   Digits jump to a channel number, S stars, Escape goes Home. A button that has the focus takes
-//   its own Enter and Space.
+// the group. Enter on a group uses a favourite copy, then saved subscription order.
 //   The field at the end of the list's title searches that list, by channel name and by the
 // programmes on now and later today, and shows the channels it finds in the list's order. / goes
 // to it; Down or Enter there hands the keys to the channels found. Escape clears a search before
 // it goes Home, and so does another list. ⌘K searches everything for the same.
-//   Reorder, beside the field of Favourites or of one of the viewer's lists, or R, puts it in
-// another order: see ./reorder.ts for its keys, which replace these until the order is saved or
-// cancelled.
-//   Search the guide, the calendar beside the bell, searches programme titles on every day the
-// guide keeps, with days, channels and saved searches, in place of the channels: see
-// ./GuideSearch.tsx. It has the keys while it shows, and Escape closes it.
-//   The bell beside the field lists the programme reminders, set from a future programme's
-// details in the grid, the rest of a day or Search (../reminders/).
-//   The viewer's lists are made with New list at the end of them in the lists, and a channel goes
-// in one, or out, from its row's lists menu, whose New list opens that field from wherever the
-// lists were, for a list with the channel. A list's header menu renames, moves and deletes it,
-// each in its place: the name turns into a field, and Delete asks once. An answer that comes
-// after the viewer moved on leaves the list and field they moved to as they are. A channel a
-// list keeps that its saved subscription no longer lists shows at the end, by its name, with
-// Remove; one of a subscription that isn't saved is counted under the filters. A change that
-// fails says so with Retry.
+//   Reordering favourites or custom lists lives in ./reorder.ts, guide search in ./GuideSearch.tsx,
+// programme reminders in ../reminders/, and custom list creation/editing in
+// ./CustomListControls.tsx and ./custom-lists.ts. An answer that comes after the viewer moved on
+// leaves the list and field they moved to as they are.
 //   The lists hold every saved subscription's channels. One that can't be reached keeps the
 // channels it loaded, and a line under the title says so, with Retry.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -189,11 +171,9 @@ export function GuidePage({ active }: { active: boolean }) {
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const previousSchedule = useRef<string | null>(null);
   useEffect(() => {
-    const shown = expandedKey;
-
-    if (active && shown && shown !== previousSchedule.current)
+    if (active && expandedKey && expandedKey !== previousSchedule.current)
       void call("analytics.action", "epg_opened").catch(() => {});
-    previousSchedule.current = shown;
+    previousSchedule.current = expandedKey;
   }, [active, expandedKey]);
 
   const lastCategoryTitle = useRef<string>("");
@@ -690,20 +670,17 @@ export function GuidePage({ active }: { active: boolean }) {
           break;
         }
 
-        case "ArrowRight":
+        case "ArrowRight": {
           setSearchFocus((asked) => asked + 1);
+          const row = now.searchRows?.[now.selected];
 
           if (now.focus === "lists") setFocus("channels");
-          else if (
-            now.searchRows?.[now.selected] &&
-            !now.searchRows[now.selected]!.copy &&
-            now.searchRows[now.selected]!.group.copies.length > 1
-          ) {
-            const row = now.searchRows[now.selected]!;
-
+          else if (row && !row.copy && row.group.copies.length > 1) {
             if (!now.expandedCopies.has(row.group.key)) now.toggleCopies(row.group.key);
           } else if (channel) setExpandedKey(ownedKey(channel));
           break;
+        }
+
         case "ArrowLeft": {
           const row = now.searchRows?.[now.selected];
 

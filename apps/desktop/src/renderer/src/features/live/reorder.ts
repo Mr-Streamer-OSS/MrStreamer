@@ -323,9 +323,8 @@ export function useListOrder(
     const commandId = from.commandId ?? crypto.randomUUID();
     setDraft({ ...from, status: "saving", commandId });
     const { saved, ordered, order } = from;
-    const roster = rosterOf(client);
 
-    if (roster !== saved) return setDraft(null);
+    if (!connected(saved)) return setDraft(null);
 
     const failed = (cause: unknown) => {
       const kind = appError(cause).kind;
@@ -339,7 +338,7 @@ export function useListOrder(
         original: ordered.original.map(ownedId),
         order: order.map(ownedId),
       }).then(async (viewing) => {
-        await takeIn(roster, viewing);
+        await takeIn(saved, viewing);
         answer(commandId, () => null);
       }, failed);
 
@@ -360,7 +359,7 @@ export function useListOrder(
       revision: list.revision,
       order: order.flatMap((channel) => members.get(ownedKey(channel)) ?? []),
     }).then(async (lists) => {
-      await takeInLists(roster, lists);
+      await takeInLists(saved, lists);
       answer(commandId, () => null);
     }, failed);
   };

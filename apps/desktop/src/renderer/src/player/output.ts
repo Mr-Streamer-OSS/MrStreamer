@@ -169,8 +169,8 @@ export function usePreviewWaits(): string | null {
 }
 
 /** Where `media` is now, in seconds into its title: the receiver's last word, moved on while it plays. */
-export function positionOf(media: RemoteMedia, now = Date.now()): number {
-  const moved = media.state === "playing" ? Math.max(0, (now - media.at) / 1000) : 0;
+export function positionOf(media: RemoteMedia): number {
+  const moved = media.state === "playing" ? Math.max(0, (Date.now() - media.at) / 1000) : 0;
 
   return Math.min(media.position + moved, media.duration ?? Infinity);
 }

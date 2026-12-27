@@ -51,11 +51,9 @@ import {
 } from "../titles/EpisodeMarks.tsx";
 import { recordingLine } from "./places.ts";
 
-const NO_ENTRIES: readonly HistoryEntry[] = [];
-
 export function HistoryPage({ onBack }: { onBack: () => void }) {
   const history = useQuery(queries.history());
-  const entries = history.data ?? NO_ENTRIES;
+  const entries = history.data ?? [];
 
   // Undo goes by the marks that still stand, as the record last listed them.
   const marks = useTitleMarks(
