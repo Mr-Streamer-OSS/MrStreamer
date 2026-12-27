@@ -115,9 +115,9 @@ describe("Interface language", () => {
 
   it.each([
     { locale: "nl-NL", credit: "Waar titels te streamen zijn, van JustWatch." },
-    { locale: "de-DE", credit: "Wo Titel gestreamt werden, von JustWatch." },
+    { locale: "de-DE", credit: "Wo Titel gestreamt werden, laut JustWatch." },
     { locale: "fr-FR", credit: "Les plateformes de streaming des titres, par JustWatch." },
-    { locale: "es-ES", credit: "Dónde se emiten los títulos, de JustWatch." },
+    { locale: "es-ES", credit: "Dónde se emiten los títulos, según JustWatch." },
   ] as const)(
     "translates the JustWatch credit on the Services tab in $locale",
     async ({ locale, credit }) => {

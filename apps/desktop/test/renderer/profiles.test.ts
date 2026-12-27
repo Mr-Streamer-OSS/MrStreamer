@@ -1449,6 +1449,10 @@ it.each([
     expect(ui.named(action)).toBeDefined();
     expect(ui.named(status)).toBeUndefined();
     // The selected profile already has its own PIN, so its status badge still uses the status word.
-    expect(dialog.textContent).toContain(status);
+    expect(
+      [...dialog.querySelectorAll("*")].some(
+        (el) => el.children.length === 0 && el.textContent?.trim() === status,
+      ),
+    ).toBe(true);
   },
 );

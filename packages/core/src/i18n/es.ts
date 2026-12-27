@@ -890,7 +890,7 @@ export const es: Translation = {
   "No streaming services for these titles here.":
     "No hay servicios de streaming para estos títulos aquí.",
   "Nothing here yet.": "Aún no hay nada aquí.",
-  "Where titles stream, from JustWatch.": "Dónde se emiten los títulos, de JustWatch.",
+  "Where titles stream, from JustWatch.": "Dónde se emiten los títulos, según JustWatch.",
   "{language} subtitles": "Subtítulos {language}",
   "Hints from the provider's names, not verified picture quality.":
     "Pistas de los nombres del proveedor, no calidad de imagen verificada.",

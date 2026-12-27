@@ -853,7 +853,7 @@ export const de: Translation = {
   "No genres for these titles.": "Keine Genres für diese Titel.",
   "No streaming services for these titles here.": "Keine Streamingdienste für diese Titel hier.",
   "Nothing here yet.": "Hier ist noch nichts.",
-  "Where titles stream, from JustWatch.": "Wo Titel gestreamt werden, von JustWatch.",
+  "Where titles stream, from JustWatch.": "Wo Titel gestreamt werden, laut JustWatch.",
   "{language} subtitles": "Untertitel {language}",
   "Hints from the provider's names, not verified picture quality.":
     "Hinweise aus den Namen des Anbieters, keine geprüfte Bildqualität.",
