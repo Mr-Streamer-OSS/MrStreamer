@@ -5,12 +5,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  expandPartials,
   PAGE_ROUTES,
   PAGES,
   renderMarkdown,
   renderPage,
   SITE,
   unsummarized,
+  writeFaqSchema,
 } from "../scripts/pages.ts";
 import { FIRST_RELEASES } from "../scripts/release-summaries.ts";
 import {
@@ -22,7 +24,11 @@ import {
   type Downloads,
 } from "../src/downloads.ts";
 
-const home = readFileSync(join(import.meta.dirname, "../index.html"), "utf8");
+const home = expandPartials(
+  writeFaqSchema(readFileSync(join(import.meta.dirname, "../index.html"), "utf8")),
+);
+
+const missing = expandPartials(readFileSync(join(import.meta.dirname, "../404.html"), "utf8"));
 const released: Downloads = { version: "0.0.8", installers };
 
 const open = (html: string) => {
@@ -320,6 +326,56 @@ describe("public document pages without JavaScript", () => {
     );
     expect(unsummarized(history, summaries)).toEqual([]);
     expect(unsummarized(history, {})).toEqual(["0.0.17", "0.0.16"]);
+  });
+
+  it("expands shared header/footer partials and keeps picture credits only on home", () => {
+    for (const [page, hasCredits] of [
+      [home, true],
+      [missing, false],
+    ] as const) {
+      open(page);
+      expect(document.querySelector("header.bar nav a[href='/docs']")?.textContent).toBe("Guides");
+      expect(document.querySelector("footer")?.textContent).toContain("TMDB");
+      expect(document.querySelector("footer")?.textContent?.includes("Earth views: NASA")).toBe(
+        hasCredits,
+      );
+    }
+  });
+
+  it("generates FAQPage JSON-LD matching visible summaries, decoding entities and failing closed", () => {
+    open(home);
+
+    const faq = [...document.querySelectorAll('script[type="application/ld+json"]')]
+      .map(
+        (script) =>
+          JSON.parse(script.textContent ?? "{}") as {
+            "@type"?: string;
+            mainEntity?: readonly { name: string; acceptedAnswer: { text: string } }[];
+          },
+      )
+      .find((schema) => schema["@type"] === "FAQPage");
+
+    const summaries = [...document.querySelectorAll(".asked summary")].map((node) =>
+      node.textContent?.replace(/\s+/g, " ").trim(),
+    );
+
+    expect(faq?.mainEntity?.map((item) => item.name)).toEqual(summaries);
+    expect(faq?.mainEntity?.[1]?.acceptedAnswer.text).toBe(
+      "Yes. Sign in with an Xtream Codes login or add an M3U playlist link. Live TV works straight away; for a playlist's movies and series, map its groups in Settings.",
+    );
+
+    const decoded = writeFaqSchema(
+      "<!-- faq-schema --><details><summary>Q &amp; A</summary><p>Settings &gt; Privacy</p></details>",
+    );
+
+    expect(decoded).toContain('"name": "Q & A"');
+    expect(decoded).toContain('"text": "Settings > Privacy"');
+    expect(() => writeFaqSchema("<details><summary>Q</summary><p>A</p></details>")).toThrow(
+      /Missing/,
+    );
+    expect(() =>
+      writeFaqSchema("<!-- faq-schema --><details><summary>Q</summary></details>"),
+    ).toThrow(/Expected 1/);
   });
 });
 

@@ -58,54 +58,7 @@
         ]
       }
     </script>
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "FAQPage",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "Does Mr. Streamer come with channels?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "No. Mr. Streamer includes no channels and sells none. You connect the subscription you already have."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Does it work with M3U playlists and Xtream Codes?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes. Sign in with an Xtream Codes login or add an M3U playlist link. Live TV works straight away; for a playlist's movies and series, map its groups in Settings."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Is it really free?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes. It is open source under GPL-3.0, with no ads and no account."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Can I watch on my TV?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "On a Mac, with AirPlay. On Windows, with Google Cast. On Linux it plays on the computer only."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Is there an iPhone app?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Mr. Streamer for iPhone is on its way to the App Store."
-            }
-          }
-        ]
-      }
-    </script>
+    <!-- faq-schema -->
     <!-- system -->
     <link rel="stylesheet" href="/src/styles.css" />
     <script type="module" src="/src/main.ts"></script>
@@ -113,19 +66,7 @@
   <body class="home">
     <a class="skip" href="#main">Skip to content</a>
     <div class="page">
-      <header class="bar">
-        <a class="logo" href="/">
-          <img src="/generated/mark.svg" alt="" width="100" height="100" />mr. streamer
-        </a>
-        <nav aria-label="Site">
-          <a href="/docs">Guides</a>
-          <a href="/faq">FAQ</a>
-          <a class="discord" href="https://discord.gg/sR4tjEw6bQ">
-            <img src="/icons/discord.svg" alt="" width="64" height="48" />Discord
-          </a>
-          <a class="button small" href="/download">Download</a>
-        </nav>
-      </header>
+      <!-- header -->
 
       <main id="main">
         <!-- The big line is the voice; the h1 under it says what the page is about, for readers and search. -->
@@ -492,7 +433,7 @@
           </div>
         </section>
 
-        <!-- The questions people search for, readable without scripts. The FAQPage data in the head says the same. -->
+        <!-- The questions people search for, readable without scripts. The build writes the head's FAQPage data from them. -->
         <section class="questions" id="faq" data-reveal>
           <div>
             <h2>Questions</h2>
@@ -563,35 +504,12 @@
         </section>
       </main>
 
-      <footer>
-        <b>mr. streamer</b>
-        <a href="/docs">Guides</a>
-        <a href="/faq">FAQ</a>
-        <a href="/download">Downloads</a>
-        <a href="/releases">Releases</a>
-        <a href="/about">About</a>
-        <a href="/security">Security</a>
-        <a href="/privacy">Privacy</a>
-        <a href="https://github.com/Mr-Streamer-OSS/MrStreamer">Source</a>
-        <a class="discord" href="https://discord.gg/sR4tjEw6bQ">
-          <img src="/icons/discord.svg" alt="" width="64" height="48" />Discord
-        </a>
-        <a href="https://github.com/Mr-Streamer-OSS/MrStreamer/issues/new/choose">Report a bug</a>
-        <a href="mailto:hello@mrstreamer.app">hello@mrstreamer.app</a>
-        <a href="https://github.com/Mr-Streamer-OSS/MrStreamer/blob/main/LICENSE">GPL-3.0</a>
-        <p class="site-analytics" data-site-analytics="footer">
-          <span data-site-analytics-status>Site analytics: off.</span>
-          <a href="/privacy#website-analytics">What's counted</a>
-        </p>
-        <p>
-          This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise
-          approved by TMDB.
-        </p>
-        <p>
-          The pictures show made-up channels and titles. Earth views: NASA. Grand Canyon footage:
-          U.S. National Park Service.
-        </p>
-      </footer>
+      <!-- footer -->
+      <p>
+        The pictures show made-up channels and titles. Earth views: NASA. Grand Canyon footage: U.S.
+        National Park Service.
+      </p>
+      <!-- /footer -->
     </div>
   </body>
 </html>

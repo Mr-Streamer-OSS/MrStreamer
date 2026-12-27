@@ -738,6 +738,90 @@ function withAnalyticsSwitch(policy: string): string {
 /** About's line naming the stable release, which downloads.ts keeps current. */
 const RELEASE_LINE = `<p class="release-line"><span data-release-version>Stable release on GitHub.</span> <a data-release-link="notes" href="${RELEASES}/latest">Release notes</a>.</p>`;
 
+/** Expands the shared header and footer partials, keeping any home-only footer notes inside it. */
+export function expandPartials(html: string): string {
+  const header = readFileSync(join(root, "src/header.html"), "utf8").trim();
+  const footer = readFileSync(join(root, "src/footer.html"), "utf8").trim();
+
+  return html
+    .replace("<!-- header -->", () => header)
+    .replace(/<!-- footer -->(?:([\s\S]*?)<!-- \/footer -->)?/, (_mark, extra?: string) => {
+      const trimmed = extra?.trim();
+
+      return footer.replace(/\n?\s*<!-- footer:extra -->/, () => (trimmed ? `\n  ${trimmed}` : ""));
+    });
+}
+
+function decodeEntities(text: string): string {
+  return text
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&apos;", "'")
+    .replaceAll("&nbsp;", " ")
+    .replaceAll("&amp;", "&");
+}
+
+function plainText(fragment: string): string {
+  return decodeEntities(
+    fragment
+      .replace(/<[^>]+>/g, "")
+      .replace(/\s+/g, " ")
+      .trim(),
+  );
+}
+
+/** Generates the home page's FAQPage JSON-LD from its visible `<details>` questions and answers. */
+export function writeFaqSchema(html: string): string {
+  if (!html.includes("<!-- faq-schema -->")) throw new Error("Missing <!-- faq-schema --> marker.");
+  const summaryCount = [...html.matchAll(/<summary\b/g)].length;
+  const questions: (readonly [question: string, answer: string])[] = [];
+
+  for (const [, block = ""] of html.matchAll(/<details\b[^>]*>([\s\S]*?)<\/details>/g)) {
+    const [, summary = ""] = /<summary\b[^>]*>([\s\S]*?)<\/summary>/.exec(block) ?? [];
+    const paragraphs = [...block.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)].map(([, p = ""]) => p);
+    const question = plainText(summary);
+
+    const answer = paragraphs
+      .flatMap((p, i) => {
+        const text = plainText(
+          i === paragraphs.length - 1 ? p.replace(/<a\b[^>]*>[\s\S]*?<\/a>\s*$/, "") : p,
+        );
+
+        return text ? [text] : [];
+      })
+      .join(" ");
+
+    if (question && answer) questions.push([question, answer]);
+  }
+
+  if (questions.length === 0 || questions.length !== summaryCount)
+    throw new Error(`Expected ${summaryCount} FAQ questions, parsed ${questions.length}.`);
+
+  const schema = JSON.stringify(
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: questions.map(([name, text]) => ({
+        "@type": "Question",
+        name,
+        acceptedAnswer: {
+          "@type": "Answer",
+          text,
+        },
+      })),
+    },
+    null,
+    2,
+  ).replaceAll("<", "\\u003c");
+
+  return html.replace(
+    "<!-- faq-schema -->",
+    () => `<script type="application/ld+json">\n${schema}\n</script>`,
+  );
+}
+
 /** Expands the shared document layout before Vite resolves its stylesheet and script. */
 export function renderPage(
   file: string,
@@ -780,7 +864,7 @@ export function renderPage(
   // The article names its kind for styles.css: "guide" for every guide, else its address.
   const kind = guide ? "guide" : page.address.slice(1);
 
-  let html = readFileSync(join(root, "src/page.html"), "utf8")
+  let html = expandPartials(readFileSync(join(root, "src/page.html"), "utf8"))
     .replaceAll("<!-- title -->", escapeHtml(title))
     .replaceAll("<!-- description -->", escapeHtml(page.description))
     .replaceAll("<!-- address -->", SITE + page.address)
