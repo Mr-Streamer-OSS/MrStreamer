@@ -392,7 +392,10 @@ function make(deps: SubscriptionDeps) {
      * release connected it, the added one stays as it is with what the viewer left it at, and
      * shows again once the original is another account's.
      */
-    const settle = async (): Promise<readonly Saved[]> => {
+    const settle = async (): Promise<{
+      readonly roster: readonly Saved[];
+      readonly spares: ReadonlyMap<string, string[]>;
+    }> => {
       const [stored, registry, folders] = await Promise.all([
         readJsonFile(path, StoredSubscription()),
         readRegistry(registryPath),
@@ -403,6 +406,7 @@ function make(deps: SubscriptionDeps) {
       ]);
 
       const roster: Saved[] = [];
+      const spares = new Map<string, string[]>();
       const entries: RegistryEntry[] = [];
       const accounts = new Set(stored ? [keyOf(stored)] : []);
       /** The folders an entry names, read or not: none of those is a leftover. */
@@ -433,7 +437,7 @@ function make(deps: SubscriptionDeps) {
 
         if (accounts.has(key)) {
           if (listed) entries.push(listed);
-          spare.set(key, [...(spare.get(key) ?? []), entry.id]);
+          spares.set(key, [...(spares.get(key) ?? []), entry.id]);
 
           return;
         }
@@ -485,10 +489,31 @@ function make(deps: SubscriptionDeps) {
         );
       }
 
-      return roster;
+      return { roster, spares };
     };
 
-    const load = Effect.promise(() => (current ??= settle().then((roster) => (latest = roster))));
+    const load = Effect.promise(() => {
+      if (!current) {
+        const attempt = settle().then(
+          ({ roster, spares }) => {
+            spare.clear();
+
+            for (const [key, ids] of spares) spare.set(key, ids);
+            latest = roster;
+
+            return roster;
+          },
+          (cause: unknown) => {
+            if (current === attempt) current = null;
+            throw cause;
+          },
+        );
+
+        current = attempt;
+      }
+
+      return current;
+    });
 
     /**
      * Sets or replaces a subscription's entry in the registry, or drops it with null. Every other

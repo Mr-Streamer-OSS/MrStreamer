@@ -164,6 +164,7 @@ const { start: startAnalytics } = analyticsFixture({
 async function fixture(
   options: {
     live?: boolean;
+    adultChannels?: boolean;
     manualRefresh?: boolean;
     copyPlayback?: boolean;
     notifier?: Notifier;
@@ -212,6 +213,7 @@ async function fixture(
   const provider = await fakeProvider({
     maxConnections: 3,
     live: options.live ?? false,
+    adultChannels: options.adultChannels ?? false,
     ...defined({ titlesOf: options.titlesOf }),
   });
 
@@ -779,6 +781,170 @@ it("suppresses restricted notifications and closes existing ones without changin
     ok: true,
     value: null,
   });
+});
+
+it("applies the active viewer profile's adult policy to reminders, including adult profiles and reclassified kids channels", async () => {
+  const shown: string[] = [];
+  const now = Date.parse("2026-10-02T20:10:00+02:00");
+
+  const ordinary = (provider: FakeProvider) =>
+    provider.catalogue.channels.find(
+      (item) => item.streamId >= 2000 && !item.offline && item.guideId && !item.adult,
+    )!;
+
+  const guideXml = (provider: FakeProvider) => {
+    const channel = ordinary(provider);
+
+    const programme = (guideId: string, start: string, stop: string, title: string) =>
+      `<programme start="20261002${start}00 +0200" stop="20261002${stop}00 +0200" channel="${guideId}"><title>${title}</title></programme>`;
+
+    return `<?xml version="1.0"?><tv>${programme("afterhours.adult", "2030", "2130", "Late One")}${programme("afterhours.adult", "2130", "2230", "Late Two")}${programme(channel.guideId!, "2230", "2330", "Later Adult")}</tv>`;
+  };
+
+  const f = await fixture({
+    now,
+    adultChannels: true,
+    guideXml,
+    notifier: {
+      supported: true,
+      show: (notice, events) => {
+        shown.push(notice.title);
+        events.shown();
+      },
+      close: () => {},
+    },
+  });
+
+  const channel = ordinary(f.provider);
+  await f.app.runPromise(f.guide.refresh(f.source.id));
+
+  // Create a second non-kids adult profile (adultTitles defaults to false).
+  const secondRow = await f.app.runPromise(f.sessions.create("Second Adult", f.adult));
+
+  // 1. Main turns "For adults" ON and sets a reminder on adult channel 4000.
+  const mainAdmission = await f.app.runPromise(f.sessions.admitFor(f.adult));
+  await f.app.runPromise(
+    mainAdmission.run(mainAdmission.services.settings.update({ adultTitles: true })),
+  );
+
+  const mainReminder = await f.call(f.adult, "reminders.set", {
+    channel: { subscriptionId: f.source.id, id: "4000" },
+    start: now + 20 * 60_000,
+  });
+
+  expect(mainReminder).toMatchObject({ ok: true });
+
+  // Switch to Second Adult (adultTitles OFF): Main's setting must NOT expose adult reminders.
+  const second = await f.app.runPromise(f.sessions.switch(secondRow.id, f.adult));
+  expect(await f.call(second, "reminders.list", undefined)).toMatchObject({
+    ok: true,
+    value: { reminders: [] },
+  });
+  expect(
+    await f.call(second, "reminders.set", {
+      channel: { subscriptionId: f.source.id, id: "4000" },
+      start: now + 80 * 60_000,
+    }),
+  ).toMatchObject({ ok: false, error: { kind: "reminder", reason: "not-in-guide" } });
+
+  await f.app.runPromise(TestClock.setTime(now + 20 * 60_000));
+  await f.app.runPromise(f.reminders.check);
+  expect(await f.call(second, "reminders.list", undefined)).toMatchObject({
+    ok: true,
+    value: { reminders: [] },
+  });
+
+  // 2. Reverse: Main has "For adults" OFF, Second Adult turns "For adults" ON.
+  const mainOff = await f.app.runPromise(f.sessions.switch(f.adult.id, second));
+  const mainOffAdmission = await f.app.runPromise(f.sessions.admitFor(mainOff));
+  await f.app.runPromise(
+    mainOffAdmission.run(mainOffAdmission.services.settings.update({ adultTitles: false })),
+  );
+
+  const secondOn = await f.app.runPromise(f.sessions.switch(secondRow.id, mainOff));
+  const secondAdmission = await f.app.runPromise(f.sessions.admitFor(secondOn));
+  await f.app.runPromise(
+    secondAdmission.run(secondAdmission.services.settings.update({ adultTitles: true })),
+  );
+
+  const secondReminder = await f.call(secondOn, "reminders.set", {
+    channel: { subscriptionId: f.source.id, id: "4000" },
+    start: now + 80 * 60_000,
+  });
+
+  expect(secondReminder).toMatchObject({ ok: true });
+  expect(await f.call(secondOn, "reminders.list", undefined)).toMatchObject({
+    ok: true,
+    value: {
+      reminders: expect.arrayContaining([expect.objectContaining({ title: "Late Two" })]),
+    },
+  });
+
+  await f.app.runPromise(TestClock.setTime(now + 80 * 60_000));
+  await f.app.runPromise(f.reminders.check);
+  expect(shown).toEqual([]);
+  expect(await f.call(secondOn, "reminders.list", undefined)).toMatchObject({
+    ok: true,
+    value: {
+      reminders: expect.arrayContaining([
+        expect.objectContaining({
+          title: "Late Two",
+          status: { kind: "told", at: now + 80 * 60_000 },
+          banner: true,
+        }),
+      ]),
+    },
+  });
+
+  // 3. Narrow kids-profile case: Main (adultTitles ON) approves an ordinary channel for Kids,
+  // sets a reminder on it, then the provider reclassifies that channel as adult.
+  const mainAgain = await f.app.runPromise(f.sessions.switch(f.adult.id, secondOn));
+  const mainAgainAdmission = await f.app.runPromise(f.sessions.admitFor(mainAgain));
+  await f.app.runPromise(
+    mainAgainAdmission.run(mainAgainAdmission.services.settings.update({ adultTitles: true })),
+  );
+  await f.app.runPromise(
+    f.sessions.setPolicy({
+      current: mainAgain,
+      newPin: "1234",
+      profiles: [
+        {
+          id: f.kid.id,
+          approved: [
+            { kind: "channel", subscriptionId: f.source.id, id: String(channel.streamId) },
+          ],
+        },
+      ],
+    }),
+  );
+
+  const kidsChannelReminder = await f.call(mainAgain, "reminders.set", {
+    channel: { subscriptionId: f.source.id, id: String(channel.streamId) },
+    start: now + 140 * 60_000,
+  });
+
+  expect(kidsChannelReminder).toMatchObject({ ok: true });
+
+  // Provider reclassifies the approved channel as adult and library refreshes.
+  f.provider.serveChannels((all) =>
+    all.map((each) => (each.streamId === channel.streamId ? { ...each, adult: true } : each)),
+  );
+  await f.app.runPromise(f.library.refresh(f.source.id));
+
+  const kidActive = await f.app.runPromise(f.sessions.switch(f.kid.id, mainAgain));
+  await f.app.runPromise(TestClock.setTime(now + 140 * 60_000));
+  await f.app.runPromise(f.reminders.check);
+
+  expect(await f.call(kidActive, "reminders.list", undefined)).toMatchObject({
+    ok: true,
+    value: { reminders: [] },
+  });
+  expect(
+    await f.call(kidActive, "reminders.set", {
+      channel: { subscriptionId: f.source.id, id: String(channel.streamId) },
+      start: now + 145 * 60_000,
+    }),
+  ).toMatchObject({ ok: false });
 });
 
 it("selects approved versions before grouping, artwork, counts and paging without replacing the household catalogue", async () => {

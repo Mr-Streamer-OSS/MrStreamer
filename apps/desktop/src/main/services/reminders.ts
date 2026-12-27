@@ -58,8 +58,9 @@ import {
   type RemindersFile,
 } from "../platform/reminders-file.ts";
 import { Library } from "./library.ts";
+import { AdmittedKids } from "./profile-policy.ts";
 import { ProfileSessions } from "./profiles.ts";
-import { Settings } from "./preferences.ts";
+import { AdmittedSettings, admittedSettings, Settings } from "./preferences.ts";
 import { Subscriptions } from "./subscription.ts";
 
 /**
@@ -203,7 +204,39 @@ function make(deps: RemindersDeps) {
       (saved) => new Set(saved.map((each) => each.id)),
     );
 
-    const adultsShown = Effect.map(settings.get, (preferences) => preferences.adultTitles ?? false);
+    const adultsShown: Effect.Effect<boolean, Failed> = Effect.gen(function* () {
+      const policy = yield* Effect.serviceOption(AdmittedKids);
+
+      if (policy._tag === "Some" && policy.value.approved !== null) return false;
+      const admitted = yield* Effect.serviceOption(AdmittedSettings);
+
+      if (admitted._tag === "Some") {
+        const viewer = yield* admittedSettings(settings);
+
+        return (yield* viewer.get).adultTitles ?? false;
+      }
+
+      if (sessions._tag === "Some") {
+        return yield* sessions.value.admit.pipe(
+          Effect.flatMap((viewer) =>
+            viewer.approved !== null
+              ? Effect.succeed(false)
+              : viewer.run(
+                  Effect.flatMap(Settings, (personal) =>
+                    Effect.map(personal.get, (preferences) => preferences.adultTitles ?? false),
+                  ),
+                ),
+          ),
+          Effect.catchCause(() => Effect.succeed(false)),
+        );
+      }
+
+      return (yield* settings.get).adultTitles ?? false;
+    });
+
+    const activeAdults: Effect.Effect<boolean> = adultsShown.pipe(
+      Effect.catchCause(() => Effect.succeed(false)),
+    );
 
     /** Writes `file` whole, or fails changing nothing. Once begun, it finishes. */
     const save = (file: RemindersFile) =>
@@ -414,7 +447,7 @@ function make(deps: RemindersDeps) {
       if (!file) return null;
       const now = yield* Clock.currentTimeMillis;
       const saved = yield* savedIds;
-      const adults = yield* adultsShown;
+      const adults = yield* activeAdults;
 
       // What went, and what is past keeping, goes whether or not the file can be written.
       const kept = file.reminders.filter(
@@ -508,7 +541,7 @@ function make(deps: RemindersDeps) {
         if (
           now < reminder.stop &&
           (yield* savedIds).has(reminder.subscriptionId) &&
-          visible(reminder, yield* adultsShown) &&
+          visible(reminder, yield* activeAdults) &&
           (yield* mayTell(reminder))
         ) {
           banners.set(id, true);
@@ -559,9 +592,14 @@ function make(deps: RemindersDeps) {
                 ? turn(
                     Effect.gen(function* () {
                       const file = store.kind === "read" ? store.file.reminders : [];
+                      const adults = yield* activeAdults;
 
-                      for (const reminder of file)
+                      for (const reminder of file) {
                         if (!(yield* mayTell(reminder))) closeNotice(reminder.id);
+
+                        if (!visible(reminder, adults)) quiet(reminder.id);
+                      }
+
                       yield* publish;
                     }),
                   )

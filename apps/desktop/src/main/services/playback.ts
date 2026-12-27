@@ -1014,12 +1014,24 @@ function make(deps: PlaybackDeps) {
         Stream.runForEach(captures.fixedChanged, (owner) => Effect.sync(() => announce(owner))),
       );
 
+    /** When channel streams failed, by upstream address, for `FAILED_STREAM_MS`. */
+    const failedAt = new Map<string, number>();
+
+    const pruneFailed = (now = Date.now()) => {
+      for (const [url, at] of failedAt) if (now - at > FAILED_STREAM_MS) failedAt.delete(url);
+    };
+
     /**
      * Captures that read one of the channel's live streams now, under the login it has: what
      * playing them would read too, asking the provider nothing more. `channel` is the channel's
      * own id, as the library lists it.
      */
-    const readingOf = (channel: OwnedId, variants: readonly string[], repair: boolean) =>
+    const readingOf = (
+      channel: OwnedId,
+      variants: readonly string[],
+      repair: boolean,
+      failed: ReadonlySet<string>,
+    ) =>
       Effect.gen(function* () {
         if (!captures) return [];
         const source = yield* subscriptions.sourceOf(channel.subscriptionId);
@@ -1035,7 +1047,7 @@ function make(deps: PlaybackDeps) {
         // them, recently failed ones last, and only streams of that format.
         const format = streams
           .flatMap(({ stream }) => stream ?? [])
-          .toSorted((a, b) => Number(failedAt.has(a.url)) - Number(failedAt.has(b.url)))[0]?.format;
+          .toSorted((a, b) => Number(failed.has(a.url)) - Number(failed.has(b.url)))[0]?.format;
 
         if (!format || !shareable(format, repair)) return [];
 
@@ -1046,9 +1058,6 @@ function make(deps: PlaybackDeps) {
           return key !== null && captures.reading(key) ? [key] : [];
         });
       });
-
-    /** When channel streams failed, by upstream address, for `FAILED_STREAM_MS`. */
-    const failedAt = new Map<string, number>();
 
     /**
      * Fails unless `source` is still saved with the login it had: what was looked up under a
@@ -4226,6 +4235,8 @@ function make(deps: PlaybackDeps) {
         readonly owner?: ActiveProfile | undefined;
         /** A capture of the channel the session will read, as `readingOf` found. */
         readonly joining?: string;
+        /** Snapshot of recently failed upstream URLs shared with `readingOf`. */
+        readonly failed?: ReadonlySet<string>;
       },
       receiver: ReceiverTarget | null,
       pane?: {
@@ -4248,9 +4259,8 @@ function make(deps: PlaybackDeps) {
 
         if (!pane) yield* closeAll;
 
-        const now = Date.now();
-
-        for (const [url, at] of failedAt) if (now - at > FAILED_STREAM_MS) failedAt.delete(url);
+        if (!options.failed) pruneFailed();
+        const failed = options.failed ?? new Set(failedAt.keys());
         const archive = options.archive ?? null;
 
         /** A stream of the channel: live, or its recording of `window`, with where that starts. */
@@ -4292,7 +4302,7 @@ function make(deps: PlaybackDeps) {
         // engine by the format before the stream starts, so those of another format than the
         // first's stay out.
         const streams = listed.toSorted(
-          (a, b) => Number(failedAt.has(a.url)) - Number(failedAt.has(b.url)),
+          (a, b) => Number(failed.has(a.url)) - Number(failed.has(b.url)),
         );
 
         const joining = pane ? yield* pane.before(source, streams) : options.joining;
@@ -5381,12 +5391,16 @@ function make(deps: PlaybackDeps) {
               });
             }
 
+            pruneFailed();
+            const failed = new Set(failedAt.keys());
+
             const joining = options.archive
               ? []
               : yield* readingOf(
                   channel,
                   options.variants?.length ? options.variants : [channel.id],
                   options.repair ?? false,
+                  failed,
                 );
 
             yield* coordination.reclaim(channel.subscriptionId, joining);
@@ -5394,7 +5408,7 @@ function make(deps: PlaybackDeps) {
             const session = yield* liveSession(
               channel,
               decoders,
-              { ...options, ...(joining[0] && { joining: joining[0] }) },
+              { ...options, ...(joining[0] && { joining: joining[0] }), failed },
               null,
             );
 
