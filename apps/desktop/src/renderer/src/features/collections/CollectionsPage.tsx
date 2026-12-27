@@ -29,6 +29,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { menuItem, menuSurface } from "../../components/ui/menu.ts";
 import { appError, describeError } from "../../lib/errors.ts";
 import { profileOwner } from "../../lib/ipc.ts";
+import { titlePrivacyGeneration } from "../../lib/preferences.ts";
 import { useSourceOf } from "../../lib/queries.ts";
 import { cn } from "../../lib/utils.ts";
 import { kindLabel } from "../../lib/watchlist.ts";
@@ -196,6 +197,8 @@ function Members({
   // Increments only on explicit user pick/unpick so partial removals keep the failure bar mounted.
   const [selectionRevision, setSelectionRevision] = useState(0);
   const [savingPicked, setSavingPicked] = useState(false);
+  const privacy = titlePrivacyGeneration();
+  const [pickedPrivacy, setPickedPrivacy] = useState(privacy);
 
   const completePages = !!collection && loaded.every((each) => each.isSuccess && !each.isFetching);
 
@@ -214,10 +217,14 @@ function Members({
       (page) => byPage.get(page) !== undefined,
     );
 
-  // When a collection has unloaded pages, verify any picked member missing from loaded pages
-  // authoritatively before pruning so items shifted onto an unloaded page stay retryable.
+  const manual = !!collection && isManual(collection);
+
+  // When a manual collection has unloaded pages, verify any picked member missing from loaded pages
+  // authoritatively via `collections.memberships` before pruning so items shifted onto an unloaded
+  // page stay retryable. Smart collections are skipped by `collections.memberships`, so keep their
+  // unloaded picks unless an adult-visibility reset invalidated prior selections.
   const missing =
-    completePages && !allPagesLoaded
+    completePages && !allPagesLoaded && manual
       ? [...picked.entries()].flatMap(([key, member]) =>
           admitted.has(key) ? [] : [[key, member] as const],
         )
@@ -227,18 +234,28 @@ function Members({
     queries: missing.map(([, member]) => collectionQueries.memberships(member)),
   });
 
-  const verifiedMembers = new Map(
-    missing.flatMap(([key, member], index) =>
-      verified[index]?.isSuccess && verified[index]?.data.includes(id)
-        ? [[key, member] as const]
-        : [],
-    ),
+  // Retain unloaded picks when confirmed by `memberships`, when `memberships` fails (a failed read
+  // is not proof of absence, keeping the bar and Retry visible), or on unloaded smart-collection
+  // pages while adult-visibility policy has not reset.
+  const retainedUnloaded = new Map<string, CollectionMember>(
+    completePages && !allPagesLoaded && !manual
+      ? privacy === pickedPrivacy
+        ? [...picked.entries()].filter(([key]) => !admitted.has(key))
+        : []
+      : missing.flatMap(([key, member], index) => {
+          const query = verified[index];
+
+          return (query?.isSuccess && query.data.includes(id)) || query?.isError
+            ? [[key, member] as const]
+            : [];
+        }),
   );
 
-  const complete = completePages && verified.every((each) => each.isSuccess && !each.isFetching);
+  const complete =
+    completePages && verified.every((each) => (each.isSuccess || each.isError) && !each.isFetching);
 
   const selected = [...picked.keys()].flatMap((key) => {
-    const member = admitted.get(key) ?? verifiedMembers.get(key);
+    const member = admitted.get(key) ?? retainedUnloaded.get(key);
 
     return member ? [member] : [];
   });
@@ -250,6 +267,7 @@ function Members({
 
   const pick = (member: CollectionMember) => {
     if (savingPicked) return;
+    setPickedPrivacy(privacy);
     setSelectionRevision((current) => current + 1);
     setPicked((now) => {
       const next = new Map(now);

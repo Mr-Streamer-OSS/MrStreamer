@@ -1466,6 +1466,193 @@ it("retains Retry when a partial removal shifts a picked item into an unloaded p
   expect(document.querySelector("[role=group]")).toBeNull();
 });
 
+it("keeps the selection bar and Retry visible when membership verification fails for a shifted item", async () => {
+  const measuredWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1280);
+  ipc.reset();
+  ipc.always("subscription.list", [SAVED]);
+
+  const items = Array.from({ length: 276 }, (_, index) =>
+    listedTitle("movie", `m${index}`, `Film ${index}`, 2020),
+  );
+
+  const main = mainCollections(
+    [{ name: "Big list", members: items.map((each) => member(each)) }],
+    items,
+  );
+
+  await mountTab();
+
+  const cleanup = unmount;
+  unmount = () => {
+    cleanup();
+    measuredWidth.mockRestore();
+  };
+
+  await poster("Film 0, Movie, 2020");
+
+  const scroller = document.querySelector<HTMLElement>(".overflow-y-auto.overscroll-contain")!;
+  await act(async () => {
+    scroller.scrollTop = 100_000;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await poster("Film 275, Movie, 2020");
+
+  const firstVisibleOnPage2 = [
+    ...document.querySelectorAll<HTMLElement>("[data-index] button[aria-label]"),
+  ]
+    .flatMap((button) => {
+      const index = Number(button.getAttribute("aria-label")?.match(/^Film (\d+),/)?.[1]);
+
+      return Number.isFinite(index) && index >= 240 ? [index] : [];
+    })
+    .sort((a, b) => a - b)[0]!;
+
+  const shift = firstVisibleOnPage2 - 239;
+
+  await act(async () => {
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await poster("Film 0, Movie, 2020");
+
+  for (let index = 0; index < shift; index++) {
+    while (!document.querySelector(`[role=checkbox][aria-label='Select Film ${index}']`)) {
+      await act(async () => {
+        scroller.scrollTop += 400;
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+    }
+
+    await pick(`Film ${index}`);
+  }
+
+  await act(async () => {
+    scroller.scrollTop = 100_000;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await poster(`Film ${firstVisibleOnPage2}, Movie, 2020`);
+  await pick(`Film ${firstVisibleOnPage2}`);
+
+  // Membership verification fails for the shifted item while succeeding (empty) for removed ones.
+  ipc.answer("collections.memberships", (title) => {
+    if (title.titleId === `m${firstVisibleOnPage2}`)
+      throw new AppFailure({ kind: "unexpected", detail: "membership read failed" });
+
+    return [];
+  });
+
+  ipc.answer("collections.change", (change) => {
+    if (change.kind === "member" && change.title.titleId === `m${firstVisibleOnPage2}`)
+      throw new AppFailure({ kind: "unexpected", detail: "disk write failed" });
+
+    if (change.kind === "member") {
+      const collection = main.find(change.id);
+      const key = collectionKey(change.title);
+
+      if (collection)
+        collection.members = collection.members.filter((each) => collectionKey(each) !== key);
+    }
+
+    return null;
+  });
+
+  await act(async () => button("Remove from Big list").click());
+
+  // Failed membership read does not hide the selection bar or Retry.
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=group]")?.getAttribute("aria-label")).toBe("1 selected"),
+  );
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      `Removed ${shift} of ${shift + 1}. Couldn't remove the rest.`,
+    ),
+  );
+  expect(button("Retry")).toBeTruthy();
+
+  // Retry still removes the shifted item cleanly.
+  ipc.answer("collections.change", (change) => {
+    if (change.kind === "member") {
+      const collection = main.find(change.id);
+      const key = collectionKey(change.title);
+
+      if (collection)
+        collection.members = collection.members.filter((each) => collectionKey(each) !== key);
+    }
+
+    return null;
+  });
+  await act(async () => button("Retry").click());
+  await vi.waitFor(() => expect(main.find("c0")?.members).toHaveLength(276 - shift - 1));
+  expect(document.querySelector("[role=group]")).toBeNull();
+});
+
+it("does not prune unloaded picks in a smart collection via manual-only memberships", async () => {
+  const measuredWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1280);
+  ipc.reset();
+  ipc.always("subscription.list", [SAVED]);
+
+  // Smart collection spanning 3 pages (276 items): page 0 and page 2 loaded, page 1 unloaded.
+  let items = Array.from({ length: 276 }, (_, index) =>
+    listedTitle("movie", `sm${index}`, `Smart ${index}`, 2020),
+  );
+
+  ipc.answer("collections.list", () => [
+    {
+      id: "s0",
+      name: "Smart movies",
+      total: items.length,
+      rules: { kind: "movie", filters: { rating: { min: 7 } } },
+    },
+    { id: "m0", name: "Manual target", total: 0 },
+  ]);
+  ipc.answer("collections.page", ({ offset, limit }) => ({
+    total: items.length,
+    members: items.slice(offset, offset + limit).map((each) => member(each)),
+  }));
+  // Main's memberships skips smart collections and always returns [] for smart-only members.
+  ipc.answer("collections.memberships", () => []);
+
+  await mountTab();
+
+  const cleanup = unmount;
+  unmount = () => {
+    cleanup();
+    measuredWidth.mockRestore();
+  };
+
+  await poster("Smart 0, Movie, 2020");
+
+  const scroller = document.querySelector<HTMLElement>(".overflow-y-auto.overscroll-contain")!;
+  await act(async () => {
+    scroller.scrollTop = 100_000;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await poster("Smart 275, Movie, 2020");
+
+  const firstVisibleOnPage2 = [
+    ...document.querySelectorAll<HTMLElement>("[data-index] button[aria-label]"),
+  ]
+    .flatMap((button) => {
+      const index = Number(button.getAttribute("aria-label")?.match(/^Smart (\d+),/)?.[1]);
+
+      return Number.isFinite(index) && index >= 240 ? [index] : [];
+    })
+    .sort((a, b) => a - b)[0]!;
+
+  await pick(`Smart ${firstVisibleOnPage2}`);
+  expect(document.querySelector("[role=group][aria-label='1 selected']")).not.toBeNull();
+
+  // Refresh drops earlier items so `firstVisibleOnPage2` shifts onto unloaded page 1.
+  const drop = firstVisibleOnPage2 - 239;
+  items = items.slice(drop);
+  await act(async () => ipc.emit("ondemand.updated", { lists: [], metadata: null }));
+  await vi.waitFor(() => expect(ipc.argsOf("collections.page").length).toBeGreaterThanOrEqual(4));
+
+  // Smart collection never calls manual-only memberships and retains the unloaded pick.
+  expect(ipc.argsOf("collections.memberships")).toEqual([]);
+  expect(document.querySelector("[role=group][aria-label='1 selected']")).not.toBeNull();
+});
+
 it.each([false, true])(
   "retains an allowed removal refusal across privacy loading: %s",
   async (marked) => {
