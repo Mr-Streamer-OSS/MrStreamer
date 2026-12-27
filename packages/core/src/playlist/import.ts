@@ -22,6 +22,11 @@ import type { PlaylistEntry } from "./m3u.ts";
 
 export type { ImportedPlaylist } from "./catalogue.ts";
 
+/** The TMDB id a title's `value` writes out, or undefined when it isn't one. */
+export function tmdbIdOf(value: string | null | undefined): number | undefined {
+  return value && /^[1-9]\d{0,9}$/.test(value) ? Number(value) : undefined;
+}
+
 export function playlistGroups(entry: PlaylistEntry): string[] {
   const groups = entryGroups(entry);
 
@@ -195,7 +200,7 @@ function classifiedPlaylist(
       categories.set(group, { id: groupId(group), name: safeName(group || "Ungrouped") });
     const poster = artwork(entry.attributes["tvg-logo"]);
     const explicitTmdb = entry.attributes["tmdb-id"] ?? entry.attributes["tmdb_id"];
-    const tmdbId = explicitTmdb && /^[1-9]\d{0,9}$/.test(explicitTmdb) ? explicitTmdb : null;
+    const tmdbId = tmdbIdOf(explicitTmdb)?.toString() ?? null;
 
     const title: ProviderTitle = {
       id,

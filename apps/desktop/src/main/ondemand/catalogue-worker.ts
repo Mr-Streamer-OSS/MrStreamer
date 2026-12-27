@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { workerData, parentPort } from "node:worker_threads";
 import { type } from "arktype";
-import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
+import { appError, AppFailure } from "@mrstreamer/contracts/errors";
 import {
   byIds,
   indexCatalogue,
@@ -1292,12 +1292,6 @@ parentPort?.on("message", (request: WorkerRequest) => {
   run(request).then(
     (value) => parentPort?.postMessage({ id: request.id, ok: true, value }),
     (cause: unknown) =>
-      parentPort?.postMessage({ id: request.id, ok: false, error: errorOf(cause) }),
+      parentPort?.postMessage({ id: request.id, ok: false, error: appError(cause) }),
   );
 });
-
-function errorOf(cause: unknown): AppError {
-  if (cause instanceof AppFailure) return cause.error;
-
-  return { kind: "unexpected", detail: cause instanceof Error ? cause.message : String(cause) };
-}

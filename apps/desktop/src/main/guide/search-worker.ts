@@ -3,7 +3,7 @@
 // Each search opens its file read-only and closes it before answering: the main process keeps
 // the file until then.
 import { parentPort } from "node:worker_threads";
-import { AppFailure } from "@mrstreamer/contracts/errors";
+import { appError } from "@mrstreamer/contracts/errors";
 import { searchEach, searchFirst } from "@mrstreamer/core/guide/index-file";
 import type { GuideSearchReply, GuideSearchRequest } from "../platform/guide-searcher.ts";
 
@@ -16,10 +16,7 @@ const answer = (request: GuideSearchRequest): GuideSearchReply => {
     return {
       id: request.id,
       kind: "failed",
-      error:
-        cause instanceof AppFailure
-          ? cause.error
-          : { kind: "unexpected", detail: cause instanceof Error ? cause.message : String(cause) },
+      error: appError(cause),
     };
   }
 };

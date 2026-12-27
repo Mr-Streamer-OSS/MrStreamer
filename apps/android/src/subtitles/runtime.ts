@@ -4,6 +4,7 @@ import { requireNativeModule } from "expo";
 import { Directory, File, Paths } from "expo-file-system";
 import { currentLanguage } from "@mrstreamer/core/i18n";
 import { titleName } from "@mrstreamer/core/ondemand/names";
+import { tmdbIdOf } from "@mrstreamer/core/playlist/import";
 import { type } from "arktype";
 import { library } from "../library/runtime.ts";
 import { sources } from "../bootstrap/sources.ts";
@@ -211,12 +212,7 @@ export function startSubtitles(
             query: {
               kind: "episode",
               title: exact.title.title,
-              ...defined({
-                tmdbId:
-                  exact.title.tmdbId && /^[1-9]\d{0,9}$/.test(exact.title.tmdbId)
-                    ? Number(exact.title.tmdbId)
-                    : undefined,
-              }),
+              ...defined({ tmdbId: tmdbIdOf(exact.title.tmdbId) }),
               season: exact.episode.season,
               episode: exact.episode.number,
             },
@@ -239,6 +235,7 @@ export function startSubtitles(
         );
 
         if (!episode) return null;
+        const tmdbId = tmdbIdOf(series.tmdbId);
 
         return {
           key,
@@ -246,9 +243,7 @@ export function startSubtitles(
             kind: "episode",
             season: episode.season,
             episode: episode.number,
-            ...(series.tmdbId && /^[1-9]\d{0,9}$/.test(series.tmdbId)
-              ? { tmdbId: Number(series.tmdbId) }
-              : { title: titleName(series.name).title }),
+            ...(tmdbId !== undefined ? { tmdbId } : { title: titleName(series.name).title }),
           },
         };
       }
@@ -257,14 +252,13 @@ export function startSubtitles(
 
       if (!movie) return null;
       const name = titleName(movie.name);
+      const tmdbId = tmdbIdOf(movie.tmdbId);
 
       return {
         key,
         query: {
           kind: "movie",
-          ...(movie.tmdbId && /^[1-9]\d{0,9}$/.test(movie.tmdbId)
-            ? { tmdbId: Number(movie.tmdbId) }
-            : { title: name.title }),
+          ...(tmdbId !== undefined ? { tmdbId } : { title: name.title }),
           ...defined({ year: name.year ?? undefined }),
         },
       };
