@@ -15,6 +15,7 @@ import { guideName } from "../../lib/guide-names.ts";
 import { call } from "../../lib/ipc.ts";
 import { keepGuideStatus, queries, subscriptionName } from "../../lib/queries.ts";
 import { Row } from "./Rows.tsx";
+import { SaveFeedback } from "./SaveFeedback.tsx";
 
 /**
  * The Guide row of a subscription's details, and under it the channels mapped by hand. The row
@@ -32,7 +33,8 @@ export function GuideRows({
   onMap: () => void;
 }) {
   const client = useQueryClient();
-  const sources = useQuery(queries.guideSources()).data ?? [];
+  const sourcesQuery = useQuery(queries.guideSources());
+  const sources = sourcesQuery.data ?? [];
   const name = subscriptionName(subscription);
 
   const refresh = useMutation({
@@ -60,6 +62,12 @@ export function GuideRows({
           {t("Guides")}
         </Button>
       </Row>
+      <SaveFeedback
+        pending={false}
+        error={sourcesQuery.error}
+        retryDisabled={sourcesQuery.isFetching}
+        retry={() => void sourcesQuery.refetch()}
+      />
       <div aria-live="polite">
         {failure && (
           <p className="mt-2 mb-1 text-sm text-destructive">

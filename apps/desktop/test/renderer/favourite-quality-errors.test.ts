@@ -2,7 +2,7 @@
 import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
 import { browseChannels, browseResult } from "./browse-support.ts";
 import { QueryClient } from "@tanstack/react-query";
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { queryView } from "./mount.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
@@ -169,9 +169,145 @@ describe("B061: favourite save failures", () => {
       (b) => b.textContent === "Close",
     )!;
 
-    await act(async () => close.click());
+    const searchInput = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    await act(async () => {
+      close.focus();
+      close.click();
+    });
     await settle();
     expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.activeElement).toBe(searchInput);
+  });
+
+  it("falls back to Flash when Search closes before a favourite save rejects", async () => {
+    const client = seedClient();
+    useUi.setState({ view: "live", list: { kind: "all" }, searchOpen: true, searchFrom: "" });
+    const mounted = queryView(client);
+    unmount = mounted.unmount;
+    await mounted.render(
+      createElement(
+        Fragment,
+        null,
+        createElement(GuidePage, { active: true }),
+        createElement(SearchPalette),
+      ),
+    );
+    await settle();
+
+    const searchInput = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        searchInput,
+        "VRT",
+      );
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    await settle();
+
+    const pending = ipc.hold("viewing.setFavourite");
+
+    const star = document.querySelector<HTMLButtonElement>(
+      '[role="dialog"] button[aria-label="Add to favourites"]',
+    )!;
+
+    expect(star).toBeTruthy();
+    await act(async () => star.click());
+
+    // Close Search before the save settles.
+    await act(async () => useUi.setState({ searchOpen: false }));
+    await settle();
+
+    await act(async () =>
+      pending.reject({ kind: "unexpected", detail: "late search favourite failed" }),
+    );
+    await settle();
+
+    expect(mounted.container.textContent).toContain("Couldn't save favourite.");
+    expect(mounted.container.textContent).toContain("late search favourite failed");
+  });
+
+  it("tracks favourite failures per channel and ignores obsolete rejections after a newer success", async () => {
+    const second: LiveChannel = {
+      ...channel,
+      id: "canvas",
+      name: "BE | Canvas",
+      title: "Canvas",
+      number: 2,
+      variants: [{ id: "canvas", name: "BE | Canvas", tags: [], quality: null }],
+    };
+
+    const client = seedClient();
+    client.setQueryData(browseChannels(null).queryKey, browseResult([channel, second]));
+    ipc.always("library.browse", browseResult([channel, second]));
+    useUi.setState({ view: "live", list: { kind: "all" }, watching: false, searchOpen: false });
+    const mounted = queryView(client);
+    unmount = mounted.unmount;
+    await mounted.render(createElement(GuidePage, { active: true }));
+    await settle();
+
+    const stars = [
+      ...mounted.container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label="Add to favourites"]',
+      ),
+    ];
+
+    expect(stars).toHaveLength(2);
+
+    // Channel A fails; succeeding on channel B must keep channel A's error visible.
+    ipc
+      .hold("viewing.setFavourite", ({ channel: target }) => target.id === channel.id)
+      .reject({ kind: "unexpected", detail: "channel A failed" });
+    await act(async () => stars[0]!.click());
+    await settle();
+    expect(mounted.container.textContent).toContain("channel A failed");
+
+    ipc
+      .hold("viewing.setFavourite", ({ channel: target }) => target.id === second.id)
+      .resolve({
+        sequence: 2,
+        favourites: [{ subscriptionId: SUBSCRIPTION, id: second.id }],
+        recent: [],
+        continueWatching: [],
+        marked: [],
+      });
+    await act(async () => stars[1]!.click());
+    await settle();
+    expect(mounted.container.textContent).toContain("channel A failed");
+
+    // Two overlapping requests on channel A: newer succeeds first, older rejects later.
+    const slowFailure = ipc.hold(
+      "viewing.setFavourite",
+      ({ channel: target }) => target.id === channel.id,
+    );
+
+    const fastSuccess = ipc.hold(
+      "viewing.setFavourite",
+      ({ channel: target }) => target.id === channel.id,
+    );
+
+    await act(async () => stars[0]!.click());
+    await act(async () => stars[0]!.click());
+    await act(async () =>
+      fastSuccess.resolve({
+        sequence: 3,
+        favourites: [
+          { subscriptionId: SUBSCRIPTION, id: second.id },
+          { subscriptionId: SUBSCRIPTION, id: channel.id },
+        ],
+        recent: [],
+        continueWatching: [],
+        marked: [],
+      }),
+    );
+    await settle();
+    expect(mounted.container.textContent).not.toContain("channel A failed");
+
+    await act(async () =>
+      slowFailure.reject({ kind: "unexpected", detail: "stale channel A error" }),
+    );
+    await settle();
+    expect(mounted.container.textContent).not.toContain("stale channel A error");
   });
 
   it("reports a favourite save failure from Watch bar, shortcut and channel overlay", async () => {
@@ -233,14 +369,16 @@ describe("B061: favourite save failures", () => {
     await settle();
     ipc.refuse("viewing.setFavourite", { kind: "unexpected", detail: "overlay favourite failed" });
 
-    const overlayStars = [
-      ...mounted.container.querySelectorAll<HTMLButtonElement>(
-        'button[aria-label="Add to favourites"]',
-      ),
-    ];
+    const overlay = mounted.container
+      .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
+      .closest(".z-20")!;
 
-    expect(overlayStars.length).toBeGreaterThan(0);
-    await act(async () => overlayStars[0]!.click());
+    const overlayStar = overlay.querySelector<HTMLButtonElement>(
+      'button[aria-label="Add to favourites"]',
+    )!;
+
+    expect(overlayStar).toBeTruthy();
+    await act(async () => overlayStar.click());
     await settle();
     expect(mounted.container.textContent).toContain("Couldn't save favourite.");
     expect(mounted.container.textContent).toContain("overlay favourite failed");

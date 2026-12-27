@@ -97,9 +97,17 @@ export function GuideMap({
   const index = at.list === listKey ? Math.max(0, Math.min(at.index, total - 1)) : 0;
   const picked = channelAt(index);
   const channelList = useRef<HTMLDivElement>(null);
+  const channelSearch = useRef<HTMLInputElement>(null);
   const optionField = useRef<HTMLInputElement>(null);
   const failed = loaded.find((each) => each.error)?.error;
-  const sources = useQuery(queries.guideSources()).data ?? [];
+  const retrying = loaded.some((each) => each.isError && each.isFetching);
+
+  const retry = () => {
+    for (const each of loaded) if (each.isError) void each.refetch();
+  };
+
+  const sourcesQuery = useQuery(queries.guideSources());
+  const sources = sourcesQuery.data ?? [];
 
   const without = Math.max(0, guide.listed - guide.channels);
 
@@ -117,6 +125,28 @@ export function GuideMap({
             .filter(Boolean)
             .join(" · ")}
         </p>
+        {sourcesQuery.error && (
+          <div
+            role="alert"
+            className="mt-2 flex flex-wrap items-center gap-2 text-sm text-destructive"
+          >
+            <span className="select-text">{describeError(appError(sourcesQuery.error))}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-disabled={sourcesQuery.isFetching}
+              onClick={(event) => {
+                if (sourcesQuery.isFetching) return;
+                const focused = document.activeElement === event.currentTarget;
+                void sourcesQuery.refetch();
+
+                if (focused) channelList.current?.focus();
+              }}
+            >
+              {t("Try again")}
+            </Button>
+          </div>
+        )}
         <div className="mt-4 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-x-8 gap-y-4 md:grid-cols-2 md:grid-rows-1">
           <section className="flex min-h-0 min-w-0 flex-col">
             <div className="mb-2 flex min-h-9 items-center gap-3 text-[0.9375rem]">
@@ -137,15 +167,31 @@ export function GuideMap({
               />
             </div>
             <ListSearch
+              field={channelSearch}
               label={t("Search channels")}
               value={text}
               onChange={setText}
               onDown={() => channelList.current?.focus()}
             />
-            {failed ? (
-              <p role="alert" className="text-sm text-destructive">
-                {describeError(appError(failed))}
-              </p>
+            {failed && !first ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-2 py-2 text-sm text-destructive"
+              >
+                <span className="select-text">{describeError(appError(failed))}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-disabled={retrying}
+                  onClick={() => {
+                    if (retrying) return;
+                    channelSearch.current?.focus();
+                    retry();
+                  }}
+                >
+                  {t("Try again")}
+                </Button>
+              </div>
             ) : first?.total === 0 ? (
               <p className="text-[0.9375rem] text-muted-foreground">
                 {query
@@ -157,33 +203,55 @@ export function GuideMap({
                       : t("No channels.")}
               </p>
             ) : (
-              <Options
-                key={listKey}
-                box={channelList}
-                label={t("Channels")}
-                total={total}
-                active={index}
-                onActive={(next) => setAt({ list: listKey, index: next })}
-                onVisible={load}
-                onEnter={() => optionField.current?.focus()}
-                row={(position) => {
-                  const channel = channelAt(position);
+              <>
+                <Options
+                  key={listKey}
+                  box={channelList}
+                  label={t("Channels")}
+                  total={total}
+                  active={index}
+                  onActive={(next) => setAt({ list: listKey, index: next })}
+                  onVisible={load}
+                  onEnter={() => optionField.current?.focus()}
+                  row={(position) => {
+                    const channel = channelAt(position);
 
-                  return (
-                    channel && (
-                      <>
-                        <span className="w-9 flex-none text-right text-xs text-muted-foreground tabular-nums">
-                          {channel.number ?? ""}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate">{channel.title}</span>
-                        <span className="max-w-[55%] flex-none truncate text-[0.8125rem] text-muted-foreground">
-                          {stateOf(channel, sources)}
-                        </span>
-                      </>
-                    )
-                  );
-                }}
-              />
+                    return (
+                      channel && (
+                        <>
+                          <span className="w-9 flex-none text-right text-xs text-muted-foreground tabular-nums">
+                            {channel.number ?? ""}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">{channel.title}</span>
+                          <span className="max-w-[55%] flex-none truncate text-[0.8125rem] text-muted-foreground">
+                            {stateOf(channel, sources)}
+                          </span>
+                        </>
+                      )
+                    );
+                  }}
+                />
+                {failed && (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center gap-2 pt-1 text-[0.8125rem] text-destructive"
+                  >
+                    <span className="select-text">{describeError(appError(failed))}</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-disabled={retrying}
+                      onClick={() => {
+                        if (retrying) return;
+                        channelList.current?.focus();
+                        retry();
+                      }}
+                    >
+                      {t("Try again")}
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
           </section>
           {picked ? (
@@ -191,6 +259,7 @@ export function GuideMap({
               key={picked.id}
               subscriptionId={subscriptionId}
               channel={picked}
+              sources={sources}
               revision={first?.revision ?? ""}
               field={optionField}
               onMapped={() => {
@@ -255,6 +324,7 @@ function stateOf(channel: MapChannel, sources: readonly GuideSourceStatus[]): st
 function Picker({
   subscriptionId,
   channel,
+  sources,
   revision,
   field,
   onMapped,
@@ -263,6 +333,7 @@ function Picker({
 }: {
   subscriptionId: string;
   channel: MapChannel;
+  sources: readonly GuideSourceStatus[];
   /** Names the guides the channel was read from, which a mapping is refused without. */
   revision: string;
   field: RefObject<HTMLInputElement | null>;
@@ -283,7 +354,8 @@ function Picker({
   });
 
   const byPage = new Map(pages.map((page, index) => [page, loaded[index]?.data]));
-  const total = byPage.get(0)?.total ?? 0;
+  const first = byPage.get(0);
+  const total = first?.total ?? 0;
   const failed = loaded.find((each) => each.error)?.error;
   const retrying = loaded.some((each) => each.isError && each.isFetching);
 
@@ -304,7 +376,6 @@ function Picker({
   const active = at.list === listKey ? at.index : 0;
   const list = useRef<HTMLDivElement>(null);
   const words = searchWords(query);
-  const sources = useQuery(queries.guideSources()).data ?? [];
 
   const map = useMutation({
     mutationFn: (ref: string | null) =>
@@ -344,7 +415,7 @@ function Picker({
         onChange={setText}
         onDown={() => list.current?.focus()}
       />
-      {failed ? (
+      {failed && !first ? (
         <div
           role="alert"
           className="flex flex-wrap items-center gap-2 py-2 text-sm text-destructive"
@@ -426,8 +497,24 @@ function Picker({
           <span role="alert" className="text-destructive">
             {describeError(appError(map.error))}
           </span>
-        ) : !failed && query && byPage.get(0) ? (
-          t("{shown} of {total} shown", { shown: total, total: byPage.get(0)?.listed ?? 0 })
+        ) : failed && first ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
+            <span className="select-text">{describeError(appError(failed))}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-disabled={retrying}
+              onClick={() => {
+                if (retrying) return;
+                list.current?.focus();
+                retry();
+              }}
+            >
+              {t("Try again")}
+            </Button>
+          </div>
+        ) : query && first ? (
+          t("{shown} of {total} shown", { shown: total, total: first.listed })
         ) : null}
       </div>
     </section>

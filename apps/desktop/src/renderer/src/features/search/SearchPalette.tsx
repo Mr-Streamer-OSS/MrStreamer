@@ -5,6 +5,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, ChevronDown, Search, Star } from "lucide-react";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useId,
@@ -197,8 +198,36 @@ function Palette() {
 
   const [open, setOpen] = useState<string | null>(null);
   const [selected, select] = useState<string | null>(null);
-  const [favouriteError, setFavouriteError] = useState<string | null>(null);
-  const toggleFavourite = useToggleFavourite(setFavouriteError);
+
+  const [favouriteError, setFavouriteError] = useState<{
+    readonly channel: string;
+    readonly text: string;
+  } | null>(null);
+
+  const searchInput = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const reportFavouriteError = useCallback((message: string | null, channel: string): boolean => {
+    if (!mounted.current || !useUi.getState().searchOpen) return false;
+    setFavouriteError((current) =>
+      message === null
+        ? current?.channel === channel
+          ? null
+          : current
+        : { channel, text: message },
+    );
+
+    return true;
+  }, []);
+
+  const toggleFavourite = useToggleFavourite(reportFavouriteError);
 
   // The row that searches every guide day comes last, once each source first answered, so it
   // never holds the selection that a result arriving later would have.
@@ -328,6 +357,7 @@ function Palette() {
       <div className="flex flex-none items-center gap-3 border-b border-border px-5">
         <Search className="size-5 text-muted-foreground" />
         <input
+          ref={searchInput}
           autoFocus
           role="combobox"
           aria-label={t("Search channels, movies, series and programmes")}
@@ -562,11 +592,16 @@ function Palette() {
           role="alert"
           className="flex items-center justify-between gap-3 border-t border-border px-5 py-3 text-xs text-destructive"
         >
-          <span className="min-w-0 select-text">{favouriteError}</span>
+          <span className="min-w-0 select-text">{favouriteError.text}</span>
           <button
             type="button"
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => setFavouriteError(null)}
+            onClick={(event) => {
+              const focused = document.activeElement === event.currentTarget;
+              setFavouriteError(null);
+
+              if (focused) searchInput.current?.focus();
+            }}
             className="flex-none text-white underline underline-offset-4"
           >
             {t("Close")}

@@ -1958,14 +1958,13 @@ function make() {
         for (const subscription of saved) yield* retireLegacy(subscription);
       });
 
-    /**
-     * The sources in their order, each one's download opened from what is kept, once, with the
-     * addresses releases before gave subscriptions among them. A download an older release kept
-     * as XMLTV is indexed in the background meanwhile. The first time everything could be read,
-     * the run's sweep begins. Never runs in a turn.
-     */
-    const openStoredSources = (saved: readonly GuideSubscription[], list: readonly Source[]) =>
+    const loadSources = <E>(read: Effect.Effect<readonly Source[], E>) =>
       Effect.gen(function* () {
+        // Reading what is set for each subscription moves an address a release before gave it.
+        const saved = yield* source.saved;
+        yield* Effect.forEach(saved, settingsOf, { discard: true });
+        const list = yield* read;
+
         const unopened = ({ id, document }: Source) =>
           document !== null &&
           !cacheLoaded.has(document.file) &&
@@ -1984,22 +1983,18 @@ function make() {
         return sourceList ?? list;
       });
 
-    const currentSources = Effect.gen(function* () {
-      // Reading what is set for each subscription moves an address a release before gave it.
-      const saved = yield* source.saved;
-      yield* Effect.forEach(saved, settingsOf, { discard: true });
-      const list = yield* sourcesNow;
+    /**
+     * The sources in their order, each one's download opened from what is kept, once, with the
+     * addresses releases before gave subscriptions among them. A download an older release kept
+     * as XMLTV is indexed in the background meanwhile. The first time everything could be read,
+     * the run's sweep begins. Never runs in a turn.
+     */
+    const currentSources = loadSources(sourcesNow);
 
-      return yield* openStoredSources(saved, list);
-    });
-
-    const requireSources = Effect.gen(function* () {
-      const saved = yield* source.saved;
-      yield* Effect.forEach(saved, settingsOf, { discard: true });
-      const list = sourceList ?? (yield* turn(SOURCES, readSources));
-
-      return yield* openStoredSources(saved, list);
-    });
+    /** Like `currentSources`, but fails while `sources.json` cannot be read. */
+    const requireSources = loadSources(
+      Effect.suspend(() => (sourceList ? Effect.succeed(sourceList) : turn(SOURCES, readSources))),
+    );
 
     /** Only runs in the sources' turn. */
     const readStoredSources = Effect.gen(function* () {

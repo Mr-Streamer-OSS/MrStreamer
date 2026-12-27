@@ -560,3 +560,62 @@ it("surfaces an added subscription's preferences read failure while keeping heal
   expect(view.querySelector('[role="alert"]')).toBeNull();
   expect(view.querySelector('[data-setting="own-quality"]')?.textContent).toContain("1");
 });
+
+it("excludes a subscription whose preferences refetch failed from Reset even when stale data is cached", async () => {
+  const added = {
+    ...SAVED,
+    id: "7a9f2d4c-1b3e-4f5a-8c6d-9e0f1a2b3c4d",
+    name: "Second provider",
+    server: "https://second.example.tv",
+  };
+
+  ipc.always("subscription.list", [SAVED, added]);
+  ipc
+    .hold("subscription.preferences", ({ subscriptionId }) => subscriptionId === SUBSCRIPTION)
+    .resolve({ ...defaultSubscriptionPreferences, channelVariants: { a: "hd" } });
+  ipc
+    .hold("subscription.preferences", ({ subscriptionId }) => subscriptionId === added.id)
+    .reject({ kind: "unexpected", detail: "stale refetch failed" });
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // Pre-seed stale cached preferences for the added subscription before opening Settings > Live TV.
+  client.setQueryData(["subscription-preferences", added.id], {
+    ...defaultSubscriptionPreferences,
+    channelVariants: { stale1: "sd", stale2: "hd" },
+  });
+
+  const mounted = queryView(client);
+  cleanup = mounted.unmount;
+  await mounted.render(createElement(LiveSettingsSection));
+  await settle();
+
+  const view = mounted.container;
+  // Count reflects only the healthy subscription (1), not the stale failed one (2).
+  expect(view.querySelector('[data-setting="own-quality"]')?.textContent).toContain("1");
+  expect(view.querySelector('[role="alert"]')?.textContent).toContain("stale refetch failed");
+
+  const reset = [...view.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent === "Reset",
+  )!;
+
+  ipc.always("subscription.updatePreferences", defaultSubscriptionPreferences);
+  await act(async () => reset.click());
+  await settle();
+  // Reset only writes to the healthy subscription, leaving the failed one untouched.
+  expect(ipc.argsOf("subscription.updatePreferences")).toEqual([
+    { subscriptionId: SUBSCRIPTION, patch: { channelVariants: {} } },
+  ]);
+
+  ipc
+    .hold("subscription.preferences", ({ subscriptionId }) => subscriptionId === added.id)
+    .resolve({ ...defaultSubscriptionPreferences, channelVariants: { fresh: "fhd" } });
+
+  const retry = [...view.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent === "Try again",
+  )!;
+
+  await act(async () => retry.click());
+  await settle();
+  expect(view.querySelector('[role="alert"]')).toBeNull();
+  expect(view.querySelector('[data-setting="own-quality"]')?.textContent).toContain("1");
+});

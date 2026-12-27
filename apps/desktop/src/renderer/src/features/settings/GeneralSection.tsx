@@ -291,9 +291,10 @@ export function LiveSettingsSection() {
   });
 
   const picked = subscriptions.flatMap((subscription, at) => {
-    const saved = preferenceQueries[at]?.data;
+    const query = preferenceQueries[at];
+    const saved = query?.data;
 
-    return saved && Object.keys(saved.channelVariants ?? {}).length > 0
+    return saved && !query.isError && Object.keys(saved.channelVariants ?? {}).length > 0
       ? ([[subscription.id, saved]] as const)
       : [];
   });

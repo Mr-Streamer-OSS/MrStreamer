@@ -521,11 +521,11 @@ describe("Settings > Guides", () => {
       view.unmount();
     };
 
-    const settled = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 20)));
-    await settled();
-
-    const alert = container.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain("sources.json corrupt");
+    await vi.waitFor(() =>
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+        "sources.json corrupt",
+      ),
+    );
 
     const retry = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (b) => b.textContent === "Try again",
@@ -534,10 +534,11 @@ describe("Settings > Guides", () => {
     expect(retry).toBeTruthy();
     ipc.always("guide.sources", [ready]);
     await act(async () => retry.click());
-    await settled();
 
-    expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(container.querySelectorAll("li")).toHaveLength(1);
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(container.querySelectorAll("li")).toHaveLength(1);
+    });
     expect(container.textContent).toContain("iptv-epg.example");
   });
 });
