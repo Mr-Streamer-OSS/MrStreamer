@@ -652,6 +652,14 @@ const fixtures = {
       html_url: "https://github.com/owner/app/pull/42",
       title: "fix: keep \`C:\\\\temp\` paths",
     },
+    {
+      number: 43,
+      merged_at: "2026-10-02T11:00:00Z",
+      base: { ref: "main" },
+      user: null,
+      html_url: "https://github.com/owner/app/pull/43",
+      title: "chore: deleted author",
+    },
   ],
 };
 const data = fixtures[endpoint];
@@ -687,6 +695,10 @@ process.stdout.write(out);
           "* fix: keep `C:\\temp` paths by @wout in https://github.com/owner/app/pull/42",
         );
         expect(result.stdout).not.toContain("C:\\\\temp");
+        expect(result.stdout).toContain(
+          "* chore: deleted author by @ in https://github.com/owner/app/pull/43",
+        );
+        expect(result.stdout).not.toContain("@null");
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

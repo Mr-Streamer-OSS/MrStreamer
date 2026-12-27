@@ -580,7 +580,7 @@ function githubRepository(): Repository {
       );
     },
     async pullRequestsOf(commit) {
-      const merged = `.[] | select(.merged_at != null and .base.ref == ${JSON.stringify(defaultBranch)}) | {number, title, author: .user.login, url: .html_url} | @json`;
+      const merged = `.[] | select(.merged_at != null and .base.ref == ${JSON.stringify(defaultBranch)}) | {number, title, author: (.user.login // ""), url: .html_url} | @json`;
 
       return lines(api(`/commits/${commit}/pulls`, merged)).map((line): PullRequest =>
         JSON.parse(line),

@@ -151,17 +151,11 @@ interface RecordingFixture {
 
 /**
  * Lower bound in seconds for a recording row's saved resume position ("at 20 s", "at 1 min",
- * "at 1 h 5 min", "at 1:05", etc.). Throws when no resume position can be parsed.
+ * "at 1 h 5 min", etc.). Requires explicit duration units so wall-clock timestamps in row copy
+ * ("You stopped it at 09:30 PM.", "missed at 20:31.") are never matched. Throws when no resume
+ * position can be parsed.
  */
 export function resumePlaceSeconds(row: string): number {
-  const clock = /\bat (\d+):(\d{2})(?::(\d{2}))?\b/.exec(row);
-
-  if (clock) {
-    return clock[3] !== undefined
-      ? Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3])
-      : Number(clock[1]) * 60 + Number(clock[2]);
-  }
-
   const units =
     /\bat (?:(\d+)\s*h(?:\s+(\d+)\s*min)?(?:\s+(\d+)\s*s)?|(\d+)\s*min(?:\s+(\d+)\s*s)?|(\d+)\s*s)\b/.exec(
       row,

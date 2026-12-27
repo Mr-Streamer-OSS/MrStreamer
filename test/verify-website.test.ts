@@ -1,11 +1,11 @@
-import { execFile } from "node:child_process";
-import { EventEmitter } from "node:events";
-import { access, mkdtemp } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
@@ -18,7 +18,8 @@ import {
 } from "../.cursor/skills/verify-mrstreamer/scripts/website.ts";
 import {
   assertUnknownAddressStatus,
-  installInterruptHandlers,
+  runWithCleanup,
+  signalExitCode,
   withAbort,
 } from "../.cursor/skills/verify-mrstreamer/scripts/website-analytics.ts";
 
@@ -128,60 +129,248 @@ describe("website analytics checks and signal teardown", () => {
     expect(() => assertUnknownAddressStatus(0)).toThrow("HTTP 0, expected 404");
   });
 
-  it.each(["SIGINT", "SIGTERM"] as const)(
-    "aborts pending work and tears down owned resources on %s",
-    async (signal) => {
+  it("suppresses late rejections when withAbort receives an already-aborted signal", async () => {
+    const controller = new AbortController();
+    controller.abort(new Error("already interrupted"));
+    const unhandled: string[] = [];
+
+    const onUnhandled: NodeJS.UnhandledRejectionListener = (reason) => {
+      unhandled.push(String(reason));
+    };
+
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      const late = Promise.withResolvers<void>();
+      await expect(withAbort(late.promise, controller.signal)).rejects.toThrow(
+        "already interrupted",
+      );
+      late.reject(new Error("late rejection after abort"));
+      await delay(20);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)(
+    "fails with exit code %i and tears down owned resources when %s arrives during work",
+    async (signal, expectedCode) => {
+      expect(signalExitCode(signal)).toBe(expectedCode);
       const target = new EventEmitter();
-      const abort = new AbortController();
-      const seen: NodeJS.Signals[] = [];
-      const stopListening = installInterruptHandlers(abort, (name) => seen.push(name), target);
       const scratch = await mkdtemp(join(tmpdir(), "mrstreamer-website-analytics-"));
       const logs: string[] = [];
+      let child: ReturnType<ReturnType<typeof launch>> | undefined;
+      let server: ReturnType<typeof createServer> | undefined;
+      let finalizedStatus: string | undefined;
 
-      const child = launch(logs, process.env)(
-        process.execPath,
-        ["-e", "setInterval(() => {}, 1000)"],
-        process.cwd(),
-      );
+      const outcome = await runWithCleanup({
+        target,
+        task: async (abortSignal) => {
+          child = launch(logs, process.env)(
+            process.execPath,
+            ["-e", "setInterval(() => {}, 1000)"],
+            process.cwd(),
+          );
+          server = createServer((_req, res) => res.end());
+          await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+          const pending = withAbort(new Promise<void>(() => undefined), abortSignal);
+          target.emit(signal);
+          await pending;
+        },
+        cleanup: () =>
+          teardownWebsite({
+            browser: undefined,
+            server: child,
+            page: undefined,
+            scratch,
+            closeExtra: () => {
+              server?.close();
+              server?.closeAllConnections();
+            },
+          }),
+        finalize: async (result, cleanup) => {
+          finalizedStatus = result.status;
+          expect(cleanup).toEqual({
+            browserExited: true,
+            serverExited: true,
+            scratchRemoved: true,
+            errors: [],
+          });
+        },
+      });
 
-      const server = createServer((_req, res) => res.end());
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-
-      let failure: unknown;
-
-      try {
-        const pending = withAbort(new Promise<void>(() => undefined), abort.signal);
-        target.emit(signal);
-        await pending;
-      } catch (error) {
-        failure = error;
-      } finally {
-        stopListening();
-
-        const cleanup = await teardownWebsite({
-          browser: undefined,
-          server: child,
-          page: undefined,
-          scratch,
-          closeExtra: () => {
-            server.close();
-            server.closeAllConnections();
-          },
-        });
-
-        expect(cleanup).toEqual({
-          browserExited: true,
-          serverExited: true,
-          scratchRemoved: true,
-          errors: [],
-        });
-      }
-
-      expect(seen).toEqual([signal]);
-      expect(String(failure)).toContain(`interrupted (${signal})`);
+      expect(finalizedStatus).toBe("failed");
+      expect(outcome.status).toBe("failed");
+      expect(outcome.interrupted).toBe(signal);
+      expect(outcome.exitCode).toBe(expectedCode);
+      expect(String(outcome.failure)).toContain(`interrupted (${signal})`);
       expect(target.listenerCount("SIGINT")).toBe(0);
       expect(target.listenerCount("SIGTERM")).toBe(0);
       await expect(access(scratch)).rejects.toThrow();
+    },
+  );
+
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)(
+    "never reports PASS when %s arrives during teardown after task succeeds",
+    async (signal, expectedCode) => {
+      const target = new EventEmitter();
+      let finalizedStatus: string | undefined;
+
+      const outcome = await runWithCleanup({
+        target,
+        task: async () => undefined,
+        cleanup: async () => {
+          target.emit(signal);
+
+          return { errors: [] };
+        },
+        finalize: async (result) => {
+          finalizedStatus = result.status;
+        },
+      });
+
+      expect(finalizedStatus).toBe("failed");
+      expect(outcome.status).toBe("failed");
+      expect(outcome.interrupted).toBe(signal);
+      expect(outcome.exitCode).toBe(expectedCode);
+      expect(String(outcome.failure)).toContain(`interrupted (${signal})`);
+      expect(target.listenerCount("SIGINT")).toBe(0);
+      expect(target.listenerCount("SIGTERM")).toBe(0);
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)(
+    "cleans up owned server and temp dir and exits %i on real OS %s",
+    async (signal, expectedCode) => {
+      const analyticsUrl = pathToFileURL(
+        fileURLToPath(
+          new URL(
+            "../.cursor/skills/verify-mrstreamer/scripts/website-analytics.ts",
+            import.meta.url,
+          ),
+        ),
+      ).href;
+
+      const sessionUrl = pathToFileURL(
+        fileURLToPath(
+          new URL("../.cursor/skills/verify-mrstreamer/scripts/session.ts", import.meta.url),
+        ),
+      ).href;
+
+      const reportDir = await mkdtemp(join(tmpdir(), "mrstreamer-signal-report-"));
+      const reportPath = join(reportDir, "result.json");
+
+      const runner = `
+        import { mkdtemp, writeFile } from "node:fs/promises";
+        import { createServer } from "node:http";
+        import { tmpdir } from "node:os";
+        import { join } from "node:path";
+        import { launch, teardownWebsite } from ${JSON.stringify(sessionUrl)};
+        import { runWithCleanup, withAbort } from ${JSON.stringify(analyticsUrl)};
+
+        const scratch = await mkdtemp(join(tmpdir(), "mrstreamer-website-analytics-"));
+        const logs = [];
+        let child;
+        let server;
+
+        const outcome = await runWithCleanup({
+          task: async (abortSignal) => {
+            child = launch(logs, process.env)(
+              process.execPath,
+              ["-e", "setInterval(() => {}, 1000)"],
+              process.cwd(),
+            );
+            server = createServer((_req, res) => res.end());
+            await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+            process.stdout.write(JSON.stringify({ pid: child.pid, scratch }) + "\\n");
+            await withAbort(new Promise(() => undefined), abortSignal);
+          },
+          cleanup: () =>
+            teardownWebsite({
+              browser: undefined,
+              server: child,
+              page: undefined,
+              scratch,
+              closeExtra: () => {
+                server?.close();
+                server?.closeAllConnections();
+              },
+            }),
+          finalize: async (result, cleanup) => {
+            await writeFile(
+              ${JSON.stringify(reportPath)},
+              JSON.stringify({ status: result.status, exitCode: result.exitCode, cleanup }),
+            );
+          },
+        });
+
+        if (outcome.interrupted) process.exitCode = outcome.exitCode;
+      `;
+
+      const proc = spawn(process.execPath, ["--input-type=module", "-e", runner], {
+        cwd: process.cwd(),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+
+      let stderr = "";
+      proc.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
+
+      try {
+        const ready = await new Promise<{ pid: number; scratch: string }>((resolve, reject) => {
+          let buffer = "";
+          proc.stdout.on("data", (chunk: Buffer) => {
+            buffer += chunk.toString();
+            const line = buffer.split("\n")[0];
+
+            if (buffer.includes("\n") && line) resolve(JSON.parse(line));
+          });
+          proc.once("exit", (code) => reject(new Error(`Exited early (${code}): ${stderr}`)));
+        });
+
+        proc.kill(signal);
+        const [exitCode, exitSignal] = (await once(proc, "exit")) as [number | null, string | null];
+        expect(exitSignal, stderr).toBeNull();
+        expect(exitCode, stderr).toBe(expectedCode);
+
+        const report = JSON.parse(await readFile(reportPath, "utf8")) as {
+          status: string;
+          exitCode: number;
+          cleanup: {
+            browserExited: boolean;
+            serverExited: boolean;
+            scratchRemoved: boolean;
+            errors: string[];
+          };
+        };
+
+        expect(report).toEqual({
+          status: "failed",
+          exitCode: expectedCode,
+          cleanup: {
+            browserExited: true,
+            serverExited: true,
+            scratchRemoved: true,
+            errors: [],
+          },
+        });
+        await expect(access(ready.scratch)).rejects.toThrow();
+        expect(() => process.kill(ready.pid, 0)).toThrow();
+      } finally {
+        if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
+        await rm(reportDir, { recursive: true, force: true });
+      }
     },
   );
 });

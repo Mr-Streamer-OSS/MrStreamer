@@ -65,7 +65,7 @@ describe("next-episode held Instant assertions", () => {
 });
 
 describe("resumePlaceSeconds", () => {
-  it("parses second, minute, hour and clock resume formats", () => {
+  it("parses second, minute and hour resume formats and ignores wall-clock timestamps", () => {
     expect(resumePlaceSeconds("TEST | H.264 + AAC\nRecorded · at 25 s\nResume")).toBe(25);
     expect(resumePlaceSeconds("TEST | H.264 + AAC\nRecorded · at 1 min\nResume")).toBe(60);
     expect(resumePlaceSeconds("TEST | H.264 + AAC\nRecorded · at 31 min\nResume")).toBe(1860);
@@ -73,13 +73,28 @@ describe("resumePlaceSeconds", () => {
     expect(resumePlaceSeconds("TEST | H.264 + AAC\nRecorded · at 1 h")).toBe(3600);
     expect(resumePlaceSeconds("TEST | H.264 + AAC\nRecorded · at 1 h 5 min")).toBe(3900);
     expect(resumePlaceSeconds("TEST | H.264 + AAC\nRecorded · at 1 h 5 min 12 s")).toBe(3912);
-    expect(resumePlaceSeconds("TEST | H.264 + AAC\nRecorded · at 1:05")).toBe(65);
-    expect(resumePlaceSeconds("TEST | H.264 + AAC\nRecorded · at 1:02:03")).toBe(3723);
+    expect(
+      resumePlaceSeconds(
+        "TEST | H.264 + AAC\nStopped · You stopped it at 09:30 PM. · at 25 s\nResume",
+      ),
+    ).toBe(25);
+    expect(
+      resumePlaceSeconds(
+        "TEST | H.264 + AAC\nLess than a minute missed at 20:31. The stream stopped. · at 25 s\nResume",
+      ),
+    ).toBe(25);
+    expect(
+      resumePlaceSeconds(
+        "TEST | H.264 + AAC\nStopped · You stopped it at 20:31. · at 1 min\nResume",
+      ),
+    ).toBe(60);
   });
 
-  it("throws instead of defaulting to 0 when the row has no parseable position", () => {
+  it("throws instead of defaulting to 0 or matching wall-clock timestamps", () => {
     for (const row of [
       "TEST | H.264 + AAC\nRecorded · watched",
+      "TEST | H.264 + AAC\nStopped · You stopped it at 09:30 PM.\nResume",
+      "TEST | H.264 + AAC\nLess than a minute missed at 20:31.",
       "TEST | H.264 + AAC\nRecorded",
       "",
     ]) {
