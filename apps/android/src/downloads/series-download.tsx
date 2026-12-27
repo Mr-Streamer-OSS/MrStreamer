@@ -98,8 +98,7 @@ interface Review {
 }
 
 const Scope = createContext<{
-  seasons: Map<number, SeriesController>;
-  series: SeriesController;
+  controller(season: number | undefined): SeriesController;
 } | null>(null);
 
 /** Controllers belong to Details, so moving rows for tablet layout never ends a run. */
@@ -110,10 +109,28 @@ export function SeriesDownloadScope({ children }: { children: ReactNode }) {
 }
 
 function DownloadScope({ owner, children }: { owner: SeriesOwner; children: ReactNode }) {
-  const [controllers] = useState(() => ({
-    seasons: new Map<number, SeriesController>(),
-    series: owner.series(),
-  }));
+  const [scope] = useState(() => {
+    const seasons = new Map<number, SeriesController>();
+    const series = owner.series();
+
+    return {
+      controller(season: number | undefined): SeriesController {
+        if (season === undefined) return series;
+        let found = seasons.get(season);
+
+        if (!found) {
+          found = owner.series();
+          seasons.set(season, found);
+        }
+
+        return found;
+      },
+      close() {
+        for (const controller of seasons.values()) void controller.close();
+        void series.close();
+      },
+    };
+  });
 
   const focused = useIsFocused();
   const segments: readonly string[] = useSegments();
@@ -126,27 +143,18 @@ function DownloadScope({ owner, children }: { owner: SeriesOwner; children: Reac
     (segments[1] === destination.current && segments.at(-1) === "downloads");
 
   useEffect(() => {
-    if (!allowed) {
-      for (const controller of controllers.seasons.values()) void controller.close();
-      void controllers.series.close();
-    }
-  }, [allowed, controllers]);
-  useEffect(
-    () => () => {
-      for (const controller of controllers.seasons.values()) void controller.close();
-      void controllers.series.close();
-    },
-    [controllers],
-  );
+    if (!allowed) scope.close();
+  }, [allowed, scope]);
+  useEffect(() => () => scope.close(), [scope]);
 
-  return <Scope.Provider value={controllers}>{children}</Scope.Provider>;
+  return <Scope.Provider value={scope}>{children}</Scope.Provider>;
 }
 
 /** One bulk download row of `details` for `season`, or for the whole series without one. */
 export function SeriesDownloadRow(props: SeriesDownloadProps) {
   const owner = useStore(seriesOwner);
 
-  return owner ? <BulkRow {...props} owner={owner} /> : null;
+  return owner ? <BulkRow key={props.season ?? "series"} {...props} owner={owner} /> : null;
 }
 
 /** Downloads' dialogs over Details: how a bulk download went, and replacing a copy. */
@@ -174,18 +182,8 @@ function BulkRow({
   inline = false,
 }: SeriesDownloadProps & { owner: SeriesOwner }) {
   const scoped = useContext(Scope);
-  const [fallback] = useState(() => owner.series());
-  let controller = fallback;
-
-  if (scoped) {
-    if (season === undefined) controller = scoped.series;
-    else {
-      const kept = scoped.seasons.get(season);
-      controller = kept ?? fallback;
-
-      if (!kept) scoped.seasons.set(season, controller);
-    }
-  }
+  const [fallback] = useState(() => (scoped ? undefined : owner.series()));
+  const controller = scoped ? scoped.controller(season) : (fallback ?? owner.series());
 
   const run = useStore(controller.state);
   const busy = useStore(seriesBusy);
