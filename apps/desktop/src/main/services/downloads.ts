@@ -44,6 +44,7 @@ import { randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import {
+  lstat,
   mkdir,
   readdir,
   rename,
@@ -123,6 +124,13 @@ const ARTWORK_ABSENT_MS = 60_000;
 /** How long quitting waits for pictures being written, as on a disk that no longer answers. */
 const ARTWORK_QUIT_MS = 2000;
 const ID = /^[0-9a-f-]{36}$/;
+
+/**
+ * Left in a chosen download folder holding a random id and kept there: where it isn't, as in an
+ * empty mount directory left behind after unmounting a drive or a reused Windows drive letter,
+ * copies on that volume cannot be mistaken for deleted or overwritten.
+ */
+const CHOSEN = ".mrstreamer-storage";
 
 export interface DownloadsDeps {
   readonly dataDir: string;
@@ -275,6 +283,17 @@ function make(deps: DownloadsDeps) {
     const loadedCleanup = yield* Effect.result(store.cleanups);
     let selectedFolder = configured._tag === "Success" ? (configured.success ?? root) : root;
 
+    const ensureChosenMark = async (folder: string): Promise<string | undefined> => {
+      if (folder === root) return undefined;
+      await writeFile(join(folder, CHOSEN), randomUUID(), { flag: "wx" }).catch(
+        (cause: unknown) => {
+          if (!(cause instanceof Error && "code" in cause && cause.code === "EEXIST")) throw cause;
+        },
+      );
+
+      return (await readMark(folder)) ?? undefined;
+    };
+
     // Without a complete startup inventory nothing can be queued or listed. A later successful
     // read cannot validate files skipped at startup; a new start must check them. A refused
     // recovery save below also latches its original failure until the next start retries it.
@@ -294,6 +313,30 @@ function make(deps: DownloadsDeps) {
     const inventory = loaded._tag === "Success" ? loaded.success : null;
 
     for (const record of inventory?.records ?? []) records.set(record.id, record);
+
+    // Prefer persisted identity (from existing records or pending cleanups for this folder) over
+    // whatever `.mrstreamer-storage` sits on disk at launch, so a replacement drive mounted at the
+    // same path cannot override the chosen folder's identity. Never mint a marker at startup.
+    let selectedFolderMark: string | undefined =
+      selectedFolder === root
+        ? undefined
+        : ([...records.values()].find(
+            (record) => record.directory === selectedFolder && record.directoryMark !== undefined,
+          )?.directoryMark ??
+          (loadedCleanup._tag === "Success"
+            ? loadedCleanup.success.find(
+                (item) => join(item.path, "..") === selectedFolder && item.mark !== undefined,
+              )?.mark
+            : undefined));
+
+    if (selectedFolder !== root && selectedFolderMark === undefined) {
+      selectedFolderMark = yield* Effect.promise(() =>
+        readMark(selectedFolder)
+          .then((mark) => mark ?? undefined)
+          .catch(() => undefined),
+      );
+    }
+
     /** Copies whose file is gone, as last looked: looked at again as the window asks for the list. */
     const missing = new Set<string>();
     let active: Active | null = null;
@@ -393,7 +436,8 @@ function make(deps: DownloadsDeps) {
 
       for (const item of Effect.runSync(store.cleanups)) {
         try {
-          const parent = await stat(join(item.path, ".."));
+          const parentPath = join(item.path, "..");
+          const parent = await stat(parentPath);
 
           if (item.token) {
             try {
@@ -411,12 +455,18 @@ function make(deps: DownloadsDeps) {
 
               continue;
             }
+          } else if (item.mark) {
+            if ((await readMark(parentPath)) !== item.mark) continue;
           } else if (!item.device || item.device !== `${parent.dev}:${parent.ino}`) continue;
           await rm(item.path, { recursive: true, force: true });
-          const after = await stat(join(item.path, ".."));
+          const after = await stat(parentPath);
 
-          if (parent.dev === after.dev && parent.ino === after.ino) {
-            await syncDirectory(join(item.path, ".."));
+          if (
+            parent.dev === after.dev &&
+            parent.ino === after.ino &&
+            (!item.mark || (await readMark(parentPath)) === item.mark)
+          ) {
+            await syncDirectory(parentPath);
             Effect.runSync(store.forgetCleanup(item.path));
           }
         } catch {
@@ -437,13 +487,70 @@ function make(deps: DownloadsDeps) {
 
     yield* Effect.promise(retryCleanup);
 
+    // Backfill `.mrstreamer-storage` markers onto legacy unmarked chosen-folder records once their
+    // own download folder is positively observed on disk in that directory.
+    if (!unloaded) {
+      for (const record of records.values()) {
+        if (!record.directory || record.directory === root || record.directoryMark !== undefined)
+          continue;
+
+        const present = yield* Effect.promise(() =>
+          stat(folderOf(record.id)).then(
+            (found) => found.isDirectory(),
+            () => false,
+          ),
+        );
+
+        if (!present) continue;
+
+        const mark = yield* Effect.promise(() =>
+          ensureChosenMark(record.directory!).catch(() => undefined),
+        );
+
+        if (!mark) continue;
+        const upgraded: StoredDownload = { ...record, directoryMark: mark };
+        const saved = yield* Effect.result(store.put(upgraded));
+
+        if (saved._tag === "Success") records.set(record.id, upgraded);
+
+        if (record.directory === selectedFolder && selectedFolderMark === undefined) {
+          selectedFolderMark = mark;
+        }
+      }
+    }
+
     // A copy renamed into place as the app stopped, before it was written down as complete.
-    for (const record of records.values()) {
-      if (
-        record.state === "queued" &&
-        record.size !== null &&
-        (yield* Effect.promise(() => disk.size(mediaOf(record)))) === record.size
-      ) {
+    if (!unloaded) {
+      for (const record of records.values()) {
+        if (record.state !== "queued" || record.size === null || record.size <= 0) continue;
+
+        const checked = yield* Effect.result(
+          Effect.tryPromise({
+            try: () => disk.size(mediaOf(record)),
+            catch: (cause) => cause,
+          }),
+        );
+
+        if (checked._tag === "Failure") {
+          const chosen = record.directory !== undefined && record.directory !== root;
+
+          if (chosen) {
+            // A transient stat failure on an external/chosen volume holds back only this record in
+            // memory (keeping its queued state on disk for recovery on retry or next launch)
+            // without locking all of Downloads or blocking subscription removal.
+            records.set(record.id, {
+              ...record,
+              state: "failed",
+              failure: { kind: "folder", detail: messageOf(checked.failure) },
+            });
+            continue;
+          }
+
+          unloaded = Effect.fail(safeMoveFailure(checked.failure));
+          break;
+        }
+
+        if (checked.success !== record.size) continue;
         const { pausedAt: _pausedAt, order: _order, ...rest } = record;
 
         const complete: StoredDownload = {
@@ -869,12 +976,22 @@ function make(deps: DownloadsDeps) {
       }));
 
       try {
-        if (
-          record.directory &&
-          record.directory !== root &&
-          !(await stat(record.directory)).isDirectory()
-        )
-          throw new Error("Download folder unavailable");
+        if (record.directory && record.directory !== root) {
+          if (!(await stat(record.directory)).isDirectory()) {
+            throw new Error("Download folder unavailable");
+          }
+
+          const currentMark = await readMark(record.directory);
+
+          if (record.directoryMark !== undefined) {
+            if (currentMark !== record.directoryMark) {
+              throw new Error("Download folder unavailable");
+            }
+          } else if (currentMark !== null) {
+            update(record.id, (latest) => ({ ...latest, directoryMark: currentMark }));
+          }
+        }
+
         await mkdir(folderOf(record.id), { recursive: true });
       } catch (cause) {
         return { kind: "failed", failure: { kind: "folder", detail: messageOf(cause) } };
@@ -1025,9 +1142,11 @@ function make(deps: DownloadsDeps) {
 
     /**
      * Excludes this ID from admission before any await. Its transfer and artwork settle before
-     * playback closes and files go; only a successful file deletion permits removing the record.
+     * playback closes and files go; only a successful file deletion permits removing the record,
+     * except during subscription removal when an unplugged chosen drive defers folder cleanup so
+     * the subscription and its login can still be deleted.
      */
-    const removeOne = async (id: string) => {
+    const removeOne = async (id: string, { deferIfUnavailable = false } = {}) => {
       const record = records.get(id);
 
       if (!record) return;
@@ -1055,7 +1174,59 @@ function make(deps: DownloadsDeps) {
 
         await artworkWork.get(id);
         await Effect.runPromise(playback.closeCopy(id));
+        const parent = record.directory ?? root;
+        const chosen = record.directory !== undefined && record.directory !== root;
+        const expectedMark = chosen ? record.directoryMark : undefined;
+        let parentBefore: Awaited<ReturnType<typeof accessibleParent>>;
+
+        try {
+          parentBefore = await accessibleParent(parent, chosen, expectedMark);
+        } catch (cause) {
+          if (deferIfUnavailable && chosen && isDisconnected(cause)) {
+            const pending: PendingCleanup[] = record.directoryMark
+              ? [{ path: folderOf(record.id), mark: record.directoryMark }]
+              : [];
+
+            Effect.runSync(store.removeWithCleanup(id, pending));
+            records.delete(id);
+            missing.delete(id);
+            await Effect.runPromise(
+              savedSubtitles.forget(subtitlesOfCopy(id, record.title)).pipe(Effect.ignore),
+            );
+
+            return;
+          }
+
+          throw cause;
+        }
+
         await rm(folderOf(id), { recursive: true, force: true });
+
+        if (parentBefore) {
+          let parentAfter: Awaited<ReturnType<typeof stat>>;
+
+          try {
+            parentAfter = await stat(parent);
+          } catch (cause) {
+            if (isUnavailableCode(cause)) {
+              throw disconnectedError();
+            }
+
+            throw cause;
+          }
+
+          const markAfter = expectedMark !== undefined ? await readMark(parent) : expectedMark;
+
+          if (
+            !parentAfter.isDirectory() ||
+            parentAfter.dev !== parentBefore.dev ||
+            parentAfter.ino !== parentBefore.ino ||
+            markAfter !== expectedMark
+          ) {
+            throw disconnectedError();
+          }
+        }
+
         Effect.runSync(store.remove(id));
         records.delete(id);
         missing.delete(id);
@@ -1170,11 +1341,38 @@ function make(deps: DownloadsDeps) {
           throw moveError("Source copy is missing or changed");
         });
 
+        if (
+          record.directory &&
+          record.directory !== root &&
+          record.directoryMark !== undefined &&
+          (await readMark(record.directory).catch(() => null)) !== record.directoryMark
+        ) {
+          throw moveError("Source copy is missing or changed");
+        }
+
         const destinationParent = await realpath(destination).catch(() => {
           throw moveError("Destination unavailable");
         });
 
         if (sourceParent === destinationParent) return;
+
+        let destinationMark: string | undefined;
+
+        if (destination !== root) {
+          const liveMark = await readMark(destination).catch(() => null);
+
+          if (
+            liveMark === null ||
+            (selectedFolderMark !== undefined && liveMark !== selectedFolderMark)
+          ) {
+            throw moveError("Destination unavailable");
+          }
+
+          destinationMark = liveMark;
+
+          if (selectedFolderMark === undefined) selectedFolderMark = liveMark;
+        }
+
         await artworkWork.get(id);
 
         const source = folderOf(id);
@@ -1276,18 +1474,33 @@ function make(deps: DownloadsDeps) {
           await copyTree(source, target);
           await syncDirectory(destination);
           check();
+
+          if (
+            destination !== root &&
+            (await readMark(destination).catch(() => null)) !== destinationMark
+          ) {
+            throw moveError("Destination unavailable");
+          }
+
           // Closing playback prevents a stale reader surviving deletion of its old files.
           await Effect.runPromise(playback.closeCopy(id));
           check();
           update(
             id,
-            (latest) => ({
-              ...unmarked(latest),
-              directory: destination,
-              folderId: moveId,
-              moveFrom: source,
-              sourceToken: token,
-            }),
+            (latest) => {
+              const { directoryMark: _previousMark, ...clean } = unmarked(latest);
+
+              return {
+                ...clean,
+                directory: destination,
+                ...defined({
+                  directoryMark: destination === root ? undefined : destinationMark,
+                }),
+                folderId: moveId,
+                moveFrom: source,
+                sourceToken: token,
+              };
+            },
             true,
           );
           committed = true;
@@ -1403,8 +1616,10 @@ function make(deps: DownloadsDeps) {
           }
 
           const isDefault = directory === (await realpath(root).catch(() => root));
+          const mark = isDefault ? undefined : await ensureChosenMark(directory);
           Effect.runSync(store.setFolder(isDefault ? root : directory));
           selectedFolder = isDefault ? root : directory;
+          selectedFolderMark = mark;
           tell();
         }),
       list: Effect.suspend(() => {
@@ -1464,10 +1679,20 @@ function make(deps: DownloadsDeps) {
           const kept = yield* aboutOf(raw, subscriptionId);
           const owners = yield* accounts;
           const busy = yield* coordination.busy;
+          const probedFolder = selectedFolder;
+
+          const liveMark =
+            probedFolder === root
+              ? undefined
+              : yield* Effect.promise(() =>
+                  readMark(probedFolder)
+                    .then((mark) => mark ?? undefined)
+                    .catch(() => undefined),
+                );
 
           // Both took a while. A removal drains unfinished downloads while the subscription is
           // excluded, before deleting its login. Check its source again and use an existing copy
-          // if the same title was added meanwhile.
+          // if the same title was added meanwhile — with no await before publishing `record`.
           if (!(yield* subscriptions.stands(source))) {
             return yield* new Failed({ error: { kind: "no-subscription" } });
           }
@@ -1476,9 +1701,23 @@ function make(deps: DownloadsDeps) {
 
           if (added) return yield* answer(added);
 
+          const effectiveMark = selectedFolder === probedFolder ? liveMark : undefined;
+
+          if (
+            selectedFolder !== root &&
+            selectedFolderMark === undefined &&
+            effectiveMark !== undefined
+          ) {
+            selectedFolderMark = effectiveMark;
+          }
+
           const record: StoredDownload = {
             id: randomUUID(),
-            ...defined({ directory: selectedFolder === root ? undefined : selectedFolder }),
+            ...defined({
+              directory: selectedFolder === root ? undefined : selectedFolder,
+              directoryMark:
+                selectedFolder === root ? undefined : (selectedFolderMark ?? effectiveMark),
+            }),
             account: source.key,
             subscriptionId,
             title: raw,
@@ -1529,8 +1768,45 @@ function make(deps: DownloadsDeps) {
           if (!record) throw notFound();
 
           if (record.state !== "failed") return;
+
+          if (removing.has(id) || moving.has(id)) throw moveError("Copy is busy");
+
+          const recovered =
+            record.size !== null &&
+            record.size > 0 &&
+            (await disk.size(mediaOf(record))) === record.size;
+
+          // Re-verify live state after awaiting disk.size so a concurrent remove cannot be undone.
+          const latest = records.get(id);
+
+          if (!latest) throw notFound();
+
+          if (latest.state !== "failed") return;
+
+          if (removing.has(id) || moving.has(id)) throw moveError("Copy is busy");
+
+          if (
+            recovered &&
+            latest.size !== null &&
+            latest.size === record.size &&
+            latest.directory === record.directory
+          ) {
+            const { failure: _failure, pausedAt: _pausedAt, order: _order, ...rest } = latest;
+            write({
+              ...rest,
+              state: "complete",
+              received: latest.size,
+              completedAt: Date.now(),
+            });
+            missing.delete(id);
+            tell();
+            wake();
+
+            return;
+          }
+
           // Retry asks for the transfer, so a pause an older build kept through the failure goes.
-          const { failure: _failure, pausedAt: _pausedAt, ...rest } = record;
+          const { failure: _failure, pausedAt: _pausedAt, ...rest } = latest;
           write({ ...rest, state: "queued" });
           tell();
           wake();
@@ -1672,7 +1948,7 @@ function make(deps: DownloadsDeps) {
 
           for (const record of gone) {
             try {
-              await removeOne(record.id);
+              await removeOne(record.id, { deferIfUnavailable: true });
               ended++;
             } catch (cause) {
               const latest = records.get(record.id);
@@ -2026,14 +2302,90 @@ function safeMoveFailure(cause: unknown): Failed {
 
 class MoveFailure extends Failed {
   readonly cancelled: boolean;
-  constructor(message: MoveMessage) {
+  readonly unavailable: boolean;
+  constructor(message: MoveMessage, unavailable = false) {
     super({ error: { kind: "unexpected", detail: t(message) } });
     this.cancelled = message === "Move cancelled; original copy kept";
+    this.unavailable = unavailable;
   }
 }
 
 function moveError(message: MoveMessage): Failed {
   return new MoveFailure(message);
+}
+
+function disconnectedError(): MoveFailure {
+  return new MoveFailure("Download folder unavailable. Reconnect it and try again.", true);
+}
+
+function isDisconnected(cause: unknown): boolean {
+  return cause instanceof MoveFailure && cause.unavailable;
+}
+
+function isUnavailableCode(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    "code" in cause &&
+    (cause.code === "ENOENT" || cause.code === "ENOTDIR")
+  );
+}
+
+/** Reads `.mrstreamer-storage` in `folder`: null only when missing; throws on EACCES/EIO/etc. */
+async function readMark(folder: string): Promise<string | null> {
+  try {
+    return await readFile(join(folder, CHOSEN), "utf8");
+  } catch (cause) {
+    if (isUnavailableCode(cause)) return null;
+    throw cause;
+  }
+}
+
+/**
+ * Verifies a download's parent folder is reachable and matches any recorded chosen-folder identity
+ * marker before `rm(..., { force: true })` may treat a missing copy folder as already gone. An
+ * unplugged chosen drive, surviving empty mount directory, reused drive letter, or dangling
+ * default-root symlink refuses deletion with a disconnection error. Permission and I/O errors
+ * (`EACCES`, `EPERM`, `EIO`) propagate as non-disconnection failures so they remain retryable.
+ */
+async function accessibleParent(parent: string, required: boolean, expectedMark?: string) {
+  let found: Awaited<ReturnType<typeof stat>>;
+
+  try {
+    found = await stat(parent);
+  } catch (cause) {
+    if (!isUnavailableCode(cause)) throw cause;
+
+    if (!required) {
+      let link = false;
+
+      try {
+        await lstat(parent);
+        link = true;
+      } catch (linkCause) {
+        if (!isUnavailableCode(linkCause)) throw linkCause;
+      }
+
+      if (link) throw disconnectedError();
+
+      return null;
+    }
+
+    throw disconnectedError();
+  }
+
+  if (!found.isDirectory()) {
+    throw disconnectedError();
+  }
+
+  if (expectedMark !== undefined) {
+    const actualMark = await readMark(parent);
+
+    if (actualMark !== expectedMark) {
+      throw disconnectedError();
+    }
+  }
+
+  return found;
 }
 
 type MoveMessage =
@@ -2044,6 +2396,7 @@ type MoveMessage =
   | "Destination is inside this copy"
   | "Move cancelled; original copy kept"
   | "Destination unavailable"
+  | "Download folder unavailable. Reconnect it and try again."
   | "Disk full. Free some space, then retry."
   | "Incomplete copy"
   | "Copy contains an unsupported file"

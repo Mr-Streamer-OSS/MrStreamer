@@ -39,6 +39,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { failedWith } from "@mrstreamer/core/failure";
+import { t } from "@mrstreamer/core/i18n";
 import {
   GuideStore,
   type Copied,
@@ -405,7 +406,21 @@ export const guideStoreLayer: Layer.Layer<GuideStore> = Layer.succeed(GuideStore
         return {
           file: name,
           write: async (bytes: Uint8Array) => {
-            await file.write(bytes);
+            let offset = 0;
+
+            while (offset < bytes.byteLength) {
+              const { bytesWritten } = await file.write(bytes, offset, bytes.byteLength - offset);
+
+              if (bytesWritten <= 0) {
+                throw new Error(
+                  t(
+                    "The programme guide couldn't be saved. Check available disk space and try again.",
+                  ),
+                );
+              }
+
+              offset += bytesWritten;
+            }
           },
           close,
           discard: async () => {

@@ -600,7 +600,9 @@ export function RuleMenus({
   const needsOptions = (rule: Rule) => NEEDS_OPTIONS.some((dependent) => dependent === rule);
 
   const menu = (rule: Rule) => {
-    const disabled = !options && needsOptions(rule);
+    const disabled =
+      (!options && needsOptions(rule)) || (rule === "verified" && Boolean(options?.verifiedError));
+
     const label = ruleName(rule);
 
     switch (rule) {
@@ -729,7 +731,12 @@ export function RuleMenus({
     ? RULES.filter((rule) => filters[rule] !== undefined || rule === adding)
     : RULES;
 
-  const unset = RULES.filter((rule) => !shown.includes(rule) && (options || !needsOptions(rule)));
+  const unset = RULES.filter(
+    (rule) =>
+      !shown.includes(rule) &&
+      (options || !needsOptions(rule)) &&
+      !(rule === "verified" && options?.verifiedError),
+  );
 
   return (
     <>
@@ -889,11 +896,15 @@ export function FilterEmpty({ filters }: { filters: TitleFilters }) {
 export function RuleOptionsFailure({ kind }: { kind: TitleKind }) {
   const available = useQuery(queries.titleFilterOptions(kind));
 
-  if (!available.error) return null;
+  const error = available.error
+    ? appError(available.error)
+    : (available.data?.verifiedError ?? null);
+
+  if (!error) return null;
 
   return (
     <p className="mt-2 text-destructive">
-      {describeError(appError(available.error))}{" "}
+      {describeError(error)}{" "}
       <button
         className="text-white underline underline-offset-4"
         onClick={() => void available.refetch()}

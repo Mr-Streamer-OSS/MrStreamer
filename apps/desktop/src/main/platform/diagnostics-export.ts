@@ -12,42 +12,52 @@ import type { Diagnostic, Outcome } from "@mrstreamer/core/diagnostics";
 const LOG_BYTES = 512 * 1024;
 const ENTRIES = 500;
 
-const OUTCOMES = [
-  "ok",
-  "interrupted",
-  "incomplete-login",
-  "invalid-login",
-  "account-inactive",
-  "unreachable",
-  "unencrypted-only",
-  "provider-error",
-  "no-subscription",
-  "needs-secret",
-  "keychain-refused",
-  "channel-not-found",
-  "title-not-found",
-  "stream",
-  "incomplete-catalogue",
-  "favourites-changed",
-  "mark-changed",
-  "no-list",
-  "list-name-taken",
-  "list-changed",
-  "output",
-  "guide",
-  "recording-holds",
-  "invalid-input",
-  "unexpected",
-] as const satisfies readonly Outcome[];
+const OUTCOMES: readonly string[] = Object.keys({
+  ok: true,
+  interrupted: true,
+  "incomplete-login": true,
+  "invalid-login": true,
+  "account-inactive": true,
+  unreachable: true,
+  "unencrypted-only": true,
+  "provider-error": true,
+  "no-subscription": true,
+  "needs-secret": true,
+  "keychain-refused": true,
+  "channel-not-found": true,
+  "catch-up": true,
+  "title-not-found": true,
+  stream: true,
+  "incomplete-catalogue": true,
+  "favourites-changed": true,
+  "mark-changed": true,
+  "no-list": true,
+  "list-name-taken": true,
+  "list-changed": true,
+  output: true,
+  guide: true,
+  reminder: true,
+  "recording-holds": true,
+  "invalid-input": true,
+  unexpected: true,
+} satisfies Record<Outcome, true>);
 
-const STREAM_OUTCOMES = [
-  "ok",
-  "refused",
-  "unavailable",
-  "provider-error",
-  "network",
-  "unsupported",
-] as const;
+const STREAM_OUTCOMES: readonly string[] = Object.keys({
+  ok: true,
+  refused: true,
+  unavailable: true,
+  "provider-error": true,
+  network: true,
+  unsupported: true,
+} satisfies Record<Extract<Diagnostic, { readonly op: "stream" }>["outcome"], true>);
+
+const SUBTITLE_OUTCOMES: readonly string[] = Object.keys({
+  ok: true,
+  limit: true,
+  changed: true,
+  unreadable: true,
+  network: true,
+} satisfies Record<Extract<Diagnostic, { readonly op: "subtitles" }>["outcome"], true>);
 
 type Rule = "number" | "nullable-number" | "method" | readonly string[];
 
@@ -90,7 +100,7 @@ const FIELDS = {
     heldMs: "number",
     waitedMs: "number",
     revoked: "number",
-    outcome: ["ok", "limit", "changed", "unreadable", "network"],
+    outcome: SUBTITLE_OUTCOMES,
   },
   "update-source": {
     source: ["feed", "github"],
@@ -156,33 +166,53 @@ function record(line: string): string | null {
   return JSON.stringify(safe);
 }
 
+const isMissing = (cause: unknown) =>
+  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+
 /** Reads a bounded tail even if a damaged or replaced log is much larger than the app writes. */
 async function lines(path: string): Promise<readonly string[]> {
   let file;
 
   try {
     file = await open(path, "r");
-  } catch {
-    return [];
+  } catch (cause) {
+    if (isMissing(cause)) return [];
+    throw cause;
   }
+
+  let failed = false;
 
   try {
     const size = (await file.stat()).size;
     const start = Math.max(0, size - LOG_BYTES);
-    const buffer = Buffer.alloc(Math.min(size, LOG_BYTES));
-    const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
-    const text = buffer.subarray(0, bytesRead).toString("utf8");
+    const wanted = Math.min(size, LOG_BYTES);
+    const buffer = Buffer.alloc(wanted);
+    let filled = 0;
+
+    while (filled < wanted) {
+      const { bytesRead } = await file.read(buffer, filled, wanted - filled, start + filled);
+
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+
+    const text = buffer.subarray(0, filled).toString("utf8");
     const complete = start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
 
-    return complete.split("\n").flatMap((line) => {
-      const safe = record(line);
+    return complete
+      .split("\n")
+      .flatMap((line) => {
+        const safe = record(line);
 
-      return safe === null ? [] : [safe];
-    });
-  } catch {
-    return [];
+        return safe === null ? [] : [safe];
+      })
+      .slice(-ENTRIES);
+  } catch (cause) {
+    failed = true;
+    throw cause;
   } finally {
-    await file.close();
+    if (failed) await file.close().catch(() => {});
+    else await file.close();
   }
 }
 

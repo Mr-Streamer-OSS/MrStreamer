@@ -27,7 +27,7 @@ import type {
 } from "@mrstreamer/contracts/ondemand";
 import { ownedId } from "@mrstreamer/contracts/subscription";
 import type { TitleFilters } from "@mrstreamer/contracts/title-filters";
-import { formatDecimal } from "@mrstreamer/core/i18n";
+import { formatDecimal, t } from "@mrstreamer/core/i18n";
 import { hasModifier, isTyping } from "../../app/platform.ts";
 import { openDetails, useUi } from "../../app/ui-store.ts";
 import {
@@ -116,6 +116,11 @@ export function useCollection(
     load,
     settled: loaded.every((each) => !each.isFetching),
     error: loaded.find((each) => each.error)?.error ?? null,
+    retry: () => {
+      for (const each of loaded) {
+        if (each.error) void each.refetch();
+      }
+    },
   };
 }
 
@@ -180,7 +185,12 @@ export function CollectionGrid({
           <p className="text-[0.9375rem] text-muted-foreground">Nothing here yet.</p>
         ))}
       {listed.error ? (
-        <p className="text-sm text-destructive">{describeError(appError(listed.error))}</p>
+        <p className="text-sm text-destructive">
+          {describeError(appError(listed.error))}{" "}
+          <button className="text-white underline underline-offset-4" onClick={listed.retry}>
+            {t("Try again")}
+          </button>
+        </p>
       ) : (
         hasGrid && (
           <Grid

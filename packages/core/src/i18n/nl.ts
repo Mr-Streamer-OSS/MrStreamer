@@ -1388,6 +1388,8 @@ export const nl: Translation = {
   "Destination is inside this copy": "De bestemming staat in deze kopie",
   "Move cancelled; original copy kept": "Verplaatsen geannuleerd; originele kopie behouden",
   "Destination unavailable": "Bestemming niet beschikbaar",
+  "Download folder unavailable. Reconnect it and try again.":
+    "Downloadmap niet beschikbaar. Sluit de schijf opnieuw aan en probeer het opnieuw.",
   "Incomplete copy": "Onvolledige kopie",
   "Copy contains an unsupported file": "De kopie bevat een niet-ondersteund bestand",
   "Not a folder": "Geen map",
@@ -1964,6 +1966,9 @@ export const nl: Translation = {
   "Add rule": "Regel toevoegen",
   Rule: "Regel",
   "Verified sound or subtitles": "Gecontroleerd geluid of ondertitels",
+  "Verified tracks couldn't be read.": "Gecontroleerde sporen konden niet worden gelezen.",
+  "The programme guide couldn't be saved. Check available disk space and try again.":
+    "De programmagids kon niet worden opgeslagen. Controleer de beschikbare schijfruimte en probeer het opnieuw.",
   "A title matches when one of its versions meets every rule.":
     "Een titel past als een van zijn versies aan elke regel voldoet.",
   "{count} titles have no runtime yet and are left out.": {

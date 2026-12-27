@@ -1453,6 +1453,8 @@ export const fr: Translation = {
   "Destination is inside this copy": "La destination est dans cette copie",
   "Move cancelled; original copy kept": "Déplacement annulé ; copie originale conservée",
   "Destination unavailable": "Destination indisponible",
+  "Download folder unavailable. Reconnect it and try again.":
+    "Dossier de téléchargement indisponible. Reconnectez le disque et réessayez.",
   "Incomplete copy": "Copie incomplète",
   "Copy contains an unsupported file": "La copie contient un fichier non pris en charge",
   "Not a folder": "Ce n’est pas un dossier",
@@ -2056,6 +2058,9 @@ export const fr: Translation = {
   "Add rule": "Ajouter une règle",
   Rule: "Règle",
   "Verified sound or subtitles": "Son ou sous-titres vérifiés",
+  "Verified tracks couldn't be read.": "Impossible de lire les pistes vérifiées.",
+  "The programme guide couldn't be saved. Check available disk space and try again.":
+    "Impossible d'enregistrer le guide des programmes. Vérifiez l'espace disque disponible et réessayez.",
   "A title matches when one of its versions meets every rule.":
     "Un titre correspond quand l'une de ses versions respecte toutes les règles.",
   "{count} titles have no runtime yet and are left out.": {
