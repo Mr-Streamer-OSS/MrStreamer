@@ -3,7 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { BackHandler, useWindowDimensions, View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { store, useStore } from "../platform/store.ts";
-import { colors } from "../ui/theme.ts";
+import { BESIDE, colors } from "../ui/theme.ts";
 import { TopAppBar } from "../ui/top-app-bar.tsx";
 import { layoutFor } from "./destinations.ts";
 
@@ -22,9 +22,6 @@ export interface Detail {
   /** Closes the pane: the caller forgets its selection, and returns focus to its row. */
   readonly onClose: () => void;
 }
-
-/** From 840dp wide (Material's expanded window class) a detail pane shows beside its list. */
-const DETAIL_BESIDE = 840;
 
 /** The pane's width beside its list, as Paper A's tablet Guide has it. */
 const DETAIL_WIDTH = 360;
@@ -81,7 +78,7 @@ export function Screen({
 
     return () => back.remove();
   }, [open, focused]);
-  const beside = width >= DETAIL_BESIDE;
+  const beside = width >= BESIDE;
   const folded = open && !beside;
   const onBack = detail ? detail.onClose : pushed ? () => router.back() : undefined;
 

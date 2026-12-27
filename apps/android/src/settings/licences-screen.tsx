@@ -14,7 +14,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { layoutFor } from "../navigation/destinations.ts";
 import { Screen } from "../navigation/screen.tsx";
-import { colors } from "../ui/theme.ts";
+import { BESIDE, colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import { useInterfaceLanguage } from "./language.ts";
 import licences from "../../licenses/manifest.json";
@@ -22,9 +22,6 @@ import { PaneTitle } from "./pane-title.tsx";
 import { Pressed, SectionLabel, useSnackbar } from "./parts.tsx";
 
 type Component = (typeof licences)[number];
-
-/** From 840dp a licence shows beside the list, as `Screen` places a detail pane. */
-const BESIDE = 840;
 
 /**
  * Every component this Android build ships, from the generated manifest, each with its licence;

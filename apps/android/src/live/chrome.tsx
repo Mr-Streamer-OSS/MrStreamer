@@ -1,7 +1,7 @@
 import { type } from "arktype";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import type { ReactNode } from "react";
-import { Pressable, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, Text, useWindowDimensions, View, type AccessibilityState } from "react-native";
 import {
   SafeAreaInsetsContext,
   useSafeAreaInsets,
@@ -265,6 +265,7 @@ export function SheetRow({
   emphasizeTrailing = false,
   onPress,
   role = "button",
+  state = role === "button" ? undefined : { checked: selected },
 }: {
   icon?: IconName | undefined;
   label: string;
@@ -275,13 +276,15 @@ export function SheetRow({
   emphasizeTrailing?: boolean;
   onPress: () => void;
   role?: "button" | "checkbox" | "radio";
+  /** What TalkBack hears: `checked` for a checkbox or radio, nothing for a button, unless given. */
+  state?: AccessibilityState | undefined;
 }) {
   const { focused, handlers } = useKeyboardFocus();
 
   return (
     <Pressable
       accessibilityRole={role}
-      accessibilityState={role === "button" ? undefined : { checked: selected }}
+      accessibilityState={state}
       accessibilityLabel={trailing ? `${label}, ${trailing}` : label}
       onPress={onPress}
       {...handlers}

@@ -10,6 +10,7 @@ import {
   closeSheetLabel,
   Dialog,
   RED,
+  SheetRow,
   Snackbar,
   TextButton as DialogButton,
 } from "../live/chrome.tsx";
@@ -23,7 +24,7 @@ import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import { ProgressDialog } from "./feedback.tsx";
 import { viewing, watchlistRows, type SavedTitle, type WatchlistRow } from "./index.ts";
-import { Notice, StillTiles, SheetAction, SheetHeader, Tappable } from "./parts.tsx";
+import { Notice, StillTiles, SheetHeader, Tappable } from "./parts.tsx";
 
 const why = {
   loading: "Lists still loading",
@@ -250,7 +251,7 @@ export function WatchlistScreen() {
             />
             <View style={{ paddingTop: 8 }}>
               {menu.why === null ? (
-                <SheetAction
+                <SheetRow
                   icon="info-outline"
                   label={t("Details")}
                   onPress={() => {
@@ -259,10 +260,10 @@ export function WatchlistScreen() {
                   }}
                 />
               ) : null}
-              <SheetAction
+              <SheetRow
                 icon="remove-circle-outline"
                 label={t("Remove from Watchlist")}
-                danger
+                color={RED}
                 onPress={() => remove(menu)}
               />
             </View>

@@ -73,7 +73,7 @@ vi.mock("react-native", async () => {
     accessibilityLabel?: string;
     accessibilityRole?: string;
     accessibilityHint?: string;
-    accessibilityState?: { checked?: boolean };
+    accessibilityState?: { checked?: boolean; selected?: boolean };
     onPress?: () => void;
     ref?: unknown;
   };
@@ -97,6 +97,7 @@ vi.mock("react-native", async () => {
           role: accessibilityRole,
           "data-hint": accessibilityHint,
           "aria-checked": accessibilityState?.checked,
+          "aria-selected": accessibilityState?.selected,
           onClick: onPress,
         },
         children,
@@ -420,6 +421,9 @@ it("opens in the saved language, and keeps it on screen with Try again when a ch
 
   scenario.refused.add("language.json");
   press(shown, "Taal van de interface");
+  // TalkBack hears the saved choice as a selected button.
+  const picked = Array.from(shown.querySelectorAll('[role="button"][aria-selected="true"]'));
+  expect(picked.map((each) => each.getAttribute("aria-label"))).toEqual(["Nederlands"]);
   press(shown, "English");
   expect(currentLanguage().locale).toBe("nl-NL");
   expect(row()?.textContent).toContain("Nederlands");

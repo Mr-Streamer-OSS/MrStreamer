@@ -1,4 +1,5 @@
 import { t as homeT } from "../home/copy.ts";
+import { SheetHeader } from "../home/parts.tsx";
 import { preview, providerRequired, isExample } from "../preview/session.ts";
 import { t as previewCopy } from "../preview/copy.ts";
 import { stopSeriesDownloads } from "../downloads/series.ts";
@@ -34,12 +35,13 @@ import type { Steps } from "@mrstreamer/core/steps";
 import { TITLE_LANGUAGES } from "@mrstreamer/core/ondemand/languages";
 import { languageName } from "@mrstreamer/core/ondemand/tracks";
 import { runtime } from "@mrstreamer/core/viewing/continue";
+import { SheetRow } from "../live/chrome.tsx";
 import { layoutFor, type DestinationRoute } from "../navigation/destinations.ts";
 import { destinationIn, useOpenShared } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Sheet } from "../ui/sheet.tsx";
-import { colors } from "../ui/theme.ts";
+import { BESIDE, colors } from "../ui/theme.ts";
 import { useStore } from "../platform/store.ts";
 import { readJsonResult, writeJson } from "../platform/storage.ts";
 import { inTasks } from "../platform/tasks.ts";
@@ -91,9 +93,6 @@ const tabs = {
   services: "Services",
   all: "All",
 } as const;
-
-/** From 840dp wide (Material's expanded class) a series' title column sits beside its episodes. */
-const BESIDE = 840;
 
 let memory: ReturnType<typeof versionMemory> | undefined;
 const savedVersions = () => (memory ??= versionMemory({ readJson: readJsonResult, writeJson }));
@@ -995,10 +994,7 @@ function EpisodeRow({
     ...(downloading ? [{ name: "download", ...downloading }] : []),
   ];
 
-  const sheet = [
-    mark ? actions.find((a) => a.name === "mark")! : null,
-    downloading ? actions.at(-1)! : null,
-  ].filter((action) => action !== null);
+  const sheet = actions.filter((action) => action.name !== "play");
 
   return (
     <Pressable
@@ -1098,52 +1094,28 @@ function EpisodeRow({
       ) : null}
       <Sheet visible={held} label={name} fit onClose={() => setHeld(false)}>
         <View style={{ paddingBottom: 24 + insets.bottom }}>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 16,
-              paddingBottom: 12,
-              paddingHorizontal: 24,
-              borderBottomWidth: 1,
-              borderColor: sheetLine,
-            }}
-          >
-            <Artwork url={episode.stillUrl} width={80} height={45} radius={6} />
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text
-                accessibilityRole="header"
-                style={{ ...typeScale.body, fontWeight: "700", lineHeight: 20 }}
-              >
-                {name}
-              </Text>
-              <Text style={typeScale.meta}>
-                {[title.title, `S${episode.season} E${episode.number}`, mark?.detail]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </Text>
-            </View>
-          </View>
+          <SheetHeader
+            name={name}
+            url={episode.stillUrl}
+            width={80}
+            height={45}
+            lines={[
+              [title.title, `S${episode.season} E${episode.number}`, mark?.detail]
+                .filter(Boolean)
+                .join(" · "),
+            ]}
+          />
           <View style={{ paddingTop: 8 }}>
             {sheet.map((action) => (
-              <Press
+              <SheetRow
                 key={action.name}
+                icon={action.name === "mark" ? "done" : "download"}
                 label={action.label}
                 onPress={() => {
                   setHeld(false);
                   action.run();
                 }}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 16,
-                  minHeight: 56,
-                  paddingHorizontal: 24,
-                }}
-              >
-                <Icon name={action.name === "mark" ? "done" : "download"} />
-                <Text style={{ ...typeScale.body, flex: 1, lineHeight: 20 }}>{action.label}</Text>
-              </Press>
+              />
             ))}
           </View>
         </View>

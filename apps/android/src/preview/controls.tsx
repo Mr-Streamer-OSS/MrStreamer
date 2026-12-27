@@ -16,6 +16,7 @@ import { router, useSegments } from "expo-router";
 import { sources } from "../bootstrap/sources.ts";
 import { ConnectScreen } from "../connect/connect-screen.tsx";
 import { FilledButton, Icon, OutlinedButton, Press, TextButton } from "../library/parts.tsx";
+import { SheetTitle } from "../live/chrome.tsx";
 import { layoutFor } from "../navigation/destinations.ts";
 import { useStore } from "../platform/store.ts";
 import { IconButton } from "../ui/icon-button.tsx";
@@ -326,14 +327,7 @@ function Prompt({ action, onClose }: { action: ProviderAction; onClose: () => vo
 
   return (
     <View style={{ paddingBottom: insets.bottom }}>
-      <View style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 24 }}>
-        <Text
-          accessibilityRole="header"
-          style={{ color: colors.text, fontSize: 16, lineHeight: 20, fontWeight: "700" }}
-        >
-          {prompts[action].title()}
-        </Text>
-      </View>
+      <SheetTitle>{prompts[action].title()}</SheetTitle>
       <Text
         style={{
           paddingHorizontal: 24,

@@ -13,7 +13,7 @@ import { SectionLabel } from "../settings/parts.tsx";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import type { IconName } from "../ui/icon-button.tsx";
 import { Sheet } from "../ui/sheet.tsx";
-import { colors } from "../ui/theme.ts";
+import { BESIDE, colors } from "../ui/theme.ts";
 import { refusalText, t } from "./copy.ts";
 import {
   isCopy,
@@ -28,9 +28,6 @@ import { askReplace } from "./replace.ts";
 import { ReplaceDialog } from "./replace-dialog.tsx";
 import { downloads } from "./runtime.ts";
 import type { DownloadRow } from "./state.ts";
-
-/** From 840dp the queue and the copies show side by side, as Paper A's tablet frame does. */
-const BESIDE = 840;
 
 /** A progress bar's unfilled track. */
 const TRACK = "#3A3A3A";

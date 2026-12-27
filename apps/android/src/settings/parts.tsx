@@ -5,11 +5,10 @@ import { AccessibilityInfo, Pressable, useWindowDimensions, Text, View } from "r
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { DialogShell, TextButton } from "../ui/dialog.tsx";
 import { useKeyboardFocus } from "../ui/focus.ts";
-import type { IconName } from "../ui/icon-button.tsx";
 import { colors } from "../ui/theme.ts";
 
 // Paper A's Settings parts: caps section labels over 56dp rows, a Material switch, a snackbar,
-// a dialog, and a sheet's action rows. Every screen under src/settings builds from these.
+// and a dialog. Every screen under src/settings builds from these.
 
 const body = { fontSize: 16, lineHeight: 20 } as const;
 const small = { fontSize: 14, lineHeight: 18 } as const;
@@ -241,47 +240,6 @@ export function Note({ children }: { children: ReactNode }) {
     >
       {children}
     </Text>
-  );
-}
-
-/** An action in a sheet: a 24dp icon, then its label, 56dp tall on the sheet's 24dp margins. */
-export function SheetAction({
-  icon,
-  label,
-  onPress,
-  primary = false,
-  selected = false,
-}: {
-  icon: IconName | null;
-  label: string;
-  onPress: () => void;
-  primary?: boolean;
-  /** A picker's choice: TalkBack hears it, the checkmark `icon` shows it. */
-  selected?: boolean;
-}) {
-  return (
-    <Pressed
-      onPress={onPress}
-      label={label}
-      minHeight={56}
-      selected={selected}
-      fill={false}
-      style={{ paddingHorizontal: 24 }}
-    >
-      <View style={{ width: 24, flexShrink: 0 }}>
-        {icon ? (
-          <MaterialIcons
-            importantForAccessibility="no-hide-descendants"
-            name={icon}
-            size={24}
-            color={colors.text}
-          />
-        ) : null}
-      </View>
-      <Text style={{ flex: 1, color: colors.text, ...body, fontWeight: primary ? "500" : "400" }}>
-        {label}
-      </Text>
-    </Pressed>
   );
 }
 
