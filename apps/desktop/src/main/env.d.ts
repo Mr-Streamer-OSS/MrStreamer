@@ -7,9 +7,9 @@ declare const __TMDB_KEY__: string;
 /** The commit the build comes from (electron.vite.config.ts); empty when it isn't known. */
 declare const __BUILD_COMMIT__: string;
 
-/** Explicit release configuration. Null until the production project/region is authorized. */
+/** Set by release builds with a configured PostHog host and token; null on every other build. */
 declare const __ANALYTICS_CAPTURE__:
   import("./analytics/transport.ts").ProductionCaptureConfig | null;
 
-/** False for development, tests, verification and all currently unconfigured builds. */
+/** True on release builds with a configured PostHog host and token; false on every other build. */
 declare const __ANALYTICS_RELEASE_BUILD__: boolean;

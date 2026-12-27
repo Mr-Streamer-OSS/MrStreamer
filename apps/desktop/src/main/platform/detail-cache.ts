@@ -259,7 +259,7 @@ function make(db: DatabaseSync): DetailCache["Service"] {
 
         const record = Records[key.kind]()(payload);
 
-        if (record instanceof type.errors || record.kind !== key.kind) return discard();
+        if (record instanceof type.errors) return discard();
 
         // A read-only disk must still be able to supply its last good cached details.
         try {
@@ -270,7 +270,6 @@ function make(db: DatabaseSync): DetailCache["Service"] {
       }).pipe(Effect.orElseSucceed(() => null)),
     remember: (key, record) =>
       attempt(() => {
-        if (record.kind !== key.kind) return;
         // Validate and remove undeclared fields at every depth. Only parsed display data reaches disk.
         const parsed = Records[key.kind]()({ schema: 1, ...record });
 

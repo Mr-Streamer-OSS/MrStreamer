@@ -280,7 +280,7 @@ function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
               )
                 throw new Failed({ error: { kind: "list-name-taken" } });
 
-              if (change.kind === "create")
+              if (change.kind === "create") {
                 db.prepare("insert into personal_collections values (?, ?, ?)").run(
                   change.id,
                   name,
@@ -292,16 +292,16 @@ function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
                       .get()?.["next"],
                   ),
                 );
-
-              if (change.kind === "create")
                 db.prepare("insert into collection_receipts values (?)").run(change.id);
-              else
+
+                if (change.rules) saveRules(change.id, change.rules);
+              } else {
                 db.prepare("update personal_collections set name = ? where id = ?").run(
                   name,
                   change.id,
                 );
+              }
 
-              if (change.kind === "create" && change.rules) saveRules(change.id, change.rules);
               break;
             }
 
@@ -333,9 +333,6 @@ function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
 
             case "member": {
               const title = change.title;
-
-              if (!title.account || !title.titleId || !TITLE_KINDS.includes(title.kind))
-                throw new Error("Invalid title identity.");
 
               if (change.present) {
                 anchor(title.account);
