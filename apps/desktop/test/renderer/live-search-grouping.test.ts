@@ -3,6 +3,8 @@ import { browseChannels, browseChannelsOf, browseResult } from "./browse-support
 import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement, Fragment } from "react";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { queryView } from "./mount.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultSubscriptionPreferences } from "@mrstreamer/contracts/preferences";
@@ -1795,7 +1797,7 @@ describe("what a list search asks the guide again for", () => {
     });
 
   /** Live TV on a category of two channels, next to another category of two. */
-  async function categories() {
+  async function categories(first = listedAs(FIRST), last = listedAs(LAST)) {
     const p = await live();
     ipc.always("guide.cancelSearch", null);
     await act(async () => {
@@ -1810,8 +1812,8 @@ describe("what a list search asks the guide again for", () => {
           channelCount: 2,
         })),
       );
-      p.client.setQueryData(browseChannels(own("first")).queryKey, browseResult(listedAs(FIRST)));
-      p.client.setQueryData(browseChannels(own("last")).queryKey, browseResult(listedAs(LAST)));
+      p.client.setQueryData(browseChannels(own("first")).queryKey, browseResult(first));
+      p.client.setQueryData(browseChannels(own("last")).queryKey, browseResult(last));
     });
 
     const show = (id: string) =>
@@ -1890,6 +1892,68 @@ describe("what a list search asks the guide again for", () => {
     await ready(() => expect(p.names()).toEqual(["ITV1 HD"]));
     expect(p.text()).toContain("Pub Quiz");
     expect(p.asked()).toHaveLength(2);
+  });
+
+  it("shows a list's fresh answer at once after searches in many others", async () => {
+    const p = await categories();
+    await searched(p, "quiz", ["ITV1"], { "2": laterMatch("Pub Quiz") });
+    await p.show("last");
+
+    const others = [...CHANNELS.map((_, index) => CHANNELS.slice(index)), CHANNELS.toReversed()];
+
+    for (const [index, listed] of others.entries()) {
+      await act(async () =>
+        p.client.setQueryData(browseChannels(own("last")).queryKey, browseResult(listed)),
+      );
+      await searched(p, `quiz ${index}`, []);
+    }
+
+    const asked = p.asked().length;
+    await p.show("first");
+    await p.type("quiz");
+    await ready(() => expect(p.names()).toEqual(["ITV1"]));
+    expect(p.text()).toContain("Pub Quiz");
+    expect(p.asked()).toHaveLength(asked);
+  });
+
+  it("asks for each subscription's channels, also when their providers number them alike", async () => {
+    const theirs = listedAs(FIRST).map((each) => ({ ...each, subscriptionId: GREEN }));
+    const p = await categories(listedAs(FIRST), theirs);
+    await searched(p, "quiz", ["ITV1"], { "2": laterMatch("Pub Quiz") });
+
+    await p.show("last");
+    const answer = ipc.hold("guide.searchList");
+    await p.type("quiz");
+    await ready(() =>
+      expect(p.asked().map(({ channels }) => channels)).toEqual([FIRST, theirs.map(ownedId)]),
+    );
+    answer.resolve({ [ownedKey(theirs[0]!)]: laterMatch("Their Quiz") });
+    await ready(() => expect(p.names()).toEqual(["BBC One"]));
+  });
+
+  it("lets go of a searched list's channels once its page and answers are gone", async () => {
+    const search = async () => {
+      const p = await categories();
+      await searched(p, "quiz", ["ITV1"], { "2": laterMatch("Pub Quiz") });
+
+      return new WeakRef(p.asked()[0]!.channels!);
+    };
+
+    const searchedIds = await search();
+
+    unmount();
+    unmount = () => {};
+
+    ipc.reset();
+    vi.useRealTimers();
+    setFlagsFromString("--expose-gc");
+    const collect: () => void = runInNewContext("gc");
+
+    await vi.waitFor(() => {
+      collect();
+      // Not the ids themselves: a failed try would keep them for the next.
+      expect(searchedIds.deref() === undefined).toBe(true);
+    });
   });
 
   it("asks a new guide once for the open search, with its rows kept, and for others as they return", async () => {

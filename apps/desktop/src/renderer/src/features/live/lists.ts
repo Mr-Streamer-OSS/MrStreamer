@@ -2,7 +2,7 @@
 // hierarchy stays available behind Provider lists, and the viewer's own lists sit between All
 // channels and the topics. Library owns membership and facet policy; the main process says which
 // channels each of the viewer's lists shows.
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BROWSE_TOPICS,
@@ -214,8 +214,7 @@ export function useListSearch(
   const until = endOfDay(useNow());
   const searching = text.trim() !== "";
 
-  // One array per list: its query key is worked out from it on each render. Without a search it
-  // needs no channels.
+  // Empty search needs no channel scope.
   const scope = useMemo(
     () => ({ channels: searching ? channels.map(ownedId) : [] }),
     [channels, searching],
@@ -228,14 +227,21 @@ export function useListSearch(
   });
 
   const actionable = text.trim() === "" || text === settled;
-  const programmeSearch = queries.listSearch(scope, actionable ? query : "", until);
+
+  // React Query hashes a key it gets without a hash on every render, disabled queries' too, and
+  // each id of a large list takes longer than drawing its rows. This hash is React Query's own.
+  const programmeSearch = useMemo(() => {
+    const search = queries.listSearch(scope, actionable ? query : "", until);
+
+    // Nothing is asked while paused, so that key needs no channels.
+    const queryKey = actionable ? search.queryKey : ["guide", "searchList", "paused", query, until];
+
+    return { ...search, queryKey, queryHash: hashKey(queryKey) };
+  }, [scope, query, actionable, until]);
 
   const found = useQuery({
     ...programmeSearch,
     enabled: visible && actionable && query !== "",
-    queryKey: actionable
-      ? programmeSearch.queryKey
-      : ["guide", "searchList", "paused", query, until],
     placeholderData: (previous) => (actionable ? undefined : previous),
   });
 
