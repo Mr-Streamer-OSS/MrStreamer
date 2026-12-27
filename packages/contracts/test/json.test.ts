@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isStrings, textOf, type Json } from "../src/json.ts";
+import { isJsonObject, isStrings, textOf, type Json } from "../src/json.ts";
 
 const notText: readonly (Json | undefined)[] = [
   undefined,
@@ -11,6 +11,17 @@ const notText: readonly (Json | undefined)[] = [
   ["text"],
   Object("text"),
 ];
+
+describe("isJsonObject", () => {
+  it.each([[{}], [{ one: 1 }], [Object.create(null)]])("accepts %o", (value) => {
+    expect(isJsonObject(value)).toBe(true);
+  });
+
+  it("refuses null, a missing field, an array, functions and plain values", () => {
+    const others: readonly unknown[] = [null, 0, Number.NaN, "text", true, [], [{}], () => {}];
+    expect([undefined, ...others].filter(isJsonObject)).toEqual([]);
+  });
+});
 
 describe("textOf", () => {
   it.each(["text", ""])("returns %j as it is", (value) => {

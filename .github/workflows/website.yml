@@ -28,6 +28,7 @@ on:
       - docs/about.md
       - docs/security.md
       - docs/user/**
+      - packages/contracts/src/callable.ts
       - packages/contracts/src/json.ts
       - packages/contracts/src/update-feed.ts
       - packages/contracts/src/release-files.ts

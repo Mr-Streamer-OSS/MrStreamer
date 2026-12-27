@@ -1,6 +1,5 @@
-import { isCallable } from "../../../packages/contracts/src/callable.ts";
 import { type as arkType } from "arktype";
-import type { Json, JsonObject } from "@mrstreamer/contracts/json";
+import { isJsonObject, type Json, type JsonObject } from "@mrstreamer/contracts/json";
 import { QUALITIES, type LiveChannel, type Quality } from "@mrstreamer/contracts/library";
 import { DEFAULT_LIVE_QUALITY } from "@mrstreamer/contracts/preferences";
 import { knownLanguage, type TitleLanguage } from "@mrstreamer/core/ondemand/languages";
@@ -50,22 +49,19 @@ let writable = true;
 let checkpointed = false;
 let cached: Store<MediaPreferences> | undefined;
 
-const record = (value: Json | undefined): value is JsonObject =>
-  arkType.keywords.object.root.allows(value) && !isCallable(value) && !Array.isArray(value);
-
 /** Each subscription's chosen stream per channel, by channel id: what core's chosenVariant reads. */
 type ChannelPicks = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
 const isChannelPicks = (value: Json | undefined): value is ChannelPicks =>
-  record(value) &&
+  isJsonObject(value) &&
   Object.values(value).every(
     (channels) =>
-      record(channels) &&
+      isJsonObject(channels) &&
       Object.values(channels).every((stream) => arkType.keywords.string.root.allows(stream)),
   );
 
 function audioOf(value: Json | undefined): Audio {
-  if (record(value)) {
+  if (isJsonObject(value)) {
     if (value["kind"] === "original") return { kind: "original" };
     const language = knownLanguage(value["language"]);
 
@@ -76,7 +72,7 @@ function audioOf(value: Json | undefined): Audio {
 }
 
 function subtitlesOf(value: Json | undefined): Subtitles {
-  if (record(value)) {
+  if (isJsonObject(value)) {
     if (value["kind"] === "off") return { kind: "off" };
     const language = knownLanguage(value["language"]);
 
@@ -107,7 +103,7 @@ function saved(): Store<MediaPreferences> {
       if (!file.exists) continue;
       const raw: Json = JSON.parse(file.textSync());
 
-      if (!record(raw)) {
+      if (!isJsonObject(raw)) {
         writable = false;
         continue;
       }

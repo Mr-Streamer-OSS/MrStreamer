@@ -1,12 +1,8 @@
 import { type } from "arktype";
-import type { Json, JsonObject } from "../../../packages/contracts/src/json.ts";
-
-function isObject(value: Json | undefined): value is JsonObject {
-  return type.keywords.object.root.allows(value) && !Array.isArray(value);
-}
+import { isJsonObject, type Json, type JsonObject } from "../../../packages/contracts/src/json.ts";
 
 function object(value: Json | undefined): JsonObject {
-  if (!isObject(value)) throw new Error("Invalid probe object");
+  if (!isJsonObject(value)) throw new Error("Invalid probe object");
 
   return value;
 }

@@ -68,6 +68,7 @@ import {
   type TitleRef,
 } from "@mrstreamer/contracts/ondemand";
 import { ownedId, sameOwned } from "@mrstreamer/contracts/subscription";
+import { episodeRef } from "@mrstreamer/core/ondemand/details";
 import type { OutputFailure, OutputStatus, RemoteMedia } from "@mrstreamer/contracts/output";
 import type {
   AudioTrack,
@@ -175,18 +176,6 @@ export interface CopyNow extends Shown {
 }
 
 export type NowPlaying = ProviderNow | CopyNow;
-
-/** The exact file of an episode, as playing and downloading name it. */
-export function episodeRef(episode: Episode): Extract<TitleRef, { kind: "episode" }> {
-  return {
-    kind: "episode",
-    subscriptionId: episode.subscriptionId,
-    id: episode.id,
-    seriesId: episode.seriesId,
-    season: episode.season,
-    episode: episode.number,
-  };
-}
 
 /** A downloaded episode's "S2 E3 · Its name", or null for a movie. */
 export function episodeLine(download: Download): string | null {

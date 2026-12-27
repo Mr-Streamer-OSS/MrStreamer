@@ -20,6 +20,20 @@ it.each(["", "1:2", "1:60", "1:00:60", "1:5:00", "-5", "1.5", "a:00", "1::00", "
   },
 );
 
+it.each([
+  [0, "0:00"],
+  [-1, "0:00"],
+  [5.9, "0:05"],
+  [59.999, "0:59"],
+  [1491, "24:51"],
+  [3599, "59:59"],
+  [3600, "1:00:00"],
+  [3733, "1:02:13"],
+  [360_000, "100:00:00"],
+])("writes %d seconds as %j", (seconds, text) => {
+  expect(clock(seconds)).toBe(text);
+});
+
 it("reads back what the scrubber writes", () => {
   for (const seconds of [0, 59, 3599, 3600, 7322]) expect(parseClock(clock(seconds))).toBe(seconds);
 });

@@ -6,7 +6,7 @@
 //
 // Release jobs run this with plain node before installing packages, so it imports only
 // ./json.ts, ./version.ts and ./release-files.ts, by relative path.
-import { isStrings, textOf, type Json, type JsonObject } from "./json.ts";
+import { isJsonObject, isStrings, textOf, type Json } from "./json.ts";
 import { UPDATE_METADATA } from "./release-files.ts";
 import {
   channelOf,
@@ -162,7 +162,7 @@ export function mergeFeeds(
 export function readFeed(json: Json | undefined): UpdateFeed {
   const malformed = new Error("This is not an update feed with schema 1.");
 
-  if (!isRecord(json) || json["schema"] !== 1) throw malformed;
+  if (!isJsonObject(json) || json["schema"] !== 1) throw malformed;
   const generated = textOf(json["generated"]);
 
   if (generated === null) throw malformed;
@@ -192,7 +192,7 @@ function readRelease(json: Json | undefined, channel: Channel): FeedRelease | nu
   if (json === null) return null;
   const malformed = new Error(`The feed's ${channel} release is malformed.`);
 
-  if (!isRecord(json)) throw malformed;
+  if (!isJsonObject(json)) throw malformed;
 
   const text = (key: keyof FeedRelease): string => {
     const value = textOf(json[key]);
@@ -234,8 +234,4 @@ function readRelease(json: Json | undefined, channel: Channel): FeedRelease | nu
       !previous.nightly &&
       compareVersions(previous, version) < 0 && { previousStable: formatVersion(previous) }),
   };
-}
-
-function isRecord(value: Json | undefined): value is JsonObject {
-  return value !== null && value === Object(value) && !Array.isArray(value);
 }

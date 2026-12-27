@@ -7,6 +7,7 @@ import {
 } from "@mrstreamer/contracts/online-subtitles";
 import { formatDecimal, formatLanguageName, formatNumber } from "@mrstreamer/core/i18n";
 import { languageCode } from "@mrstreamer/core/ondemand/tracks";
+import { clock } from "@mrstreamer/core/viewing/continue";
 import { lockAsync, OrientationLock, unlockAsync } from "expo-screen-orientation";
 import { isPictureInPictureSupported, VideoAirPlayButton, VideoView } from "expo-video";
 import { SymbolView } from "expo-symbols";
@@ -1189,12 +1190,7 @@ function Clock() {
 /** "1:02:13" or "24:51". */
 function clockOf(seconds: number): string {
   // Before a title loaded, the player can report no time at all.
-  const total = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const rest = String(total % 60).padStart(2, "0");
-
-  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+  return clock(Number.isFinite(seconds) ? seconds : 0);
 }
 
 /**

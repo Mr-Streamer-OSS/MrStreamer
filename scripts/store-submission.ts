@@ -1,4 +1,4 @@
-import { textOf, type Json } from "../packages/contracts/src/json.ts";
+import { isJsonObject, textOf, type Json } from "../packages/contracts/src/json.ts";
 // Microsoft Store submission API client: preflight, submit, and status.
 // scripts/store-release.ts is the GitHub side; docs/maintainers/microsoft-store.md describes the
 // submission, draft-targeting, retry, and redaction rules.
@@ -17,7 +17,6 @@ import { parseArgs } from "node:util";
 import { comparePackageVersions } from "../packages/contracts/src/package-version.ts";
 import { output, summary } from "./actions-output.ts";
 import {
-  isRecord,
   readStoreRelease,
   STORE_APP,
   STORE_ENVIRONMENT,
@@ -499,11 +498,11 @@ function stageOf(status: string): Stage {
 function retitled(submission: Submission, release: CheckedRelease): string[] {
   const { listings } = submission.raw;
 
-  if (release.package.displayName !== STORE_NAME || !isRecord(listings)) return [];
+  if (release.package.displayName !== STORE_NAME || !isJsonObject(listings)) return [];
 
   return Object.entries(listings).flatMap(([language, listing]) =>
-    isRecord(listing) &&
-    isRecord(listing["baseListing"]) &&
+    isJsonObject(listing) &&
+    isJsonObject(listing["baseListing"]) &&
     listing["baseListing"]["title"] !== STORE_NAME
       ? [language]
       : [],
@@ -692,8 +691,8 @@ function unfilled(submission: Submission, release: CheckedRelease): string[] {
       ? []
       : ["applicationPackages"]),
     ...retitled(submission, release).map((language) => `listings.${language}.baseListing.title`),
-    ...Object.entries(isRecord(listings) ? listings : {}).flatMap(([language, listing]) => {
-      if (!isRecord(listing) || !isRecord(listing["baseListing"])) return [];
+    ...Object.entries(isJsonObject(listings) ? listings : {}).flatMap(([language, listing]) => {
+      if (!isJsonObject(listing) || !isJsonObject(listing["baseListing"])) return [];
       const notes = storeNotes(release, language);
       const kept = textOf(listing["baseListing"]["releaseNotes"]);
 
@@ -748,7 +747,7 @@ function fingerprint(submission: Submission, release: CheckedRelease): string {
  */
 function canonical(value: Json | undefined): string {
   return JSON.stringify(value, (_key, each: Json) =>
-    isRecord(each)
+    isJsonObject(each)
       ? Object.fromEntries(
           Object.keys(each)
             .sort()
@@ -763,7 +762,7 @@ function canonical(value: Json | undefined): string {
  * counts as one field.
  */
 function differing(before: Json | undefined, after: Json | undefined, path = ""): string[] {
-  if (!isRecord(before) || !isRecord(after)) {
+  if (!isJsonObject(before) || !isJsonObject(after)) {
     return canonical(before) === canonical(after) ? [] : [path];
   }
 
@@ -792,12 +791,12 @@ function relisted(
     language: string,
   ) => Record<string, Json | undefined>,
 ): Json | undefined {
-  if (!isRecord(listings)) return listings;
+  if (!isJsonObject(listings)) return listings;
 
   return Object.fromEntries(
     Object.entries(listings).map(([language, listing]) => [
       language,
-      isRecord(listing) && isRecord(listing["baseListing"])
+      isJsonObject(listing) && isJsonObject(listing["baseListing"])
         ? { ...listing, baseListing: change(listing["baseListing"], language) }
         : listing,
     ]),
@@ -925,14 +924,14 @@ async function fill(
     ? draft.raw["applicationPackages"]
     : [];
 
-  const mine = (file: Json) => isRecord(file) && file["fileName"] === fileName;
+  const mine = (file: Json) => isJsonObject(file) && file["fileName"] === fileName;
   const renamed = retitled(draft, release);
 
   const body = {
     ...draft.raw,
     applicationPackages: [
       ...copied.map((file) =>
-        isRecord(file) && !mine(file) ? { ...file, fileStatus: "PendingDelete" } : file,
+        isJsonObject(file) && !mine(file) ? { ...file, fileStatus: "PendingDelete" } : file,
       ),
       // What Microsoft asks of a new package; the rest it reads from the file.
       ...(copied.some(mine)
@@ -1071,7 +1070,7 @@ async function statusOf(
   const answer = await call(session, "GET", `/submissions/${id}/status`);
 
   if (!answer || answer.status !== 200) throw refusal(what, answer, session.clean);
-  const body = isRecord(answer.body) ? answer.body : {};
+  const body = isJsonObject(answer.body) ? answer.body : {};
   const status = textOf(body["status"]);
 
   if (status === null) throw new StoreError(`Microsoft answered ${what} with nothing readable.`);
@@ -1105,7 +1104,7 @@ async function storeApp(
   const answer = await call(session, "GET", "");
 
   if (!answer || answer.status !== 200) throw refusal("reading the app", answer, session.clean);
-  const app = isRecord(answer.body) ? answer.body : {};
+  const app = isJsonObject(answer.body) ? answer.body : {};
   const { packageIdentityName: name, publisherName: publisher } = app;
 
   if (name !== STORE_APP.identityName || publisher !== STORE_APP.publisher) {
@@ -1117,7 +1116,7 @@ async function storeApp(
   const idOf = (key: string) => {
     const named = app[key];
 
-    return isRecord(named) && isId(named["id"]) ? named["id"] : null;
+    return isJsonObject(named) && isId(named["id"]) ? named["id"] : null;
   };
 
   const publishedId = idOf("lastPublishedApplicationSubmission");
@@ -1140,7 +1139,7 @@ function isId(value: Json | undefined): value is string {
 
 /** The submission in one of Microsoft's answers, or null when this script can't read one there. */
 function submissionOf(body: Json | undefined, clean: Session["clean"]): Submission | null {
-  if (!isRecord(body) || !isId(body["id"])) return null;
+  if (!isJsonObject(body) || !isId(body["id"])) return null;
   const status = textOf(body["status"]);
 
   if (status === null) return null;
@@ -1151,7 +1150,7 @@ function submissionOf(body: Json | undefined, clean: Session["clean"]): Submissi
     status,
     visibility: textOf(body["visibility"]) ?? "",
     publishMode: textOf(body["targetPublishMode"]) ?? "",
-    packages: packages.filter(isRecord).map((file) => ({
+    packages: packages.filter(isJsonObject).map((file) => ({
       fileName: textOf(file["fileName"]) ?? "",
       fileStatus: textOf(file["fileStatus"]) ?? "",
       version: textOf(file["version"]) ?? "",
@@ -1164,10 +1163,10 @@ function submissionOf(body: Json | undefined, clean: Session["clean"]): Submissi
 
 /** Microsoft's errors and warnings about a submission. Its reports are counted: they are links. */
 function remarksOf(details: Json | undefined, clean: Session["clean"]): string[] {
-  if (!isRecord(details)) return [];
+  if (!isJsonObject(details)) return [];
 
   const listed = (key: string, label: string) =>
-    (Array.isArray(details[key]) ? details[key] : []).filter(isRecord).map((each) => {
+    (Array.isArray(details[key]) ? details[key] : []).filter(isJsonObject).map((each) => {
       const parts = [each["code"], each["details"]].flatMap((part) => textOf(part) ?? []);
 
       return `${label}: ${clean(parts.join(": "))}`;
@@ -1188,10 +1187,10 @@ function remarksOf(details: Json | undefined, clean: Session["clean"]): string[]
 function listingFacts(submission: Submission, clean: Session["clean"]): string[] {
   const { listings, trailers, pricing } = submission.raw;
 
-  const languages = Object.entries(isRecord(listings) ? listings : {}).map(
+  const languages = Object.entries(isJsonObject(listings) ? listings : {}).map(
     ([language, listing]) => {
       const base =
-        isRecord(listing) && isRecord(listing["baseListing"]) ? listing["baseListing"] : {};
+        isJsonObject(listing) && isJsonObject(listing["baseListing"]) ? listing["baseListing"] : {};
 
       const images = Array.isArray(base["images"]) ? base["images"].length : 0;
 
@@ -1199,7 +1198,7 @@ function listingFacts(submission: Submission, clean: Session["clean"]): string[]
     },
   );
 
-  const price = (isRecord(pricing) ? textOf(pricing["priceId"]) : null) ?? "";
+  const price = (isJsonObject(pricing) ? textOf(pricing["priceId"]) : null) ?? "";
 
   return [
     `Listings: ${languages.join(", ") || "none"}. Trailers: ${Array.isArray(trailers) ? trailers.length : 0}.`,
@@ -1232,7 +1231,7 @@ async function signIn(access: StoreAccess): Promise<Session> {
     true,
   );
 
-  const body = answer && isRecord(answer.body) ? answer.body : {};
+  const body = answer && isJsonObject(answer.body) ? answer.body : {};
   const token = textOf(body["access_token"]);
 
   if (answer?.status === 200 && token) {
@@ -1341,7 +1340,7 @@ function refusal(what: string, answer: Answer | null, clean: Session["clean"]): 
   const { body } = answer;
 
   const said = (() => {
-    if (!isRecord(body)) return "";
+    if (!isJsonObject(body)) return "";
     const code = textOf(body["code"]);
     const message = textOf(body["message"]);
 

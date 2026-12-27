@@ -32,7 +32,7 @@ import type {
 } from "@mrstreamer/contracts/ondemand";
 import { ownedId, ownedKey, sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
 import type { EpisodeMark, MarkScope, TitleProgress } from "@mrstreamer/contracts/viewing";
-import { episodeFileVersion } from "@mrstreamer/core/ondemand/details";
+import { episodeFileVersion, episodeRef } from "@mrstreamer/core/ondemand/details";
 import { versionOptions } from "@mrstreamer/core/ondemand/version-options";
 import { episodeLabel } from "@mrstreamer/core/ondemand/names";
 import { standingFilmMark } from "@mrstreamer/core/viewing/marks";
@@ -59,7 +59,7 @@ import {
   useSubscriptionPreferences,
   useSubscriptions,
 } from "../../lib/queries.ts";
-import { episodeNow, episodeRef } from "../../player/title-player.ts";
+import { episodeNow } from "../../player/title-player.ts";
 import {
   automaticVersion,
   movieNow,

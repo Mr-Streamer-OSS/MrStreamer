@@ -1,4 +1,5 @@
 import { languageName } from "@mrstreamer/core/ondemand/tracks";
+import { clock } from "@mrstreamer/core/viewing/continue";
 import { offlineNextNotice, type OfflineNext } from "../downloads/offline-next.ts";
 import { t as downloadT } from "../downloads/copy.ts";
 import { askReplace } from "../downloads/replace.ts";
@@ -691,13 +692,13 @@ function SeekBar({
   return (
     <>
       <Text importantForAccessibility="no" style={time}>
-        {clock(position)}
+        {clock(position / 1000)}
       </Text>
       <View
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel={t("Position")}
-        accessibilityValue={{ text: `${clock(position)} / ${clock(durationMs)}` }}
+        accessibilityValue={{ text: `${clock(position / 1000)} / ${clock(durationMs / 1000)}` }}
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
         onAccessibilityAction={({ nativeEvent }) =>
           seek(position + (nativeEvent.actionName === "increment" ? JUMP_MS : -JUMP_MS))
@@ -739,19 +740,10 @@ function SeekBar({
         </View>
       </View>
       <Text importantForAccessibility="no" style={time}>
-        {clock(durationMs)}
+        {clock(durationMs / 1000)}
       </Text>
     </>
   );
-}
-
-/** "4:05", "1:02:09". */
-function clock(ms: number): string {
-  const seconds = Math.floor(ms / 1000);
-  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
-  const pad = (n: number) => String(n).padStart(2, "0");
-
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
 /** Why it doesn't play, and Try again. */
