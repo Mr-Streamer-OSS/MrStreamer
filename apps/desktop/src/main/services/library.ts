@@ -1627,7 +1627,7 @@ function admittedCatalogue(
   approved: readonly KidsApproval[],
 ): IndexedCatalogue {
   const ids = approved.flatMap((each) =>
-    each.kind === "channel" && each.subscriptionId === member.subscriptionId ? each.id : [],
+    each.kind === "channel" && each.subscriptionId === member.subscriptionId ? [each.id] : [],
   );
 
   const known = admitted.get(member);
