@@ -98,10 +98,78 @@ interface Review {
   readonly version: string;
 }
 
-const Scope = createContext<{
-  seasons: Map<number, SeriesController>;
-  series: SeriesController;
-} | null>(null);
+/** One bulk target's identity while a review sheet or retry is live. */
+interface BulkTarget {
+  readonly controller: SeriesController;
+  readonly label: string;
+  readonly series: boolean;
+  readonly subtitle: string;
+  readonly seasons: readonly number[];
+  readonly seasonLabel: (season: number) => string;
+}
+
+interface ActiveReview extends Review, BulkTarget {
+  readonly onChoose: (replace: boolean) => void;
+}
+
+interface ActiveRefusal {
+  readonly label: string;
+  readonly message: string;
+}
+
+interface DownloadScopeState {
+  controller(season: number | undefined): SeriesController;
+  readonly review: ReturnType<typeof store<ActiveReview | null>>;
+  readonly refusal: ReturnType<typeof store<ActiveRefusal | null>>;
+  alive(): boolean;
+  shownVersion: string;
+  markAlive(value: boolean): void;
+  close(): void;
+}
+
+function createScope(owner: SeriesOwner): DownloadScopeState {
+  const seasons = new Map<number, SeriesController>();
+  let series: SeriesController | undefined;
+  let live = true;
+  const review = store<ActiveReview | null>(null);
+  const refusal = store<ActiveRefusal | null>(null);
+
+  return {
+    controller(season: number | undefined): SeriesController {
+      if (season === undefined) {
+        series ??= owner.series();
+
+        return series;
+      }
+
+      let found = seasons.get(season);
+
+      if (!found) {
+        found = owner.series();
+        seasons.set(season, found);
+      }
+
+      return found;
+    },
+    review,
+    refusal,
+    alive: () => live,
+    shownVersion: "",
+    markAlive(value: boolean) {
+      live = value;
+    },
+    close() {
+      review.set(null);
+      refusal.set(null);
+
+      for (const controller of seasons.values()) void controller.close();
+
+      if (series) void series.close();
+    },
+  };
+}
+
+const Scope = createContext<DownloadScopeState | null>(null);
 
 /** Controllers belong to Details, so moving rows for tablet layout never ends a run. */
 export function SeriesDownloadScope({ children }: { children: ReactNode }) {
@@ -111,10 +179,7 @@ export function SeriesDownloadScope({ children }: { children: ReactNode }) {
 }
 
 function DownloadScope({ owner, children }: { owner: SeriesOwner; children: ReactNode }) {
-  const [controllers] = useState(() => ({
-    seasons: new Map<number, SeriesController>(),
-    series: owner.series(),
-  }));
+  const [scope] = useState(() => createScope(owner));
 
   const focused = useIsFocused();
   const segments: readonly string[] = useSegments();
@@ -127,20 +192,23 @@ function DownloadScope({ owner, children }: { owner: SeriesOwner; children: Reac
     (segments[1] === destination.current && segments.at(-1) === "downloads");
 
   useEffect(() => {
-    if (!allowed) {
-      for (const controller of controllers.seasons.values()) void controller.close();
-      void controllers.series.close();
-    }
-  }, [allowed, controllers]);
-  useEffect(
-    () => () => {
-      for (const controller of controllers.seasons.values()) void controller.close();
-      void controllers.series.close();
-    },
-    [controllers],
-  );
+    if (!allowed) scope.close();
+  }, [allowed, scope]);
+  useEffect(() => {
+    scope.markAlive(true);
 
-  return <Scope.Provider value={controllers}>{children}</Scope.Provider>;
+    return () => {
+      scope.markAlive(false);
+      scope.close();
+    };
+  }, [scope]);
+
+  return (
+    <Scope.Provider value={scope}>
+      {children}
+      <ScopePrompts scope={scope} />
+    </Scope.Provider>
+  );
 }
 
 /** One bulk download row of `details` for `season`, or for the whole series without one. */
@@ -162,6 +230,48 @@ export function SeriesDialogs() {
   ) : null;
 }
 
+function ScopePrompts({ scope }: { scope: DownloadScopeState }) {
+  const review = useStore(scope.review);
+  const refusal = useStore(scope.refusal);
+  const openShared = useOpenShared();
+
+  function dismiss() {
+    if (!review) return;
+    scope.review.set(null);
+    void review.controller.close();
+  }
+
+  return (
+    <>
+      {review ? (
+        <ReviewSheet
+          review={review}
+          label={review.label}
+          series={review.series}
+          subtitle={review.subtitle}
+          seasons={review.seasons}
+          seasonLabel={review.seasonLabel}
+          onChoose={(replace) => review.onChoose(replace)}
+          onOpenDownloads={() => {
+            dismiss();
+            openShared("downloads");
+          }}
+          onClose={dismiss}
+        />
+      ) : null}
+      {refusal ? (
+        <Dialog
+          title={t("Couldn't download {name}", { name: refusal.label })}
+          onClose={() => scope.refusal.set(null)}
+          actions={<TextButton label={t("OK")} strong onPress={() => scope.refusal.set(null)} />}
+        >
+          <Body>{refusal.message}</Body>
+        </Dialog>
+      ) : null}
+    </>
+  );
+}
+
 function BulkRow({
   owner,
   details,
@@ -175,42 +285,23 @@ function BulkRow({
   inline = false,
 }: SeriesDownloadProps & { owner: SeriesOwner }) {
   const scoped = useContext(Scope);
-  const [fallback] = useState(() => owner.series());
-  let controller = fallback;
-
-  if (scoped) {
-    if (season === undefined) controller = scoped.series;
-    else {
-      const kept = scoped.seasons.get(season);
-      controller = kept ?? fallback;
-
-      if (!kept) scoped.seasons.set(season, controller);
-    }
-  }
+  const [activeScope] = useState(() => scoped ?? createScope(owner));
+  const controller = activeScope.controller(season);
 
   const run = useStore(controller.state);
   const busy = useStore(seriesBusy);
   const rows = useStore(owner.state).rows;
-  const openShared = useOpenShared();
-  const [review, setReview] = useState<Review | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
   // The version shown now, which a run started here must still show for each admission.
-  const mounted = useRef(true);
+  activeScope.shownVersion = ownedKey(version);
   useEffect(() => {
-    mounted.current = true;
+    if (scoped) return;
+    activeScope.markAlive(true);
 
     return () => {
-      mounted.current = false;
+      activeScope.markAlive(false);
+      activeScope.close();
     };
-  }, []);
-  const shown = useRef(ownedKey(version));
-  shown.current = ownedKey(version);
-  useEffect(
-    () => () => {
-      if (!scoped) void controller.close();
-    },
-    [controller, scoped],
-  );
+  }, [activeScope, scoped]);
 
   const label = season === undefined ? details.title.title : seasonLabel(season);
   let files: SeriesFile[];
@@ -232,32 +323,62 @@ function BulkRow({
     rows.some((row) => row.key === file.key && row.state !== "failed"),
   ).length;
 
-  async function ask(only: readonly SeriesFile[] = files) {
+  const currentTarget: BulkTarget = {
+    controller,
+    label,
+    series: season === undefined,
+    subtitle: season === undefined ? versionLabel : `${details.title.title} · ${versionLabel}`,
+    seasons: details.seasons.map((s) => s.number),
+    seasonLabel,
+  };
+
+  async function askFor(target: BulkTarget, only: readonly SeriesFile[]) {
     if (providerRequired("download", version.subscriptionId)) return;
-    const asked = { reader: reader(), version: ownedKey(version) };
+    const asked = { reader: reader(), version: activeScope.shownVersion };
 
     try {
-      setReview({ plan: await controller.plan(only), ...asked });
+      const plan = await target.controller.plan(only);
+
+      if (!activeScope.alive()) {
+        void target.controller.close();
+
+        return;
+      }
+
+      const reviewed: Review = { plan, ...asked };
+      activeScope.review.set({
+        ...target,
+        ...reviewed,
+        onChoose: (replace) => begin(target, reviewed, replace),
+      });
     } catch {
-      setRefusal(anotherRunning() ?? t("Couldn't read downloads."));
+      if (!activeScope.alive()) return;
+      activeScope.refusal.set({
+        label: target.label,
+        message: anotherRunning() ?? t("Couldn't read downloads."),
+      });
     }
   }
 
-  function begin(reviewed: Review, replace: boolean) {
-    setReview(null);
+  function begin(target: BulkTarget, reviewed: Review, replace: boolean) {
+    activeScope.review.set(null);
 
     const stands = () =>
       reader() !== reviewed.reader
         ? ("login" as const)
-        : shown.current !== reviewed.version
+        : activeScope.shownVersion !== reviewed.version
           ? ("version" as const)
           : null;
 
-    void controller
+    void target.controller
       .start(reviewed.plan, replace, stands)
       .then((result) => {
         if (!result) {
-          setRefusal(anotherRunning() ?? t("The version or its provider changed. Try again."));
+          if (activeScope.alive())
+            activeScope.refusal.set({
+              label: target.label,
+              message: anotherRunning() ?? t("The version or its provider changed. Try again."),
+            });
 
           return;
         }
@@ -265,20 +386,21 @@ function BulkRow({
         // Leaving the series stops it quietly; the row's counts say the rest on return.
         if (result.stopped === "left") return;
         outcome.set({
-          label,
+          label: target.label,
           result,
           retry:
-            mounted.current && result.failed.length > 0 && result.stopped !== "version"
-              ? () => void ask(result.failed)
+            activeScope.alive() && result.failed.length > 0 && result.stopped !== "version"
+              ? () => void askFor(target, result.failed)
               : undefined,
         });
       })
-      .catch(() => setRefusal(t("Couldn't read downloads.")));
-  }
-
-  function dismiss() {
-    setReview(null);
-    void controller.close();
+      .catch(() => {
+        if (activeScope.alive())
+          activeScope.refusal.set({
+            label: target.label,
+            message: t("Couldn't read downloads."),
+          });
+      });
   }
 
   const going = run?.running ? run : null;
@@ -333,36 +455,10 @@ function BulkRow({
           icon="file-download"
           label={t(season === undefined ? "Review series download" : "Download remaining")}
           disabled={busy || files.length === 0}
-          onPress={() => void ask()}
+          onPress={() => void askFor(currentTarget, files)}
         />
       )}
-      {review ? (
-        <ReviewSheet
-          review={review}
-          label={label}
-          series={season === undefined}
-          subtitle={
-            season === undefined ? versionLabel : `${details.title.title} · ${versionLabel}`
-          }
-          seasons={details.seasons.map((s) => s.number)}
-          seasonLabel={seasonLabel}
-          onChoose={(replace) => begin(review, replace)}
-          onOpenDownloads={() => {
-            dismiss();
-            openShared("downloads");
-          }}
-          onClose={dismiss}
-        />
-      ) : null}
-      {refusal ? (
-        <Dialog
-          title={t("Couldn't download {name}", { name: label })}
-          onClose={() => setRefusal(null)}
-          actions={<TextButton label={t("OK")} strong onPress={() => setRefusal(null)} />}
-        >
-          <Body>{refusal}</Body>
-        </Dialog>
-      ) : null}
+      {scoped ? null : <ScopePrompts scope={activeScope} />}
     </View>
   );
 }
