@@ -47,7 +47,7 @@ import { SearchField } from "../../components/ui/search-field.tsx";
 import { WindowBar } from "../../components/WindowBar.tsx";
 import { useNow } from "../../lib/clock.ts";
 import { appError, describeError } from "../../lib/errors.ts";
-import { clockTime, pastTime, progressOf, timeLeft } from "../../lib/format.ts";
+import { pastTime, progressOf, timeLeft } from "../../lib/format.ts";
 import { Message } from "../../lib/message.tsx";
 import { call } from "../../lib/ipc.ts";
 import { showSelection, useKeyboardMode } from "../../lib/input-mode.ts";
@@ -1231,7 +1231,7 @@ function SourceNotices() {
             {failure.kind === "unreachable" && failedAt !== null
               ? t("{host} hasn't answered since {time}.", {
                   host: name,
-                  time: clockTime(failedAt, now),
+                  time: pastTime(failedAt, now),
                 })
               : `${name}: ${describeError(failure)}`}
             {fetchedAt !== null && ` ${t("Its channels show as they were then.")}`}

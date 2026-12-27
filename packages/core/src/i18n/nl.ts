@@ -583,6 +583,7 @@ export const nl: Translation = {
   "{count} days left": { one: "nog {count} dag", other: "nog {count} dagen" },
   "Not reported": "Niet gemeld",
   "{active} in use": "{active} in gebruik",
+  "Up to {max}": "Maximaal {max}",
   "{active} of {max} in use": "{active} van {max} in gebruik",
   "just now": "zojuist",
   "{minutes} min ago": "{minutes} min geleden",

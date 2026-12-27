@@ -183,7 +183,6 @@ export function Receivers({
   // Counted from when the list opened.
   const opened = useRef(Date.now()).current;
   const looking = useElapsed(opened) ?? 0;
-  const gone = useGone(status.receivers);
   const current = output.kind === "receiver" || output.kind === "lost" ? output.receiver : null;
   const target = output.kind === "connecting" ? output.receiver : null;
 
@@ -196,6 +195,8 @@ export function Receivers({
       ? [current]
       : []),
   ];
+
+  const gone = useGone(receivers);
 
   const nothing = receivers.length === 0 && gone.length === 0;
 
@@ -258,11 +259,30 @@ export function Receivers({
 /** The receivers that stopped answering a moment ago: listed a little longer, marked as gone. */
 function useGone(receivers: readonly Receiver[]): readonly Receiver[] {
   const before = useRef(receivers);
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [gone, setGone] = useState<readonly Receiver[]>([]);
+  useEffect(
+    () => () => {
+      for (const timer of timers.current.values()) clearTimeout(timer);
+      timers.current.clear();
+    },
+    [],
+  );
   useEffect(() => {
-    const left = before.current.filter(
-      (was) => was.kind === "cast" && !receivers.some((each) => each.id === was.id),
-    );
+    const present = new Set(receivers.map((each) => each.id));
+    let returned = false;
+
+    for (const [id, timer] of timers.current) {
+      if (present.has(id)) {
+        clearTimeout(timer);
+        timers.current.delete(id);
+        returned = true;
+      }
+    }
+
+    if (returned) setGone((known) => known.filter((each) => !present.has(each.id)));
+
+    const left = before.current.filter((was) => was.kind === "cast" && !present.has(was.id));
 
     before.current = receivers;
 
@@ -272,12 +292,18 @@ function useGone(receivers: readonly Receiver[]): readonly Receiver[] {
       ...left,
     ]);
 
-    const timer = setTimeout(
-      () => setGone((known) => known.filter((each) => !left.some((one) => one.id === each.id))),
-      GONE_MS,
-    );
+    for (const one of left) {
+      const existing = timers.current.get(one.id);
 
-    return () => clearTimeout(timer);
+      if (existing !== undefined) clearTimeout(existing);
+
+      const timer = setTimeout(() => {
+        timers.current.delete(one.id);
+        setGone((known) => known.filter((each) => each.id !== one.id));
+      }, GONE_MS);
+
+      timers.current.set(one.id, timer);
+    }
   }, [receivers]);
 
   return gone.filter((each) => !receivers.some((one) => one.id === each.id));

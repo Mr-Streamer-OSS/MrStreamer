@@ -88,7 +88,7 @@ function applyChanges(
 
       if (!after.adultTitles) consumers.get(client)?.hideAdults();
 
-      for (const group of ["library", "guide", "watchlist", "collections"]) {
+      for (const group of ["library", "guide", "watchlist", "collections", "reminders"]) {
         void client.resetQueries({
           queryKey: [group],
           predicate: (query) => group !== "watchlist" || query.queryKey[1] !== "availability",

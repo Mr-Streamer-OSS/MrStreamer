@@ -24,8 +24,9 @@ import { formatDate, formatList, formatNumber, type PlainKey, t } from "@mrstrea
 import { leaveSubscription, resetForAccount, useUi } from "../../app/ui-store.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
+import { useNow } from "../../lib/clock.ts";
 import { appError, describeError } from "../../lib/errors.ts";
-import { clockTime, hostOf } from "../../lib/format.ts";
+import { hostOf, pastTime } from "../../lib/format.ts";
 import { useDownloads } from "../../lib/downloads.ts";
 import { call } from "../../lib/ipc.ts";
 import { queries, subscriptionName, useSubscriptions } from "../../lib/queries.ts";
@@ -245,6 +246,7 @@ function SubscriptionRow({
   onPlaylistMap: () => void;
 }) {
   const client = useQueryClient();
+  const now = useNow();
   const { id, kind, account, needsSecret } = subscription;
   const name = subscriptionName(subscription);
   const playlist = kind === "m3u";
@@ -345,7 +347,7 @@ function SubscriptionRow({
       <div aria-live="polite">
         {failed && (
           <p className="mt-1 mb-2 text-sm text-destructive">
-            {unanswered(subscription, failure, catalogue)}
+            {unanswered(subscription, failure, catalogue, now)}
           </p>
         )}
       </div>
@@ -401,12 +403,13 @@ function unanswered(
   subscription: SubscriptionSummary,
   failure: AppError,
   catalogue: CatalogueStatus | undefined,
+  now: number,
 ): string {
   if (failure.kind !== "unreachable" || !catalogue?.failedAt) return describeError(failure);
 
   const since = t("{host} hasn't answered since {time}.", {
     host: hostOf(subscription.server),
-    time: clockTime(catalogue.failedAt, Date.now()),
+    time: pastTime(catalogue.failedAt, now),
   });
 
   return catalogue.fetchedAt === null ? since : `${since} ${t("Its lists are from then.")}`;
@@ -899,7 +902,9 @@ function connections(account: SubscriptionSummary["account"]): string {
 
   if (max === null) return active === null ? t("Not reported") : t("{active} in use", { active });
 
-  return t("{active} of {max} in use", { active: active ?? 0, max });
+  if (active === null) return t("Up to {max}", { max });
+
+  return t("{active} of {max} in use", { active, max });
 }
 
 function relativeTime(epochMs: number): string {

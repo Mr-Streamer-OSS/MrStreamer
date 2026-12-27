@@ -606,6 +606,7 @@ export const es: Translation = {
   },
   "Not reported": "No indicado",
   "{active} in use": "{active} en uso",
+  "Up to {max}": "Hasta {max}",
   "{active} of {max} in use": "{active} de {max} en uso",
   "just now": "ahora mismo",
   "{minutes} min ago": "hace {minutes} min",

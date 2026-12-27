@@ -519,6 +519,120 @@ describe("a file's tracks", () => {
     expect(subtitles).toMatchObject([{ language: "ar", label: "العربية" }]);
     expect(sound).toMatchObject([{ language: "ar", label: "العربية · Stereo" }]);
   });
+
+  it("disambiguates audio tracks that share language, channels, and title tag", () => {
+    const withCodecs = audioTracks([
+      {
+        id: 1,
+        language: "spa",
+        name: "Surround",
+        default: true,
+        channels: 6,
+        description: false,
+        codec: "ac3",
+      },
+      {
+        id: 2,
+        language: "spa",
+        name: "Surround",
+        default: false,
+        channels: 6,
+        description: false,
+        codec: "dts",
+      },
+    ]);
+
+    expect(withCodecs.map((track) => track.label)).toEqual([
+      "Español · 5.1 · Surround · AC3",
+      "Español · 5.1 · Surround · DTS",
+    ]);
+
+    const sameCodec = audioTracks([
+      {
+        id: 1,
+        language: "spa",
+        name: "Surround",
+        default: true,
+        channels: 6,
+        description: false,
+        codec: "ac3",
+      },
+      {
+        id: 2,
+        language: "spa",
+        name: "Surround",
+        default: false,
+        channels: 6,
+        description: false,
+        codec: "ac3",
+      },
+    ]);
+
+    expect(sameCodec.map((track) => track.label)).toEqual([
+      "Español · 5.1 · Surround · 1",
+      "Español · 5.1 · Surround · 2",
+    ]);
+  });
+
+  it("disambiguates subtitle tracks that share language, format, and title tag", () => {
+    const sameFormatAndName = subtitleTracks([
+      {
+        id: 1,
+        language: "spa",
+        name: "Full",
+        default: false,
+        page: null,
+        format: "text",
+        forced: false,
+        hearingImpaired: false,
+      },
+      {
+        id: 2,
+        language: "spa",
+        name: "Full",
+        default: false,
+        page: null,
+        format: "text",
+        forced: false,
+        hearingImpaired: false,
+      },
+    ]);
+
+    expect(sameFormatAndName.map((track) => track.label)).toEqual([
+      "Español · Full · 1",
+      "Español · Full · 2",
+    ]);
+
+    const differentCodecs = subtitleTracks([
+      {
+        id: 1,
+        language: "spa",
+        name: "Full",
+        default: false,
+        page: null,
+        format: "text",
+        forced: false,
+        hearingImpaired: false,
+        codec: "subrip",
+      },
+      {
+        id: 2,
+        language: "spa",
+        name: "Full",
+        default: false,
+        page: null,
+        format: "text",
+        forced: false,
+        hearingImpaired: false,
+        codec: "ass",
+      },
+    ]);
+
+    expect(differentCodecs.map((track) => track.label)).toEqual([
+      "Español · Full · SRT",
+      "Español · Full · ASS",
+    ]);
+  });
 });
 
 describe("an HLS stream's tracks", () => {
