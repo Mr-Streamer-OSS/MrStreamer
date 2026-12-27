@@ -1869,16 +1869,16 @@ function psiPacket(pid: number, section: number[]): Buffer {
   return packet;
 }
 
-function u16(value: number): number[] {
+export function u16(value: number): number[] {
   return [(value >> 8) & 0xff, value & 0xff];
 }
 
-function u32(value: number): number[] {
+export function u32(value: number): number[] {
   return [(value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff];
 }
 
 /** CRC-32/MPEG-2, the checksum of every PSI section. */
-function crc32(bytes: number[]): number {
+export function crc32(bytes: readonly number[]): number {
   let crc = 0xffffffff;
 
   for (const byte of bytes) {

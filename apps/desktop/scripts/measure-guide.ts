@@ -17,7 +17,7 @@
 // file as it is made, so one as large as a real 512 MiB guide fits. The file stays local:
 // provider guides are not committed.
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
@@ -41,6 +41,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import {
+  cleanUpMeasurement,
   environment,
   metric,
   positiveCount,
@@ -311,6 +312,20 @@ try {
    */
   const turn = () => new Promise((resolve) => setImmediate(resolve));
 
+  /** Times `work` across `rounds` separate turns of the event loop, in milliseconds. */
+  async function sample<A>(rounds: number, work: () => Promise<A>): Promise<number[]> {
+    const samples: number[] = [];
+
+    for (let round = 0; round < rounds; round++) {
+      const began = performance.now();
+      await work();
+      samples.push(performance.now() - began);
+      await turn();
+    }
+
+    return samples;
+  }
+
   /** Collects garbage until the heap settles, as before and after loading alike. */
   async function settled() {
     gc!();
@@ -388,96 +403,45 @@ try {
     (_, index) => channels[(index % SUBSCRIPTIONS) * CHANNELS + Math.floor(index / SUBSCRIPTIONS)]!,
   );
 
-  const listingsSamples: number[] = [];
-
-  for (let round = 0; round < 100; round++) {
-    const began = performance.now();
-    await restarted.listings(screen);
-    listingsSamples.push(performance.now() - began);
-    await turn();
-  }
+  const listingsSamples = await sample(100, () => restarted.listings(screen));
 
   // A screen of channels that all have a guide id: every one of them is read.
   const guided = channels.filter((_, index) => index % 6 === 0);
   const guidedScreen = guided.slice(0, 60);
-  const guidedSamples: number[] = [];
-
-  for (let round = 0; round < 100; round++) {
-    const began = performance.now();
-    await restarted.listings(guidedScreen);
-    guidedSamples.push(performance.now() - began);
-    await turn();
-  }
+  const guidedSamples = await sample(100, () => restarted.listings(guidedScreen));
 
   const guidedShown = Object.keys(await restarted.listings(guidedScreen)).length;
 
   // A page of a grid: 30 channels by 6 hours, from an hour ago.
   const page = guided.slice(0, 30);
-  const rangeSamples: number[] = [];
-
-  for (let round = 0; round < 20; round++) {
-    const began = performance.now();
-    await restarted.range(page, now - HOUR, now + 5 * HOUR);
-    rangeSamples.push(performance.now() - began);
-    await turn();
-  }
+  const rangeSamples = await sample(20, () => restarted.range(page, now - HOUR, now + 5 * HOUR));
 
   const rangeChannels = Object.values(
     await restarted.range(page, now - HOUR, now + 5 * HOUR),
   ).length;
 
-  const searchSamples: number[] = [];
   let matches: Awaited<ReturnType<typeof restarted.search>> = [];
 
-  for (let round = 0; round < 5; round++) {
-    const began = performance.now();
+  const searchSamples = await sample(5, async () => {
     matches = await restarted.search("news");
-    searchSamples.push(performance.now() - began);
-    await turn();
-  }
+  });
 
   // Live TV's search of the list it shows: every channel, until the end of the day.
   const endOfDay = new Date(now).setHours(24, 0, 0, 0);
-  const listSearchSamples: number[] = [];
 
-  for (let round = 0; round < 20; round++) {
-    const began = performance.now();
-    await restarted.searchChannels("news", channels, endOfDay);
-    listSearchSamples.push(performance.now() - began);
-    await turn();
-  }
+  const listSearchSamples = await sample(20, () =>
+    restarted.searchChannels("news", channels, endOfDay),
+  );
 
   const found = Object.keys(await restarted.searchChannels("news", channels, endOfDay)).length;
 
   // What Settings asks to map channels by hand: a page of the channels without programmes, and
   // the guide's channels a search finds, as the viewer types.
-  const mapPageSamples: number[] = [];
-
-  for (let round = 0; round < 20; round++) {
-    const began = performance.now();
-    await restarted.mapChannels("");
-    mapPageSamples.push(performance.now() - began);
-    await turn();
-  }
-
-  const mapSearchSamples: number[] = [];
-
-  for (let round = 0; round < 20; round++) {
-    const began = performance.now();
-    await restarted.mapChannels("channel 12");
-    mapSearchSamples.push(performance.now() - began);
-    await turn();
-  }
+  const mapPageSamples = await sample(20, () => restarted.mapChannels(""));
+  const mapSearchSamples = await sample(20, () => restarted.mapChannels("channel 12"));
 
   await restarted.mapOptions("");
-  const optionsSamples: number[] = [];
-
-  for (let round = 0; round < 20; round++) {
-    const began = performance.now();
-    await restarted.mapOptions("c1");
-    optionsSamples.push(performance.now() - began);
-    await turn();
-  }
+  const optionsSamples = await sample(20, () => restarted.mapOptions("c1"));
 
   const unmatched = await restarted.mapChannels("");
   const measured = await restarted.guideOf();
@@ -495,14 +459,7 @@ try {
     await turn();
   }
 
-  const mappedListingsSamples: number[] = [];
-
-  for (let round = 0; round < 100; round++) {
-    const began = performance.now();
-    await restarted.listings(screen);
-    mappedListingsSamples.push(performance.now() - began);
-    await turn();
-  }
+  const mappedListingsSamples = await sample(100, () => restarted.listings(screen));
 
   await new Promise((resolve) => setTimeout(resolve, 10));
   stalls.disable();
@@ -661,20 +618,5 @@ try {
   }
 } finally {
   stalls.disable();
-  let runtimesDisposed = false;
-
-  try {
-    await Promise.all(runtimes.map((runtime) => runtime.dispose()));
-    runtimesDisposed = true;
-  } finally {
-    await rm(dataDir, { recursive: true, force: true });
-    await writeFile(
-      `${output}.cleanup.json`,
-      JSON.stringify(
-        { dataDir, runtimesDisposed, dataDirRemoved: !(await stat(dataDir).catch(() => null)) },
-        null,
-        2,
-      ),
-    );
-  }
+  await cleanUpMeasurement(output, dataDir, runtimes);
 }

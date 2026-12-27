@@ -13,6 +13,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { rm, stat, writeFile } from "node:fs/promises";
 import { cpus, loadavg, platform, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { type } from "arktype";
@@ -479,6 +480,30 @@ export function saveMeasurement(path: string | undefined, result: Measurement): 
   validateMeasurement(result);
 
   if (path) writeFileSync(path, `${JSON.stringify(result, null, 2)}\n`);
+}
+
+/** Disposes every measurement runtime, removes its temporary directory and writes its cleanup receipt. */
+export async function cleanUpMeasurement(
+  output: string,
+  dataDir: string,
+  runtimes: readonly { dispose(): Promise<void> }[],
+): Promise<void> {
+  let runtimesDisposed = false;
+
+  try {
+    await Promise.all(runtimes.map((runtime) => runtime.dispose()));
+    runtimesDisposed = true;
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+    await writeFile(
+      `${output}.cleanup.json`,
+      JSON.stringify(
+        { dataDir, runtimesDisposed, dataDirRemoved: !(await stat(dataDir).catch(() => null)) },
+        null,
+        2,
+      ),
+    );
+  }
 }
 
 export const MINIMUM_COMPARISON_SAMPLES = 5;
