@@ -9,7 +9,7 @@ import { appError, describeError } from "../../lib/errors.ts";
 import { updatePreferences } from "../../lib/preferences.ts";
 import { cn } from "../../lib/utils.ts";
 import { queries } from "../../lib/queries.ts";
-import { homeRows, type HomeRowId, type HomeRow } from "./rows.ts";
+import { homeRows, type HomeRowId, type HomeRow } from "@mrstreamer/core/home/rows";
 import { focusSettingControl } from "../settings/SaveFeedback.tsx";
 
 const LABELS = {

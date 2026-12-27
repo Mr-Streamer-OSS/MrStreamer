@@ -26,7 +26,9 @@ import {
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { Preferences } from "@mrstreamer/contracts/preferences";
-import type { Codec } from "@mrstreamer/contracts/playback";
+import type { Codec, PaneId } from "@mrstreamer/contracts/playback";
+import type { ActiveProfile } from "@mrstreamer/contracts/profiles";
+import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import { captureKey, FellBehind, LiveCaptures } from "../src/main/playback/live-capture.ts";
@@ -127,6 +129,25 @@ async function connectedPlayback(
     subscriptions,
     coordination: await promised(runtime, PlaybackCoordination),
   };
+}
+
+type PlaybackService = Awaited<ReturnType<typeof connectedPlayback>>["service"];
+
+/** The renderer frame every pane intent here comes from. */
+const FRAME = "frame";
+let paneOrder = 0;
+
+/** A pane request as IPC makes one: the frame's next intent arrives, then its handler begins it. */
+async function beginPane(
+  service: PlaybackService,
+  paneId: PaneId,
+  owner: ActiveProfile,
+  channel: OwnedId,
+) {
+  return service.beginArrivedPane(
+    await service.arrivePane(paneId, owner, FRAME, ++paneOrder),
+    channel,
+  );
 }
 
 /** Ids of channels that stream without end. */
@@ -3278,7 +3299,7 @@ describe("pane playback", () => {
     const { service, provider, subscriptionId } = await connectedPlayback({ maxConnections: 2 });
     const mutableOwner = { ...owner };
     const channel = { subscriptionId, id: liveChannels(provider)[0]! };
-    const request = await service.beginPane("1", mutableOwner, channel);
+    const request = await beginPane(service, "1", mutableOwner, channel);
     mutableOwner.revision++;
     expect(request.owner).toEqual(owner);
     const a = await service.openPane(request, channel, LINUX);
@@ -3286,7 +3307,7 @@ describe("pane playback", () => {
     expect(a.channel.id).not.toBe(channel.id);
     const first = await firstBytes(a.url);
     const failedChannel = { subscriptionId, id: channelNamed(provider, "TEST | Offline") };
-    const failedRequest = await service.beginPane("2", owner, failedChannel);
+    const failedRequest = await beginPane(service, "2", owner, failedChannel);
     const b = await service.openPane(failedRequest, failedChannel, LINUX);
     expect((await firstBytes(b.url)).status).toBe(404);
     expect(await service.failure(b.sessionId)).toMatchObject({ kind: "unavailable" });
@@ -3308,7 +3329,7 @@ describe("pane playback", () => {
         expect((await subscriptions.list())[0]?.account.maxConnections).toBeNull();
       const channel = { subscriptionId, id: liveChannels(provider)[0]! };
       expect(await service.paneCapacity(channel)).toEqual({ eligible: false });
-      const request = await service.beginPane("1", owner, channel);
+      const request = await beginPane(service, "1", owner, channel);
       await expect(service.openPane(request, channel, LINUX)).rejects.toMatchObject({
         _tag: "PaneRefused",
         reason: "ineligible",
@@ -3324,7 +3345,7 @@ describe("pane playback", () => {
     const readers = [];
 
     for (const pane of ["1", "2", "3", "4"] as const) {
-      const request = await service.beginPane(pane, owner, channel);
+      const request = await beginPane(service, pane, owner, channel);
       const session = await service.openPane(request, channel, LINUX);
       sessions.push({ request, session });
       readers.push(await firstBytes(session.url));
@@ -3345,7 +3366,7 @@ describe("pane playback", () => {
     expect(await service.measurement(first.session.sessionId)).not.toBeNull();
 
     const replacement = await service.openPane(
-      await service.beginPane("1", owner, channel),
+      await beginPane(service, "1", owner, channel),
       channel,
       LINUX,
     );
@@ -3372,9 +3393,9 @@ describe("pane playback", () => {
     const channel = { subscriptionId, id: liveChannels(provider)[0]! };
     const lease = await coordination.lend(subscriptionId);
     expect(lease).not.toBeNull();
-    const a = await service.openPane(await service.beginPane("1", owner, channel), channel, LINUX);
+    const a = await service.openPane(await beginPane(service, "1", owner, channel), channel, LINUX);
     await expect(
-      service.openPane(await service.beginPane("2", owner, channel), channel, LINUX),
+      service.openPane(await beginPane(service, "2", owner, channel), channel, LINUX),
     ).rejects.toMatchObject({ _tag: "PaneRefused", reason: "capacity" });
     expect(lease!.signal.aborted).toBe(false);
     expect(await service.measurement(a.sessionId)).not.toBeNull();
@@ -3382,12 +3403,12 @@ describe("pane playback", () => {
     const held = await coordination.hold(subscriptionId, Effect.succeed(2), false);
     expect(held.kind).toBe("held");
     await expect(
-      service.openPane(await service.beginPane("2", owner, channel), channel, LINUX),
+      service.openPane(await beginPane(service, "2", owner, channel), channel, LINUX),
     ).rejects.toMatchObject({ _tag: "PaneRefused", reason: "capacity" });
     expect(await coordination.uses(subscriptionId)).toEqual(["watch", "recording"]);
 
     if (held.kind === "held") held.held.release();
-    const b = await service.openPane(await service.beginPane("2", owner, channel), channel, LINUX);
+    const b = await service.openPane(await beginPane(service, "2", owner, channel), channel, LINUX);
     expect((await firstBytes(b.url)).bytes).toBeGreaterThan(0);
     expect(await service.measurement(a.sessionId)).not.toBeNull();
   });
@@ -3397,10 +3418,10 @@ describe("pane playback", () => {
       await connectedPlayback({ maxConnections: 2, rewind: true });
 
     const channel = { subscriptionId, id: liveChannels(provider)[0]! };
-    const request = await service.beginPane("1", owner, channel);
+    const request = await beginPane(service, "1", owner, channel);
     const a = await service.openPane(request, channel, LINUX);
     const first = await firstBytes(a.url);
-    const b = await service.openPane(await service.beginPane("2", owner, channel), channel, LINUX);
+    const b = await service.openPane(await beginPane(service, "2", owner, channel), channel, LINUX);
     const second = await firstBytes(b.url);
     expect(provider.activeStreams()).toBe(1);
     expect(await coordination.uses(subscriptionId)).toEqual(["watch"]);
@@ -3438,11 +3459,11 @@ describe("pane playback", () => {
 
     const channels = liveChannels(provider);
     const channel = { subscriptionId, id: channels[0]! };
-    const a = await service.openPane(await service.beginPane("1", owner, channel), channel, LINUX);
+    const a = await service.openPane(await beginPane(service, "1", owner, channel), channel, LINUX);
     const first = await firstBytes(a.url);
 
     const b = await service.openPane(
-      await service.beginPane("2", owner, { subscriptionId, id: channels[1]! }),
+      await beginPane(service, "2", owner, { subscriptionId, id: channels[1]! }),
       { subscriptionId, id: channels[1]! },
       LINUX,
     );
@@ -3465,7 +3486,7 @@ describe("pane playback", () => {
       });
 
       const c = await service.openPane(
-        await service.beginPane("3", owner, channel),
+        await beginPane(service, "3", owner, channel),
         channel,
         LINUX,
       );
@@ -3706,12 +3727,12 @@ describe("pane playback", () => {
     const channel = { subscriptionId, id: liveChannels(provider)[0]! };
 
     const other = await service.openPane(
-      await service.beginPane("2", owner, channel),
+      await beginPane(service, "2", owner, channel),
       channel,
       LINUX,
     );
 
-    const request = await service.beginPane("1", owner, channel);
+    const request = await beginPane(service, "1", owner, channel);
     const source = await subscriptions.sourceOf(subscriptionId);
     const original = source.provider.liveStream.bind(source.provider);
     const arrived = Promise.withResolvers<void>();
@@ -3747,7 +3768,7 @@ describe("pane playback", () => {
       });
 
       const channel = { subscriptionId, id: liveChannels(provider)[0]! };
-      const request = await service.beginPane("1", owner, channel);
+      const request = await beginPane(service, "1", owner, channel);
       const source = await subscriptions.sourceOf(subscriptionId);
       const original = source.provider.liveStream.bind(source.provider);
       const arrived = Promise.withResolvers<void>();
@@ -3795,7 +3816,7 @@ describe("pane playback", () => {
   it("cancels an exact pane before open starts", async () => {
     const { service, provider, subscriptionId } = await connectedPlayback({ maxConnections: 2 });
     const channel = { subscriptionId, id: liveChannels(provider)[0]! };
-    const cancelled = await service.beginPane("1", owner, channel);
+    const cancelled = await beginPane(service, "1", owner, channel);
     await service.closePane(cancelled, channel);
     await expect(service.openPane(cancelled, channel, LINUX)).rejects.toMatchObject({
       _tag: "PaneRefused",
@@ -3806,11 +3827,11 @@ describe("pane playback", () => {
   it("closes an exact pane after open resolves without a consumed session reply", async () => {
     const { service, provider, subscriptionId } = await connectedPlayback({ maxConnections: 2 });
     const channel = { subscriptionId, id: liveChannels(provider)[0]! };
-    const request = await service.beginPane("1", owner, channel);
+    const request = await beginPane(service, "1", owner, channel);
     const opened = await service.openPane(request, channel, LINUX);
     await service.closePane(request, channel);
     expect(await service.measurement(opened.sessionId)).toBeNull();
-    const replacementRequest = await service.beginPane("1", owner, channel);
+    const replacementRequest = await beginPane(service, "1", owner, channel);
     const replacement = await service.openPane(replacementRequest, channel, LINUX);
     await service.closePane(request, channel);
     expect(await service.measurement(replacement.sessionId)).not.toBeNull();
@@ -3826,7 +3847,7 @@ describe("pane playback", () => {
       const channel = { subscriptionId, id: liveChannels(provider)[0]! };
 
       const previous = await service.openPane(
-        await service.beginPane("1", owner, channel),
+        await beginPane(service, "1", owner, channel),
         channel,
         LINUX,
       );
@@ -3846,7 +3867,7 @@ describe("pane playback", () => {
           return yield* original;
         }),
       });
-      const request = await service.beginPane("1", owner, channel);
+      const request = await beginPane(service, "1", owner, channel);
       const opening = service.openPane(request, channel, LINUX);
 
       const outcome = (async () => {
@@ -3863,7 +3884,7 @@ describe("pane playback", () => {
         await arrived.promise;
         closing = action === "cancel" ? service.closePane(request, channel) : Promise.resolve();
 
-        if (action === "supersede") await service.beginPane("1", owner, channel);
+        if (action === "supersede") await beginPane(service, "1", owner, channel);
 
         if (action === "epoch") await service.begin();
         release.resolve();
@@ -3900,8 +3921,8 @@ describe("pane playback", () => {
     });
 
     const channel = { subscriptionId, id: liveChannels(provider)[0]! };
-    const first = await service.beginPane("1", owner, channel);
-    const second = await service.beginPane("2", owner, channel);
+    const first = await beginPane(service, "1", owner, channel);
+    const second = await beginPane(service, "2", owner, channel);
     const b = await service.openPane(second, channel, LINUX);
     const source = await subscriptions.sourceOf(subscriptionId);
     const original = source.provider.liveStream.bind(source.provider);
@@ -3915,7 +3936,7 @@ describe("pane playback", () => {
     });
     const opening = service.openPane(first, channel, LINUX);
     await arrived.promise;
-    const latest = await service.beginPane("1", owner, channel);
+    const latest = await beginPane(service, "1", owner, channel);
     release.resolve();
     await expect(opening).rejects.toMatchObject({ _tag: "PaneRefused", reason: "stale" });
     expect(await service.measurement(b.sessionId)).not.toBeNull();
@@ -3934,12 +3955,12 @@ describe("pane playback", () => {
     });
 
     const channel = { subscriptionId, id: liveChannels(provider)[0]! };
-    const a = await service.openPane(await service.beginPane("1", owner, channel), channel, LINUX);
+    const a = await service.openPane(await beginPane(service, "1", owner, channel), channel, LINUX);
     const single = await fakeProvider({ maxConnections: 1 });
     const other = await subscriptions.add(demoLogin(single));
     await expect(
       service.openPane(
-        await service.beginPane("2", owner, {
+        await beginPane(service, "2", owner, {
           subscriptionId: other.id,
           id: liveChannels(single)[0]!,
         }),
@@ -3947,9 +3968,13 @@ describe("pane playback", () => {
         LINUX,
       ),
     ).rejects.toMatchObject({ _tag: "PaneRefused", reason: "ineligible" });
+    // Slot 2 still holds this visit's request; an unused slot's request is refused at its open.
+    await expect(beginPane(service, "2", { ...owner, revision: 2 }, channel)).rejects.toMatchObject(
+      { _tag: "PaneRefused", reason: "profile" },
+    );
     await expect(
       service.openPane(
-        await service.beginPane("2", { ...owner, revision: 2 }, channel),
+        await beginPane(service, "3", { ...owner, revision: 2 }, channel),
         channel,
         LINUX,
       ),
@@ -3958,7 +3983,7 @@ describe("pane playback", () => {
     const receiver = await service.openReceiver(channel, { address: "127.0.0.1", decoders: LINUX });
     expect(await service.measurement(a.sessionId)).toBeNull();
     await expect(
-      service.openPane(await service.beginPane("1", owner, channel), channel, LINUX),
+      service.openPane(await beginPane(service, "1", owner, channel), channel, LINUX),
     ).rejects.toMatchObject({ _tag: "PaneRefused", reason: "mixed" });
     expect(await service.receiverRequests(receiver.sessionId)).not.toBeNull();
   });
@@ -3978,11 +4003,11 @@ describe("pane transitions and observations", () => {
     const timeline = await service.timeline(single.sessionId);
 
     expect(timeline).not.toBeNull();
-    const request = await service.beginPane("1", owner, channel);
+    const request = await beginPane(service, "1", owner, channel);
     expect(await service.adoptPane(request, single.sessionId)).toEqual(single);
 
     const other = await service.openPane(
-      await service.beginPane("2", owner, channel),
+      await beginPane(service, "2", owner, channel),
       channel,
       LINUX,
     );
@@ -4001,25 +4026,33 @@ describe("pane transitions and observations", () => {
     });
 
     const channel = { subscriptionId, id: liveChannels(provider)[0]! };
-    const epoch = await coordination.current();
-    const latest = await service.beginPane("1", owner, channel, { order: 2, epoch });
+
+    const latest = await service.beginArrivedPane(
+      await service.arrivePane("1", owner, FRAME, 2),
+      channel,
+    );
+
     const opened = await service.openPane(latest, channel, LINUX);
-    await expect(service.beginPane("1", owner, channel, { order: 1, epoch })).rejects.toMatchObject(
-      { _tag: "PaneRefused", reason: "stale" },
-    );
+    const older = await service.arrivePane("1", owner, FRAME, 1);
+    await expect(service.beginArrivedPane(older, channel)).rejects.toMatchObject({
+      _tag: "PaneRefused",
+      reason: "stale",
+    });
     expect(await service.measurement(opened.sessionId)).not.toBeNull();
+    const delayed = await service.arrivePane("1", owner, FRAME, 3);
     await coordination.begin();
-    await expect(service.beginPane("1", owner, channel, { order: 3, epoch })).rejects.toMatchObject(
-      { _tag: "PaneRefused", reason: "stale" },
-    );
+    await expect(service.beginArrivedPane(delayed, channel)).rejects.toMatchObject({
+      _tag: "PaneRefused",
+      reason: "stale",
+    });
   });
 
   it("returns the visible pane to single view after cancelling a replacement", async () => {
     const { service, provider, subscriptionId } = await connectedPlayback({ maxConnections: 3 });
     const channel = { subscriptionId, id: liveChannels(provider)[0]! };
-    const selected = await service.beginPane("1", owner, channel);
+    const selected = await beginPane(service, "1", owner, channel);
     const session = await service.openPane(selected, channel, LINUX);
-    const replacement = await service.beginPane("1", owner, channel);
+    const replacement = await beginPane(service, "1", owner, channel);
     await service.closePane(replacement, channel);
     expect(await service.singlePane(selected, session.sessionId)).toEqual(session);
     expect(await service.measurement(session.sessionId)).not.toBeNull();

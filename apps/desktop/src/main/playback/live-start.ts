@@ -2,7 +2,6 @@ import { rememberedTrack, type TrackChoice } from "@mrstreamer/contracts/prefere
 import type { PlaybackDiagnostic } from "@mrstreamer/contracts/analytics";
 import type { Codec, StreamFailure } from "@mrstreamer/contracts/playback";
 import { languageCode } from "@mrstreamer/core/ondemand/tracks";
-import { createCleanStart } from "./clean-start.ts";
 import { createInspector, type Inspection, type StreamLayout } from "./inspect.ts";
 import { defined } from "@mrstreamer/core/defined";
 
@@ -151,14 +150,6 @@ export async function* replay(
   } finally {
     void reader.cancel().catch(() => {});
   }
-}
-
-/** The stream from its first decodable picture on. */
-export function cleanStart(
-  chunks: AsyncGenerator<Uint8Array>,
-  filter: ReturnType<typeof createCleanStart>,
-): AsyncGenerator<Uint8Array> {
-  return filtered(chunks, filter);
 }
 
 /** The stream through a filter that takes chunks and returns whole packets. */
