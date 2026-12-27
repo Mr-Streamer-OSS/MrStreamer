@@ -19,12 +19,14 @@
 // why, stays selected and Try again runs the action again on those. A copy moving says so on its
 // row, with Cancel move, which keeps its original before commit or the committed moved copy after
 // commit, and stops the remaining selection.
+//   A transfer brings the whole list about four times a second, in which a download that didn't
+// change keeps its object: its row, and its series, is drawn again only when what it shows changes.
 //   With no subscription saved the page stands alone, opened from Connect: its bar has only
 //   Downloads, and Recordings once any is kept, Add subscription, which goes back to the form,
 //   and the profile avatar.
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Check, ChevronDown, Minus, Pause, Play } from "lucide-react";
-import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   Download,
   DownloadBulkAction,
@@ -35,13 +37,20 @@ import type { AppError } from "@mrstreamer/contracts/errors";
 import { copyShelf, type ShelfSeries } from "@mrstreamer/core/downloads/series";
 import { formatBytes, formatNumber, t } from "@mrstreamer/core/i18n";
 import { episodeLabel } from "@mrstreamer/core/ondemand/names";
+import { useLocale } from "../../app/language.ts";
 import { browsingNow, openView, useUi } from "../../app/ui-store.ts";
 import { useKeptScroll } from "../../lib/use-kept-scroll.ts";
 import { Progress } from "../../components/Progress.tsx";
 import { Artwork } from "../../components/TitleArt.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { BarFrame, Brand, PageButton, WindowBar } from "../../components/WindowBar.tsx";
-import { statusLine, transferred, useDownloads, watchOffline } from "../../lib/downloads.ts";
+import {
+  downloadsQuery,
+  statusLine,
+  transferred,
+  useDownloads,
+  watchOffline,
+} from "../../lib/downloads.ts";
 import { ProfileMenu } from "../profiles/ProfileMenu.tsx";
 import { useAnyRecording, useRecordings } from "../recordings/recordings.ts";
 import { appError, describeError } from "../../lib/errors.ts";
@@ -100,11 +109,15 @@ function folderName(path: string): string {
   return path.split(/[\\/]/).findLast(Boolean) ?? path;
 }
 
+/** No download failed, while there is no outcome: the same map each time the page is drawn. */
+const NONE: Outcome["failed"] = new Map();
+
 export function DownloadsPage({ standalone = false }: { standalone?: boolean }) {
   const list = useDownloads();
   const items = list.data?.items ?? [];
   const queue = items.filter((item) => !onComputer(item));
-  const shelf = useMemo(() => (list.data ? copyShelf(list.data) : []), [list.data]);
+  // As a selection, a series whose copies didn't change keeps its object, as the list's do.
+  const shelf = useQuery({ ...downloadsQuery(), select: copyShelf }).data ?? [];
   // Main lists the ones waiting together, after the transfer.
   const line = queue.filter(waiting);
 
@@ -141,17 +154,20 @@ export function DownloadsPage({ standalone = false }: { standalone?: boolean }) 
   const generation = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
 
-  const select = (ids: readonly string[], on: boolean) =>
-    setSelected((previous) => {
-      const next = new Set(previous);
+  const select = useCallback(
+    (ids: readonly string[], on: boolean) =>
+      setSelected((previous) => {
+        const next = new Set(previous);
 
-      for (const id of ids) {
-        if (on) next.add(id);
-        else next.delete(id);
-      }
+        for (const id of ids) {
+          if (on) next.add(id);
+          else next.delete(id);
+        }
 
-      return next;
-    });
+        return next;
+      }),
+    [],
+  );
 
   // Main answers for each download; a call that fails whole fails each of them.
   const run = useMutation({
@@ -195,13 +211,16 @@ export function DownloadsPage({ standalone = false }: { standalone?: boolean }) 
     generation.current++;
   };
 
-  const picking: Picking = {
-    selected,
-    select,
-    moving: new Set(storage?.moving),
-    failed: outcome?.failed ?? new Map(),
-    folder: storage ? folderName(storage.path) : "",
-  };
+  const picking = useMemo(
+    (): Picking => ({
+      selected,
+      select,
+      moving: new Set(storage?.moving),
+      failed: outcome?.failed ?? NONE,
+      folder: storage ? folderName(storage.path) : "",
+    }),
+    [selected, select, storage, outcome],
+  );
 
   // Where the keyboard is as this list is drawn, for `handOn` once it is.
   const had = document.activeElement;
@@ -323,7 +342,7 @@ export function DownloadsPage({ standalone = false }: { standalone?: boolean }) 
               <Row
                 key={item.id}
                 item={item}
-                picking={picking}
+                {...pickOf(picking, item.id)}
                 first={line[0] === item}
                 last={line.at(-1) === item}
               />
@@ -342,7 +361,7 @@ export function DownloadsPage({ standalone = false }: { standalone?: boolean }) 
             </h2>
             {shelf.map((item) =>
               item.kind === "copy" ? (
-                <Row key={item.copy.id} item={item.copy} picking={picking} />
+                <Row key={item.copy.id} item={item.copy} {...pickOf(picking, item.copy.id)} />
               ) : (
                 <SeriesCopies key={item.key} series={item} picking={picking} />
               ),
@@ -455,9 +474,17 @@ function waiting(item: Download): boolean {
  * Two or more copies of one series together: a row with its name, its subscription, how many of its
  * episodes and seasons are on this computer and their size, then season by season each copy in the
  * series' order, with the episodes between them that aren't here. The arrow folds the episodes
- * away, and back, in place.
+ * away, and back, in place. Drawn again only when its copies, the page's selection or the language
+ * change.
  */
-function SeriesCopies({ series, picking }: { series: ShelfSeries; picking: Picking }) {
+const SeriesCopies = memo(function SeriesCopies({
+  series,
+  picking,
+}: {
+  series: ShelfSeries;
+  picking: Picking;
+}) {
+  useLocale();
   const [open, setOpen] = useState(true);
   const [newest] = series.copies;
 
@@ -522,7 +549,12 @@ function SeriesCopies({ series, picking }: { series: ShelfSeries; picking: Picki
             </div>
             {season.entries.map((entry) =>
               entry.kind === "copy" ? (
-                <Row key={entry.copy.id} item={entry.copy} picking={picking} inSeries />
+                <Row
+                  key={entry.copy.id}
+                  item={entry.copy}
+                  {...pickOf(picking, entry.copy.id)}
+                  inSeries
+                />
               ) : (
                 <Gap
                   key={`gap:${entry.episodes[0]}`}
@@ -535,7 +567,7 @@ function SeriesCopies({ series, picking }: { series: ShelfSeries; picking: Picki
         ))}
     </div>
   );
-}
+});
 
 /** Episodes the series lists between two of its copies, none of which is on this computer. */
 function Gap({ season, episodes }: { season: number; episodes: readonly number[] }) {
@@ -557,21 +589,35 @@ function Gap({ season, episodes }: { season: number; episodes: readonly number[]
   );
 }
 
-function Row({
+/**
+ * One download. Drawn again only when what it shows changes: `item`, which stays the same object
+ * while its download does, the plain values beside it, or the language.
+ */
+const Row = memo(function Row({
   item,
-  picking,
+  picked,
+  select,
+  movingTo,
+  failure,
   first = false,
   last = false,
   inSeries = false,
 }: {
   item: Download;
-  picking: Picking;
+  /** Whether its box is checked. */
+  picked: boolean;
+  select: Picking["select"];
+  /** The last name of the folder it is moving to, or null while it isn't. */
+  movingTo: string | null;
+  /** Why the latest action on the selection failed for it. */
+  failure: AppError | undefined;
   /** Whether it is the first, or last, of the downloads waiting their turn. */
   first?: boolean;
   last?: boolean;
   /** A copy among its series' copies, which name the series: it says its number and its name. */
   inSeries?: boolean;
 }) {
+  useLocale();
   const [confirming, setConfirming] = useState(false);
   const remove = useMutation({ mutationFn: () => call("downloads.remove", { id: item.id }) });
   const retry = useMutation({ mutationFn: () => call("downloads.retry", { id: item.id }) });
@@ -645,10 +691,9 @@ function Row({
       ? item.progress
       : null;
 
-  const relocating = picking.moving.has(item.id);
-  const line = relocating ? t("Moving to {folder}", { folder: picking.folder }) : statusLine(item);
+  const relocating = movingTo !== null;
+  const line = relocating ? t("Moving to {folder}", { folder: movingTo }) : statusLine(item);
   const failed = !relocating && (status.kind === "failed" || status.kind === "missing");
-  const failure = picking.failed.get(item.id);
   const error = remove.error ?? retry.error ?? cancelMove.error;
   const unkept = hold.error ?? move.error;
 
@@ -664,8 +709,8 @@ function Row({
     >
       <Pick
         label={t("Select {name}", { name: numbered ? `${item.name} · ${name}` : name })}
-        checked={picking.selected.has(item.id)}
-        onChange={(on) => picking.select([item.id], on)}
+        checked={picked}
+        onChange={(on) => select([item.id], on)}
       />
       {numbered && title.kind === "episode" ? (
         <span className="col-start-3 text-right text-xs text-muted-foreground tabular-nums">
@@ -799,9 +844,9 @@ function Row({
       </div>
     </div>
   );
-}
+});
 
-/** What a row needs of the page's selection: whether it is picked, moving or failed last time. */
+/** What rows need of the page's selection: which are picked, moving or failed last time. */
 interface Picking {
   readonly selected: ReadonlySet<string>;
   readonly select: (ids: readonly string[], on: boolean) => void;
@@ -809,6 +854,16 @@ interface Picking {
   readonly failed: ReadonlyMap<string, AppError>;
   /** The last name of the folder copies move to, as a moving row says. */
   readonly folder: string;
+}
+
+/** `picking` for the row of one download, as values that differ only when what it shows does. */
+function pickOf({ selected, select, moving, failed, folder }: Picking, id: string) {
+  return {
+    picked: selected.has(id),
+    select,
+    movingTo: moving.has(id) ? folder : null,
+    failure: failed.get(id),
+  };
 }
 
 /** The round box that selects a row, or every copy of a series, `mixed` while only some are. */
