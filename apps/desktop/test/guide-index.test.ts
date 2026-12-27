@@ -37,6 +37,7 @@ import { guideSearcherLayer } from "../src/main/platform/guide-searcher.ts";
 import type { GuideSearchRequest } from "../src/main/platform/guide-searcher.ts";
 import { guideStoreLayer } from "../src/main/platform/guide-store.ts";
 import { guideIndexWorker, guideSearchWorker, runtimeFor, tempDir } from "./support.ts";
+import { xmltvUtc } from "./xmltv-time.ts";
 
 // Each guide download is indexed in a worker thread started from source, which strips the types
 // of what it imports anew: a few hundred milliseconds each on a busy machine.
@@ -698,16 +699,13 @@ describe("the files of a guide while it is read", () => {
     const description = "d".repeat(512 * 1024);
     const minute = 60_000;
 
-    const stampOf = (time: number) =>
-      `${new Date(time).toISOString().slice(0, 19).replace(/[-T:]/g, "")} +0000`;
-
     await writeFile(
       join(documents, "guide.xml"),
       tv(
         ...Array.from(
           { length: 60 },
           (_, n) =>
-            `<programme start="${stampOf(NOW + n * minute)}" stop="${stampOf(NOW + (n + 1) * minute)}" channel="one.test"><title>Item ${n}</title><desc>${description}</desc></programme>`,
+            `<programme start="${xmltvUtc(NOW + n * minute)}" stop="${xmltvUtc(NOW + (n + 1) * minute)}" channel="one.test"><title>Item ${n}</title><desc>${description}</desc></programme>`,
         ),
       ),
     );
@@ -761,10 +759,8 @@ describe("the files of a guide while it is read", () => {
 
       const many = Array.from({ length: 60_000 }, (_, index) => {
         const start = NOW + index * 60_000;
-        const stamp = new Date(start).toISOString().slice(0, 19).replace(/[-T:]/g, "");
-        const end = new Date(start + 60_000).toISOString().slice(0, 19).replace(/[-T:]/g, "");
 
-        return `<programme start="${stamp} +0000" stop="${end} +0000" channel="one.test"><title>Item ${index}</title></programme>`;
+        return `<programme start="${xmltvUtc(start)}" stop="${xmltvUtc(start + 60_000)}" channel="one.test"><title>Item ${index}</title></programme>`;
       });
 
       await writeFile(join(documents, "guide.xml"), tv(...many));
@@ -1085,16 +1081,13 @@ describe("a search of a large guide", () => {
     const { run, guide, serve } = await standalone({ channels });
     const week = 7 * 24 * HOUR;
 
-    const stamp = (time: number) =>
-      `${new Date(time).toISOString().slice(0, 19).replace(/[-T:]/g, "")} +0000`;
-
     const programmes = Array.from({ length: channels }, (_, at) => {
       const id = at === 0 ? "one.test" : `c${at + 1}.test`;
 
       return Array.from({ length: 20 }, (_, slot) => {
         const start = NOW + week + slot * 7 * HOUR;
 
-        return `<programme start="${stamp(start)}" stop="${stamp(start + 7 * HOUR)}" channel="${id}"><title>News long event</title></programme>`;
+        return `<programme start="${xmltvUtc(start)}" stop="${xmltvUtc(start + 7 * HOUR)}" channel="${id}"><title>News long event</title></programme>`;
       }).join("");
     });
 
@@ -1443,9 +1436,6 @@ describe("a search of many matching titles", () => {
     // Every programme its own title, every title found.
     const minute = 60_000;
 
-    const stamp = (time: number) =>
-      `${new Date(time).toISOString().slice(0, 19).replace(/[-T:]/g, "")} +0000`;
-
     const { run, guide, serve } = await standalone({
       searchWorker: (options) =>
         guideSearchWorker({
@@ -1459,7 +1449,7 @@ describe("a search of many matching titles", () => {
         Array.from(
           { length: 150_000 },
           (_, at) =>
-            `<programme start="${stamp(NOW + at * minute)}" stop="${stamp(NOW + (at + 1) * minute)}" channel="one.test"><title>Ordinary show ${at}</title></programme>`,
+            `<programme start="${xmltvUtc(NOW + at * minute)}" stop="${xmltvUtc(NOW + (at + 1) * minute)}" channel="one.test"><title>Ordinary show ${at}</title></programme>`,
         ).join(""),
       ),
     );

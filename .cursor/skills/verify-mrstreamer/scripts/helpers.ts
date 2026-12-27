@@ -1,6 +1,7 @@
 // Shared DOM selectors, assertions, viewport sizing, input and guide helpers for verification scripts.
 import type { Json } from "../../../../packages/contracts/src/json.ts";
 import { MODIFIERS } from "../../../../apps/desktop/test/e2e/app.ts";
+import { xmltvUtc } from "../../../../apps/desktop/test/xmltv-time.ts";
 import type { Driver, Observations } from "./language.ts";
 
 /** The first `selector` match inside `within` whose trimmed text equals `text`. */
@@ -120,10 +121,6 @@ export async function openRow(
   }
 }
 
-/** Formats a Unix timestamp in milliseconds as an XMLTV UTC timestamp. */
-export const xmltvTime = (at: number) =>
-  `${new Date(at).toISOString().slice(0, 19).replace(/[-T:]/g, "")} +0000`;
-
 /** Builds an XMLTV document of one-minute programmes across `ids` starting at `firstMinute`. */
 export function minuteGuide(
   ids: readonly string[],
@@ -139,7 +136,7 @@ export function minuteGuide(
     for (let minute = 0; minute < minutes; minute++) {
       const start = firstMinute + minute * 60_000;
       parts.push(
-        `<programme start="${xmltvTime(start)}" stop="${xmltvTime(start + 60_000)}" channel="${id}"><title>${label} ${minute % 97}</title></programme>`,
+        `<programme start="${xmltvUtc(start)}" stop="${xmltvUtc(start + 60_000)}" channel="${id}"><title>${label} ${minute % 97}</title></programme>`,
       );
     }
   }

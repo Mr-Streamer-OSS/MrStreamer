@@ -2,7 +2,8 @@ import { type as arkType } from "arktype";
 // Settings > Guides: XMLTV guides of the viewer's own, their merge order, reordering and failure
 // handling across two fake guide hosts (North and South). See features/live-tv/guides.md.
 import type { GuideHost } from "../../../../apps/desktop/test/fake-guide-host.ts";
-import { byText, expect, size, xmltvTime } from "./helpers.ts";
+import { xmltvUtc } from "../../../../apps/desktop/test/xmltv-time.ts";
+import { byText, expect, size } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 /** The channels the fake provider names by a source's guide id, by the name it lists them under. */
@@ -35,7 +36,7 @@ function xmltv(label: string, ids: readonly string[], filler: number): string {
     for (let slot = 0; slot < 52; slot++) {
       const start = first + slot * SLOT;
       parts.push(
-        `<programme start="${xmltvTime(start)}" stop="${xmltvTime(start + SLOT)}" channel="${id}"><title>${label} ${id}</title></programme>`,
+        `<programme start="${xmltvUtc(start)}" stop="${xmltvUtc(start + SLOT)}" channel="${id}"><title>${label} ${id}</title></programme>`,
       );
     }
   }

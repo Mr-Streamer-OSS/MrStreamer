@@ -21,6 +21,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join } from "node:path";
 import { fixture } from "./fake-provider.ts";
+import { xmltvUtc } from "./xmltv-time.ts";
 
 /** The channels the playlist lists, by the id each has in the app. */
 export const PLAYLIST_CHANNELS = {
@@ -150,9 +151,6 @@ export async function startFakePlaylist(
 
 /** The first channel's programme on now, "Test card", and the one after, in XMLTV. */
 function guide(now: number, catchup: boolean): string {
-  const time = (at: number) =>
-    `${new Date(at).toISOString().replace(/[-:T]/g, "").slice(0, 14)} +0000`;
-
   const hour = 60 * 60 * 1000;
 
   const programme = (
@@ -161,7 +159,7 @@ function guide(now: number, catchup: boolean): string {
     title: string,
     channel: string = PLAYLIST_CHANNELS.tracks.id,
   ) =>
-    `<programme start="${time(from)}" stop="${time(to)}" channel="${channel}"><title>${title}</title></programme>`;
+    `<programme start="${xmltvUtc(from)}" stop="${xmltvUtc(to)}" channel="${channel}"><title>${title}</title></programme>`;
 
   // Half hours on the catch-up channel, "Archive 0" on now, from an hour before to two after.
   const half = hour / 2;

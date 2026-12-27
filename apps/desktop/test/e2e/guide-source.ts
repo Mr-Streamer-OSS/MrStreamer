@@ -34,6 +34,7 @@ import type {
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { GUIDE_KEY, startGuideHost } from "../fake-guide-host.ts";
 import { startFakeProvider } from "../fake-provider.ts";
+import { xmltvUtc } from "../xmltv-time.ts";
 import {
   connect,
   delay,
@@ -61,9 +62,6 @@ const host = await startGuideHost();
 
 /** A guide whose every programme is called after `label` and its channel, an hour each. */
 function guide(label: string): string {
-  const stamp = (at: number) =>
-    `${new Date(at).toISOString().slice(0, 19).replace(/[-T:]/g, "")} +0000`;
-
   const hour = 60 * 60 * 1000;
   const first = Math.floor(Date.now() / hour) * hour - hour;
 
@@ -81,7 +79,7 @@ function guide(label: string): string {
     Array.from({ length: 24 }, (_, slot) => {
       const start = first + slot * hour;
 
-      return `<programme start="${stamp(start)}" stop="${stamp(start + hour)}" channel="${id}"><title>${label} ${name}</title></programme>`;
+      return `<programme start="${xmltvUtc(start)}" stop="${xmltvUtc(start + hour)}" channel="${id}"><title>${label} ${name}</title></programme>`;
     }),
   );
 

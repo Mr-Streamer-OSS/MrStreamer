@@ -1,7 +1,8 @@
 // Public window proof for the full-horizon guide search. Only the provider boundary is fake.
 import { translate } from "../../../../packages/core/src/i18n.ts";
+import { xmltvUtc } from "../../../../apps/desktop/test/xmltv-time.ts";
 import { addBackup, openList } from "./custom-lists.ts";
-import { byText, expect, replaceText, size, typeAhead, xmltvTime } from "./helpers.ts";
+import { byText, expect, replaceText, size, typeAhead } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 const rows = "document.querySelectorAll('[data-guide-row]').length";
@@ -92,7 +93,7 @@ export function searchGuide(): string {
           ? '<episode-num system="xmltv_ns">broken</episode-num><new/>'
           : "";
 
-    return `<programme channel="${id}" start="${xmltvTime(start)}" stop="${xmltvTime(start + 3600000)}"><title>Weekly ${i === 0 ? "ArchiveOnly" : i}</title><desc>Fixture programme ${i}</desc>${metadata}</programme>`;
+    return `<programme channel="${id}" start="${xmltvUtc(start)}" stop="${xmltvUtc(start + 3600000)}"><title>Weekly ${i === 0 ? "ArchiveOnly" : i}</title><desc>Fixture programme ${i}</desc>${metadata}</programme>`;
   });
 
   return `<tv><channel id="${id}"><display-name>Fixture</display-name></channel>${programmes.join("")}</tv>`;
