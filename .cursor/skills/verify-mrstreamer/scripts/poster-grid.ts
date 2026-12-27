@@ -5,6 +5,7 @@
 // back on the poster that opened them, and a removal on the tile that took its place. Keys and
 // clicks go through CDP; DOM and accessibility-tree reads observe the result.
 import type { Json } from "../../../../packages/contracts/src/json.ts";
+import { byText, expect, size } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 const GRID = `document.querySelector('[role="list"]:has([role="listitem"][data-index])')`;
@@ -100,13 +101,6 @@ type AxNode = {
   }[];
 };
 
-const button = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
-
-const expect = (value: boolean, message: string) => {
-  if (!value) throw new Error(message);
-};
-
 export async function posterGridScenario(
   d: Driver,
   counts: () => Record<string, number>,
@@ -133,19 +127,6 @@ export async function posterGridScenario(
     }, 15_000);
 
     return previous;
-  };
-
-  const shiftTab = async () => {
-    d.action("Press Shift+Tab");
-
-    for (const type of ["rawKeyDown", "keyUp"])
-      await d.send("Input.dispatchKeyEvent", {
-        type,
-        key: "Tab",
-        code: "Tab",
-        windowsVirtualKeyCode: 9,
-        modifiers: 8,
-      });
   };
 
   /** The focused accessibility node, with the roles above it that aren't ignored. */
@@ -238,8 +219,8 @@ export async function posterGridScenario(
   };
 
   // A. Movies > All movies, over several pages.
-  await d.click("Open Movies", button("header button", "Movies"));
-  await d.click("Open All movies", button("nav button", "All movies"));
+  await d.click("Open Movies", byText("header button", "Movies"));
+  await d.click("Open All movies", byText("nav button", "All movies"));
   await d.wait(() =>
     d.evaluate<boolean>(`(${GRID})?.querySelectorAll('[role="listitem"]').length > 8`),
   );
@@ -265,7 +246,7 @@ export async function posterGridScenario(
   const left = await state();
   steps.push({ step: "Tab leaves the grid", ...left });
   expect(!left.inGrid, "Tab stayed in the grid");
-  await shiftTab();
+  await d.key("Tab", 9, ["shift"]);
   await aligned("Shift+Tab returns to the selected poster", 0, total);
 
   let columns = (await state()).columns;
@@ -363,16 +344,6 @@ export async function posterGridScenario(
   for (let press = 0; press < 3; press++) await d.key("ArrowDown", 40);
   const before = await state();
 
-  const resize = async (width: number, height: number) => {
-    await d.send("Emulation.setDeviceMetricsOverride", {
-      width,
-      height,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await d.wait(() => d.evaluate<boolean>(`innerWidth === ${width} && innerHeight === ${height}`));
-  };
-
   const kept = async (step: string) => {
     await d.wait(async () => {
       const now = await state();
@@ -385,7 +356,7 @@ export async function posterGridScenario(
     return now;
   };
 
-  await resize(960, 600);
+  await size(d, 960, 600);
   const small = await kept("960x600 keeps the selected title");
   columns = small.columns;
   d.observed["columns960"] = columns;
@@ -393,8 +364,8 @@ export async function posterGridScenario(
   // As settings does, a larger root size stands in for larger text; a resize makes the grid
   // measure it, as zoom does.
   await d.evaluate("document.documentElement.style.fontSize = '21px'");
-  await resize(961, 601);
-  await resize(960, 600);
+  await size(d, 961, 601);
+  await size(d, 960, 600);
   const large = await kept("Large text keeps the selected title");
   expect(large.rem === 21, "Root size did not apply");
   await d.capture("collection-large-text");
@@ -453,8 +424,8 @@ export async function posterGridScenario(
     if (index > 0) await d.key("ArrowRight", 39);
     const now = await aligned(`Select title ${index + 1} to save`, index, total);
     await d.key("Enter", 13);
-    await d.click(`Save title ${index + 1}`, button('[role="dialog"] button', "Save"));
-    await d.wait(() => d.exists(button('[role="dialog"] button', "Saved")));
+    await d.click(`Save title ${index + 1}`, byText('[role="dialog"] button', "Save"));
+    await d.wait(() => d.exists(byText('[role="dialog"] button', "Saved")));
     saved.push(now.name!);
     await d.key("Escape", 27);
     await d.wait(() => d.evaluate<boolean>(`!document.querySelector('[role="dialog"]')`));
@@ -462,7 +433,7 @@ export async function posterGridScenario(
   }
 
   d.observed["savedTitles"] = saved;
-  await d.click("Open Watchlist", button("header button", "Watchlist"));
+  await d.click("Open Watchlist", byText("header button", "Watchlist"));
   await d.wait(() =>
     d.evaluate<boolean>(
       `document.querySelector('h1')?.textContent === 'Watchlist' && (${GRID})?.querySelectorAll('[role="listitem"]').length === 4`,
@@ -478,7 +449,7 @@ export async function posterGridScenario(
   expect(cross.index === 0 && cross.remove, "Tab did not reach the selected tile's cross");
   await d.key("Tab", 9);
   expect(!(await state()).inGrid, "Tab stayed in the Watchlist grid");
-  await shiftTab();
+  await d.key("Tab", 9, ["shift"]);
   await d.wait(async () => {
     const now = await state();
 
@@ -501,7 +472,7 @@ export async function posterGridScenario(
     ...replaced,
   });
   await d.capture("watchlist-removed");
-  await shiftTab();
+  await d.key("Tab", 9, ["shift"]);
   await aligned("Shift+Tab to the poster of the tile that took its place", 0, 3, true);
   await d.key("End", 35);
   await aligned("End in the Watchlist", 2, 3, true);
@@ -522,7 +493,7 @@ export async function posterGridScenario(
     step: "Removing the last tile leaves the focus on the one before it",
     ...(await state()),
   });
-  await shiftTab();
+  await d.key("Tab", 9, ["shift"]);
   const last = await aligned("The poster before it", 1, 2, true);
   await d.key("Enter", 13);
   const entry = await closeDetails("Enter opens a Watchlist title", last);

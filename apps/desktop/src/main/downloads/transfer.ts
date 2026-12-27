@@ -1,5 +1,3 @@
-import { isCallable } from "../../../../../packages/contracts/src/callable.ts";
-import { type } from "arktype";
 // One download's transfer: the provider's file, streamed into a partial file on disk as it
 // arrives, never held in memory. It goes on from bytes already there only when the provider's
 // answer proves they are of the same file: a byte range starting where they end, of the same
@@ -231,7 +229,7 @@ async function receive(
   const mark = strongMark(response.headers);
 
   const identity: PartIdentity | null =
-    mark !== null && size !== null ? { resource: resourceOf(response), mark, size } : null;
+    mark !== null && size !== null ? { resource: resourceKey(response.url), mark, size } : null;
 
   const body = response.body;
 
@@ -371,7 +369,7 @@ function continues(response: Response, from: number, known: PartIdentity | null)
     Number(range[1]) === from &&
     Number(range[2]) === known.size &&
     strongMark(response.headers) === known.mark &&
-    resourceOf(response) === known.resource
+    resourceKey(response.url) === known.resource
   );
 }
 
@@ -391,11 +389,6 @@ function sizeOf(response: Response): number | null {
       : null;
 }
 
-/** The address an answer came from after redirects, as kept on disk: never the address itself. */
-function resourceOf(response: Response): string {
-  return resourceKey(response.url);
-}
-
 /** The If-Range a strong mark asks with: its ETag, or its date. */
 function ifRangeOf(mark: string): string | null {
   if (mark.startsWith("etag ")) return mark.slice(5);
@@ -406,10 +399,7 @@ function ifRangeOf(mark: string): string | null {
 
 /** What a failed write says of the disk or the folder, or null when it was something else. */
 function writeFailure(cause: unknown): TransferOutcome | null {
-  const code =
-    type.keywords.object.root.allows(cause) && !isCallable(cause) && "code" in cause
-      ? cause.code
-      : null;
+  const code = cause instanceof Error && "code" in cause ? cause.code : null;
 
   if (code === "ENOSPC" || code === "EDQUOT") {
     return { kind: "failed", failure: { kind: "disk-full", needed: null } };

@@ -121,9 +121,6 @@ export function segmentStore(limits: SegmentLimits = SEGMENT_LIMITS) {
     get ahead(): number {
       return [...segments.keys()].filter((index) => index > asked).length;
     },
-    get bytes(): number {
-      return bytes;
-    },
     limits,
   };
 }

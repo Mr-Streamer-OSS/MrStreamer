@@ -112,9 +112,9 @@ export function episodeLabel(season: number, episode: number): string {
 export function episodeName(raw: string, number: number): string {
   const text = raw.normalize("NFKC").replace(/\s+/g, " ").trim();
   const match = EPISODE_NUMBER.exec(text);
-  const rest = match ? text.slice(match.index + match[0].length).trim() : text;
+  const rest = match ? text.slice(match.index + match[0].length).trim() : "";
 
-  return rest && match ? recase(rest) : t("Episode {number}", { number: String(number) });
+  return rest ? recase(rest) : t("Episode {number}", { number: String(number) });
 }
 
 function yearOf(date: string | null): number | null {

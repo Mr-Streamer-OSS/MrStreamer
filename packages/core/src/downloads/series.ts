@@ -14,6 +14,7 @@
 // or a mapped playlist's source order, where specials go on like any other episode. When that
 // episode's copy isn't complete on this computer, nothing plays: no later copy is skipped to.
 import type { Download, DownloadList, DownloadSeries } from "@mrstreamer/contracts/downloads";
+import { sameEpisode } from "../viewing/marks.ts";
 
 /** An episode at its place in a series: its season and its number there. */
 export interface Place {
@@ -76,10 +77,10 @@ export function nextCopy(list: DownloadList, id: string): NextCopy | undefined {
   const series = current?.series ? list.series[current.series] : undefined;
 
   if (!current || !place || !series) return undefined;
-  const chain = chainsOf(series).find((each) => each.some((step) => same(step, place)));
+  const chain = chainsOf(series).find((each) => each.some((step) => sameEpisode(step, place)));
 
   if (!chain) return undefined;
-  const next = chain[chain.findIndex((step) => same(step, place)) + 1];
+  const next = chain[chain.findIndex((step) => sameEpisode(step, place)) + 1];
 
   if (!next) return { kind: "end" };
   const after: Place = { season: next.season, episode: next.episode };
@@ -87,7 +88,7 @@ export function nextCopy(list: DownloadList, id: string): NextCopy | undefined {
   const copies = list.items.filter((item) => {
     const at = item.series === current.series ? placeOf(item) : null;
 
-    return at !== null && same(at, after);
+    return at !== null && sameEpisode(at, after);
   });
 
   const complete = copies.find((item) => item.status.kind === "complete");
@@ -144,7 +145,6 @@ function placeOf(item: Download): Place | null {
     : null;
 }
 
-const same = (a: Place, b: Place) => a.season === b.season && a.episode === b.episode;
 const keyOf = (place: Place) => `${place.season}:${place.episode}`;
 
 /** A copy, complete or with its file gone, rather than something still in the queue. */

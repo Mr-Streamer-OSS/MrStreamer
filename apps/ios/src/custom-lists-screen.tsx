@@ -560,7 +560,6 @@ function ListRow({
           <View
             // VoiceOver removes it by the row's action instead.
             accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
             style={styles.remove}
           >
             <TextButton
@@ -721,7 +720,6 @@ function Hidden({
   return (
     <Pressable
       accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [styles.target, (pressed || disabled) && styles.dimmed]}

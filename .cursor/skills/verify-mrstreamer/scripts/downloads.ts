@@ -15,17 +15,29 @@ import type { preflight } from "./control.ts";
 // none but the window's own loopback proxy requests. It runs in the interface language it is
 // given, English unless asked for another, by starting the app on a system in that language:
 // what it looks for is the catalogue's text in it, so untranslated text fails the run.
-import { createHash } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { crc32, deflateSync } from "node:zlib";
 import type { Page } from "../../../../apps/desktop/test/e2e/app.ts";
 import { SOURCE_LOCALE, type Locale } from "../../../../packages/contracts/src/language.ts";
 import { setLanguage, t } from "../../../../packages/core/src/i18n.ts";
 import { episodeLabel } from "../../../../packages/core/src/ondemand/names.ts";
-import { now, ownedRun, readLines, type BaseDriver, type Run } from "./downloads-run.ts";
+import {
+  connectFixture,
+  during,
+  inRow,
+  labelled,
+  now,
+  ownedRun,
+  pictureServer,
+  removeSubscription,
+  row,
+  type BaseDriver,
+  type NetworkObservation,
+  type Run,
+} from "./downloads-run.ts";
+import { byText } from "./helpers.ts";
+import { poster } from "./journey.ts";
 import { injectedFailure } from "./session.ts";
 
 /** Window driving for this scenario; observations read the DOM. */
@@ -44,21 +56,7 @@ const driver = (page: Page, base: BaseDriver) => {
           title: !!document.querySelector('[data-view=title]') };
       })()`);
 
-  /** Main's list, read as the window reads it: an observation, never a change. */
-  const listed = () =>
-    page.evaluate<
-      {
-        id: string;
-        name: string;
-        status: { kind: string };
-        subscription: { id: string } | null;
-        progress: { position: number; duration: number } | null;
-        posterUrl: string | null;
-        title: { kind: "movie" | "episode"; id: string };
-      }[]
-    >("window.mrStreamer.invoke('downloads.list').then(r => r.ok ? r.value.items : [])");
-
-  return { ...base, video, listed };
+  return { ...base, video };
 };
 
 type Driver = ReturnType<typeof driver>;
@@ -73,7 +71,7 @@ export async function runDownloads(
   const steps = async ({
     start,
     quit,
-    actions,
+    action,
     observed,
     provider,
     tmdb,
@@ -83,17 +81,6 @@ export async function runDownloads(
     networkLog,
     windowRequests,
   }: Run<Driver>) => {
-    const button = (selector: string, words: string) =>
-      `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(words)})`;
-
-    const labelled = (label: string) =>
-      `document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)})`;
-
-    const poster = (words: string) =>
-      `[...document.querySelectorAll('button[title]')].find(b => b.title.includes(${JSON.stringify(words)}))`;
-
-    const row = (id: string) => `document.querySelector('[data-download="${id}"]')`;
-
     /** The top bar's notice in `scope`'s bar: Downloads beside Search, named with how they stand. */
     const notice = (scope = "header") =>
       `document.querySelector(${JSON.stringify(`${scope} [aria-label^="${t("Downloads, {status}", { status: "" })}"]`)})`;
@@ -171,13 +158,11 @@ export async function runDownloads(
           deviceScaleFactor: 1,
           mobile: false,
         });
-      actions.push({
-        action:
-          width === null
-            ? "Lay the window out at its own width"
-            : `Lay the window out ${width} CSS px wide`,
-        at: now(),
-      });
+      action(
+        width === null
+          ? "Lay the window out at its own width"
+          : `Lay the window out ${width} CSS px wide`,
+      );
     };
 
     /** The bar once it stopped folding: the same read twice, a few frames apart. */
@@ -236,20 +221,7 @@ export async function runDownloads(
 
     // 1. Online: connect, then download a movie and an episode from their details.
     const online = await start("online");
-    await online.wait(() =>
-      online.page.evaluate<boolean>("document.querySelectorAll('form input').length >= 3"),
-    );
-
-    for (const [index, value] of [provider.url, "demo", "demo"].entries()) {
-      await online.click(
-        `Fill Connect field ${index + 1}`,
-        `document.querySelectorAll('form input')[${index}]`,
-      );
-      await online.page.send("Input.insertText", { text: value });
-    }
-
-    await online.click("Submit Connect", "document.querySelector('form button[type=submit]')");
-    await online.wait(() => online.exists("document.querySelector('header')"));
+    await connectFixture(online, provider.url);
     // Every word the visible notice says, as the window draws it: an observation, never a change.
     await online.page.evaluate(`(() => {
       const said = window.__noticeSaid = [];
@@ -262,20 +234,20 @@ export async function runDownloads(
       new MutationObserver(read).observe(document.body,
         { subtree: true, childList: true, characterData: true, attributes: true });
     })()`);
-    await online.click("Open Movies", button("header button", t("Movies")));
-    await online.click("Open All movies", button("nav button", t("All movies")));
+    await online.click("Open Movies", byText("header button", t("Movies")));
+    await online.click("Open All movies", byText("nav button", t("All movies")));
     await online.click("Open the two-sound-track movie", poster("Two sound tracks"));
-    await online.click("Download the movie", button('[role="dialog"] button', t("Download")));
+    await online.click("Download the movie", byText('[role="dialog"] button', t("Download")));
     await online.wait(
-      () => online.exists(button('[role="dialog"] button', t("Watch offline"))),
+      () => online.exists(byText('[role="dialog"] button', t("Watch offline"))),
       60_000,
     );
     await online.capture("movie-downloaded");
     injectedFailure("downloads");
     await online.key("Escape", 27);
 
-    await online.click("Open Series", button("header button", t("Series")));
-    await online.click("Open All series", button("nav button", t("All series")));
+    await online.click("Open Series", byText("header button", t("Series")));
+    await online.click("Open All series", byText("nav button", t("All series")));
     await online.click("Open the Formats series", poster("Formats"));
     await online.click(
       "Download S1 E2",
@@ -294,12 +266,12 @@ export async function runDownloads(
     )!;
 
     provider.stallMovieFile(slow.id, 40_000, 20_000);
-    await online.click("Open Movies", button("header button", t("Movies")));
-    await online.click("Open All movies", button("nav button", t("All movies")));
+    await online.click("Open Movies", byText("header button", t("Movies")));
+    await online.click("Open All movies", byText("nav button", t("All movies")));
     await online.click("Open the long-subtitles movie", poster("Long subtitles"));
     await online.click(
       "Download it, held by the provider at 40 kB",
-      button('[role="dialog"] button', t("Download")),
+      byText('[role="dialog"] button', t("Download")),
     );
     await online.wait(async () => (await online.text('[role="dialog"]')).includes("%"));
     await online.key("Escape", 27);
@@ -311,7 +283,7 @@ export async function runDownloads(
     const filesBefore = provider.fileRequests();
     await online.click(
       "Play it from the same subscription",
-      button('[role="dialog"] button', t("Play")),
+      byText('[role="dialog"] button', t("Play")),
     );
     await online.wait(async () => {
       const v = await online.video();
@@ -409,19 +381,19 @@ export async function runDownloads(
     )!;
 
     provider.stallMovieFile(recording.id, 30_000, 120_000);
-    await online.click("Open Movies", button("header button", t("Movies")));
-    await online.click("Open All movies", button("nav button", t("All movies")));
+    await online.click("Open Movies", byText("header button", t("Movies")));
+    await online.click("Open All movies", byText("nav button", t("All movies")));
     await online.click("Open the broadcast-recording movie", poster("Broadcast recording"));
     await online.click(
       "Download it, held by the provider",
-      button('[role="dialog"] button', t("Download")),
+      byText('[role="dialog"] button', t("Download")),
     );
     await online.wait(async () => (await online.text('[role="dialog"]')).includes("%"));
     await online.key("Escape", 27);
 
     const search = async (words: string, label: string) => {
       await online.click("Open global Search", labelled(t("Search")));
-      actions.push({ action: `Search ${words}`, at: now() });
+      action(`Search ${words}`);
       await online.page.send("Input.insertText", { text: words });
       await online.wait(() =>
         online.page.evaluate<boolean>(
@@ -456,7 +428,7 @@ export async function runDownloads(
     // The request that takes the download on starts where the held one stopped, past its hold:
     // held again further on, so it is still under way once Home's preview wants the connection.
     provider.stallMovieFile(recording.id, 60_000, 120_000);
-    actions.push({ action: "Hold the recording's file again at 60 kB", at: now() });
+    action("Hold the recording's file again at 60 kB");
     await online.tabTo("Tab to the notice over Watch", notice("[data-view=watch] header"));
     await online.press("Enter");
     await online.wait(
@@ -482,13 +454,13 @@ export async function runDownloads(
     await online.capture("notice-opened-downloads-from-watch");
     // Home shows the channel again, muted, and the download waits behind it, which the bar says
     // there at every width.
-    await online.click("Open Home", button("header button", t("Home")));
+    await online.click("Open Home", byText("header button", t("Home")));
     await online.wait(async () => (await recordingStatus()) === "waiting", 45_000);
     await online.wait(async () => (await noticeSays(online)) === t("Waiting"));
     await atWidths(online, "waiting", named(t("Waiting")));
     await search("Broadcast recording", "Broadcast recording");
 
-    const waitingControl = button(
+    const waitingControl = byText(
       '[role="dialog"] button',
       `${t("Waiting for playback")} · ${t("Cancel")}`,
     );
@@ -510,12 +482,12 @@ export async function runDownloads(
     await online.key("Escape", 27);
 
     // 3. Failure, retry, delete and cancel through the page and the details.
-    await online.click("Open Movies", button("header button", t("Movies")));
-    await online.click("Open All movies", button("nav button", t("All movies")));
+    await online.click("Open Movies", byText("header button", t("Movies")));
+    await online.click("Open All movies", byText("nav button", t("All movies")));
     await online.click("Open the missing-file movie", poster("Missing file"));
     await online.click(
       "Download a file the provider doesn't have",
-      button('[role="dialog"] button', t("Download")),
+      byText('[role="dialog"] button', t("Download")),
     );
     await online.wait(async () => (await online.text('[role="dialog"]')).includes(t("Retry")));
     const retried = provider.fileRequests();
@@ -558,7 +530,7 @@ export async function runDownloads(
     await online.capture(`notice-stopped-arrow-${narrow}`);
     await online.click(
       "Download it, held by the provider",
-      button('[role="dialog"] button', t("Download")),
+      byText('[role="dialog"] button', t("Download")),
     );
     await online.wait(async () => percent(labelOf(await barOf(online))));
     const shorter = fits(`transferring at ${narrow} CSS px`, await settledBar(online), percent);
@@ -622,7 +594,7 @@ export async function runDownloads(
     notices["foldedWidth"] = foldedWidth;
     notices["foldedOnDownloads"] = fits("folded on Downloads", await settledBar(online), percent);
     await online.capture("notice-folded-on-downloads");
-    await online.click("Open Movies, folded", button("header nav button", t("Movies")));
+    await online.click("Open Movies, folded", byText("header nav button", t("Movies")));
     await online.wait(() => folded(false));
     notices["foldedElsewhere"] = fits("folded on Movies", await settledBar(online), percent);
     await online.capture("notice-folded-on-movies");
@@ -632,7 +604,7 @@ export async function runDownloads(
     await online.wait(() => folded(true));
     await layOut(online, null);
     await online.wait(async () => (await barOf(online)).pages.includes(t("Downloads")));
-    await online.click("Open Downloads", button("header button", t("Downloads")));
+    await online.click("Open Downloads", byText("header button", t("Downloads")));
     await online.wait(async () =>
       (await online.text()).includes(t("The provider has no file for this title right now.")),
     );
@@ -687,10 +659,7 @@ export async function runDownloads(
 
     const focused: Record<string, Json | undefined> = { width: narrowest };
     notices["focusAcrossFolds"] = focused;
-    await online.click(
-      "Cancel the held download",
-      `[...(${row(heldId)})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim() === ${JSON.stringify(t("Cancel"))})`,
-    );
+    await online.click("Cancel the held download", inRow(heldId, t("Cancel")));
     await online.wait(
       async () => provider!.activeStreams() === 0 && !(await online.exists(row(heldId))),
     );
@@ -701,7 +670,7 @@ export async function runDownloads(
       false,
     );
     // Every page draws its own bar, so Movies has the keyboard start over.
-    await online.click("Open Movies with the pointer", button("header nav button", t("Movies")));
+    await online.click("Open Movies with the pointer", byText("header nav button", t("Movies")));
     await online.wait(async () => (await barOf(online)).downloads[0]?.current === null);
     await online.tabTo("Tab to the folded Downloads with its arrow alone", notice());
     await online.page.evaluate("void (window.__focusedNotice = document.activeElement)");
@@ -716,13 +685,13 @@ export async function runDownloads(
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     })()`);
 
-    actions.push({ action: "Point at the notice's arrow", at: now() });
+    action("Point at the notice's arrow");
     await online.page.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...centre });
     const tip = `[...document.querySelectorAll('[data-side]')].find(e => !e.closest('header') && e.checkVisibility() && e.textContent.trim() === ${JSON.stringify(t("Download stopped"))})`;
     await online.wait(() => online.exists(tip));
     focused["tooltip"] = await online.page.evaluate<string>(`(${tip}).textContent.trim()`);
     await online.capture(`notice-arrow-tooltip-${narrowest}`);
-    actions.push({ action: "Point away from the bar", at: now() });
+    action("Point away from the bar");
     await online.page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 400, y: 400 });
     await online.wait(async () => !(await online.exists(tip)));
     await layOut(online, null);
@@ -743,7 +712,7 @@ export async function runDownloads(
     await layOut(online, null);
     // With the failed download alone left, the bar says it stopped, away from the page that says
     // why, and the notice leads back there.
-    await online.click("Open Movies", button("header button", t("Movies")));
+    await online.click("Open Movies", byText("header button", t("Movies")));
     await online.wait(async () => (await noticeSays(online)) === t("Download stopped"));
     notices["stopped"] = fits("stopped", await barOf(online), named(t("Download stopped")));
     await online.capture("notice-download-stopped");
@@ -773,10 +742,7 @@ export async function runDownloads(
     await online.wait(async () => (await barOf(online)).pages.includes(t("Downloads")));
     await online.click("Press the stopped notice", notice());
     await online.wait(() => onDownloadsPage(online));
-    await online.click(
-      "Delete the failed download",
-      `[...(${row(missingId)})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim() === ${JSON.stringify(t("Delete"))})`,
-    );
+    await online.click("Delete the failed download", inRow(missingId, t("Delete")));
     await online.wait(async () => !(await online.exists(row(missingId))));
     observed["afterCancelAndDelete"] = (await online.listed()).map((item) => [
       item.name,
@@ -784,7 +750,7 @@ export async function runDownloads(
     ]);
     await online.capture("downloads-after-cancel-delete");
     // Copies alone: nothing to say, on any page.
-    await online.click("Open Movies", button("header button", t("Movies")));
+    await online.click("Open Movies", byText("header button", t("Movies")));
     await online.wait(async () => (await noticeSays(online)) === null);
     notices["copiesOnly"] = fits("with copies alone", await barOf(online));
     notices["said"] = await online.page.evaluate("window.__noticeSaid");
@@ -795,10 +761,10 @@ export async function runDownloads(
     await provider.close();
     await tmdb.close();
     await new Promise<void>((resolve) => pictures!.close(() => resolve()));
-    actions.push({ action: "Stop the fake provider, TMDB and picture server", at: now() });
+    action("Stop the fake provider, TMDB and picture server");
     const offline = await start("network denied");
     await offline.wait(() => offline.exists("document.querySelector('header')"));
-    await offline.click("Open Downloads", button("header button", t("Downloads")));
+    await offline.click("Open Downloads", byText("header button", t("Downloads")));
     // The movie, the episode, and the movie that waited for playback.
     await offline.wait(async () => (await offline.listed()).length === 3);
 
@@ -923,57 +889,30 @@ export async function runDownloads(
       );
     });
     const playedUntil = Date.now();
-    observed["offlinePlayback"] = during(playedFrom, playedUntil, requestsFrom);
+    observed["offlinePlayback"] = during(
+      networkLog,
+      windowRequests,
+      playedFrom,
+      playedUntil,
+      requestsFrom,
+    );
 
     // 5. Remove the subscription through Settings, restart, and play both copies with none saved.
-    await offline.click("Open Settings", labelled(t("Settings")));
-    await offline.click("Open Subscriptions", button("nav button", t("Subscriptions")));
-    const subscriptionRow = `[...document.querySelectorAll('li')].find(r => r.querySelector('button')?.textContent.includes(' · '))`;
+    await removeSubscription(offline, async () => {
+      // The question after the subscription's name, which the fixture chose.
+      const question = t("Remove {name}, and the lists loaded with it, from this device?", {
+        name: "\n",
+      }).split("\n");
 
-    for (let attempt = 1; ; attempt++) {
-      await offline.click(
-        `Open the subscription (attempt ${attempt})`,
-        `(${subscriptionRow})?.querySelector('button')`,
-      );
-
-      const opened = await offline
-        .wait(() => offline.exists(`(${subscriptionRow})?.querySelector('[role=region]')`), 3000)
-        .then(
-          () => true,
-          () => false,
-        );
-
-      if (opened) break;
-
-      if (attempt === 3) throw new Error("The subscription's row didn't open.");
-    }
-
-    const [removeBefore, removeAfter] = t("Remove {name}", { name: "\n" }).split("\n");
-    await offline.click(
-      "Ask to remove it",
-      `[...(${subscriptionRow})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim().startsWith(${JSON.stringify(removeBefore?.trim() ?? "")}) && b.textContent.trim().endsWith(${JSON.stringify(removeAfter?.trim() ?? "")}))`,
-    );
-
-    // The question after the subscription's name, which the fixture chose.
-    const question = t("Remove {name}, and the lists loaded with it, from this device?", {
-      name: "\n",
-    }).split("\n");
-
-    await offline.wait(async () => (await offline.text()).includes(question.at(-1) ?? ""));
-    await offline.capture("remove-subscription-question");
-    // In the row: the page under Settings has buttons of the same name in some languages, as
-    // French Delete and Remove are both Supprimer.
-    await offline.click(
-      "Confirm removal",
-      `[...(${subscriptionRow})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim() === ${JSON.stringify(t("Remove"))})`,
-    );
-    await offline.wait(() => offline.exists("document.querySelector('form input')"), 30_000);
-    await offline.wait(() => offline.exists(button("button", t("Downloads"))));
+      await offline.wait(async () => (await offline.text()).includes(question.at(-1) ?? ""));
+      await offline.capture("remove-subscription-question");
+    });
+    await offline.wait(() => offline.exists(byText("button", t("Downloads"))));
     await offline.capture("connect-with-downloads");
     await quit("network denied");
 
     const alone = await start("no subscription");
-    await alone.click("Open Downloads from Connect", button("button", t("Downloads")));
+    await alone.click("Open Downloads from Connect", byText("button", t("Downloads")));
     await alone.wait(async () => (await alone.listed()).length === 3);
     await alone.wait(async () =>
       (await alone.text()).includes(t("Subscription removed, copy kept")),
@@ -1001,7 +940,13 @@ export async function runDownloads(
     observed["resumeWithoutSubscription"] = await alone.video();
     await alone.key("Escape", 27);
     await alone.wait(async () => !(await alone.video()).title);
-    observed["playbackWithoutSubscription"] = during(aloneFrom, Date.now(), aloneRequests);
+    observed["playbackWithoutSubscription"] = during(
+      networkLog,
+      windowRequests,
+      aloneFrom,
+      Date.now(),
+      aloneRequests,
+    );
 
     // A copy whose file went from the app's folder: opening it finds it gone, and the page the
     // viewer returns to hears so from main, before anything here asks for the list again.
@@ -1010,14 +955,14 @@ export async function runDownloads(
 
     if (!media) throw new Error("The movie's copy has no file to remove.");
     await rm(join(copyFolder, media));
-    actions.push({ action: "Remove the movie copy's file from the run's profile", at: now() });
+    action("Remove the movie copy's file from the run's profile");
     await alone.click(
       "Watch the movie whose file is gone",
       `(${row(movieId)})?.querySelector('button')`,
     );
     await alone.wait(async () => (await alone.text()).includes(t("Download missing")));
     await alone.capture("copy-missing-player");
-    await alone.click("Back from the missing copy", button("button", t("Back")));
+    await alone.click("Back from the missing copy", byText("button", t("Back")));
 
     const rowSays = () =>
       alone.page.evaluate<{ text: string; watchOffline: boolean } | null>(
@@ -1038,32 +983,15 @@ export async function runDownloads(
       listed: (await alone.listed()).find((item) => item.id === movieId)?.status.kind ?? null,
     };
     await alone.capture("downloads-copy-missing");
-    await alone.click("Back to the form", button("button", t("Add subscription")));
+    await alone.click("Back to the form", byText("button", t("Add subscription")));
     await alone.wait(() => alone.exists("document.querySelector('form input')"));
     await quit("no subscription");
 
     for (const name of ["offlinePlayback", "playbackWithoutSubscription"]) {
-      const seen = observed[name] as ReturnType<typeof during>;
+      const seen = observed[name] as NetworkObservation;
 
       if (seen.main.length > 0 || seen.window.length > 0)
         throw new Error(`${name} reached beyond the app's loopback proxy: ${JSON.stringify(seen)}`);
-    }
-
-    /** What main and the window asked of the network between two moments, but the proxy's own. */
-    function during(from: number, until: number, requestsFrom: number) {
-      const lines = readLines(networkLog).filter((line) => line.at >= from && line.at <= until);
-
-      const local = (url: string) =>
-        /^(mrstreamer:|data:|blob:|file:|http:\/\/127\.0\.0\.1:\d+\/(title|source)\/)/.test(url);
-
-      return {
-        main: lines.filter((line) => line.kind !== "ipc"),
-        window: windowRequests
-          .slice(requestsFrom)
-          .filter((request) => request.at <= until && !local(request.url)),
-        windowRequests: windowRequests.slice(requestsFrom).filter((request) => request.at <= until)
-          .length,
-      };
     }
   };
 
@@ -1095,50 +1023,4 @@ export async function runDownloads(
     },
     steps,
   );
-}
-
-/** Answers every path with a picture of its own colour, as an artwork CDN would. */
-async function pictureServer(): Promise<Server> {
-  const server = createServer((request, response) => {
-    const [r, g, b] = createHash("sha256")
-      .update(request.url ?? "/")
-      .digest();
-
-    response
-      .writeHead(200, { "Content-Type": "image/png" })
-      .end(solidPng(300, 450, [r! / 2 + 40, g! / 2 + 40, b! / 2 + 40]));
-  });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-
-  return server;
-}
-
-/** A PNG of one colour. */
-function solidPng(width: number, height: number, rgb: readonly number[]): Buffer {
-  const chunk = (type: string, data: Buffer) => {
-    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
-    const length = Buffer.alloc(4);
-    length.writeUInt32BE(data.length);
-    const crc = Buffer.alloc(4);
-    crc.writeUInt32BE(crc32(body));
-
-    return Buffer.concat([length, body, crc]);
-  };
-
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header.set([8, 2, 0, 0, 0], 8);
-  const line = Buffer.alloc(1 + width * 3);
-
-  for (let x = 0; x < width; x++) line.set(rgb.map(Math.round), 1 + x * 3);
-  const pixels = Buffer.concat(Array.from({ length: height }, () => line));
-
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(pixels)),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
 }

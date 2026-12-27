@@ -14,7 +14,7 @@ final class GuideDownload: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
   init(job: GuideJob, file: URL, disk: GuideDisk) { self.job = job; self.file = file; self.disk = disk }
   func run(_ address: String, _ headers: [String: String]) throws -> String? {
     guard let url = URL(string: address), ["http", "https"].contains(url.scheme ?? "") else { throw GuideFailure("redirect") }
-    try job.check(); try disk.check()
+    try job.check()
     handle = try disk.open(file)
     defer { try? handle?.close(); try? FileManager.default.removeItem(at: file) }
     let configuration = URLSessionConfiguration.ephemeral
@@ -68,7 +68,6 @@ final class GuideDownload: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
         guard let handle = handle else { throw GuideFailure("disk") }
         try disk.write(data.subdata(in: offset..<min(data.count, offset + 65536)), to: file, handle: handle)
       }
-      try disk.check()
     } catch let error as GuideFailure { failure = error.code; dataTask.cancel() }
     catch { failure = "disk"; dataTask.cancel() }
   }

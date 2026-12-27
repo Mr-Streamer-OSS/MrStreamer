@@ -572,26 +572,6 @@ function decode(value: string): string {
   return value.includes("&") ? value.replace(REFERENCE, replaceReference) : value;
 }
 
-/**
- * "20260930083000 +0200", with the seconds and the offset optional. The offset says how far the
- * written time is ahead of UTC, so each time stands on its own: a guide that changes from +0200
- * to +0100 as summer time ends reads right on both sides. No offset means UTC.
- */
-const dayEpochs = new Map<number, number>();
-
-function dayEpoch(y: number, mo: number, d: number): number {
-  const key = (y << 9) | (mo << 5) | d;
-  let epoch = dayEpochs.get(key);
-
-  if (epoch === undefined) {
-    if (dayEpochs.size >= 512) dayEpochs.clear();
-    epoch = Date.UTC(y, mo - 1, d);
-    dayEpochs.set(key, epoch);
-  }
-
-  return epoch;
-}
-
 function digit(text: string, at: number): number {
   const d = text.charCodeAt(at) - 0x30;
 
@@ -605,6 +585,11 @@ function twoDigits(text: string, at: number): number {
   return a >= 0 && b >= 0 ? a * 10 + b : -1;
 }
 
+/**
+ * "20260930083000 +0200", with the seconds and the offset optional. The offset says how far the
+ * written time is ahead of UTC, so each time stands on its own: a guide that changes from +0200
+ * to +0100 as summer time ends reads right on both sides. No offset means UTC.
+ */
 function time(value: string | undefined): number | null {
   if (!value) return null;
   const len = value.length;
@@ -669,7 +654,7 @@ function time(value: string | undefined): number | null {
     }
   }
 
-  return dayEpoch(yHi * 100 + yLo, mo, d) + (h * 3600 + mi * 60 + s) * 1000 - offset * 60_000;
+  return Date.UTC(yHi * 100 + yLo, mo - 1, d) + (h * 3600 + mi * 60 + s) * 1000 - offset * 60_000;
 }
 
 /** Reads a single named attribute from `attrs` (first match, matching `.find()` on `matchAll`). */
@@ -867,8 +852,6 @@ function metadataOf(body: string): ProgrammeMetadata | undefined {
 
   const children = metadataChildren(body);
 
-  if (children.length === 0) return undefined;
-
   let subtitle: string | undefined;
   let premiere: string | undefined;
   let sawSubtitle = false;
@@ -958,10 +941,9 @@ function metadataOf(body: string): ProgrammeMetadata | undefined {
 
   if (repeatTag) {
     repeat = {};
-    const attrs = repeatTag.attrs;
 
-    if (attrs.includes("=")) {
-      for (const m of attrs.matchAll(ATTRIBUTE)) {
+    if (repeatTag.attrs.includes("=")) {
+      for (const m of repeatTag.attrs.matchAll(ATTRIBUTE)) {
         const value = decode(m[2] ?? m[3] ?? "");
 
         if (m[1] === "start" && value.length <= 64) repeat.start = value;

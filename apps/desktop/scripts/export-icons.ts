@@ -15,8 +15,6 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const svg = await readFile(`${root}assets/brand/icon.svg`, "utf8");
 const mark = await readFile(`${root}assets/brand/mark.svg`, "utf8");
 
-await mkdir(`${root}build`, { recursive: true });
-
 await sharp(Buffer.from(svg), { density: 72 })
   .resize(1024, 1024)
   .png()
@@ -176,8 +174,6 @@ await Promise.all(
 
 // iOS masks the icon itself and refuses one with an alpha channel, so it gets a full square of
 // true black with the mark at the share the macOS squircle gives it, and no alpha.
-await mkdir(`${root}../ios/assets`, { recursive: true });
-
 await sharp(
   Buffer.from(
     `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">${tile(0.56)(1024, 1024)}</svg>`,

@@ -118,16 +118,12 @@ const MediaIndex = type({
 
 export type MediaIndex = typeof MediaIndex.infer;
 
-/** Parse generated JSON and certify its cycle before any provider can serve it. */
-export const readMediaIndex = MediaIndex.pipe((index): MediaIndex => {
-  validateMedia(index);
-
-  return index;
-}).assert;
+/** Parse generated JSON into a typed MediaIndex; createReviewProvider certifies its cycle. */
+export const readMediaIndex = MediaIndex.assert;
 
 /** Reject an incomplete or inconsistent index before any provider can serve it. */
 export function validateMedia(index: MediaIndex): void {
-  if (index.version !== 1 || !/^[a-z0-9-]{1,80}$/.test(index.release)) {
+  if (!/^[a-z0-9-]{1,80}$/.test(index.release)) {
     throw new Error("Invalid media release");
   }
 
@@ -177,15 +173,15 @@ export function validateMedia(index: MediaIndex): void {
       throw new Error("Uncertified programme timeline");
     }
 
-    if (index.originals[original.id]?.mime !== "video/mp4") throw new Error("Missing original MP4");
+    if (index.originals[original.id].mime !== "video/mp4") throw new Error("Missing original MP4");
 
     for (const segment of index.segments.slice(start, start + count)) {
       if (
         segment.programme !== original.id ||
         segment.frames !== 144 ||
         segment.videoDurationTicks !== 540000 ||
-        segment.files["540p"]?.mime !== "video/mp2t" ||
-        segment.files["180p"]?.mime !== "video/mp2t"
+        segment.files["540p"].mime !== "video/mp2t" ||
+        segment.files["180p"].mime !== "video/mp2t"
       ) {
         throw new Error("Uncertified video segment");
       }
@@ -195,7 +191,7 @@ export function validateMedia(index: MediaIndex): void {
   }
 
   for (const art of ARTWORK) {
-    if (index.artwork[art.id]?.mime !== "image/png") throw new Error("Missing original artwork");
+    if (index.artwork[art.id].mime !== "image/png") throw new Error("Missing original artwork");
   }
 
   for (const id of ["540p", "180p"] as const) {

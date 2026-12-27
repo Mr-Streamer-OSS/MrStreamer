@@ -74,7 +74,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -363,8 +362,8 @@ function make(deps: OnDemandDeps) {
     const subscriptions = yield* Subscriptions;
     const settings = yield* Settings;
     const preferences = viewingPreferences(settings);
-    const cache = Option.getOrNull(yield* Effect.serviceOption(DetailCache));
-    const verifiedFiles = Option.getOrNull(yield* Effect.serviceOption(VerifiedFiles));
+    const cache = yield* DetailCache;
+    const verifiedFiles = yield* VerifiedFiles;
 
     /** The language whose versions titles show and play first. */
     const language = Effect.map(
@@ -520,13 +519,13 @@ function make(deps: OnDemandDeps) {
         )
           catalogues.delete(source.id);
 
-        if (previous && !sameSource(source, previous)) {
-          currentSources.set(source.id, source);
+        currentSources.set(source.id, source);
 
+        if (previous && !sameSource(source, previous)) {
           for (const [key, entry] of details)
             if (entry.version.subscriptionId === source.id) details.delete(key);
           yield* cancelSource(source.id);
-        } else currentSources.set(source.id, source);
+        }
 
         if (!(yield* stands(source))) return yield* switched;
       });
@@ -592,8 +591,7 @@ function make(deps: OnDemandDeps) {
         ),
       );
 
-    const read = (key: DetailKey) =>
-      cache ? cache.read(key).pipe(Effect.orElseSucceed(() => null)) : Effect.succeed(null);
+    const read = (key: DetailKey) => cache.read(key).pipe(Effect.orElseSucceed(() => null));
 
     const providerKey = (
       source: SavedSubscription,
@@ -628,11 +626,9 @@ function make(deps: OnDemandDeps) {
         let selected = args;
 
         if (approved !== null && "owners" in args) {
-          // WorkerCalls correlates owners with these methods. The generic branch retains their other inputs.
-          const owners = args.owners as readonly CatalogueOwner[];
           selected = {
             ...args,
-            owners: owners.map((owner) => {
+            owners: args.owners.map((owner) => {
               const ids = (kind: "movie" | "series") =>
                 approved.flatMap((item) =>
                   item.kind === kind &&
@@ -676,7 +672,6 @@ function make(deps: OnDemandDeps) {
         const currency = ruleCurrency;
 
         const key = JSON.stringify([
-          currency,
           admitted._tag === "Some" ? admitted.value.owner : null,
           kids._tag === "Some" ? kids.value.approved : null,
           (yield* preferences).adultTitles ?? false,
@@ -1178,13 +1173,12 @@ function make(deps: OnDemandDeps) {
 
             keep(abouts, key, record, DETAILS_KEPT);
 
-            if (cache)
-              yield* cache
-                .remember(
-                  { kind: "about", titleKind: ref.kind, id: title.tmdbId!, language: viewer },
-                  record,
-                )
-                .pipe(Effect.ignore);
+            yield* cache
+              .remember(
+                { kind: "about", titleKind: ref.kind, id: title.tmdbId!, language: viewer },
+                record,
+              )
+              .pipe(Effect.ignore);
 
             if (late.has(flightKey) && answer) yield* PubSub.publish(detailed, ref);
 
@@ -1334,15 +1328,14 @@ function make(deps: OnDemandDeps) {
 
             if (!(yield* stands(source))) return yield* switched;
 
-            if (cache)
-              yield* cache
-                .remember(providerKey(source, kind, id), {
-                  kind: "provider",
-                  at: downloaded.at,
-                  catalogueStamp: stamp ?? "",
-                  value: raw,
-                })
-                .pipe(Effect.ignore);
+            yield* cache
+              .remember(providerKey(source, kind, id), {
+                kind: "provider",
+                at: downloaded.at,
+                catalogueStamp: stamp ?? "",
+                value: raw,
+              })
+              .pipe(Effect.ignore);
 
             if (!(yield* stands(source))) return yield* switched;
             keep(details, key, downloaded, DETAILS_KEPT);
@@ -1426,11 +1419,9 @@ function make(deps: OnDemandDeps) {
         const found = details.size > 0 ? yield* held : [];
 
         for (const source of yield* listed) {
-          const known = verifiedFiles
-            ? yield* verifiedFiles
-                .read(source.key, source.fileRevision)
-                .pipe(Effect.orElseSucceed(() => []))
-            : [];
+          const known = yield* verifiedFiles
+            .read(source.key, source.fileRevision)
+            .pipe(Effect.orElseSucceed(() => []));
 
           if (kind === "movie") {
             const loaded = [...details.values()].filter(
@@ -1767,7 +1758,7 @@ function make(deps: OnDemandDeps) {
 
             keep(seasons, key, record, SEASONS_KEPT);
 
-            if (cache) yield* cache.remember(storage, record).pipe(Effect.ignore);
+            yield* cache.remember(storage, record).pipe(Effect.ignore);
 
             return answer;
           }),
@@ -2219,7 +2210,7 @@ function make(deps: OnDemandDeps) {
           for (const [key, entry] of details)
             if (entry.version.subscriptionId === id) details.delete(key);
 
-          if (cache) yield* cache.forget(id).pipe(Effect.ignore);
+          yield* cache.forget(id).pipe(Effect.ignore);
           yield* call("forget", ownerOf(subscription)).pipe(Effect.ignore);
           yield* publishStatus;
         }),
@@ -2321,7 +2312,11 @@ function workerClient(
 
   const pending = new Map<
     number,
-    { resolve: (reply: WorkerReply) => void; reject: (cause: unknown) => void; worker: Worker }
+    {
+      resolve: (reply: Extract<WorkerReply, { ok: true }>) => void;
+      reject: (cause: unknown) => void;
+      worker: Worker;
+    }
   >();
 
   /** Fails the calls `from` was given, and only those: another may have started meanwhile. */
@@ -2381,8 +2376,6 @@ function workerClient(
       const to = running();
       pending.set(id, {
         resolve: (reply) => {
-          if (!reply.ok) return;
-
           const result = workerResults[method](reply.value);
 
           if (result instanceof ArkErrors) {

@@ -416,7 +416,7 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
 /** Reload the represented page span atomically; never append with a prior generation's cursor. */
 export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
   const ids = useMemo(() => [key.slice(0, key.indexOf(":"))], [key]);
-  const { snapshot, focused, now, identity, valid, revision } = useGuideOwner(ids);
+  const { snapshot, focused, identity, valid, revision } = useGuideOwner(ids);
 
   const request = useMemo(
     () => ({ key, day: { from: day.from, until: day.until }, catalogue, identity }),
@@ -537,7 +537,6 @@ export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
     more: () => read(true),
     canLoadMore: focused && !loading && !stale,
     snapshot,
-    now,
   };
 }
 

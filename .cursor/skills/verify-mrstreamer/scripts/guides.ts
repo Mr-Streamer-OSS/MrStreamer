@@ -1,5 +1,4 @@
 import { type as arkType } from "arktype";
-import type { Json } from "../../../../packages/contracts/src/json.ts";
 // Settings > Guides: XMLTV guides of the viewer's own, which every subscription reads after its
 // own guide, in their order.
 //
@@ -12,6 +11,7 @@ import type { Json } from "../../../../packages/contracts/src/json.ts";
 // North that fails says why in red and since when, and its last download stays in use. Each
 // state is captured at 1280 px wide, and the result at 1280 and 900.
 import type { GuideHost } from "../../../../apps/desktop/test/fake-guide-host.ts";
+import { byText, expect, size, xmltvTime } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 /** The channels the fake provider names by a source's guide id, by the name it lists them under. */
@@ -26,9 +26,6 @@ export const sourcedGuideId = (name: string): string | undefined =>
   Object.values(SOURCED).find((each) => each.name === name)?.guideId;
 
 const SLOT = 30 * 60 * 1000;
-
-const stamp = (at: number) =>
-  `${new Date(at).toISOString().slice(0, 19).replace(/[-T:]/g, "")} +0000`;
 
 /**
  * An XMLTV document of half-hour programmes from two hours back to a day ahead, each called after
@@ -47,7 +44,7 @@ function xmltv(label: string, ids: readonly string[], filler: number): string {
     for (let slot = 0; slot < 52; slot++) {
       const start = first + slot * SLOT;
       parts.push(
-        `<programme start="${stamp(start)}" stop="${stamp(start + SLOT)}" channel="${id}"><title>${label} ${id}</title></programme>`,
+        `<programme start="${xmltvTime(start)}" stop="${xmltvTime(start + SLOT)}" channel="${id}"><title>${label} ${id}</title></programme>`,
       );
     }
   }
@@ -83,18 +80,11 @@ interface Source {
   readonly processing: { readonly state: string; readonly total?: number | null };
 }
 
-const expect = (ok: boolean, message: string, seen?: Json) => {
-  if (!ok) throw new Error(`${message}${seen === undefined ? "" : `: ${JSON.stringify(seen)}`}`);
-};
-
 export async function guidesScenario(
   d: Driver,
   hosts: { readonly north: GuideHost; readonly south: GuideHost },
 ): Promise<void> {
   const hostName = (host: GuideHost) => new URL(host.origin).host;
-
-  const byText = (selector: string, text: string) =>
-    `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
 
   const field = `document.querySelector('input[aria-label="Address of an XMLTV guide"]')`;
 
@@ -114,17 +104,6 @@ export async function guidesScenario(
           failing: state?.className.includes('text-destructive') ?? false };
       })`,
     );
-
-  const width = async (pixels: number) => {
-    d.action(`Size the page ${pixels} px wide`);
-    await d.send("Emulation.setDeviceMetricsOverride", {
-      width: pixels,
-      height: 800,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await d.wait(() => d.evaluate<boolean>(`innerWidth === ${pixels}`));
-  };
 
   /**
    * Adds `host`'s guide through the field and Add, and follows its row until it is ready,
@@ -234,7 +213,7 @@ export async function guidesScenario(
     await d.wait(() => d.exists(field));
   };
 
-  await width(1280);
+  await size(d, 1280, 800);
   await openGuides();
   await d.capture("guides-empty");
   await add("North", hosts.north);
@@ -339,7 +318,7 @@ export async function guidesScenario(
     failed,
   );
   await d.capture("guides-failed-1280");
-  await width(900);
+  await size(d, 900, 800);
   await d.capture("guides-failed-900");
 
   // Each subscription's Guide row says where its programmes come from.
@@ -353,12 +332,12 @@ export async function guidesScenario(
     "[...document.querySelectorAll('main:not([hidden])')].at(-1).innerText",
   );
   await d.capture("subscriptions-guide-900");
-  await width(1280);
+  await size(d, 1280, 800);
   await d.capture("subscriptions-guide-1280");
 
   now = await liveTv({ [SOURCED.north.name]: "North north.src" });
   expect(now(SOURCED.north.name).includes("North north.src"), "North's failure dropped its guide");
   await d.capture("live-tv-1280");
-  await width(900);
+  await size(d, 900, 800);
   await d.capture("live-tv-900");
 }

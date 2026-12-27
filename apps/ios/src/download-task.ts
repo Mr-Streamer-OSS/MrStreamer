@@ -95,7 +95,7 @@ const AuthorizationView = lazy(() =>
 
 export type AuthorizationView = Infer<typeof AuthorizationView>;
 
-/** Receipts that read, and how many didn't: one bad entry hides no other. */
+/** The entries that read: one bad entry hides no other. */
 function readable<T>(parse: Type<T>, values: Json | undefined): Type<T>["infer"][] {
   return (Array.isArray(values) ? values : []).flatMap((value) => {
     const parsed = parse(value);

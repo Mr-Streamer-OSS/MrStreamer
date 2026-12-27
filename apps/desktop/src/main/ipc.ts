@@ -179,10 +179,10 @@ export function registerIpc(
       const frame = `${from.processId}:${from.routingId}`;
 
       if (method === "guide.cancelSearch") {
-        const request = ipcInputs["guide.cancelSearch"]()(input);
-
-        if (!(request instanceof type.errors))
-          pending.get(event.sender)?.get(requestKey(frame, request))?.abort();
+        pending
+          .get(event.sender)
+          ?.get(requestKey(frame, input as IpcInput<"guide.cancelSearch">))
+          ?.abort();
 
         return { ok: true, value: null };
       }
@@ -190,32 +190,28 @@ export function registerIpc(
       let owned: ReturnType<typeof track> | undefined;
 
       if (
-        (method === "guide.search" ||
-          method === "guide.searchList" ||
-          method === "guide.searchPage") &&
-        type.keywords.object.root.allows(input) &&
-        "request" in input &&
-        input.request !== undefined
+        method === "guide.search" ||
+        method === "guide.searchList" ||
+        method === "guide.searchPage"
       ) {
-        const request = ipcInputs["guide.cancelSearch"]()(input.request);
+        const { request } = input as IpcInput<
+          "guide.search" | "guide.searchList" | "guide.searchPage"
+        >;
 
-        if (request instanceof type.errors)
-          return {
-            ok: false,
-            error: { kind: "invalid-input", detail: "Search needs the main frame." },
-          };
-        const key = requestKey(frame, request);
-        const requests = pending.get(event.sender);
+        if (request !== undefined) {
+          const key = requestKey(frame, request);
+          const requests = pending.get(event.sender);
 
-        if (requests?.has(key) || (requests?.size ?? 0) >= 256)
-          return {
-            ok: false,
-            error: {
-              kind: "invalid-input",
-              detail: "Search request already active or limit reached.",
-            },
-          };
-        owned = track(event.sender, key);
+          if (requests?.has(key) || (requests?.size ?? 0) >= 256)
+            return {
+              ok: false,
+              error: {
+                kind: "invalid-input",
+                detail: "Search request already active or limit reached.",
+              },
+            };
+          owned = track(event.sender, key);
+        }
       }
 
       let work = Effect.gen(function* () {

@@ -7,7 +7,7 @@ import {
   seasonEpisodes,
   seriesDetails,
 } from "../src/ondemand/details.ts";
-import { suitability, versionLabels } from "../src/ondemand/languages.ts";
+import { suitability, versionHint } from "../src/ondemand/languages.ts";
 import { episodeName, titleName } from "../src/ondemand/names.ts";
 import { setLanguage } from "../src/i18n.ts";
 import {
@@ -602,12 +602,7 @@ describe("version labels", () => {
       "Night Harbour",
     ];
 
-    expect(
-      versionLabels(
-        names.map((name) => titleName(name)),
-        "en",
-      ),
-    ).toEqual([
+    expect(names.map((name) => versionHint(titleName(name).tags, "en").label)).toEqual([
       "English sound · 4K",
       "Nederlands sound · 1080p",
       "Deutsch sound",
@@ -624,13 +619,13 @@ describe("version labels", () => {
     ["Dutch, so (NL) is its own sound", "nl", "Nederlands sound"],
     ["a language TMDB hasn't said", null, "Original sound, Nederlands subtitles"],
   ])("read (NL) on a title made in %s", (_, madeIn, label) => {
-    expect(versionLabels([{ tags: ["NL"] }], madeIn)).toEqual([label]);
+    expect(versionHint(["NL"], madeIn).label).toBe(label);
   });
 
   it("read a mark for subtitles as the title's own sound, whatever the language", () => {
     const tags = titleName("Squid Game (ENG SUB)").tags;
 
-    expect(versionLabels([{ tags }], "ko")).toEqual(["한국어 sound, English subtitles"]);
+    expect(versionHint(tags, "ko").label).toBe("한국어 sound, English subtitles");
     // It suits English viewers, and isn't dubbed for German ones.
     expect(suitability(tags, "en")).toBe(4);
     expect(suitability(tags, "de")).toBe(suitability(["NL"], "de"));
@@ -639,14 +634,6 @@ describe("version labels", () => {
   it("rank an (AR) version first for Arabic viewers, and as subtitled, not dubbed, for others", () => {
     expect(suitability(["AR"], "ar")).toBe(4);
     expect(suitability(["AR"], "en")).toBe(suitability(["NL"], "en"));
-  });
-
-  it("numbers versions that read the same", () => {
-    expect(versionLabels([{ tags: ["DE"] }, { tags: ["DE"] }, { tags: [] }], "en")).toEqual([
-      "Deutsch sound",
-      "Deutsch sound 2",
-      "Standard",
-    ]);
   });
 });
 

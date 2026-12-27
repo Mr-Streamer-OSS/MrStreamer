@@ -40,13 +40,68 @@ export function qualityHint(tags: readonly string[]): QualityHint {
 }
 
 function filesOf(version: TitleVersion, files: FilterFiles): readonly FilterFile[] {
-  return files.get(ownedKey(version)) ?? [{ tags: version.tags }];
+  // Without any file facts, no key is made for each of a whole catalogue's versions.
+  return (files.size > 0 ? files.get(ownedKey(version)) : undefined) ?? [{ tags: version.tags }];
 }
 
-function trackLanguages(file: FilterFile, kind: "audio" | "subtitles"): readonly string[] {
+type TrackKind = "audio" | "subtitles";
+
+function trackLanguages(file: FilterFile, kind: TrackKind): readonly string[] {
   const tracks = file.tracks?.[kind];
 
   return tracks?.map((code) => code ?? "unknown") ?? [];
+}
+
+/** Reads each set of name marks once: a catalogue repeats a few, and no mark has a line break. */
+function byTags<A extends boolean | object>(
+  read: (tags: readonly string[]) => A,
+): (tags: readonly string[]) => A {
+  const made = new Map<string, A>();
+
+  return (tags) => {
+    const key = tags.join("\n");
+    let value = made.get(key);
+
+    if (value === undefined) {
+      value = read(tags);
+      made.set(key, value);
+    }
+
+    return value;
+  };
+}
+
+function inRange(value: number | null | undefined, range: TitleFilters["runtime"]): boolean {
+  return (
+    !range ||
+    (value != null &&
+      Number.isFinite(value) &&
+      (range.min === undefined || value >= range.min) &&
+      (range.max === undefined || value <= range.max))
+  );
+}
+
+/** Whether a version meets every filter on what its provider lists. */
+function versionMatches(version: TitleVersion, filters: TitleFilters): boolean {
+  return (
+    (!filters.sourceIds || filters.sourceIds.includes(version.subscriptionId)) &&
+    inRange(version.year, filters.year) &&
+    inRange(version.rating, filters.rating)
+  );
+}
+
+/** Whether a file meets every filter but those whose choices are counted: `filterCounts`. */
+function fileMatches(title: Title, file: FilterFile, filters: TitleFilters): boolean {
+  return (
+    (!filters.genres ||
+      filters.genres.some((genre) => (file.genres ?? title.genres).includes(genre))) &&
+    inRange(file.runtime, filters.runtime) &&
+    (!filters.watched || file.watched === filters.watched)
+  );
+}
+
+function tracksMatch(file: FilterFile, verified: TitleFilters["verified"]): boolean {
+  return !verified || trackLanguages(file, verified.kind).includes(verified.language);
 }
 
 /** Keeps catalogue order and all choices, while making the matching real version the tile's id. */
@@ -58,30 +113,24 @@ export function filterTitles(
 ): readonly Title[] {
   if (Object.keys(filters).length === 0) return titles;
 
-  const inRange = (value: number | null | undefined, range: TitleFilters["runtime"]) =>
-    !range ||
-    (value != null &&
-      Number.isFinite(value) &&
-      (range.min === undefined || value >= range.min) &&
-      (range.max === undefined || value <= range.max));
+  const hints = (tags: readonly string[]) =>
+    (!filters.quality || qualityHint(tags) === filters.quality) &&
+    (!filters.language || languageHints(tags).includes(filters.language));
+
+  // Only quality and language read the marks, and search asks for one title at a time, which has no
+  // other's to reuse.
+  const hinted = titles.length > 1 && (filters.quality || filters.language) ? byTags(hints) : hints;
 
   return titles.flatMap((title) => {
     const match = title.versions.find(
       (version) =>
         eligible(version) &&
-        (!filters.sourceIds || filters.sourceIds.includes(version.subscriptionId)) &&
-        inRange(version.year, filters.year) &&
-        inRange(version.rating, filters.rating) &&
+        versionMatches(version, filters) &&
         filesOf(version, files).some(
           (file) =>
-            (!filters.genres ||
-              filters.genres.some((genre) => (file.genres ?? title.genres).includes(genre))) &&
-            inRange(file.runtime, filters.runtime) &&
-            (!filters.watched || file.watched === filters.watched) &&
-            (!filters.quality || qualityHint(file.tags) === filters.quality) &&
-            (!filters.language || languageHints(file.tags).includes(filters.language)) &&
-            (!filters.verified ||
-              trackLanguages(file, filters.verified.kind).includes(filters.verified.language)),
+            fileMatches(title, file, filters) &&
+            hinted(file.tags) &&
+            tracksMatch(file, filters.verified),
         ),
     );
 
@@ -89,6 +138,13 @@ export function filterTitles(
       ? [{ ...title, subscriptionId: match.subscriptionId, id: match.id, tags: match.tags }]
       : [];
   });
+}
+
+/** Languages in the order a filter offers them, "unknown" last. */
+function sorted(values: Iterable<string>): string[] {
+  return [...values].sort((a, b) =>
+    a === "unknown" ? 1 : b === "unknown" ? -1 : a.localeCompare(b),
+  );
 }
 
 /** Available words come only from the current kind's loaded files, never a network read. */
@@ -120,9 +176,6 @@ export function filterOptions(titles: readonly Title[], files: FilterFiles): Fil
       }
     }
 
-  const sorted = (values: Set<string>) =>
-    [...values].sort((a, b) => (a === "unknown" ? 1 : b === "unknown" ? -1 : a.localeCompare(b)));
-
   return {
     genres: [...new Set(titles.flatMap((title) => title.genres))].sort(),
     unknownRuntime: titles.filter(
@@ -141,6 +194,98 @@ export function filterOptions(titles: readonly Title[], files: FilterFiles): Fil
           ...sorted(subtitles).map((language) => ({ kind: "subtitles" as const, language })),
         ]
       : [],
+    files: verifiedFiles,
+  };
+}
+
+/** A filter's choices in the order found, with how many titles have each. */
+type Tallies<Choice extends string> = Map<Choice, { count: number; last: number }>;
+
+/** Adds a choice and, when it `matches`, counts title number `at` for it once. */
+function tally<Choice extends string>(
+  tallies: Tallies<Choice>,
+  choice: Choice,
+  at: number,
+  matches: boolean,
+) {
+  let kept = tallies.get(choice);
+
+  if (!kept) {
+    kept = { count: 0, last: -1 };
+    tallies.set(choice, kept);
+  }
+
+  if (!matches || kept.last === at) return;
+  kept.count++;
+  kept.last = at;
+}
+
+/**
+ * The choices `filterOptions` offers for `titles`' eligible versions, in its order, each with how
+ * many titles `filterTitles` would keep with it in place of the current choice of its kind. It
+ * reads the titles once, however many choices they offer, so a phone can count them in a render.
+ * Each version belongs to one title, as in a catalogue.
+ */
+export function filterCounts(
+  titles: readonly Title[],
+  filters: TitleFilters,
+  files: FilterFiles,
+  eligible: (version: TitleVersion) => boolean = () => true,
+) {
+  const qualities: Tallies<QualityHint> = new Map();
+  const languages: Tallies<string> = new Map();
+  const tracks: Record<TrackKind, Tallies<string>> = { audio: new Map(), subtitles: new Map() };
+  const hinted = byTags((tags) => ({ quality: qualityHint(tags), languages: languageHints(tags) }));
+  let verifiedFiles = 0;
+  let at = 0;
+
+  for (const title of titles) {
+    at++;
+
+    for (const version of title.versions) {
+      if (!eligible(version)) continue;
+      const listed = versionMatches(version, filters);
+
+      for (const file of filesOf(version, files)) {
+        const hints = hinted(file.tags);
+        const others = listed && fileMatches(title, file, filters);
+        const quality = !filters.quality || hints.quality === filters.quality;
+        const language = !filters.language || hints.languages.includes(filters.language);
+        const verified = tracksMatch(file, filters.verified);
+        tally(qualities, hints.quality, at, others && language && verified);
+
+        for (const hint of hints.languages)
+          tally(languages, hint, at, others && quality && verified);
+
+        if (!file.tracks) continue;
+        verifiedFiles++;
+
+        for (const kind of ["audio", "subtitles"] as const)
+          for (const code of trackLanguages(file, kind))
+            tally(tracks[kind], code, at, others && quality && language);
+      }
+    }
+  }
+
+  const languagesOf = (tallies: Tallies<string>) =>
+    sorted(tallies.keys()).map((value) => ({ value, count: tallies.get(value)?.count ?? 0 }));
+
+  const tracksOf = (kind: TrackKind) =>
+    languagesOf(tracks[kind]).map(({ value, count }) => ({
+      value: { kind, language: value },
+      count,
+    }));
+
+  return {
+    qualities: QUALITY_HINTS.flatMap((value) => {
+      const kept = qualities.get(value);
+
+      return kept ? [{ value, count: kept.count }] : [];
+    }),
+    languages: languagesOf(languages),
+    /** Languages of tracks found in a file, with how many titles have one that matches. */
+    verified: [...tracksOf("audio"), ...tracksOf("subtitles")],
+    /** Listed files whose tracks were found, not titles or episodes. */
     files: verifiedFiles,
   };
 }

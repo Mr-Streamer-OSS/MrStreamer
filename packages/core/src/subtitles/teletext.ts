@@ -2,6 +2,7 @@
 // units of one teletext packet each, a page header or one of its rows. Subtitle pages show only
 // their boxed text. Characters come from the Latin set with the page's national option, and
 // enhancement packets (X/26) add the accented letters the national options lack.
+import { bitCount, oddParity } from "../bitstream.ts";
 import type { SubtitleChange } from "./screen.ts";
 
 /** The 40-byte rows of a page, by row number; row 0 is the header. */
@@ -401,18 +402,6 @@ function unham24(a: number, b: number, c: number): number {
   return (
     ((bits >> 2) & 0x01) | ((bits >> 3) & 0x0e) | ((bits >> 4) & 0x7f0) | ((bits >> 5) & 0x3f800)
   );
-}
-
-function oddParity(byte: number): boolean {
-  return bitCount(byte) % 2 === 1;
-}
-
-function bitCount(value: number): number {
-  let count = 0;
-
-  for (let rest = value; rest; rest &= rest - 1) count++;
-
-  return count;
 }
 
 /** DVB sends each teletext byte with its bits in the opposite order. */

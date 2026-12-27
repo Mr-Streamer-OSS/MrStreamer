@@ -193,7 +193,10 @@ function storeOn(db: DatabaseSync): WatchlistStore["Service"] {
       "select entry_id, version_id from watchlist_versions where account = ? and entry_id = ? order by rowid",
     ),
     entry: db.prepare("select rowid, * from watchlist where account = ? and id = ?"),
-    byTmdb: db.prepare("select id from watchlist where account = ? and kind = ? and tmdb_id = ?"),
+    // Names all of `watchlist_by_tmdb`'s condition: SQLite reads every row of the account without.
+    byTmdb: db.prepare(
+      "select id from watchlist where account = ? and kind = ? and tmdb_id = ? and adult = 0",
+    ),
     byVersion: db.prepare(
       "select entry_id as id from watchlist_versions where account = ? and kind = ? and version_id = ?",
     ),
@@ -249,22 +252,32 @@ function storeOn(db: DatabaseSync): WatchlistStore["Service"] {
   const row = (account: string, id: string): SavedTitle[] =>
     read(statements.entry.all(account, id), statements.versionsOf.all(account, id));
 
-  /** The rows of `account` that hold `title`'s TMDB id: those to ask whether they are it. */
+  /**
+   * The rows of `account` that hold `title`'s TMDB id: those to ask whether they are it. Not
+   * those for adults, which that id alone never makes a title.
+   */
   const sharing = (account: string, { kind, tmdbId }: TitleFacts): string[] =>
     tmdbId ? statements.byTmdb.all(account, kind, tmdbId).map((found) => String(found["id"])) : [];
 
   /**
    * The rows of `account` that are the title its lists describe as `facts`: found by its TMDB id
-   * or by one of its versions, then checked.
+   * or by one of its versions, then checked. Those that hold its TMDB id are in front, by their
+   * own id: a title for adults keeps the versions of all of them, in this order.
    */
   const matching = (account: string, facts: TitleFacts): SavedTitle[] => {
     const found = facts.versionIds.flatMap((id) =>
       statements.byVersion.all(account, facts.kind, id).map((each) => String(each["id"])),
     );
 
-    return [...new Set([...sharing(account, facts), ...found])]
+    const matches = [...new Set([...sharing(account, facts), ...found])]
       .flatMap((id) => row(account, id))
       .filter((saved) => sameTitle(saved, facts));
+
+    if (!facts.tmdbId) return matches;
+    const holding = matches.filter((saved) => saved.tmdbId === facts.tmdbId);
+    const rest = matches.filter((saved) => saved.tmdbId !== facts.tmdbId);
+
+    return [...holding.toSorted((a, b) => (a.id < b.id ? -1 : 1)), ...rest];
   };
 
   /** What the accounts of `listed` saved of the title it describes, the one saved first in front. */

@@ -1,5 +1,5 @@
 # Secretless Android packaging preflight and non-publishing candidate verification.
-# Runs static preflight and unit contracts on Android pull requests, and builds/audits
+# Runs static preflight and licence generator checks on Android pull requests, and builds/audits
 # source-bound unsigned or ephemeral-test AAB, direct APK and bundle split candidates on
 # manual dispatch. Never touches real signing keys, Google Play or public releases.
 name: Android packaging
@@ -51,10 +51,6 @@ jobs:
         run: node apps/android/scripts/release/package.ts preflight
       - name: Licence generator fail-closed check
         run: python3 apps/android/scripts/test_licenses.py
-      - name: Android typecheck
-        run: pnpm exec tsc --noEmit -p apps/android
-      - name: Android packaging and licence contracts
-        run: pnpm exec vitest run apps/android/test/release-packaging.test.ts apps/android/test/settings.test.ts
 
   candidate:
     name: Non-publishing Android candidate

@@ -308,12 +308,7 @@ function LiveTop({
     onPress: () => void;
   }[];
 }) {
-  if (layout === "bar")
-    return (
-      <>
-        <TopAppBar title={t("Live")} layout={layout} insets={framed} />
-      </>
-    );
+  if (layout === "bar") return <TopAppBar title={t("Live")} layout={layout} insets={framed} />;
 
   return (
     <View
@@ -454,14 +449,11 @@ export function LiveScreen() {
   return (
     <Frame framed={framed} bar={<LiveTop layout={layout} framed={framed} shortcuts={shortcuts} />}>
       <Body>
-        {layout !== "bar" ? tabs : null}
+        {layout !== "bar" || tab === "Guide" ? tabs : null}
         {tab === "Guide" ? (
-          <>
-            {layout === "bar" ? tabs : null}
-            <Suspense fallback={null}>
-              <GuideGrid country={country} />
-            </Suspense>
-          </>
+          <Suspense fallback={null}>
+            <GuideGrid country={country} />
+          </Suspense>
         ) : tab === "All" ? (
           <Channels
             header={header}

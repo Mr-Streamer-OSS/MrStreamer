@@ -260,31 +260,26 @@ export interface CompatibilityCheck {
   readonly detail: string;
 }
 
+function summarise(receipt: AndroidReleaseReceipt) {
+  return {
+    packageId: receipt.packageId,
+    versionCode: receipt.versionCode,
+    versionName: receipt.versionName,
+    signingClass: receipt.signing.signingClass,
+    directApkCertSha256: receipt.signing.directApkPrimaryCertSha256,
+    splitApkCertSha256: receipt.signing.splitApkPrimaryCertSha256,
+    uploadCertSha256: receipt.signing.uploadCertSha256,
+    sourceCommit: receipt.source.commit,
+  } as const;
+}
+
 export interface UpdateCompatibilityReport {
   readonly schemaVersion: 1;
   readonly compatible: boolean;
   readonly productionDistributionEligible: boolean;
   readonly relation: "upgrade" | "same-version-cross-channel";
-  readonly previous: {
-    readonly packageId: string;
-    readonly versionCode: number;
-    readonly versionName: string;
-    readonly signingClass: SigningClass;
-    readonly directApkCertSha256: string | null;
-    readonly splitApkCertSha256: string | null;
-    readonly uploadCertSha256: string | null;
-    readonly sourceCommit: string;
-  };
-  readonly next: {
-    readonly packageId: string;
-    readonly versionCode: number;
-    readonly versionName: string;
-    readonly signingClass: SigningClass;
-    readonly directApkCertSha256: string | null;
-    readonly splitApkCertSha256: string | null;
-    readonly uploadCertSha256: string | null;
-    readonly sourceCommit: string;
-  };
+  readonly previous: ReturnType<typeof summarise>;
+  readonly next: ReturnType<typeof summarise>;
   readonly checks: readonly CompatibilityCheck[];
   readonly failures: readonly string[];
   readonly limits: readonly string[];
@@ -522,26 +517,8 @@ export function evaluateUpdateCompatibility(
     compatible: failures.length === 0,
     productionDistributionEligible,
     relation,
-    previous: {
-      packageId: previous.packageId,
-      versionCode: previous.versionCode,
-      versionName: previous.versionName,
-      signingClass: previous.signing.signingClass,
-      directApkCertSha256: previous.signing.directApkPrimaryCertSha256,
-      splitApkCertSha256: previous.signing.splitApkPrimaryCertSha256,
-      uploadCertSha256: previous.signing.uploadCertSha256,
-      sourceCommit: previous.source.commit,
-    },
-    next: {
-      packageId: next.packageId,
-      versionCode: next.versionCode,
-      versionName: next.versionName,
-      signingClass: next.signing.signingClass,
-      directApkCertSha256: next.signing.directApkPrimaryCertSha256,
-      splitApkCertSha256: next.signing.splitApkPrimaryCertSha256,
-      uploadCertSha256: next.signing.uploadCertSha256,
-      sourceCommit: next.source.commit,
-    },
+    previous: summarise(previous),
+    next: summarise(next),
     checks,
     failures,
     limits,

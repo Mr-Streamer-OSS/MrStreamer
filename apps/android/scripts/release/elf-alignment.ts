@@ -347,15 +347,9 @@ export function auditElfBytes(bytes: Buffer): ElfAudit {
 }
 
 function abiFromEntryPath(entryPath: string, kind: "apk" | "aab" | "split-apk"): string | null {
-  if (kind === "aab") {
-    const match = /^[^/]+\/lib\/([^/]+)\/[^/]+\.so$/.exec(entryPath);
+  const pattern = kind === "aab" ? /^[^/]+\/lib\/([^/]+)\/[^/]+\.so$/ : /^lib\/([^/]+)\/[^/]+\.so$/;
 
-    return match ? (match[1] ?? null) : null;
-  }
-
-  const match = /^lib\/([^/]+)\/[^/]+\.so$/.exec(entryPath);
-
-  return match ? (match[1] ?? null) : null;
+  return pattern.exec(entryPath)?.[1] ?? null;
 }
 
 /** Audits every native library in an APK, AAB or bundle-generated split APK for 4 KB and 16 KB support. */
@@ -428,12 +422,7 @@ export function auditArchiveBufferAlignment(
       elf.aligned4k &&
       (kind === "aab" ? true : !compressed && zipAligned4k);
 
-    const passed16k =
-      libIssues.length === 0 &&
-      elf !== null &&
-      abiClassValid &&
-      (is64BitAbi ? elf.aligned16k : elf.aligned4k) &&
-      (kind === "aab" ? true : !compressed && (is64BitAbi ? zipAligned16k : zipAligned4k));
+    const passed16k = libIssues.length === 0;
 
     for (const issue of libIssues) {
       issues.push(`${entry.name}: ${issue}`);

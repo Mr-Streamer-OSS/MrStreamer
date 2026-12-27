@@ -2,14 +2,14 @@
   "name": "@mrstreamer/mobile",
   "private": true,
   "type": "module",
-  "description": "Behavior the iOS and Android apps share, behind each app's own storage, secrets and screens. It runs on Hermes: no Node, React Native or app imports.",
+  "description": "Behavior the iOS and Android apps share, behind each app's own storage, secrets and screens. It runs on Hermes: no Node, React Native or app imports, except metro-config.cjs, which each app's Metro loads in Node.",
   "license": "GPL-3.0-only",
   "exports": {
     "./accounts/*": "./accounts/*.ts",
-    "./language/*": "./language/*.ts",
     "./consent/*": "./consent/*.ts",
     "./series-download": "./series-download/index.ts",
-    "./language": "./language/index.ts"
+    "./language": "./language/index.ts",
+    "./metro-config": "./metro-config.cjs"
   },
   "dependencies": {
     "@mrstreamer/contracts": "workspace:*",

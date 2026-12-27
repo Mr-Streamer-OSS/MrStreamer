@@ -233,7 +233,7 @@ try {
     proof["sources"] = await verifyLinuxSources(cache);
     linux = await startLinuxListing(options["linux-tools"]!, evidence);
     proof["nativeSession"] = linux.identity;
-    proof["limitations"] = [...(proof["limitations"] as string[]), ...linux.identity.limitations];
+    proof["limitations"] = [...proof["limitations"], ...linux.identity.limitations];
 
     // This directory is separate from every marketing master. A partial run keeps other entries.
     if (!existsSync(manifestFile)) writeFileSync(manifestFile, JSON.stringify({ captures: [] }));
@@ -598,7 +598,7 @@ async function watch(page: Page, channel: string): Promise<void> {
   await waitFor(() => page.evaluate<boolean>(`!!${row(channel)}`));
   await clickExpression(page, row(channel), `Watch ${channel}`);
   await waitFor(() => page.evaluate<boolean>(`!!document.querySelector('[data-view="watch"]')`));
-  await waitFor(() => playing(page!));
+  await waitFor(() => playing(page));
   await key(page, "Escape", 27);
   await waitFor(() => page.evaluate<boolean>(`!document.querySelector('[data-view="watch"]')`));
 }

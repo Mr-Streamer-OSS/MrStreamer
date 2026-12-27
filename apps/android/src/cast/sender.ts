@@ -248,7 +248,7 @@ export interface Relay {
   revoke(): Promise<void>;
 }
 
-/** The relay's most segment routes per token (`CastRelay.routesKept`). */
+/** The relay's most segment routes per token (`Relay.route`'s limit). */
 const ROUTES_KEPT = 65535;
 
 /** The file extension `url`'s path ends in, else `fallback`. */

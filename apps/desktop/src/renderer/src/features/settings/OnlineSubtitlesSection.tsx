@@ -144,122 +144,121 @@ export function OnlineSubtitlesSection() {
         </div>
       </fieldset>
       {feedback("subtitle-languages")}
-      {(["subdl", "opensubtitles"] as const).map((service) => (
-        <div key={service}>
-          <Row
-            id={service}
-            label={service === "subdl" ? "SubDL" : "OpenSubtitles"}
-            note={saved?.configured[service] ? t("Saved") : t("Not set up")}
-          >
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!saved}
-              aria-disabled={update.isPending}
-              onClick={() => {
-                if (update.isPending) return;
-                setEditing(editing === service ? null : service);
-                setApiKey("");
-                setUsername("");
-                setPassword("");
-              }}
+      {(["subdl", "opensubtitles"] as const).map((service) => {
+        const incomplete =
+          !apiKey.trim() || (service === "opensubtitles" && (!username.trim() || !password));
+
+        return (
+          <div key={service}>
+            <Row
+              id={service}
+              label={service === "subdl" ? "SubDL" : "OpenSubtitles"}
+              note={saved?.configured[service] ? t("Saved") : t("Not set up")}
             >
-              {saved?.configured[service] ? t("Replace") : t("Set up")}
-            </Button>
-            {saved?.configured[service] && (
               <Button
                 size="sm"
                 variant="secondary"
+                disabled={!saved}
                 aria-disabled={update.isPending}
-                onClick={() => change({}, { [service]: null })}
+                onClick={() => {
+                  if (update.isPending) return;
+                  setEditing(editing === service ? null : service);
+                  setApiKey("");
+                  setUsername("");
+                  setPassword("");
+                }}
               >
-                {t("Remove")}
+                {saved?.configured[service] ? t("Replace") : t("Set up")}
               </Button>
-            )}
-          </Row>
-          {feedback(service)}
-          {editing === service && (
-            <RowForm
-              onSubmit={() => {
-                if (
-                  !apiKey.trim() ||
-                  (service === "opensubtitles" && (!username.trim() || !password))
-                )
-                  return;
-                change(
-                  {},
-                  service === "subdl"
-                    ? { subdl: { apiKey: apiKey.trim() } }
-                    : {
-                        opensubtitles: {
-                          apiKey: apiKey.trim(),
-                          username: username.trim(),
-                          password,
-                        },
-                      },
-                );
-              }}
-            >
-              <p className="mb-3 text-sm">
-                {service === "subdl"
-                  ? t("Use the API key from your SubDL account.")
-                  : t(
-                      "Use your OpenSubtitles API key and account. Login happens when you download.",
-                    )}
-              </p>
-              <Input
-                compact
-                readOnly={update.isPending}
-                aria-disabled={update.isPending}
-                type="password"
-                aria-label={t("{service} API key", {
-                  service: service === "subdl" ? "SubDL" : "OpenSubtitles",
-                })}
-                placeholder={t("API key")}
-                autoComplete="off"
-                value={apiKey}
-                onChange={(event) => setApiKey(event.currentTarget.value)}
-              />
-              {service === "opensubtitles" && (
-                <div className="mt-2 space-y-2">
-                  <Input
-                    compact
-                    readOnly={update.isPending}
-                    aria-disabled={update.isPending}
-                    aria-label={t("OpenSubtitles username")}
-                    placeholder={t("Username")}
-                    value={username}
-                    onChange={(event) => setUsername(event.currentTarget.value)}
-                  />
-                  <Input
-                    compact
-                    readOnly={update.isPending}
-                    aria-disabled={update.isPending}
-                    type="password"
-                    aria-label={t("OpenSubtitles password")}
-                    placeholder={t("Password")}
-                    autoComplete="off"
-                    value={password}
-                    onChange={(event) => setPassword(event.currentTarget.value)}
-                  />
-                </div>
+              {saved?.configured[service] && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-disabled={update.isPending}
+                  onClick={() => change({}, { [service]: null })}
+                >
+                  {t("Remove")}
+                </Button>
               )}
-              <Button
-                type="submit"
-                size="sm"
-                variant="primary"
-                className="mt-3"
-                disabled={
-                  !apiKey.trim() || (service === "opensubtitles" && (!username.trim() || !password))
-                }
-                aria-disabled={update.isPending}
+            </Row>
+            {feedback(service)}
+            {editing === service && (
+              <RowForm
+                onSubmit={() => {
+                  if (incomplete) return;
+                  change(
+                    {},
+                    service === "subdl"
+                      ? { subdl: { apiKey: apiKey.trim() } }
+                      : {
+                          opensubtitles: {
+                            apiKey: apiKey.trim(),
+                            username: username.trim(),
+                            password,
+                          },
+                        },
+                  );
+                }}
               >
-                {t("Save")}
-              </Button>
-            </RowForm>
-          )}
-        </div>
-      ))}
+                <p className="mb-3 text-sm">
+                  {service === "subdl"
+                    ? t("Use the API key from your SubDL account.")
+                    : t(
+                        "Use your OpenSubtitles API key and account. Login happens when you download.",
+                      )}
+                </p>
+                <Input
+                  compact
+                  readOnly={update.isPending}
+                  aria-disabled={update.isPending}
+                  type="password"
+                  aria-label={t("{service} API key", {
+                    service: service === "subdl" ? "SubDL" : "OpenSubtitles",
+                  })}
+                  placeholder={t("API key")}
+                  autoComplete="off"
+                  value={apiKey}
+                  onChange={(event) => setApiKey(event.currentTarget.value)}
+                />
+                {service === "opensubtitles" && (
+                  <div className="mt-2 space-y-2">
+                    <Input
+                      compact
+                      readOnly={update.isPending}
+                      aria-disabled={update.isPending}
+                      aria-label={t("OpenSubtitles username")}
+                      placeholder={t("Username")}
+                      value={username}
+                      onChange={(event) => setUsername(event.currentTarget.value)}
+                    />
+                    <Input
+                      compact
+                      readOnly={update.isPending}
+                      aria-disabled={update.isPending}
+                      type="password"
+                      aria-label={t("OpenSubtitles password")}
+                      placeholder={t("Password")}
+                      autoComplete="off"
+                      value={password}
+                      onChange={(event) => setPassword(event.currentTarget.value)}
+                    />
+                  </div>
+                )}
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="primary"
+                  className="mt-3"
+                  disabled={incomplete}
+                  aria-disabled={update.isPending}
+                >
+                  {t("Save")}
+                </Button>
+              </RowForm>
+            )}
+          </div>
+        );
+      })}
       {settings.isError && (
         <div role="alert" className="pt-3 text-sm">
           <p>

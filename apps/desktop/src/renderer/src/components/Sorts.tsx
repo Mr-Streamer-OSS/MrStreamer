@@ -1,13 +1,13 @@
 import { type PlainKey, t } from "@mrstreamer/core/i18n";
 
-/** Orders to pick from, as words in a row; none pressed while a list shows in its own order. */
+/** Orders to pick from, as words in a row. */
 export function Sorts<S extends string>({
   options,
   value,
   onChange,
 }: {
   options: readonly { readonly value: S; readonly label: PlainKey }[];
-  value: S | null;
+  value: S;
   onChange: (sort: S) => void;
 }) {
   return (

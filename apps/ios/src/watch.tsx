@@ -163,32 +163,19 @@ function showSheet(
 }
 
 /**
- * Watch: the player full screen, over the tabs, with A3's controls: a close button, AirPlay,
- * Picture in Picture, Downloads and Settings at the top, and everything else in one large glass
- * panel, all showing and hiding together. Both a channel and a title add their sound and subtitle
- * tracks. A channel adds Quality, its star, which stars or unstars it and leaves what plays alone,
- * and Play from start while its catch-up keeps the programme on now.
- * A movie or an episode adds a scrubber, Speed and the next episode. It is the app's own layer
- * rather than a route, because the view that starts Picture in Picture has to stay while it plays:
- * Watch then hides, and the tabs and accessory take over. Closing it shows the screen under it, a
- * title's details among them. A movie or an episode turns Watch to landscape while it shows in a
- * window under 700 points on its short side, as on a phone; the screens under it turn as the phone
- * does again once it closes. A larger window, as an iPad's, shows the picture as the window stands.
+ * Watch: the player full screen over the tabs. It is the app's own layer rather than a route,
+ * because the view that starts Picture in Picture has to stay while it plays: Watch then hides,
+ * and the tabs and accessory take over. A movie or an episode turns Watch to landscape while it
+ * shows in a window under 700 points on its short side, as on a phone; larger windows keep their
+ * orientation.
  *
  * Downloads and Settings open on the tab under Watch without stopping what plays: where Picture in
- * Picture can, it takes the picture over, as its own button does; otherwise Watch is set aside,
- * paused, until the accessory brings it back (`setAside`). A screen over the tabs, as Search,
- * closes first. With no provider saved there are no tabs and no accessory: Downloads is the
- * offline list, offered only while Picture in Picture can take the picture, and Settings isn't
- * offered. If the tabs go while Watch is set aside, as when the last provider is removed and a
- * downloaded copy waits there, Watch shows that copy again as it stands.
- *
- * A subtitle downloaded for the movie or episode playing shows over the picture (`Cues`), above
- * the panel while the controls show.
- *
- * Play on TV, in a build that can, is the TV button beside AirPlay: it opens Play on TV's sheet
- * (`TvSheet`). While a TV plays, the button is filled, Picture in Picture is off, and the picture's
- * place says which TV plays it (`OnTv`); once the TV stopped, Watch says so and offers it again.
+ * Picture can, it takes the picture over; otherwise Watch is set aside, paused, until the
+ * accessory brings it back (`setAside`). A screen over the tabs, as Search, closes first. With no
+ * provider saved there are no tabs and no accessory: Downloads is the offline list, offered only
+ * while Picture in Picture can take the picture, and Settings isn't offered. If the tabs go while
+ * Watch is set aside, as when the last provider is removed and a downloaded copy waits there,
+ * Watch shows that copy again as it stands.
  */
 export function WatchLayer() {
   // Everything Watch shows draws again in a new language, in place: the player and its view stay.
@@ -676,13 +663,8 @@ function tvSheetShortcuts(): readonly Shortcut<TvSheetKey>[] {
 const QUIET_MS = 10_000;
 
 /**
- * Play on TV's sheet, from Watch's bottom in a window under 600 points wide, as an iPhone's
- * portrait one, else a popover under the top buttons, as on an iPad. It looks for TVs while it
- * shows. With no TV playing it chooses one: the TVs found, while looking, none found, Local
- * Network off, or looking failed. With one playing it holds that TV's volume, Disconnect and play
- * here, and the other TVs to move to; a play the TV couldn't take says so first. A TV chosen here
- * closes it once it plays. Done, a tap outside, a swipe down, Esc and VoiceOver's escape close it,
- * and the keyboard is its own while it shows.
+ * Play on TV's sheet: from Watch's bottom in a window under 600 points wide, else a popover under
+ * the top buttons. It looks for TVs while it shows, and a TV chosen here closes it once it plays.
  */
 function TvSheet({ onClose }: { onClose: () => void }) {
   const locale = useLocale();
@@ -1277,12 +1259,8 @@ function Scrubber() {
 }
 
 /**
- * Audio and Subtitles, then Play from start for a live channel, or Speed and Next episode for a
- * movie or an episode: one row of text controls that wraps when it runs out of width. For a movie
- * or an episode, Subtitles also lists the subtitle downloaded for its version, with Find online
- * and, while that shows, Adjust timing. Every sheet that follows acts only while the play it was
- * opened for stands.
- * While an ended episode counts down to the next, the row is that countdown instead (`UpNextRow`).
+ * Wrapping text controls for tracks, catch-up, speed and next episode (or `UpNextRow` during the
+ * countdown). Every sheet opened here acts only while the play it was opened for stands.
  */
 function TextButtons({ item }: { item: Playing }) {
   const upNext = useUpNext();
@@ -1472,13 +1450,10 @@ function TitleSpeed() {
 }
 
 /**
- * The countdown to the next episode in the text-button row: "S1 E3 · Name  Plays in 8", then
- * Cancel and Play next. VoiceOver moves to Play next and hears the episode and the count once;
- * the count changing is never spoken, and Play next reads the seconds left when focused. Its
- * order is meant to be the next line, Play next, Cancel, though Cancel shows first (unproven on a
- * device, where VoiceOver may follow the screen's order instead). At large text the row
- * wraps as the text buttons do: the next line, then Cancel and Play next under it, and at the
- * largest those two stack as well, Play next first.
+ * The countdown to the next episode in the text-button row. VoiceOver moves to Play next and hears
+ * the episode and count once; the count changing is never spoken, and Play next reads the seconds
+ * left when focused. Its VoiceOver order is meant to be the next line, Play next, Cancel, though
+ * Cancel shows first (unproven on a device, where VoiceOver may follow the screen's order instead).
  */
 function UpNextRow({ place, seconds }: UpNext) {
   const playButton = useRef<ComponentRef<typeof Pressable>>(null);

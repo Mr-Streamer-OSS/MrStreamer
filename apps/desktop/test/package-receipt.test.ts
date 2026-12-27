@@ -10,7 +10,6 @@ import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import {
-  packageArtifacts,
   producePackageReceipt,
   resolvePackageReceipt,
   type PackageIdentity,
@@ -107,7 +106,6 @@ function fixture(build = builds[2]!) {
 
   const github = {
     repository: identity.repository,
-    json: async () => ({ total_count: artifacts.length, artifacts }),
     bytes: async (path: string) => {
       if (path === "/actions/artifacts/31/zip") return archives.get(31)!;
 
@@ -403,38 +401,6 @@ describe("successful package receipts", () => {
     world.artifact.workflow_run.id = 900;
     world.receiptArtifact.workflow_run = { id: 900, head_sha: "e".repeat(40) };
     await expect(world.resolve()).rejects.toThrow(/another run or head commit/);
-  });
-
-  it("reads all artifact pages before reporting absence", async () => {
-    const world = fixture();
-    const paths: string[] = [];
-
-    const artifacts = await packageArtifacts(
-      {
-        ...world.github,
-        json: async (path) => {
-          paths.push(path);
-
-          return {
-            total_count: 2,
-            artifacts: [paths.length === 1 ? world.artifact : world.receiptArtifact],
-          };
-        },
-      },
-      900,
-    );
-
-    expect(artifacts).toEqual(world.artifacts);
-    expect(paths).toEqual([
-      "/actions/runs/900/artifacts?per_page=100&page=1",
-      "/actions/runs/900/artifacts?per_page=100&page=2",
-    ]);
-    await expect(
-      packageArtifacts(
-        { ...world.github, json: async () => ({ total_count: 1, artifacts: [] }) },
-        900,
-      ),
-    ).rejects.toThrow(/incomplete artifact listing/);
   });
 
   it.concurrent.each([builds[1]!, builds[2]!])(
