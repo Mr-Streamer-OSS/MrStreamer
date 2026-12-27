@@ -27,7 +27,11 @@ import type { AnalyticsFailure } from "@mrstreamer/contracts/analytics";
 import type { OperationOutcome } from "../src/main/analytics/operations.ts";
 import { fileDisk, type Disk } from "../src/main/downloads/transfer.ts";
 import { Database, databaseLayer } from "../src/main/platform/database.ts";
-import { DownloadStore, downloadStoreLayer } from "../src/main/platform/downloads-store.ts";
+import {
+  DownloadStore,
+  downloadStoreLayer,
+  type StoredDownload,
+} from "../src/main/platform/downloads-store.ts";
 import { Profiles } from "../src/main/platform/profile-store.ts";
 import { copyProgress } from "../src/main/platform/profile-copy-progress.ts";
 import { mainLayer } from "../src/main/runtime.ts";
@@ -121,6 +125,48 @@ async function connected(
   await started.onDemand.refresh(saved.id);
 
   return { provider, dataDir, subscriptionId: saved.id, ...started };
+}
+
+type Legacy = { readonly position: number; readonly duration: number } | null;
+
+/** A data folder as an earlier build left it: a finished copy for each position its record kept. */
+async function withCopies(positions: readonly Legacy[]) {
+  const dataDir = await tempDir();
+  const runtime = runtimeFor(downloadStoreLayer.pipe(Layer.provide(databaseLayer(dataDir))));
+  const store = await promised(runtime, DownloadStore);
+
+  const copies = positions.map((position, index): StoredDownload => ({
+    id: randomUUID(),
+    account: "account",
+    subscriptionId: "subscription",
+    title: { kind: "movie", id: String(index) },
+    listingKey: "listing",
+    sourceStamp: "stamp",
+    container: "mp4",
+    about: {
+      name: `Film ${index}`,
+      episodeName: null,
+      year: null,
+      duration: null,
+      originalLanguage: null,
+      poster: null,
+      wide: null,
+    },
+    state: "complete",
+    size: 1,
+    received: 1,
+    identity: null,
+    restarted: false,
+    addedAt: index,
+    // Listed latest first: the first position given is the first copy listed.
+    completedAt: positions.length - index,
+    progress: position && { ...position, at: 1 },
+  }));
+
+  await store.putMany(copies);
+  await runtime.dispose();
+
+  return { dataDir, ids: copies.map((copy) => copy.id) };
 }
 
 function movie(provider: FakeProvider, subscriptionId: string, name: string) {
@@ -2237,6 +2283,116 @@ describe.skipIf(!hasTools)("downloads", () => {
     expect((await last.find(done.id))?.progress).toEqual({ position: 0, duration: 8 });
   }, 60_000);
 
+  it("lists every copy's own position, whatever deleted copies left behind", async () => {
+    const kept = { position: 40, duration: 90 };
+    const zero = { position: 0, duration: 90 };
+    const { dataDir, ids } = await withCopies([kept, null, zero, kept, null]);
+    const { downloads, quit } = await app(dataDir);
+
+    const listed = async () =>
+      (await downloads.list()).items.map((item) => [item.id, item.progress] as const);
+
+    expect(await listed()).toEqual([
+      [ids[0], kept],
+      [ids[1], null],
+      [ids[2], zero],
+      [ids[3], kept],
+      [ids[4], null],
+    ]);
+    await downloads.recordProgress(ids[3]!, 7, 80);
+    await downloads.recordProgress(ids[4]!, 0, 80);
+    await downloads.recordProgress(ids[0]!, 55, 90);
+    await downloads.remove(ids[0]!);
+    const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+    // A position no build can read, of a copy that is gone: nothing asks for it.
+    db.prepare("update profile_copy_progress set position = 'gone' where copy_id = ?").run(ids[0]!);
+    db.close();
+    expect(await listed()).toEqual([
+      [ids[1], null],
+      [ids[2], zero],
+      [ids[3], { position: 7, duration: 80 }],
+      [ids[4], { position: 0, duration: 80 }],
+    ]);
+    await quit();
+  });
+
+  it("fails the list while positions of an earlier build can't be kept, then lists them", async () => {
+    const kept = { position: 40, duration: 90 };
+    const { dataDir } = await withCopies([kept, null, kept]);
+    const { downloads } = await app(dataDir);
+    const lock = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+
+    try {
+      // The table is there, as after an earlier list; its rows aren't.
+      await downloads.list();
+      lock.exec("delete from profile_copy_progress");
+      lock.exec("begin immediate");
+      await expect(downloads.list()).rejects.toMatchObject({ error: { kind: "unexpected" } });
+      lock.exec("rollback");
+    } finally {
+      lock.close();
+    }
+
+    expect((await downloads.list()).items.map((item) => item.progress)).toEqual([kept, null, kept]);
+  });
+
+  it("keeps no copy's earlier position while another's can't be read or written", async () => {
+    const kept = { position: 40, duration: 90 };
+    const { dataDir, ids } = await withCopies([kept, kept]);
+    const { downloads } = await app(dataDir);
+    const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+    onTestFinished(() => db.close());
+
+    const refused = async () => {
+      await expect(downloads.list()).rejects.toMatchObject({ error: { kind: "unexpected" } });
+
+      return db
+        .prepare("select copy_id from profile_copy_progress order by copy_id")
+        .all()
+        .map((row) => row["copy_id"]);
+    };
+
+    const listed = async () => (await downloads.list()).items.map((item) => item.progress);
+    await downloads.list();
+
+    // The first copy's row can't be read, the second has none yet.
+    db.prepare("delete from profile_copy_progress where copy_id = ?").run(ids[1]!);
+    db.exec("update profile_copy_progress set position = 'broken'");
+    expect(await refused()).toEqual([ids[0]]);
+    db.exec("update profile_copy_progress set position = 40");
+    expect(await listed()).toEqual([kept, kept]);
+
+    // Neither has one, and the second's can't be written.
+    db.exec("delete from profile_copy_progress");
+    db.exec(
+      `create trigger refuse before insert on profile_copy_progress when new.copy_id = '${ids[1]!}'
+      begin select raise(abort, 'refused'); end`,
+    );
+    expect(await refused()).toEqual([]);
+    db.exec("drop trigger refuse");
+    expect(await listed()).toEqual([kept, kept]);
+  });
+
+  it("asks the database no more for many copies than for one", async () => {
+    const asked = async (copies: number) => {
+      const { dataDir } = await withCopies(Array.from({ length: copies }, () => null));
+      const { downloads } = await app(dataDir);
+      // The first list keeps each copy's position; every later one only reads them.
+      await downloads.list();
+      const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+
+      try {
+        expect((await downloads.list()).items).toHaveLength(copies);
+
+        return prepare.mock.calls.length;
+      } finally {
+        prepare.mockRestore();
+      }
+    };
+
+    expect(await asked(60)).toBe(await asked(1));
+  });
+
   it("ends unfinished downloads with their subscription and keeps its copies playable after a restart", async () => {
     const { provider, dataDir, subscriptionId, downloads, roster, find, quit } = await connected();
     const film = movie(provider, subscriptionId, "TEST | Index at the end");
@@ -4143,4 +4299,59 @@ it("seeds legacy copy positions only into Default and keeps each owner's explici
   });
   owner = "default";
   expect(await Effect.runPromise(personal.read("download", "copy", legacy))).toEqual(legacy);
+});
+
+it("reads many copies' positions at once for the owner asked, seeding only what has none", async () => {
+  const db = new DatabaseSync(":memory:");
+  onTestFinished(() => db.close());
+
+  // As a build before watched times made it, with a position per owner and kind.
+  db.exec(`create table profile_copy_progress (profile_id text not null, kind text not null,
+    copy_id text not null, position real, duration real, primary key (profile_id, kind, copy_id))`);
+
+  const row = db.prepare("insert into profile_copy_progress values (?, ?, ?, ?, ?)");
+  row.run("default", "download", "watched", 5, 90);
+  row.run("default", "download", "unwatched", null, null);
+  row.run("default", "recording", "legacy", 1, 90);
+  row.run("other", "download", "watched", 6, 90);
+
+  const personal = await Effect.runPromise(
+    copyProgress.pipe(
+      Effect.provideService(Database, { db }),
+      Effect.provideService(Profiles, { active: Effect.succeed({ id: "default", revision: 1 }) }),
+    ),
+  );
+
+  const legacy = { position: 42, duration: 90 };
+
+  const asked = ["new", "watched", "legacy", "unwatched"].map((id) => ({
+    id,
+    legacy: id === "new" ? null : legacy,
+  }));
+
+  const positions = async (id: string) =>
+    [
+      ...(await Effect.runPromise(personal.of({ id, revision: 1 }).readAll("download", asked))),
+    ] as const;
+
+  const ofDefault = [
+    ["new", null],
+    ["watched", { position: 5, duration: 90 }],
+    ["legacy", legacy],
+    ["unwatched", null],
+  ];
+
+  const ofOther = [
+    ["new", null],
+    ["watched", { position: 6, duration: 90 }],
+    ["legacy", null],
+    ["unwatched", null],
+  ];
+
+  expect(await positions("default")).toEqual(ofDefault);
+  expect(await positions("other")).toEqual(ofOther);
+  // What was seeded stays, whatever the inventory says later.
+  asked.forEach((copy) => (copy.legacy = { position: 80, duration: 90 }));
+  expect(await positions("default")).toEqual(ofDefault);
+  expect(await positions("other")).toEqual(ofOther);
 });

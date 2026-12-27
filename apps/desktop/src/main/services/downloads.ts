@@ -487,59 +487,51 @@ function make(deps: DownloadsDeps) {
       record: StoredDownload,
       owners: ReadonlyMap<string, { readonly id: string; readonly name: string }>,
       busy: ReadonlySet<string>,
-      captured?: ReturnType<typeof personal.of>,
-    ) =>
-      Effect.map(
+      progress: Download["progress"],
+    ): Download => ({
+      id: record.id,
+      title: record.title,
+      subscription: owners.get(record.account) ?? null,
+      name: record.about.name,
+      episodeName: record.about.episodeName,
+      year: record.about.year,
+      duration: record.about.duration,
+      originalLanguage: record.about.originalLanguage,
+      posterUrl: record.about.poster ? artworkUrl(record.id, "poster") : null,
+      wideUrl: record.about.wide ? artworkUrl(record.id, "wide") : null,
+      size:
         record.state === "complete"
-          ? captured
-            ? captured.read("download", record.id, record.progress)
-            : personal.read("download", record.id, record.progress)
-          : Effect.succeed(null),
-        (progress): Download => ({
-          id: record.id,
-          title: record.title,
-          subscription: owners.get(record.account) ?? null,
-          name: record.about.name,
-          episodeName: record.about.episodeName,
-          year: record.about.year,
-          duration: record.about.duration,
-          originalLanguage: record.about.originalLanguage,
-          posterUrl: record.about.poster ? artworkUrl(record.id, "poster") : null,
-          wideUrl: record.about.wide ? artworkUrl(record.id, "wide") : null,
-          size:
-            record.state === "complete"
-              ? record.received
-              : active?.id === record.id
-                ? active.size
-                : record.size,
-          status:
-            record.state === "complete"
-              ? { kind: missing.has(record.id) ? "missing" : "complete" }
-              : record.state === "failed"
-                ? {
-                    kind: "failed",
-                    failure: record.failure ?? {
-                      kind: "app",
-                      error: { kind: "unexpected", detail: t("This download stopped.") },
-                    },
-                  }
-                : active?.id === record.id
-                  ? {
-                      kind: "transferring",
-                      received: active.received,
-                      size: active.size,
-                      rate: active.rate,
-                      restarted: active.restarted,
-                    }
-                  : record.pausedAt !== undefined
-                    ? { kind: "paused", received: record.received, size: record.size }
-                    : busy.has(record.subscriptionId)
-                      ? { kind: "waiting" }
-                      : { kind: "queued" },
-          progress,
-          series: seriesKeyOf(record),
-        }),
-      );
+          ? record.received
+          : active?.id === record.id
+            ? active.size
+            : record.size,
+      status:
+        record.state === "complete"
+          ? { kind: missing.has(record.id) ? "missing" : "complete" }
+          : record.state === "failed"
+            ? {
+                kind: "failed",
+                failure: record.failure ?? {
+                  kind: "app",
+                  error: { kind: "unexpected", detail: t("This download stopped.") },
+                },
+              }
+            : active?.id === record.id
+              ? {
+                  kind: "transferring",
+                  received: active.received,
+                  size: active.size,
+                  rate: active.rate,
+                  restarted: active.restarted,
+                }
+              : record.pausedAt !== undefined
+                ? { kind: "paused", received: record.received, size: record.size }
+                : busy.has(record.subscriptionId)
+                  ? { kind: "waiting" }
+                  : { kind: "queued" },
+      progress,
+      series: seriesKeyOf(record),
+    });
 
     /** What each series of the downloads listed, by its key: as its latest queued one read it. */
     const seriesOf = (all: readonly StoredDownload[]) => {
@@ -583,16 +575,19 @@ function make(deps: DownloadsDeps) {
         return disk.free(selectedFolder);
       });
 
+      const positions = yield* admitted.readAll(
+        "download",
+        copies.map((record) => ({ id: record.id, legacy: record.progress })),
+      );
+
       return {
         profile: admitted.owner,
-        items: yield* Effect.all(
-          [
-            ...queue.filter(leads),
-            ...queue.filter((record) => record.state === "queued" && !leads(record)),
-            ...queue.filter((record) => record.state === "failed"),
-            ...copies,
-          ].map((record) => downloadOf(record, owners, busy, admitted)),
-        ),
+        items: [
+          ...queue.filter(leads),
+          ...queue.filter((record) => record.state === "queued" && !leads(record)),
+          ...queue.filter((record) => record.state === "failed"),
+          ...copies,
+        ].map((record) => downloadOf(record, owners, busy, positions.get(record.id) ?? null)),
         storage: { path: selectedFolder, moving: [...moving.keys()] },
         series: seriesOf(all),
         bytes: all.reduce(
@@ -1390,7 +1385,16 @@ function make(deps: DownloadsDeps) {
                 wake();
               }
 
-              return yield* downloadOf(records.get(known.id) ?? known, owners, busy);
+              const latest = records.get(known.id) ?? known;
+
+              return downloadOf(
+                latest,
+                owners,
+                busy,
+                latest.state === "complete"
+                  ? yield* personal.read("download", latest.id, latest.progress)
+                  : null,
+              );
             });
 
           const known = knownOf();
@@ -1436,7 +1440,7 @@ function make(deps: DownloadsDeps) {
             progress: null,
           };
 
-          const result = yield* downloadOf(record, owners, busy);
+          const result = downloadOf(record, owners, busy, null);
           yield* attempt(async () => {
             // Keep this source check and publication synchronous: no await may separate them.
             if (!subscriptions.standsNow(source))

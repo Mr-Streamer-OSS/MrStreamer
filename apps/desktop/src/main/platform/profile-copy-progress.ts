@@ -18,6 +18,12 @@ type Position = typeof Position.infer;
 
 type CopyKind = "download" | "recording";
 
+/** A copy whose position is read, with the one its inventory document kept, if any. */
+interface AskedCopy {
+  readonly id: string;
+  readonly legacy: Position | null;
+}
+
 const SCHEMA = `create table if not exists profile_copy_progress (
   profile_id text not null,
   kind text not null,
@@ -75,6 +81,60 @@ export const copyProgress = Effect.gen(function* () {
       });
     });
 
+  /**
+   * The positions of `copies`, read in one query. The downloads list asks for all of them a few
+   * times a second: a statement for each leaves tens of thousands to free at once, which stops the
+   * app for a quarter of a second. A copy without a row is seeded once, including absence and zero.
+   * A failed migration leaves the legacy data intact.
+   */
+  const readAll = (owner: ActiveProfile, kind: CopyKind, copies: readonly AskedCopy[]) =>
+    copies.length === 0
+      ? Effect.succeed<ReadonlyMap<string, Position | null>>(new Map())
+      : access(owner, (db, owner): ReadonlyMap<string, Position | null> => {
+          const accepted = kind === "recording" ? RecordingPosition : Position;
+          const ids = JSON.stringify(copies.map((copy) => copy.id));
+
+          // Only the copies asked for: rows of deleted copies stay in the table. The cross join
+          // makes SQLite look each one up by its key. A row that can't be read fails all of them
+          // before any other copy is seeded.
+          const select = () =>
+            new Map(
+              db
+                .prepare(
+                  `select copy_id, position, duration from json_each(?) as asked
+                  cross join profile_copy_progress
+                  where profile_id = ? and kind = ? and copy_id = asked.value`,
+                )
+                .all(ids, owner, kind)
+                // A seeded absence keeps both columns null.
+                .map(({ copy_id, ...row }) => [
+                  String(copy_id),
+                  row["position"] === null ? null : accepted.assert(row),
+                ]),
+            );
+
+          const kept = select();
+          const unseeded = copies.filter((copy) => !kept.has(copy.id));
+
+          if (unseeded.length === 0) return kept;
+
+          return transaction(db, () => {
+            const insert = db.prepare(
+              `insert or ignore into profile_copy_progress
+              (profile_id, kind, copy_id, position, duration) values (?, ?, ?, ?, ?)`,
+            );
+
+            for (const { id, legacy } of unseeded) {
+              const seed = owner === DEFAULT_PROFILE_ID ? legacy : null;
+
+              if (seed) accepted.assert(seed);
+              insert.run(owner, kind, id, seed?.position ?? null, seed?.duration ?? null);
+            }
+
+            return select();
+          });
+        });
+
   const of = (owner: ActiveProfile) => ({
     owner,
     /** False only when the registry definitively lacks or tombstones the owner; never writes. */
@@ -82,36 +142,11 @@ export const copyProgress = Effect.gen(function* () {
       "failure" in opened
         ? unavailable(opened.failure)
         : attempt(() => ownerAvailable(opened.db, owner.id)),
-    /** Seed once, including absence and zero. A failed migration leaves the legacy data intact. */
+    /** One copy's position; see `readAll`. */
     read: (kind: CopyKind, id: string, legacy: Position | null) =>
-      access(owner, (db, owner): Position | null => {
-        const select = () =>
-          db
-            .prepare(
-              `select position, duration from profile_copy_progress
-              where profile_id = ? and kind = ? and copy_id = ?`,
-            )
-            .get(owner, kind, id);
-
-        const row =
-          select() ??
-          transaction(db, () => {
-            const seed = owner === DEFAULT_PROFILE_ID ? legacy : null;
-
-            if (seed) (kind === "recording" ? RecordingPosition : Position).assert(seed);
-            db.prepare(
-              `insert or ignore into profile_copy_progress
-              (profile_id, kind, copy_id, position, duration) values (?, ?, ?, ?, ?)`,
-            ).run(owner, kind, id, seed?.position ?? null, seed?.duration ?? null);
-
-            return select();
-          });
-
-        // A seeded absence keeps both columns null.
-        return row?.position === null
-          ? null
-          : (kind === "recording" ? RecordingPosition : Position).assert(row);
-      }),
+      Effect.map(readAll(owner, kind, [{ id, legacy }]), (kept) => kept.get(id) ?? null),
+    /** Every asked copy's position, by its id. */
+    readAll: (kind: CopyKind, copies: readonly AskedCopy[]) => readAll(owner, kind, copies),
     /** Explicit recording writes have a captured user time; seeds and downloads do not. */
     recordings: access(owner, (db, owner) =>
       db
