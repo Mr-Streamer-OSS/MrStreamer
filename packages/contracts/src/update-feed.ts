@@ -1,4 +1,3 @@
-import type { Json, JsonObject } from "./json.ts";
 // The update feed: updates.json at the root of the project's GitHub Pages site, naming the newest
 // release on each channel. The release workflow writes it after every release with
 // `scripts/release-plan.ts feed`; the app reads it to find updates and downloads them from GitHub
@@ -6,7 +5,8 @@ import type { Json, JsonObject } from "./json.ts";
 // docs/maintainers/releasing.md describes the policy.
 //
 // Release jobs run this with plain node before installing packages, so it imports only
-// ./version.ts and ./release-files.ts, by relative path.
+// ./json.ts, ./version.ts and ./release-files.ts, by relative path.
+import { isStrings, textOf, type Json, type JsonObject } from "./json.ts";
 import { UPDATE_METADATA } from "./release-files.ts";
 import {
   channelOf,
@@ -163,15 +163,9 @@ export function readFeed(json: Json | undefined): UpdateFeed {
   const malformed = new Error("This is not an update feed with schema 1.");
 
   if (!isRecord(json) || json["schema"] !== 1) throw malformed;
-  let generated: string;
+  const generated = textOf(json["generated"]);
 
-  try {
-    generated = String.prototype.valueOf.call(json["generated"]);
-
-    if (generated !== json["generated"]) throw malformed;
-  } catch {
-    throw malformed;
-  }
+  if (generated === null) throw malformed;
 
   return {
     schema: 1,
@@ -201,24 +195,18 @@ function readRelease(json: Json | undefined, channel: Channel): FeedRelease | nu
   if (!isRecord(json)) throw malformed;
 
   const text = (key: keyof FeedRelease): string => {
-    const value = json[key];
+    const value = textOf(json[key]);
 
-    try {
-      const text = String.prototype.valueOf.call(value);
+    if (value === null) throw malformed;
 
-      if (text !== value) throw malformed;
-
-      return text;
-    } catch {
-      throw malformed;
-    }
+    return value;
   };
 
   const platforms = json["platforms"];
   // The app never reads the installers, so a list it can't read is left out, not refused.
   const installers = json["installers"];
 
-  if (!isNames(platforms)) throw malformed;
+  if (!isStrings(platforms)) throw malformed;
   const version = parseVersion(text("version"));
 
   if (!version || (channel === "stable" && version.nightly)) {
@@ -240,22 +228,12 @@ function readRelease(json: Json | undefined, channel: Channel): FeedRelease | nu
     files: text("files"),
     notes: text("notes"),
     platforms,
-    ...(isNames(installers) && { installers }),
+    ...(isStrings(installers) && { installers }),
     ...(channel === "stable" &&
       previous &&
       !previous.nightly &&
       compareVersions(previous, version) < 0 && { previousStable: formatVersion(previous) }),
   };
-}
-
-function isNames(value: unknown): value is string[] {
-  try {
-    return (
-      Array.isArray(value) && value.every((name) => name === String.prototype.valueOf.call(name))
-    );
-  } catch {
-    return false;
-  }
 }
 
 function isRecord(value: Json | undefined): value is JsonObject {

@@ -12,6 +12,7 @@
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import { globSync } from "tinyglobby";
+import { textOf, type Json } from "../packages/contracts/src/json.ts";
 import { exclude, include } from "../test/suites.ts";
 
 /**
@@ -26,38 +27,26 @@ const platformOnly: Readonly<Record<string, NodeJS.Platform>> = {
 interface FileResult {
   readonly name: string;
   readonly status: string;
-  readonly message?: unknown;
+  readonly message?: Json;
   readonly assertionResults: readonly { readonly fullName: string; readonly status: string }[];
 }
 
 const isTest = (value: unknown): value is FileResult["assertionResults"][number] => {
-  const fields: { fullName?: unknown; status?: unknown } = Object(value);
+  const fields: { fullName?: Json; status?: Json } = Object(value);
 
-  try {
-    return (
-      value === fields &&
-      fields.fullName === String.prototype.valueOf.call(fields.fullName) &&
-      fields.status === String.prototype.valueOf.call(fields.status)
-    );
-  } catch {
-    return false;
-  }
+  return value === fields && textOf(fields.fullName) !== null && textOf(fields.status) !== null;
 };
 
 const isFile = (value: unknown): value is FileResult => {
-  const fields: { name?: unknown; status?: unknown; assertionResults?: unknown } = Object(value);
+  const fields: { name?: Json; status?: Json; assertionResults?: unknown } = Object(value);
 
-  try {
-    return (
-      value === fields &&
-      fields.name === String.prototype.valueOf.call(fields.name) &&
-      fields.status === String.prototype.valueOf.call(fields.status) &&
-      Array.isArray(fields.assertionResults) &&
-      fields.assertionResults.every(isTest)
-    );
-  } catch {
-    return false;
-  }
+  return (
+    value === fields &&
+    textOf(fields.name) !== null &&
+    textOf(fields.status) !== null &&
+    Array.isArray(fields.assertionResults) &&
+    fields.assertionResults.every(isTest)
+  );
 };
 
 /** The report's file entries, or why the file at `path` is no Vitest JSON report. */
@@ -84,15 +73,9 @@ function problems(file: string, results: readonly FileResult[]): string[] {
 
   if (others.length) return [`${file}: in the report ${results.length} times.`];
 
-  let message = "";
-
-  try {
-    const text = String.prototype.valueOf.call(result.message);
-
-    if (text === result.message && text) message = ` ${text}`;
-  } catch {
-    // A non-string diagnostic adds no advice.
-  }
+  // A non-string diagnostic adds no advice.
+  const diagnostic = textOf(result.message);
+  const message = diagnostic ? ` ${diagnostic}` : "";
 
   if (result.assertionResults.length === 0) return [`${file}: ran no tests.${message}`];
   const platform = platformOnly[file];

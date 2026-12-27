@@ -1,4 +1,4 @@
-import type { Json } from "../packages/contracts/src/json.ts";
+import { textOf, type Json } from "../packages/contracts/src/json.ts";
 // Microsoft Store submission API client: preflight, submit, and status.
 // scripts/store-release.ts is the GitHub side; docs/maintainers/microsoft-store.md describes the
 // submission, draft-targeting, retry, and redaction rules.
@@ -695,15 +695,10 @@ function unfilled(submission: Submission, release: CheckedRelease): string[] {
     ...Object.entries(isRecord(listings) ? listings : {}).flatMap(([language, listing]) => {
       if (!isRecord(listing) || !isRecord(listing["baseListing"])) return [];
       const notes = storeNotes(release, language);
-      const kept = listing["baseListing"]["releaseNotes"];
+      const kept = textOf(listing["baseListing"]["releaseNotes"]);
 
-      try {
-        const text = String.prototype.valueOf.call(kept);
-
-        if (text === kept && text.replaceAll("\r\n", "\n") === notes) return [];
-      } catch {
-        // An unreadable release note is a difference, not a successful comparison.
-      }
+      // An unreadable release note is a difference, not a successful comparison.
+      if (kept?.replaceAll("\r\n", "\n") === notes) return [];
 
       return [`listings.${language}.baseListing.releaseNotes`];
     }),
@@ -1076,20 +1071,12 @@ async function statusOf(
   const answer = await call(session, "GET", `/submissions/${id}/status`);
 
   if (!answer || answer.status !== 200) throw refusal(what, answer, session.clean);
-  const body = answer.body;
+  const body = isRecord(answer.body) ? answer.body : {};
+  const status = textOf(body["status"]);
 
-  if (isRecord(body)) {
-    try {
-      const status = String.prototype.valueOf.call(body["status"]);
+  if (status === null) throw new StoreError(`Microsoft answered ${what} with nothing readable.`);
 
-      if (status === body["status"])
-        return { status, remarks: remarksOf(body["statusDetails"], session.clean) };
-    } catch {
-      // The response must carry a primitive status, never a coerced value.
-    }
-  }
-
-  throw new StoreError(`Microsoft answered ${what} with nothing readable.`);
+  return { status, remarks: remarksOf(body["statusDetails"], session.clean) };
 }
 
 /** The app's published submission and the one in progress, once the app is shown to be ours. */
@@ -1145,33 +1132,16 @@ async function storeApp(
 }
 
 /** Whether `value` is a submission's ID, which goes into the address of later requests. */
-function isId(value: unknown): value is string {
-  try {
-    const id = String.prototype.valueOf.call(value);
+function isId(value: Json | undefined): value is string {
+  const id = textOf(value);
 
-    return id === value && /^[\w-]{1,64}$/.test(id);
-  } catch {
-    return false;
-  }
+  return id !== null && /^[\w-]{1,64}$/.test(id);
 }
 
 /** The submission in one of Microsoft's answers, or null when this script can't read one there. */
 function submissionOf(body: Json | undefined, clean: Session["clean"]): Submission | null {
   if (!isRecord(body) || !isId(body["id"])) return null;
-
-  const text = (from: Record<string, Json | undefined>, key: string) => {
-    const value = from[key];
-
-    try {
-      const text = String.prototype.valueOf.call(value);
-
-      return text === value ? text : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const status = text(body, "status");
+  const status = textOf(body["status"]);
 
   if (status === null) return null;
   const packages = Array.isArray(body["applicationPackages"]) ? body["applicationPackages"] : [];
@@ -1179,14 +1149,14 @@ function submissionOf(body: Json | undefined, clean: Session["clean"]): Submissi
   return {
     id: body["id"],
     status,
-    visibility: text(body, "visibility") ?? "",
-    publishMode: text(body, "targetPublishMode") ?? "",
+    visibility: textOf(body["visibility"]) ?? "",
+    publishMode: textOf(body["targetPublishMode"]) ?? "",
     packages: packages.filter(isRecord).map((file) => ({
-      fileName: text(file, "fileName") ?? "",
-      fileStatus: text(file, "fileStatus") ?? "",
-      version: text(file, "version") ?? "",
+      fileName: textOf(file["fileName"]) ?? "",
+      fileStatus: textOf(file["fileStatus"]) ?? "",
+      version: textOf(file["version"]) ?? "",
     })),
-    uploadUrl: text(body, "fileUploadUrl") || null,
+    uploadUrl: textOf(body["fileUploadUrl"]) || null,
     remarks: remarksOf(body["statusDetails"], clean),
     raw: body,
   };
@@ -1198,15 +1168,7 @@ function remarksOf(details: Json | undefined, clean: Session["clean"]): string[]
 
   const listed = (key: string, label: string) =>
     (Array.isArray(details[key]) ? details[key] : []).filter(isRecord).map((each) => {
-      const parts = [each["code"], each["details"]].flatMap((part) => {
-        try {
-          const text = String.prototype.valueOf.call(part);
-
-          return text === part ? [text] : [];
-        } catch {
-          return [];
-        }
-      });
+      const parts = [each["code"], each["details"]].flatMap((part) => textOf(part) ?? []);
 
       return `${label}: ${clean(parts.join(": "))}`;
     });
@@ -1237,17 +1199,7 @@ function listingFacts(submission: Submission, clean: Session["clean"]): string[]
     },
   );
 
-  const price = (() => {
-    if (!isRecord(pricing)) return "";
-
-    try {
-      const price = String.prototype.valueOf.call(pricing["priceId"]);
-
-      return price === pricing["priceId"] ? price : "";
-    } catch {
-      return "";
-    }
-  })();
+  const price = (isRecord(pricing) ? textOf(pricing["priceId"]) : null) ?? "";
 
   return [
     `Listings: ${languages.join(", ") || "none"}. Trailers: ${Array.isArray(trailers) ? trailers.length : 0}.`,
@@ -1281,26 +1233,14 @@ async function signIn(access: StoreAccess): Promise<Session> {
   );
 
   const body = answer && isRecord(answer.body) ? answer.body : {};
-  const fields = new Map<string, string>();
-
-  for (const name of ["access_token", "error"]) {
-    try {
-      const text = String.prototype.valueOf.call(body[name]);
-
-      if (text === body[name]) fields.set(name, text);
-    } catch {
-      // An unreadable OAuth field remains absent, never a fabricated successful sign-in.
-    }
-  }
-
-  const token = fields.get("access_token");
+  const token = textOf(body["access_token"]);
 
   if (answer?.status === 200 && token) {
     return { access, token, clean: cleaner([access.clientSecret, token]) };
   }
 
   if (!answer) throw new StoreError("Microsoft Entra didn't answer the sign-in.");
-  const error = fields.get("error") ?? "";
+  const error = textOf(body["error"]) ?? "";
   const code = /AADSTS\d+/.exec(String(body["error_description"]))?.[0];
   const named = [/^\w{1,40}$/.test(error) ? error : `HTTP ${answer.status}`, code].filter(Boolean);
   throw new StoreError(
@@ -1402,17 +1342,12 @@ function refusal(what: string, answer: Answer | null, clean: Session["clean"]): 
 
   const said = (() => {
     if (!isRecord(body)) return "";
+    const code = textOf(body["code"]);
+    const message = textOf(body["message"]);
 
-    try {
-      const code = String.prototype.valueOf.call(body["code"]);
-      const message = String.prototype.valueOf.call(body["message"]);
-
-      return code === body["code"] && message === body["message"]
-        ? `Microsoft says: ${clean(`${code}: ${message}`)}`
-        : "";
-    } catch {
-      return "";
-    }
+    return code !== null && message !== null
+      ? `Microsoft says: ${clean(`${code}: ${message}`)}`
+      : "";
   })();
 
   const asked = answer.correlation ? `Request ${answer.correlation}.` : "";

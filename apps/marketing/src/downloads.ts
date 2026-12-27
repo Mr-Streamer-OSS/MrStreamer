@@ -1,4 +1,4 @@
-import type { Json, JsonObject } from "../../../packages/contracts/src/json.ts";
+import { textOf, type Json, type JsonObject } from "../../../packages/contracts/src/json.ts";
 // The site's download links: where each installer of the current stable release is, and how
 // the page shows it. README.md, Downloads, has the whole account.
 //
@@ -50,17 +50,12 @@ const urlOf = (version: string, installer: Installer): string =>
  */
 function stableOf(feed: Json | undefined): { version: string; listed: Json | undefined } | null {
   if (!isRecord(feed) || feed["schema"] !== 1 || !isRecord(feed["stable"])) return null;
-  const { version, files, installers: listed } = feed["stable"];
+  const { files, installers: listed } = feed["stable"];
+  const version = textOf(feed["stable"]["version"]);
 
-  try {
-    const text = String.prototype.valueOf.call(version);
+  if (version === null || !/^\d+\.\d+\.\d+$/.test(version)) return null;
 
-    if (text !== version || !/^\d+\.\d+\.\d+$/.test(text)) return null;
-
-    return files === `${RELEASES}/download/v${text}` ? { version: text, listed } : null;
-  } catch {
-    return null;
-  }
+  return files === `${RELEASES}/download/v${version}` ? { version, listed } : null;
 }
 
 /**
@@ -137,17 +132,8 @@ export function showFeedDownloads(page: ParentNode, feed: Json | undefined): voi
   const downloads = listedDownloads(feed);
 
   if (minimum !== undefined) {
-    let generated = NaN;
-
-    if (isRecord(feed)) {
-      try {
-        const text = String.prototype.valueOf.call(feed["generated"]);
-
-        if (text === feed["generated"]) generated = Date.parse(text);
-      } catch {
-        // An unreadable timestamp cannot supersede the build's verified release.
-      }
-    }
+    // An unreadable timestamp cannot supersede the build's verified release.
+    const generated = Date.parse((isRecord(feed) ? textOf(feed["generated"]) : null) ?? "");
 
     if (
       !Number.isFinite(generated) ||
