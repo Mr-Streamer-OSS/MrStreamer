@@ -2336,6 +2336,43 @@ describe.skipIf(!hasTools)("downloads", () => {
     expect((await downloads.list()).items.map((item) => item.progress)).toEqual([kept, null, kept]);
   });
 
+  it("keeps no copy's earlier position while another's can't be read or written", async () => {
+    const kept = { position: 40, duration: 90 };
+    const { dataDir, ids } = await withCopies([kept, kept]);
+    const { downloads } = await app(dataDir);
+    const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+    onTestFinished(() => db.close());
+
+    const refused = async () => {
+      await expect(downloads.list()).rejects.toMatchObject({ error: { kind: "unexpected" } });
+
+      return db
+        .prepare("select copy_id from profile_copy_progress order by copy_id")
+        .all()
+        .map((row) => row["copy_id"]);
+    };
+
+    const listed = async () => (await downloads.list()).items.map((item) => item.progress);
+    await downloads.list();
+
+    // The first copy's row can't be read, the second has none yet.
+    db.prepare("delete from profile_copy_progress where copy_id = ?").run(ids[1]!);
+    db.exec("update profile_copy_progress set position = 'broken'");
+    expect(await refused()).toEqual([ids[0]]);
+    db.exec("update profile_copy_progress set position = 40");
+    expect(await listed()).toEqual([kept, kept]);
+
+    // Neither has one, and the second's can't be written.
+    db.exec("delete from profile_copy_progress");
+    db.exec(
+      `create trigger refuse before insert on profile_copy_progress when new.copy_id = '${ids[1]!}'
+      begin select raise(abort, 'refused'); end`,
+    );
+    expect(await refused()).toEqual([]);
+    db.exec("drop trigger refuse");
+    expect(await listed()).toEqual([kept, kept]);
+  });
+
   it("asks the database no more for many copies than for one", async () => {
     const asked = async (copies: number) => {
       const { dataDir } = await withCopies(Array.from({ length: copies }, () => null));

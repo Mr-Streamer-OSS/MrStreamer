@@ -95,7 +95,8 @@ export const copyProgress = Effect.gen(function* () {
           const ids = JSON.stringify(copies.map((copy) => copy.id));
 
           // Only the copies asked for: rows of deleted copies stay in the table. The cross join
-          // makes SQLite look each one up by its key.
+          // makes SQLite look each one up by its key. A row that can't be read fails all of them
+          // before any other copy is seeded.
           const select = () =>
             new Map(
               db
@@ -105,37 +106,33 @@ export const copyProgress = Effect.gen(function* () {
                   where profile_id = ? and kind = ? and copy_id = asked.value`,
                 )
                 .all(ids, owner, kind)
-                .map(({ copy_id, ...row }) => [copy_id, row]),
+                // A seeded absence keeps both columns null.
+                .map(({ copy_id, ...row }) => [
+                  String(copy_id),
+                  row["position"] === null ? null : accepted.assert(row),
+                ]),
             );
 
-          let rows = select();
-          const unseeded = copies.filter((copy) => !rows.has(copy.id));
+          const kept = select();
+          const unseeded = copies.filter((copy) => !kept.has(copy.id));
 
-          if (unseeded.length > 0)
-            rows = transaction(db, () => {
-              const insert = db.prepare(
-                `insert or ignore into profile_copy_progress
-                (profile_id, kind, copy_id, position, duration) values (?, ?, ?, ?, ?)`,
-              );
+          if (unseeded.length === 0) return kept;
 
-              for (const { id, legacy } of unseeded) {
-                const seed = owner === DEFAULT_PROFILE_ID ? legacy : null;
+          return transaction(db, () => {
+            const insert = db.prepare(
+              `insert or ignore into profile_copy_progress
+              (profile_id, kind, copy_id, position, duration) values (?, ?, ?, ?, ?)`,
+            );
 
-                if (seed) accepted.assert(seed);
-                insert.run(owner, kind, id, seed?.position ?? null, seed?.duration ?? null);
-              }
+            for (const { id, legacy } of unseeded) {
+              const seed = owner === DEFAULT_PROFILE_ID ? legacy : null;
 
-              return select();
-            });
+              if (seed) accepted.assert(seed);
+              insert.run(owner, kind, id, seed?.position ?? null, seed?.duration ?? null);
+            }
 
-          return new Map(
-            copies.map(({ id }) => {
-              const row = rows.get(id);
-
-              // A seeded absence keeps both columns null.
-              return [id, row?.position === null ? null : accepted.assert(row)];
-            }),
-          );
+            return select();
+          });
         });
 
   const of = (owner: ActiveProfile) => ({
