@@ -1,51 +1,20 @@
-import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
+import type { AppError } from "@mrstreamer/contracts/errors";
 import type { GuideFailure } from "@mrstreamer/contracts/guide";
 import type { OutputFailure } from "@mrstreamer/contracts/output";
-import type { StreamFailure } from "@mrstreamer/contracts/playback";
+import { appError, describeCommonError, describeStreamFailure } from "@mrstreamer/core/errors";
 import { GUIDE_LIMITS } from "@mrstreamer/core/guide/limits";
-import { formatDate, formatMebibytes, t } from "@mrstreamer/core/i18n";
+import { formatMebibytes, t } from "@mrstreamer/core/i18n";
 import { isMac } from "../app/platform.ts";
 
-/** The typed error behind a failed call, or an `unexpected` error for anything else. */
-export function appError(cause: unknown): AppError {
-  if (cause instanceof AppFailure) return cause.error;
-
-  return { kind: "unexpected", detail: cause instanceof Error ? cause.message : String(cause) };
-}
+export { appError };
 
 /** One sentence the UI can show for an error. */
 export function describeError(error: AppError): string {
   switch (error.kind) {
-    case "incomplete-login":
-      return error.detail;
-    case "invalid-login":
-      return t("The provider rejected this username or password.");
-    case "account-inactive":
-      if (error.state === "expired" && error.expiresAt) {
-        return t("This subscription expired on {date}.", {
-          date: formatDate(Date.parse(error.expiresAt), "date"),
-        });
-      }
-
-      return error.state === "expired"
-        ? t("The provider reports this subscription as expired.")
-        : error.state === "banned"
-          ? t("The provider reports this subscription as banned.")
-          : t("The provider reports this subscription as disabled.");
-    case "unreachable":
-      return `${t("Can't reach {server}.", { server: error.server.replace(/^https?:\/\//, "") })} ${error.detail}`;
     case "unencrypted-only":
       return t("{server} has no encrypted connection.", {
         server: URL.parse(error.server)?.hostname ?? error.server,
       });
-    case "provider-error":
-      return t("The provider answered with an error (HTTP {status}).", {
-        status: String(error.status),
-      });
-    case "no-subscription":
-      return t("No subscription is connected.");
-    case "needs-secret":
-      return t("This subscription needs its password or link again, in Settings.");
     case "keychain-refused":
       if (error.portal === "open")
         return t(
@@ -61,16 +30,6 @@ export function describeError(error: AppError): string {
               "The Secret Portal is unavailable. Unlock your desktop keyring and reopen Mr. Streamer.",
             )
           : t("Your system's keychain would not store your password.");
-    case "channel-not-found":
-      return t("This channel is no longer in the provider's list.");
-    case "catch-up":
-      return error.reason === "none"
-        ? t("This channel has no catch-up.")
-        : t("Catch-up on this channel goes back {count} days.", { count: error.days });
-    case "title-not-found":
-      return t("The provider no longer lists this title.");
-    case "stream":
-      return describeStreamFailure(error.failure);
     case "output":
       return describeOutputFailure(error.failure);
     case "guide":
@@ -105,24 +64,8 @@ export function describeError(error: AppError): string {
     case "invalid-input":
     case "unexpected":
       return t("Something went wrong: {detail}", { detail: error.detail });
-  }
-}
-
-/** Why a movie or episode didn't open. */
-function describeStreamFailure(failure: StreamFailure): string {
-  switch (failure.kind) {
-    case "refused":
-      return t("The provider refused this title. Another device may be using your connection.");
-    case "unavailable":
-      return t("The provider has no file for this title right now.");
-    case "provider-error":
-      return t("The provider answered with an error (HTTP {status}).", {
-        status: String(failure.status),
-      });
-    case "network":
-      return `${t("The connection to the provider failed.")} ${failure.detail}`;
-    case "unsupported":
-      return `${t("Mr. Streamer can't play this file.")} ${failure.detail}`;
+    default:
+      return describeCommonError(error);
   }
 }
 

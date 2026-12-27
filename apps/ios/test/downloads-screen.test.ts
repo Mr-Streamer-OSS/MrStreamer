@@ -288,10 +288,19 @@ describe("Downloads", () => {
   });
 
   it("leaves out an empty section, and says when nothing is there", () => {
+    const note = "A download continues in the background; the next starts once the app is open.";
     const copies = show([complete]).textContent;
+    expect(copies).toContain("On this device");
     expect(copies).not.toContain("Queue");
-    expect(copies).not.toContain("continue only while");
+    expect(copies).not.toContain(note);
     unmount();
+
+    const pending = show([queued]).textContent;
+    expect(pending).toContain("Queue");
+    expect(pending).toContain(note);
+    expect(pending).not.toContain("On this device");
+    unmount();
+
     expect(show([]).textContent).toContain("Nothing downloaded yet.");
   });
 

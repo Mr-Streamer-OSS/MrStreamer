@@ -17,7 +17,7 @@ import type { TitleProgress } from "@mrstreamer/contracts/viewing";
 import { useUi } from "../../src/renderer/src/app/ui-store.ts";
 import { GuidePage } from "../../src/renderer/src/features/live/GuidePage.tsx";
 import { DetailsView } from "../../src/renderer/src/features/titles/DetailsView.tsx";
-import { clockTime } from "../../src/renderer/src/lib/format.ts";
+import { clockTime, pastTime } from "../../src/renderer/src/lib/format.ts";
 import { queries } from "../../src/renderer/src/lib/queries.ts";
 import { defined } from "@mrstreamer/core/defined";
 
@@ -164,6 +164,25 @@ describe("Live TV with several subscriptions", () => {
     );
 
     expect(ipc.argsOf("library.refresh")).toEqual([{ subscriptionId: holiday.id }]);
+  });
+
+  it("includes the day in the Live TV outage notice when a provider went down yesterday or earlier", async () => {
+    const now = new Date(2026, 9, 14, 9, 30, 0).getTime();
+    vi.setSystemTime(now);
+    const yesterday = new Date(2026, 9, 13, 14, 2, 0).getTime();
+
+    const page = await liveTv([
+      loaded(northline, 2),
+      {
+        ...loaded(holiday, 1),
+        failure: { kind: "unreachable", server: holiday.server, detail: "No answer." },
+        failedAt: yesterday,
+      },
+    ]);
+
+    expect(page.text()).toContain(
+      `Holiday house hasn't answered since ${pastTime(yesterday, now)}. Its channels show as they were then.`,
+    );
   });
 });
 

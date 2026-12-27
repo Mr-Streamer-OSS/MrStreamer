@@ -2,19 +2,18 @@
 // answers nothing personal until it unlocks, so the window shows only the brand, that viewer's
 // picture, name and PIN field, and the other profiles. Choosing another opens it straight away, or
 // asks for the PIN it needs here first. Its PIN lives only in this screen's state.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { ActiveProfile } from "@mrstreamer/contracts/profiles";
 import { t } from "@mrstreamer/core/i18n";
 import { BarFrame, Brand } from "../../components/WindowBar.tsx";
 import { Avatar, Failure, nameOf, PinPrompt, roleOf } from "./ProfileControls.tsx";
 import { pinFor, pinWords } from "./ProfileMenu.tsx";
-import { describeProfileError, pinRefused, profileListQuery, unlockProfile } from "./profiles.ts";
+import { describeProfileError, pinRefused, unlockProfile, useProfiles } from "./profiles.ts";
 
 export function ProfileGate({ owner }: { owner: ActiveProfile }) {
   const client = useQueryClient();
-  const list = useQuery(profileListQuery());
-  const profiles = (list.data ?? []).filter((profile) => !profile.deleting);
+  const { list, profiles } = useProfiles();
   const locked = profiles.find((profile) => profile.id === owner.id);
   // The profile being opened: the locked viewer, unless another was chosen below.
   const [chosen, setChosen] = useState(owner.id);

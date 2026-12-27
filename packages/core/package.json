@@ -16,6 +16,8 @@
     "./defined": "./src/defined.ts",
     "./diagnostics": "./src/diagnostics.ts",
     "./downloads/series": "./src/downloads/series.ts",
+    "./downloads/status": "./src/downloads/status.ts",
+    "./errors": "./src/errors.ts",
     "./failure": "./src/failure.ts",
     "./guide/address": "./src/guide/address.ts",
     "./guide/document": "./src/guide/document.ts",

@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { Marked, type MarkedToken } from "marked";
+import { compareVersions, parseVersion } from "../../../packages/contracts/src/version.ts";
 import type { Downloads } from "../src/downloads.ts";
 import { PACKAGE_ROUTES, type PackageName, type PackageRoutes } from "../src/packages.ts";
 import { FIRST_RELEASES, RELEASE_SUMMARIES, type ReleaseSummaries } from "./release-summaries.ts";
-import { RELEASES, type Release } from "./releases.ts";
+import { RELEASES, REPOSITORY, type Release } from "./releases.ts";
 
 export const SITE = "https://mrstreamer.app";
-const REPOSITORY = "https://github.com/Mr-Streamer-OSS/MrStreamer";
 const root = join(import.meta.dirname, "..");
 const repository = resolve(root, "../..");
 
@@ -599,14 +599,14 @@ function changeList(
   )}${toggle}</div>`;
 }
 
-const versionParts = (version: string) => version.split(".").map(Number);
-
 /** Whether `version` is `through` or older. Both are stable versions. */
 function atMost(version: string, through: string): boolean {
-  const [a = 0, b = 0, c = 0] = versionParts(version);
-  const [x = 0, y = 0, z = 0] = versionParts(through);
+  const a = parseVersion(version);
+  const b = parseVersion(through);
 
-  return a !== x ? a < x : b !== y ? b < y : c <= z;
+  if (!a || !b) throw new Error(`Can't compare release versions "${version}" and "${through}".`);
+
+  return compareVersions(a, b) <= 0;
 }
 
 /** A row of the history: version, date and its line, opening to the complete notes. */

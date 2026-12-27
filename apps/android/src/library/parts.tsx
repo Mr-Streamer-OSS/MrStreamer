@@ -395,33 +395,6 @@ export function TextButton({
   );
 }
 
-/** A trailing 48dp icon action in a list row's lane. */
-export function RowAction({
-  icon,
-  label,
-  onPress,
-}: {
-  icon: IconName;
-  label: string;
-  onPress: () => void;
-}) {
-  return (
-    <Press
-      label={label}
-      onPress={onPress}
-      style={{
-        width: 48,
-        height: 48,
-        borderRadius: 24,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <Icon name={icon} color={colors.secondary} />
-    </Press>
-  );
-}
-
 /**
  * Artwork, or the dark fill a missing image leaves, with the title's name on it when `name`.
  * Hidden from TalkBack: the row or poster it sits in names the title.

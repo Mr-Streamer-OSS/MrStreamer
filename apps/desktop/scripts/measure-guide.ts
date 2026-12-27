@@ -124,14 +124,8 @@ try {
 
   if (!guideIds.length) throw new Error("Guide instrumentation requires programme channels");
 
-  /** Synthetic subscription ids remain separate even when local channel ids collide. */
-  const SUBSCRIPTION = "measure";
-
   // Catalogue channels: some share a guide channel, most have none, as on real subscriptions.
-  const subscriptions = Array.from(
-    { length: SUBSCRIPTIONS },
-    (_, index) => `${SUBSCRIPTION}-${index}`,
-  );
+  const subscriptions = Array.from({ length: SUBSCRIPTIONS }, (_, index) => `measure-${index}`);
 
   const channels: LiveChannel[] = subscriptions.flatMap((subscriptionId) =>
     Array.from({ length: CHANNELS }, (_, index) => ({
@@ -208,8 +202,7 @@ try {
               channels: (subscriptionId) => Effect.succeed(catalogues.get(subscriptionId)!),
             }),
             guideStoreLayer,
-            // The app's own indexing worker, from source as Node runs TypeScript.
-            // And its search worker.
+            // The app's own search and indexing workers, from source as Node runs TypeScript.
             guideSearcherLayer(
               (options) =>
                 new Worker(new URL("../src/main/guide/search-worker.ts", import.meta.url), options),

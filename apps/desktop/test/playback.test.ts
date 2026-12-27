@@ -11,6 +11,8 @@ import { inspectStart } from "../src/main/playback/live-start.ts";
 import { createTimestampShift } from "../src/main/playback/ts-shift.ts";
 import { readMp4Start } from "../src/renderer/src/player/mp4.ts";
 import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   appendFile,
   rename,
@@ -3480,6 +3482,219 @@ describe("pane playback", () => {
     } finally {
       first.stop();
       second.stop();
+    }
+  });
+
+  it("does not admit a recording share on a backup format after the primary format's failure window expires", async ({
+    onTestFinished,
+  }) => {
+    const packet = fixture("h264-aac.mpegts");
+    let primaryHits = 0;
+    let primaryReady = false;
+    const intervals = new Set<NodeJS.Timeout>();
+
+    const server = createServer((request, response) => {
+      const { pathname } = new URL(request.url ?? "/", "http://127.0.0.1");
+
+      if (pathname === "/playlist.m3u") {
+        response
+          .writeHead(200, { "Content-Type": "audio/x-mpegurl" })
+          .end(
+            [
+              "#EXTM3U",
+              '#EXTINF:-1 tvg-id="mix" group-title="Test",Mixed HD',
+              `${origin}/primary.m3u8`,
+              '#EXTINF:-1 tvg-id="mix" group-title="Test",Mixed SD',
+              `${origin}/backup.ts`,
+              "",
+            ].join("\n"),
+          );
+
+        return;
+      }
+
+      if (pathname === "/primary.m3u8") {
+        primaryHits++;
+
+        if (!primaryReady) {
+          response.writeHead(404).end();
+
+          return;
+        }
+
+        response
+          .writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl" })
+          .end(
+            [
+              "#EXTM3U",
+              "#EXT-X-VERSION:3",
+              "#EXT-X-TARGETDURATION:3",
+              "#EXT-X-MEDIA-SEQUENCE:0",
+              "#EXTINF:3.000,",
+              "segment.ts",
+              "",
+            ].join("\n"),
+          );
+
+        return;
+      }
+
+      if (pathname === "/backup.ts" || pathname === "/segment.ts") {
+        response.writeHead(200, { "Content-Type": "video/mp2t" });
+        response.write(packet);
+
+        const timer = setInterval(() => {
+          if (!response.destroyed) response.write(packet);
+        }, 50);
+
+        intervals.add(timer);
+        response.on("close", () => {
+          clearInterval(timer);
+          intervals.delete(timer);
+        });
+
+        return;
+      }
+
+      response.writeHead(404).end();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    onTestFinished(async () => {
+      for (const timer of intervals) clearInterval(timer);
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    });
+
+    const runtime = runtimeFor(
+      Playback.layer({ userAgent, ffmpeg: null }).pipe(
+        Layer.provideMerge(PlaybackCoordination.layer),
+        Layer.provideMerge(
+          LiveCaptures.layer({ folder: await tempDir(), keepFree: 0 }).pipe(
+            Layer.provide(PlaybackCoordination.layer),
+          ),
+        ),
+        Layer.provideMerge(
+          Subscriptions.layer({
+            dataDir: await tempDir(),
+            secrets: testSecrets,
+            providerOptions: { userAgent },
+          }),
+        ),
+      ),
+    );
+
+    const subscriptions = await promised(runtime, Subscriptions);
+    const playback = await promised(runtime, Playback);
+    const coordination = await promised(runtime, PlaybackCoordination);
+    const captures = await promised(runtime, LiveCaptures);
+
+    const { id: subscriptionId } = await subscriptions.add({
+      server: `${origin}/playlist.m3u`,
+      username: "",
+      password: "",
+    });
+
+    const source = await subscriptions.sourceOf(subscriptionId);
+    const { channels } = await source.provider.liveCatalogue();
+    const [primary, backup] = channels;
+    const channel = { subscriptionId, id: primary!.id };
+    const variants = [primary!.id, backup!.id];
+
+    const startNow = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(startNow);
+    onTestFinished(() => nowSpy.mockRestore());
+
+    // First open picks primary HLS (A); A fails with 404 and records failedAt(urlA) = startNow.
+    const first = await playback.open(channel, LINUX, { variants });
+    expect(first.format).toBe("hls");
+    const firstAnswer = await fetch(first.url);
+    expect(firstAnswer.status).toBe(404);
+    await firstAnswer.body?.cancel();
+    await playback.close(first.sessionId);
+    expect(primaryHits).toBe(1);
+
+    // Reopen falls back to MPEG-TS backup (B).
+    const second = await playback.open(channel, LINUX, { variants });
+    expect(second.format).toBe("mpegts");
+    const secondRead = await firstBytes(second.url);
+    expect(secondRead.status).toBe(200);
+
+    // A recording holds the account's sole connection on B's capture while the player closes.
+    const backupStream = await source.provider.liveStream(backup!.id);
+
+    const keyB = captureKey({
+      subscriptionId,
+      revision: source.revision,
+      channelId: channel.id,
+      variantId: backup!.id,
+      format: backupStream.format,
+      url: backupStream.url,
+      headers: backupStream.headers ?? {},
+    });
+
+    const recording = await coordination.hold(subscriptionId, Effect.succeed(1), false, keyB);
+    expect(recording.kind).toBe("held");
+    const recordAbort = new AbortController();
+
+    const recordResponse = await captures.request(
+      keyB,
+      "recording",
+      (signal) => source.provider.request(backupStream.url, { signal }, backupStream.url),
+      recordAbort.signal,
+    );
+
+    await recordResponse.body!.getReader().read();
+    secondRead.stop();
+    await playback.close(second.sessionId);
+    expect(captures.reading(keyB)).toBe(true);
+
+    try {
+      // Within two minutes of A failing, reopening still shares B's recording capture and
+      // resolves each variant only once even if the playlist would change on a second read.
+      nowSpy.mockReturnValue(startNow + 60_000);
+      const originalLiveStream = source.provider.liveStream.bind(source.provider);
+      const liveStreamCalls = new Map<string, number>();
+
+      const liveStreamSpy = vi
+        .spyOn(source.provider, "liveStream")
+        .mockImplementation(async (id, signal) => {
+          const count = (liveStreamCalls.get(id) ?? 0) + 1;
+          liveStreamCalls.set(id, count);
+          const stream = await originalLiveStream(id, signal);
+
+          return count > 1 && id === primary!.id
+            ? { ...stream, url: `${origin}/primary.m3u8?rotated=${count}` }
+            : stream;
+        });
+
+      const shared = await playback.open(channel, LINUX, { variants });
+      liveStreamSpy.mockRestore();
+      expect(liveStreamCalls.get(primary!.id)).toBe(1);
+      expect(liveStreamCalls.get(backup!.id)).toBe(1);
+      expect(shared.format).toBe("mpegts");
+      const sharedRead = await firstBytes(shared.url);
+      expect(sharedRead.status).toBe(200);
+      sharedRead.stop();
+      await playback.close(shared.sessionId);
+      expect(primaryHits).toBe(1);
+
+      // More than two minutes pass after A failed, with no other live channel opened since.
+      primaryReady = true;
+      nowSpy.mockReturnValue(startNow + 2 * 60_000 + 1_000);
+
+      // Reopening on Automatic must not admit as sharing B and then open A as a second connection.
+      await expect(playback.open(channel, LINUX, { variants })).rejects.toMatchObject({
+        error: { kind: "recording-holds" },
+      });
+      expect(primaryHits).toBe(1);
+    } finally {
+      recordAbort.abort();
+      await captures.idle("recording");
+
+      if (recording.kind === "held") recording.held.release();
     }
   });
 

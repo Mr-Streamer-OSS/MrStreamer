@@ -574,6 +574,7 @@ export const en = {
   "{count} days left": { one: "{count} day left", other: "{count} days left" },
   "Not reported": "Not reported",
   "{active} in use": "{active} in use",
+  "Up to {max}": "Up to {max}",
   "{active} of {max} in use": "{active} of {max} in use",
   "just now": "just now",
   "{minutes} min ago": "{minutes} min ago",
@@ -827,6 +828,8 @@ export const en = {
   "Services appear as details arrive from TMDB.": "Services appear as details arrive from TMDB.",
   "No genres for these titles.": "No genres for these titles.",
   "No streaming services for these titles here.": "No streaming services for these titles here.",
+  "Nothing here yet.": "Nothing here yet.",
+  "Where titles stream, from JustWatch.": "Where titles stream, from JustWatch.",
   "{language} subtitles": "{language} subtitles",
   "Hints from the provider's names, not verified picture quality.":
     "Hints from the provider's names, not verified picture quality.",
@@ -2050,6 +2053,8 @@ export const en = {
   "Removed when you save": "Removed when you save",
   Set: "Set",
   "Not set": "Not set",
+  // Verb button beside "No household PIN yet", paired with "Change" (unlike status "Set" / "Not set").
+  "householdPin.set": "Set",
   "Set PIN": "Set PIN",
   "Remove PIN": "Remove PIN",
   "Keep PIN": "Keep PIN",

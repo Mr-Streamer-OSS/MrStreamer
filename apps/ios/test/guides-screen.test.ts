@@ -1,5 +1,6 @@
 import { createRoot, document, Event } from "./dom.ts";
-import { formatDate } from "@mrstreamer/core/i18n";
+import { formatDate, setLanguage } from "@mrstreamer/core/i18n";
+import type { Locale } from "@mrstreamer/contracts/language";
 import type { HTMLInputElement } from "happy-dom";
 import * as React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -21,6 +22,7 @@ const scenario = vi.hoisted(() => ({
   statuses: new Map<string, Partial<GuideStatus>>(),
   ownIds: [] as string[],
   previews: new Map<string, unknown>(),
+  previewFailure: null as Error | null,
   channel: undefined as string | string[] | undefined,
   secrets: [] as { id: string; kind: "xtream" | "m3u"; label: string }[],
   retryable: true,
@@ -33,6 +35,7 @@ const stores = await vi.hoisted(async () => {
     links: store<readonly GuideLink[]>([]),
     mappings: store<ReadonlyMap<string, string>>(new Map()),
     failed: store(false),
+    snapshot: store(0),
   };
 });
 
@@ -165,8 +168,12 @@ vi.mock("../src/guide-sources.ts", async () => {
 
 vi.mock("../src/guide.ts", () => ({
   guide: {
-    subscribe: () => () => undefined,
-    getSnapshot: () => scenario.statuses,
+    subscribe: (listener: () => void) => stores.snapshot.subscribe(listener),
+    getSnapshot: () => {
+      stores.snapshot.get();
+
+      return scenario.statuses;
+    },
     status: (id: string): GuideStatus => ({
       availability: "unknown",
       activity: "idle",
@@ -176,7 +183,11 @@ vi.mock("../src/guide.ts", () => ({
       ...scenario.statuses.get(id),
     }),
     guideIdsOf: () => scenario.ownIds,
-    preview: async (_: string, id: string) => scenario.previews.get(id) ?? null,
+    preview: async (_: string, id: string) => {
+      if (scenario.previewFailure) throw scenario.previewFailure;
+
+      return scenario.previews.get(id) ?? null;
+    },
   },
 }));
 
@@ -203,7 +214,9 @@ afterEach(() => {
   scenario.statuses.clear();
   scenario.ownIds = [];
   scenario.previews.clear();
+  scenario.previewFailure = null;
   scenario.channel = undefined;
+  setLanguage({ locale: "en-US", formats: "en-US" });
   scenario.secrets = [];
   scenario.retryable = true;
 });
@@ -458,4 +471,60 @@ it("previews which guide answers a guide id, saves it, and clears back to Automa
   scenario.calls.length = 0;
   await screen.press("guide-map-clear");
   expect(scenario.calls).toEqual(["map home:1 null", "back"]);
+});
+
+it("shows a localized retryable error on Map channels preview read failure and keeps prior preview on refresh failure", async () => {
+  stores.links.set([
+    { id: "xmltv-a", origin: "https://a.example", name: "UK Freeview", locked: false },
+  ]);
+  scenario.previewFailure = new Error("disk");
+  const screen = await render(React.createElement(GuideMapEditor, { channelKey: "home:1" }));
+  await screen.type("guide-map-id", "BBC1.uk");
+
+  const expected: readonly [Locale, string, string][] = [
+    ["en-US", "The guide couldn't be read", "Try again"],
+    ["nl-NL", "De gids kon niet worden gelezen", "Opnieuw proberen"],
+    ["fr-FR", "Impossible de lire le guide", "Réessayer"],
+    ["de-DE", "Der Programmführer konnte nicht gelesen werden", "Erneut versuchen"],
+    ["es-ES", "No se pudo leer la guía", "Reintentar"],
+  ];
+
+  for (const [locale, message, retryLabel] of expected) {
+    await React.act(async () => setLanguage({ locale, formats: locale }));
+    expect(screen.text("guide-map-preview"), locale).toContain(message);
+    expect(screen.text("guide-map-preview"), locale).not.toContain(
+      "No guide has programmes for this id now",
+    );
+    expect(screen.text("guide-map-preview-retry"), locale).toBe(retryLabel);
+  }
+
+  await React.act(async () => setLanguage({ locale: "en-US", formats: "en-US" }));
+  scenario.previewFailure = null;
+  scenario.previews.set("BBC1.uk", {
+    guide: "xmltv-a",
+    listing: {
+      now: { start: AT, stop: 0, title: "EastEnders" },
+      next: null,
+    },
+  });
+  await screen.press("guide-map-preview-retry");
+  expect(screen.text("guide-map-preview")).toBe(
+    `From UK FreeviewNow  ${formatDate(AT, "time")}  EastEnders`,
+  );
+  expect(screen.text("guide-map-preview-retry")).toBeNull();
+
+  // If a later refresh for the same id fails, keep the valid preview visible with retry.
+  scenario.previewFailure = new Error("time");
+  await React.act(async () => {
+    scenario.statuses = new Map(scenario.statuses);
+    stores.snapshot.set((n) => n + 1);
+  });
+  expect(screen.text("guide-map-preview")).toContain("EastEnders");
+  expect(screen.text("guide-map-preview")).toContain("The guide couldn't be read");
+  expect(screen.text("guide-map-preview-retry")).toBe("Try again");
+
+  scenario.previewFailure = null;
+  await screen.press("guide-map-preview-retry");
+  expect(screen.text("guide-map-preview")).toContain("EastEnders");
+  expect(screen.text("guide-map-preview-retry")).toBeNull();
 });

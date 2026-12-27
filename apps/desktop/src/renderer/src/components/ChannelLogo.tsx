@@ -16,8 +16,10 @@ export function ChannelLogo({
   /** Initials without their own tile, for places that already tint the background. */
   plain?: boolean;
 }) {
-  const [failed, setFailed] = useState(false);
-  const box = cn("h-8 w-12 flex-none", className);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  if (failedUrl !== null && failedUrl !== channel.logoUrl) setFailedUrl(null);
+  const failed = failedUrl !== null && failedUrl === channel.logoUrl;
 
   if (channel.logoUrl && !failed) {
     return (
@@ -26,8 +28,8 @@ export function ChannelLogo({
         alt=""
         loading="lazy"
         draggable={false}
-        onError={() => setFailed(true)}
-        className={cn(box, "object-contain")}
+        onError={() => setFailedUrl(channel.logoUrl)}
+        className={cn("h-8 w-12 flex-none object-contain", className)}
       />
     );
   }
@@ -38,9 +40,9 @@ export function ChannelLogo({
   return (
     <span
       className={cn(
-        box,
-        "grid place-items-center font-bold tracking-wide",
+        "grid h-8 w-12 flex-none place-items-center font-bold tracking-wide",
         !plain && "rounded-lg text-[0.625rem]",
+        className,
       )}
       style={plain ? { color } : { background: `hsl(${hue} 32% 17%)`, color }}
     >

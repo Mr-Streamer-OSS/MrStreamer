@@ -657,7 +657,7 @@ describe("explicit title search fallback", () => {
         if (url.hostname === "api.subdl.com")
           return json({
             status: true,
-            results: [{ type: "movie" }],
+            results: [{ type: "movie", name: "Night Harbour", year: 2019 }],
             subtitles: [
               { language: "EN", url: "/subtitle/fallback.srt", release_name: "Night.Harbour" },
             ],
@@ -693,5 +693,72 @@ describe("explicit title search fallback", () => {
       expect(url.searchParams.has("tmdb_id")).toBe(false);
       expect(url.searchParams.has("file_name")).toBe(false);
     }
+  });
+
+  it("rejects broadened SubDL title matches for movies and episodes without a TMDB id", async () => {
+    let reply: Json = { status: true, results: [], subtitles: [] };
+    const client = subtitleServiceClient({ userAgent: "fixture", fetch: async () => json(reply) });
+    const movie = { kind: "movie" as const, title: "Night Harbour", year: 2019, languages: ["en"] };
+
+    const episode = {
+      kind: "episode" as const,
+      title: "Estuary Line",
+      season: 1,
+      episode: 2,
+      languages: ["en"],
+    };
+
+    const movieSub = [
+      { language: "EN", url: "/subtitle/movie.srt", release_name: "Night.Harbour" },
+    ];
+
+    const epSub = [
+      { language: "EN", season: 1, episode: 2, url: "/subtitle/ep.srt", release_name: "S01E02" },
+    ];
+
+    for (const bad of [
+      { type: "movie", name: "Another Film", year: 2019 },
+      { type: "movie", name: "Night Harbour", year: 2020 },
+      { type: "movie", name: "Night Harbour" },
+      { type: "movie" },
+    ]) {
+      reply = { status: true, results: [bad], subtitles: movieSub };
+      expect(await client.subdlSearch(keys.subdl, movie, signal())).toEqual([]);
+    }
+
+    reply = {
+      status: true,
+      results: [{ type: "movie", name: "night: harbour", year: 2019 }],
+      subtitles: movieSub,
+    };
+    expect(await client.subdlSearch(keys.subdl, movie, signal())).toHaveLength(1);
+
+    reply = {
+      status: true,
+      results: [{ type: "tv", name: "Different Show", year: 2021 }],
+      subtitles: epSub,
+    };
+    expect(await client.subdlSearch(keys.subdl, episode, signal())).toEqual([]);
+
+    reply = {
+      status: true,
+      results: [{ type: "tv", name: "Estuary Line", year: 2021 }],
+      subtitles: epSub,
+    };
+    expect(await client.subdlSearch(keys.subdl, episode, signal())).toHaveLength(1);
+
+    // A null `name` in a TMDB-id search response must not reject the reply as unavailable.
+    reply = {
+      status: true,
+      results: [{ tmdb_id: 123, type: "movie", name: null }],
+      subtitles: movieSub,
+    };
+    expect(
+      await client.subdlSearch(
+        keys.subdl,
+        { kind: "movie", tmdbId: 123, languages: ["en"] },
+        signal(),
+      ),
+    ).toHaveLength(1);
   });
 });

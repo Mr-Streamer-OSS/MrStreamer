@@ -653,4 +653,119 @@ describe("a Mac with Google Cast turned on", () => {
       expect(ipc.argsOf("output.connect")).toEqual([{ receiverId: "tv" }]);
     },
   );
+
+  it("removes a gone Cast receiver after 2 seconds even when unrelated output updates arrive", async () => {
+    const { Receivers } = await import("../../src/renderer/src/features/watch/Output.tsx");
+    const tvA: Receiver = { id: "tv-a", kind: "cast", name: "Living Room TV" };
+    const tvB: Receiver = { id: "tv-b", kind: "cast", name: "Kitchen TV" };
+    const tvC: Receiver = { id: "tv-c", kind: "cast", name: "Bedroom TV" };
+
+    vi.useFakeTimers();
+
+    try {
+      await act(async () => {
+        ipc.emit("output.changed", {
+          ...status({ kind: "local" }),
+          offers: ["cast"],
+          receivers: [tvA, tvB],
+        });
+      });
+
+      const root = createRoot(container);
+      unmount = () => act(() => root.unmount());
+      await act(async () => {
+        root.render(
+          createElement(Receivers, {
+            onDone: () => {},
+            onSystemList: () => {},
+          }),
+        );
+      });
+
+      expect(choices()).toEqual(["This computer", "Living Room TV", "Kitchen TV"]);
+
+      // Receiver A drops out at t=0: shown as disabled Gone.
+      await act(async () => {
+        ipc.emit("output.changed", {
+          ...status({ kind: "local" }),
+          offers: ["cast"],
+          receivers: [tvB],
+        });
+      });
+      expect(choices()).toContain("Living Room TVGone");
+
+      // At t=1000ms, an unrelated output update arrives (C appears) and B drops out.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+        ipc.emit("output.changed", {
+          ...status({ kind: "local" }),
+          offers: ["cast"],
+          receivers: [tvC],
+        });
+      });
+      expect(choices()).toContain("Living Room TVGone");
+      expect(choices()).toContain("Kitchen TVGone");
+
+      // At t=2100ms, A's 2s expiry has passed so A is gone from the list, while B still has ~900ms.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1100);
+      });
+      expect(choices()).not.toContain("Living Room TVGone");
+      expect(choices()).toContain("Kitchen TVGone");
+
+      // At t=3100ms, B's 2s expiry has passed too.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(choices()).not.toContain("Kitchen TVGone");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["receiver", "lost"] as const)(
+    "does not duplicate a retained %s Cast receiver as Gone when discovery drops it",
+    async (kind) => {
+      const { Receivers } = await import("../../src/renderer/src/features/watch/Output.tsx");
+      const tvA: Receiver = { id: "tv-a", kind: "cast", name: "Living Room TV" };
+
+      const activeOutput: Output =
+        kind === "receiver"
+          ? { kind: "receiver", receiver: tvA, volume: null, media: null, failure: null }
+          : { kind: "lost", receiver: tvA, failure: { kind: "unreachable" } };
+
+      await act(async () => {
+        ipc.emit("output.changed", {
+          ...status(activeOutput),
+          offers: ["cast"],
+          receivers: [tvA],
+        });
+      });
+
+      const root = createRoot(container);
+      unmount = () => act(() => root.unmount());
+      await act(async () => {
+        root.render(
+          createElement(Receivers, {
+            onDone: () => {},
+            onSystemList: () => {},
+          }),
+        );
+      });
+
+      expect(choices()).toEqual(["This computer", "Living Room TV"]);
+
+      // Discovery drops the retained receiver while it is still active/lost.
+      await act(async () => {
+        ipc.emit("output.changed", {
+          ...status(activeOutput),
+          offers: ["cast"],
+          receivers: [],
+        });
+      });
+
+      expect(choices()).toEqual(["This computer", "Living Room TV"]);
+      expect(choices()).not.toContain("Living Room TVGone");
+    },
+  );
 });

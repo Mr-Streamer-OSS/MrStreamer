@@ -345,6 +345,70 @@ describe("the list of subscriptions", () => {
     expect(ipc.argsOf("library.refresh")).toEqual([{ subscriptionId: holiday.id }]);
     expect(row("Holiday house")).toMatchObject({ buttons: ["Edit"], failure: null });
   });
+
+  it("includes the day when an outage started yesterday or earlier", async () => {
+    const now = new Date(2026, 9, 14, 9, 30, 0).getTime();
+    vi.setSystemTime(now);
+    const yesterday = new Date(2026, 9, 13, 14, 2, 0).getTime();
+    const earlier = new Date(2026, 9, 10, 14, 2, 0).getTime();
+
+    const { row } = await section([northline, holiday], {
+      catalogues: [
+        catalogueOf(northline, {
+          failure: { kind: "unreachable", server: northline.server, detail: "No answer." },
+          failedAt: earlier,
+        }),
+        catalogueOf(holiday, {
+          failure: { kind: "unreachable", server: holiday.server, detail: "No answer." },
+          failedAt: yesterday,
+        }),
+      ],
+    });
+
+    expect(row("Holiday house").failure).toBe(
+      `tv.sunhouse.example:8080 hasn't answered since ${pastTime(yesterday, now)}. Its lists are from then.`,
+    );
+    expect(row("Northline").failure).toBe(
+      `panel.northline.example hasn't answered since ${pastTime(earlier, now)}. Its lists are from then.`,
+    );
+  });
+
+  it("does not fabricate 0 in use when max connections is reported without active connections", async () => {
+    const withoutActive: SubscriptionSummary = {
+      ...northline,
+      id: "no-active",
+      name: "No active count",
+      account: {
+        state: "active",
+        expiresAt: null,
+        maxConnections: 2,
+        activeConnections: null,
+      },
+    };
+
+    const zeroActive: SubscriptionSummary = {
+      ...holiday,
+      id: "zero-active",
+      name: "Zero active count",
+      account: {
+        state: "active",
+        expiresAt: null,
+        maxConnections: 2,
+        activeConnections: 0,
+      },
+    };
+
+    const { row, click } = await section([withoutActive, zeroActive]);
+
+    await click(row("No active count").toggle);
+    const detailsWithout = row("No active count").element.querySelector('[role="region"]');
+    expect(detailsWithout?.textContent).toContain("ConnectionsUp to 2");
+    expect(detailsWithout?.textContent).not.toContain("0 of 2 in use");
+
+    await click(row("Zero active count").toggle);
+    const detailsZero = row("Zero active count").element.querySelector('[role="region"]');
+    expect(detailsZero?.textContent).toContain("Connections0 of 2 in use");
+  });
 });
 
 describe("adding a subscription", () => {

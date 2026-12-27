@@ -61,90 +61,9 @@ function within<T>(what: string, ms: number, pending: Promise<T>): Promise<T> {
   ]);
 }
 
-// The app, started from a folder that holds the stand-in where it looks for its AirPlay helper.
-const helper = await startFakeAirplayHelper();
-const desktop = fileURLToPath(new URL("../..", import.meta.url));
-
-const built = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")) as {
-  readonly productName: string;
-  readonly version: string;
-  readonly main: string;
-};
-
-const folder = join(work, "app");
-const standIn = join(folder, "vendor", "airplay", "mac-arm64", "MrStreamerAirPlay");
-
-mkdirSync(join(standIn, ".."), { recursive: true });
-
-symlinkSync(join(desktop, "out"), join(folder, "out"));
-
-writeFileSync(
-  join(folder, "package.json"),
-  JSON.stringify({
-    name: "mrstreamer",
-    productName: built.productName,
-    version: built.version,
-    type: "module",
-    main: built.main,
-  }),
-);
-
-writeFileSync(
-  standIn,
-  `#!/bin/sh\nexec ${[helper.helper, ...helper.args].map((part) => `'${part}'`).join(" ")}\n`,
-  { mode: 0o755 },
-);
-
-const provider = await startFakeProvider();
-const port = 20000 + Math.floor(Math.random() * 20000);
-
-const app = launch(executable, [`--inspect=${port + 1}`, "--use-mock-keychain", folder, ...rest], {
-  port,
-  profile: join(work, "profile"),
-});
-
-const main = await connect(port + 1, "node");
-
 /** The app's windows in its main process, for the inspector. */
 const WINDOWS = `process.getBuiltinModule("node:module")
   .createRequire(process.cwd() + "/")("electron").BrowserWindow.getAllWindows()`;
-
-/** Whether each of the app's windows shows, as the app itself says. */
-const windows = () => main.evaluate<boolean[]>(`${WINDOWS}.map((each) => each.isVisible())`);
-const fullScreen = () => main.evaluate<boolean>(`${WINDOWS}[0].isFullScreen()`);
-
-/**
- * Closes the window as its close button does. The focus the script lends the page for its keys
- * goes first: Chromium counts it as a capture, and never treats a captured page as hidden.
- */
-async function closeWindow(page: Page): Promise<void> {
-  await page.send("Emulation.setFocusEmulationEnabled", { enabled: false });
-  await main.evaluate(`${WINDOWS}[0]?.close()`);
-}
-
-const shows =
-  (...visible: boolean[]) =>
-  async () =>
-    JSON.stringify(await windows()) === JSON.stringify(visible);
-
-/** What a click on the app's Dock icon sends it: the reopen event. */
-function clickDock(): void {
-  execFileSync("osascript", [
-    "-l",
-    "JavaScript",
-    "-e",
-    `ObjC.import("Foundation");
-    $.NSAppleEventDescriptor.appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID(
-      0x61657674, 0x72617070,
-      $.NSAppleEventDescriptor.descriptorWithProcessIdentifier(${app.pid}), -1, 0
-    ).sendEventWithOptionsTimeoutError(1, 5, null);`,
-  ]);
-}
-
-const pages = async () =>
-  ((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string }[]).filter(
-    (target) => target.type === "page",
-  ).length;
 
 const output = async (page: Page) =>
   (
@@ -189,71 +108,173 @@ async function playEpisode(page: Page): Promise<void> {
   await page.evaluate(`${row}.click()`);
 }
 
-/**
- * The TV. It takes the app's next load, reads its playlists and fetches the piece it starts at,
- * as a TV's player does, and says it plays. `position` and `duration` are the stream's.
- */
-const served = { pieces: 0, refused: 0 };
-
-async function get(url: string): Promise<Buffer | null> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(25_000) }).catch(() => null);
-
-  if (!response?.ok) served.refused++;
-
-  return response?.ok ? Buffer.from(await response.arrayBuffer()) : null;
-}
-
-async function tvPlays(): Promise<{ url: string; position: number; duration: number }> {
-  const load = await within("the app sends the TV a stream", 40_000, helper.took("load"));
-  const segments = await segmentsOf(load.url, get);
-  const at = segments.find((each) => each.start + each.length > load.position) ?? segments[0];
-
-  if (at && (await get(at.url))) served.pieces++;
-  const last = segments.at(-1);
-  const duration = last ? last.start + last.length : 0;
-  helper.status("playing", load.position, duration);
-
-  return { url: load.url, position: load.position, duration };
-}
-
-/** Opens the system's list from the player, as O does, and has the viewer pick the TV there. */
-async function chooseTv(page: Page): Promise<void> {
-  await key(page, "o", 79);
-  await within("the app opens Apple's list", 20_000, helper.took("showPicker"));
-  helper.choose();
-}
-
+let helper: Awaited<ReturnType<typeof startFakeAirplayHelper>> | null = null;
+let provider: Awaited<ReturnType<typeof startFakeProvider>> | null = null;
+let app: ReturnType<typeof launch> | null = null;
+let main: Page | null = null;
 let broke = false;
 
 /** The app's window, as far as the script got, for what it showed when a step failed. */
 let opened: Page | null = null;
 
 try {
-  let page = await connect(port);
+  // The app, started from a folder that holds the stand-in where it looks for its AirPlay helper.
+  const activeHelper = await startFakeAirplayHelper();
+  helper = activeHelper;
+  const desktop = fileURLToPath(new URL("../..", import.meta.url));
+
+  const built = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")) as {
+    readonly productName: string;
+    readonly version: string;
+    readonly main: string;
+  };
+
+  const folder = join(work, "app");
+  const standIn = join(folder, "vendor", "airplay", "mac-arm64", "MrStreamerAirPlay");
+
+  mkdirSync(join(standIn, ".."), { recursive: true });
+
+  symlinkSync(join(desktop, "out"), join(folder, "out"));
+
+  writeFileSync(
+    join(folder, "package.json"),
+    JSON.stringify({
+      name: "mrstreamer",
+      productName: built.productName,
+      version: built.version,
+      type: "module",
+      main: built.main,
+    }),
+  );
+
+  writeFileSync(
+    standIn,
+    `#!/bin/sh\nexec ${[activeHelper.helper, ...activeHelper.args].map((part) => `'${part}'`).join(" ")}\n`,
+    { mode: 0o755 },
+  );
+
+  const activeProvider = await startFakeProvider();
+  provider = activeProvider;
+  const port = 20000 + Math.floor(Math.random() * 20000);
+
+  const activeApp = launch(
+    executable,
+    [`--inspect=${port + 1}`, "--use-mock-keychain", folder, ...rest],
+    {
+      port,
+      profile: join(work, "profile"),
+    },
+  );
+
+  app = activeApp;
+
+  // An app that can't start, as from a wrong path, rejects before connect waits on its inspector.
+  await new Promise<void>((resolve, reject) => {
+    activeApp.once("spawn", resolve);
+    activeApp.once("error", reject);
+  });
+
+  const activeMain = await connect(port + 1, "node", { app: activeApp });
+  main = activeMain;
+
+  /** Whether each of the app's windows shows, as the app itself says. */
+  const windows = () =>
+    activeMain.evaluate<boolean[]>(`${WINDOWS}.map((each) => each.isVisible())`);
+
+  const fullScreen = () => activeMain.evaluate<boolean>(`${WINDOWS}[0].isFullScreen()`);
+
+  /**
+   * Closes the window as its close button does. The focus the script lends the page for its keys
+   * goes first: Chromium counts it as a capture, and never treats a captured page as hidden.
+   */
+  async function closeWindow(page: Page): Promise<void> {
+    await page.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+    await activeMain.evaluate(`${WINDOWS}[0]?.close()`);
+  }
+
+  const shows =
+    (...visible: boolean[]) =>
+    async () =>
+      JSON.stringify(await windows()) === JSON.stringify(visible);
+
+  /** What a click on the app's Dock icon sends it: the reopen event. */
+  function clickDock(): void {
+    execFileSync("osascript", [
+      "-l",
+      "JavaScript",
+      "-e",
+      `ObjC.import("Foundation");
+      $.NSAppleEventDescriptor.appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID(
+        0x61657674, 0x72617070,
+        $.NSAppleEventDescriptor.descriptorWithProcessIdentifier(${activeApp.pid}), -1, 0
+      ).sendEventWithOptionsTimeoutError(1, 5, null);`,
+    ]);
+  }
+
+  const pages = async () =>
+    (
+      (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string }[]
+    ).filter((target) => target.type === "page").length;
+
+  /**
+   * The TV. It takes the app's next load, reads its playlists and fetches the piece it starts at,
+   * as a TV's player does, and says it plays. `position` and `duration` are the stream's.
+   */
+  const served = { pieces: 0, refused: 0 };
+
+  async function get(url: string): Promise<Buffer | null> {
+    const response = await fetch(url, { signal: AbortSignal.timeout(25_000) }).catch(() => null);
+
+    if (!response?.ok) served.refused++;
+
+    return response?.ok ? Buffer.from(await response.arrayBuffer()) : null;
+  }
+
+  async function tvPlays(): Promise<{ url: string; position: number; duration: number }> {
+    const load = await within("the app sends the TV a stream", 40_000, activeHelper.took("load"));
+    const segments = await segmentsOf(load.url, get);
+    const at = segments.find((each) => each.start + each.length > load.position) ?? segments[0];
+
+    if (at && (await get(at.url))) served.pieces++;
+    const last = segments.at(-1);
+    const duration = last ? last.start + last.length : 0;
+    activeHelper.status("playing", load.position, duration);
+
+    return { url: load.url, position: load.position, duration };
+  }
+
+  /** Opens the system's list from the player, as O does, and has the viewer pick the TV there. */
+  async function chooseTv(page: Page): Promise<void> {
+    await key(page, "o", 79);
+    await within("the app opens Apple's list", 20_000, activeHelper.took("showPicker"));
+    activeHelper.choose();
+  }
+
+  let page = await connect(port, "page", { app: activeApp });
   opened = page;
   await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await login(page, provider);
+  await login(page, activeProvider);
 
   // An episode plays here. Closing the window while a connect to a TV is still under way closes
   // it: the stream ends and the connect is given up.
   await playEpisode(page);
   await waitFor(async () => (await clock(page)) > 0.5, 30_000);
   await key(page, "o", 79);
-  await within("the app opens Apple's list", 20_000, helper.took("showPicker"));
+  await within("the app opens Apple's list", 20_000, activeHelper.took("showPicker"));
   await waitFor(says(page, "Connecting over AirPlay"), 10_000);
   await closeWindow(page);
   await waitFor(shows(), 10_000);
-  await within("the app closes Apple's list", 10_000, helper.took("hidePicker"));
-  await waitFor(async () => provider.activeStreams() === 0, 10_000).catch(() => {});
+  await within("the app closes Apple's list", 10_000, activeHelper.took("hidePicker"));
+  await waitFor(async () => activeProvider.activeStreams() === 0, 10_000).catch(() => {});
   check(
-    provider.activeStreams() === 0,
+    activeProvider.activeStreams() === 0,
     "Closing the window while it plays here ends the stream and a connect under way",
-    `${provider.activeStreams()} open`,
+    `${activeProvider.activeStreams()} open`,
   );
   clickDock();
   await waitFor(shows(true), 15_000);
   page.close();
-  page = await connect(port);
+  page = await connect(port, "page", { app: activeApp });
   opened = page;
   await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await waitFor(() => page.evaluate<boolean>("!!document.querySelector('header')"), 30_000);
@@ -271,8 +292,8 @@ try {
   const closedAt = Date.now();
   await waitFor(shows(false), 10_000);
   await click(page, "Pause");
-  await within("the page pauses the TV", 10_000, helper.took("pause"));
-  helper.status("paused", first.position, first.duration);
+  await within("the page pauses the TV", 10_000, activeHelper.took("pause"));
+  activeHelper.status("paused", first.position, first.duration);
   await waitFor(onTv(page, "Paused"), 10_000);
   const paused = await session(page);
   check(
@@ -282,21 +303,21 @@ try {
   );
   await delay(Math.max(0, closedAt + 70_000 - Date.now()));
   await click(page, "Play");
-  await within("the page plays the TV on", 10_000, helper.took("play"));
-  helper.status("playing", first.position, first.duration);
+  await within("the page plays the TV on", 10_000, activeHelper.took("play"));
+  activeHelper.status("playing", first.position, first.duration);
   await waitFor(onTv(page, "Playing"), 10_000);
   const pieces = served.pieces;
   const [next] = (await segmentsOf(first.url, get)).slice(1);
 
   if (next && (await get(next.url))) served.pieces++;
   check(
-    served.pieces > pieces && provider.activeStreams() <= 1,
+    served.pieces > pieces && activeProvider.activeStreams() <= 1,
     "The app serves the TV with the window closed, on the one connection",
-    `${provider.activeStreams()} open`,
+    `${activeProvider.activeStreams()} open`,
   );
 
   // The TV plays to the end: the next episode starts there after the ten seconds, unseen.
-  helper.status("ended", first.duration, first.duration);
+  activeHelper.status("ended", first.duration, first.duration);
   const ended = Date.now();
   await tvPlays();
   const waited = (Date.now() - ended) / 1000;
@@ -322,7 +343,7 @@ try {
 
   // Closed again, from full screen, which it leaves first: macOS shows a black screen in place
   // of a full-screen window that hides.
-  await main.evaluate(`${WINDOWS}[0].setFullScreen(true)`);
+  await activeMain.evaluate(`${WINDOWS}[0].setFullScreen(true)`);
   await waitFor(fullScreen, 15_000);
   await closeWindow(page);
   await waitFor(async () => !(await fullScreen()) && (await shows(false)()), 15_000).catch(
@@ -334,18 +355,18 @@ try {
   );
 
   // The TV lets go: the window closes for good, and nothing plays here unseen.
-  helper.external(false);
+  activeHelper.external(false);
   await waitFor(shows(), 15_000);
   await delay(3000);
   check(
-    provider.activeStreams() === 0 && (await pages()) === 0,
+    activeProvider.activeStreams() === 0 && (await pages()) === 0,
     "A TV that lets go with the window closed closes it, and nothing plays here",
-    `${provider.activeStreams()} open`,
+    `${activeProvider.activeStreams()} open`,
   );
   clickDock();
   await waitFor(shows(true), 15_000);
   page.close();
-  page = await connect(port);
+  page = await connect(port, "page", { app: activeApp });
   opened = page;
   await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await waitFor(() => page.evaluate<boolean>("!!document.querySelector('header')"), 30_000);
@@ -359,14 +380,14 @@ try {
   await closeWindow(page);
   await waitFor(shows(false), 10_000);
   page.close();
-  main.close();
+  activeMain.close();
   const asked = Date.now();
 
   const exited = new Promise<number>((resolve) =>
-    app.once("exit", () => resolve(Date.now() - asked)),
+    activeApp.once("exit", () => resolve(Date.now() - asked)),
   );
 
-  app.kill("SIGTERM");
+  activeApp.kill("SIGTERM");
   const took = await Promise.race([exited, delay(10_000).then(() => null)]);
 
   const gone = await fetch(last.url).then(
@@ -379,14 +400,17 @@ try {
   // hold that connection until it quits, so the count at the exit says only how long ago it
   // closed. It is read once the provider let go, or two seconds on, when whatever still holds
   // the connection has outlived the app.
-  const open = provider.activeStreams();
-  await waitFor(async () => provider.activeStreams() === 0, 2000).catch(() => {});
+  const open = activeProvider.activeStreams();
+  await waitFor(async () => activeProvider.activeStreams() === 0, 2000).catch(() => {});
   check(
-    app.exitCode === 0 && gone && helper.running().length === 0 && provider.activeStreams() === 0,
+    activeApp.exitCode === 0 &&
+      gone &&
+      activeHelper.running().length === 0 &&
+      activeProvider.activeStreams() === 0,
     "Quitting with the window closed ends the TV's playback and the app",
     took === null
       ? "still running after 10 s"
-      : `${took} ms, exit code ${app.exitCode}, ${open} open at the exit, ${provider.activeStreams()} after`,
+      : `${took} ms, exit code ${activeApp.exitCode}, ${open} open at the exit, ${activeProvider.activeStreams()} after`,
   );
   check(
     served.refused === 0,
@@ -406,16 +430,29 @@ try {
   const status = opened ? await output(opened).catch(() => null) : null;
   console.error(`     The window showed: ${view ?? "nothing"}`);
   console.error(
-    `     Output ${status?.kind ?? "unknown"}, the helper's last commands: ${helper.commands
-      .slice(-6)
-      .map((command) => command.cmd)
-      .join(", ")}`,
+    `     Output ${status?.kind ?? "unknown"}, the helper's last commands: ${
+      helper
+        ? helper.commands
+            .slice(-6)
+            .map((command) => command.cmd)
+            .join(", ")
+        : "none"
+    }`,
   );
   broke = true;
 } finally {
-  app.kill("SIGKILL");
-  await helper.close();
-  await provider.close();
+  opened?.close();
+  main?.close();
+  app?.kill("SIGKILL");
+  const cleanup = await Promise.allSettled([helper?.close(), provider?.close()]);
+
+  for (const result of cleanup) {
+    if (result.status === "rejected") {
+      console.error(`FAIL cleanup: ${String(result.reason)}`);
+      broke = true;
+    }
+  }
+
   await delay(1000);
   rmSync(work, { recursive: true, force: true, maxRetries: 5 });
 }

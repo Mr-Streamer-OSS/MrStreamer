@@ -1,9 +1,10 @@
 import type { Json } from "@mrstreamer/contracts/json";
 // The live and catch-up addresses the Xtream adapter gives each app's player: MPEG-TS for the
 // desktop app's, HLS for AVPlayer on iOS. Panels serve both from the same login.
-import { afterEach, describe, expect, it } from "vitest";
+import { AppFailure } from "@mrstreamer/contracts/errors";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLanguage } from "../src/i18n.ts";
-import { describeNetworkError, httpsUnavailable, xtreamProvider } from "../src/xtream.ts";
+import { bodySize, describeNetworkError, httpsUnavailable, xtreamProvider } from "../src/xtream.ts";
 import { defined } from "../src/defined.ts";
 
 const account = { server: "http://panel.test:8080", username: "fixture user", password: "p/w" };
@@ -23,6 +24,106 @@ describe("Xtream live streams", () => {
     expect(await provider.liveStream("1001")).toEqual({
       url: "http://panel.test:8080/live/fixture%20user/p%2Fw/1001.m3u8",
       format: "hls",
+    });
+  });
+});
+
+describe("Xtream lists read a piece at a time", () => {
+  /** What the apps with one JS thread do, telling `paused` of each pause between steps. */
+  function paced(answer: string, paused = () => {}) {
+    const provider = xtreamProvider(account, {
+      userAgent: "fixture",
+      fetch: async (input) => {
+        const action = new URL(String(input)).searchParams.get("action") ?? "";
+
+        return new Response(action === "get_live_streams" ? answer : "[]");
+      },
+      inTasks: async (steps) => {
+        for (;;) {
+          const next = steps.next();
+
+          if (next.done) return next.value;
+          paused();
+        }
+      },
+    });
+
+    return provider;
+  }
+
+  const whole = (answer: string) =>
+    xtreamProvider(account, {
+      userAgent: "fixture",
+      fetch: async (input) =>
+        new Response(String(input).includes("get_live_streams") ? answer : "[]"),
+    });
+
+  const plot = "x".repeat(2000);
+
+  const list = (name: (at: number) => string, more: Readonly<Record<string, Json>> = {}) =>
+    Array.from({ length: 1000 }, (_, at) => ({ stream_id: at, plot, name: name(at), ...more }));
+
+  it.each([
+    ["plain rows", JSON.stringify(list((at) => `News ${at}`))],
+    ["names that look like the end of a row", JSON.stringify(list(() => 'A},{"stream_id":1},{B'))],
+    [
+      "such a name after many plain rows",
+      JSON.stringify([
+        ...list(String).slice(0, 600),
+        ...list(() => `${"A".repeat(300_000)}},{B`).slice(0, 2),
+        ...list(String),
+      ]),
+    ],
+    [
+      "rows holding lists of their own",
+      JSON.stringify(list(String, { tags: [{ a: plot }, { b: plot }] })),
+    ],
+    ["rows written with spaces", JSON.stringify(list(String), null, 1)],
+    ["an object keyed by index", JSON.stringify({ ...list(String) })],
+    ["a list holding more than rows", JSON.stringify([...list(String), 7, null, ...list(String)])],
+  ])("reads %s as in one go", async (_, answer) => {
+    const read = await paced(answer).liveCatalogue();
+    expect(read.channels.length).toBeGreaterThanOrEqual(1000);
+    expect(read).toEqual(await whole(answer).liveCatalogue());
+  });
+
+  it("pauses between the pieces of a long list, never parsing most of it in one step", async () => {
+    const answer = JSON.stringify(list((at) => `News ${at}`));
+    const parse = vi.spyOn(JSON, "parse");
+    const steps: number[] = [];
+
+    const step = () => {
+      steps.push(parse.mock.calls.reduce((length, [text]) => length + text.length, 0));
+      parse.mockClear();
+    };
+
+    try {
+      await paced(answer, step).liveCatalogue();
+      step();
+      expect(steps.reduce((all, length) => all + length, 0)).toBeGreaterThan(2_000_000);
+      expect(Math.max(...steps)).toBeLessThan(300_000);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it.each([
+    ["cut short", (answer: string) => answer.slice(0, -5000)],
+    [
+      "broken in the middle",
+      (answer: string) => `${answer.slice(0, 900_000)}"${answer.slice(900_000)}`,
+    ],
+    ["followed by something else", (answer: string) => `${answer}<html>`],
+  ])("refuses a list %s", async (_, broken) => {
+    const answer = broken(JSON.stringify(list(String)));
+
+    const failure = await whole(answer)
+      .liveCatalogue()
+      .catch((cause: unknown) => cause);
+
+    expect(failure).toBeInstanceOf(AppFailure);
+    await expect(paced(answer).liveCatalogue()).rejects.toMatchObject({
+      error: (failure as AppFailure).error,
     });
   });
 });
@@ -245,5 +346,60 @@ describe("describeNetworkError and httpsUnavailable", () => {
     expect(
       httpsUnavailable({ kind: "unreachable", server: "https://panel.example.invalid", detail }),
     ).toBe(true);
+  });
+});
+
+describe("Xtream numeric header and account fields", () => {
+  it("treats whitespace-only active_cons, max_connections and exp_date as unknown instead of 0", async () => {
+    const provider = xtreamProvider(account, {
+      userAgent: "fixture",
+      fetch: async () =>
+        Response.json({
+          user_info: {
+            auth: 1,
+            status: "Active",
+            exp_date: "   ",
+            max_connections: "\t ",
+            active_cons: "   ",
+          },
+        }),
+    });
+
+    expect(await provider.authenticate()).toEqual({
+      state: "active",
+      expiresAt: null,
+      maxConnections: null,
+      activeConnections: null,
+    });
+  });
+
+  it("still parses trimmed integer strings including zero", async () => {
+    const provider = xtreamProvider(account, {
+      userAgent: "fixture",
+      fetch: async () =>
+        Response.json({
+          user_info: {
+            auth: 1,
+            status: "Active",
+            exp_date: " 1800000000 ",
+            max_connections: " 2 ",
+            active_cons: " 0 ",
+          },
+        }),
+    });
+
+    expect(await provider.authenticate()).toEqual({
+      state: "active",
+      expiresAt: new Date(1_800_000_000 * 1000).toISOString(),
+      maxConnections: 2,
+      activeConnections: 0,
+    });
+  });
+
+  it("treats empty or whitespace-only Content-Length headers as unknown instead of 0", () => {
+    expect(bodySize(new Response("", { headers: { "content-length": "" } }))).toBeNull();
+    expect(bodySize(new Response("", { headers: { "content-length": "   " } }))).toBeNull();
+    expect(bodySize(new Response("", { headers: { "content-length": "0" } }))).toBe(0);
+    expect(bodySize(new Response("", { headers: { "content-length": " 42 " } }))).toBe(42);
   });
 });

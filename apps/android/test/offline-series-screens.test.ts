@@ -441,3 +441,212 @@ it.each(["tab", "downloads", "watch", "offline", "season", "tablet"])(
     }
   },
 );
+
+it("isolates season download controllers when switching tabs with the same caller key", async () => {
+  const s = await series();
+  const base = s.details.seasons.flatMap((season) => season.episodes);
+
+  const season1Episodes = [
+    { ...base[0]!, id: "s1e1", season: 1, episode: 1, title: "S1 E1" },
+    { ...base[0]!, id: "s1e2", season: 1, episode: 2, title: "S1 E2" },
+  ];
+
+  const season2Episodes = [
+    { ...base[1]!, id: "s2e1", season: 2, episode: 1, title: "S2 E1" },
+    { ...base[1]!, id: "s2e2", season: 2, episode: 2, title: "S2 E2" },
+  ];
+
+  const details = {
+    ...s.details,
+    seasons: [
+      { ...s.details.seasons[0]!, number: 1, episodes: season1Episodes },
+      { ...s.details.seasons[1]!, number: 2, episodes: season2Episodes },
+    ],
+  };
+
+  const containers = new Map<string, string>([
+    ["s1e1", "mp4"],
+    ["s1e2", "mp4"],
+    ["s2e1", "mp4"],
+    ["s2e2", "mp4"],
+  ]);
+
+  const pending: Array<(value: string) => void> = [];
+
+  const { admitted } = owner(
+    [],
+    () =>
+      new Promise((resolve) => {
+        pending.push(resolve);
+      }),
+  );
+
+  // Matches Details in screens.tsx: key stays on the series while `season` changes between tabs.
+  const screen = (season: number) =>
+    createElement(
+      SeriesDownloadScope,
+      null,
+      createElement(SeriesDownloadRow, {
+        key: s.details.title.key,
+        details,
+        version: s.title,
+        containers,
+        seasonLabel,
+        versionLabel: "Full HD",
+        sourceLabel: "Source",
+        reader: () => reader,
+        season,
+      }),
+    );
+
+  const shown = show(screen(1));
+
+  const selectSeason = (season: number) =>
+    act(async () =>
+      root?.render(createElement(Fragment, null, screen(season), createElement(SeriesDialogs))),
+    );
+
+  await press(shown, "Download remaining");
+  await press(shown, "Download 2 episodes");
+  await vi.waitFor(() => expect(admitted).toHaveLength(1));
+  expect(shown.textContent).toContain("Adding 1 of 2");
+  expect(shown.textContent).toContain("Cancel remaining");
+
+  // Switch to Season 2 (never opened before) while Season 1 is still adding.
+  await selectSeason(2);
+  expect(shown.textContent).not.toContain("Adding");
+  expect(shown.textContent).not.toContain("Cancel remaining");
+  expect(shown.textContent).toContain("2 episodes");
+
+  const downloadSeason2 = Array.from(shown.querySelectorAll("button")).find(
+    (b) => (b.getAttribute("aria-label") ?? b.textContent) === "Download remaining",
+  );
+
+  expect(downloadSeason2?.disabled).toBe(true);
+
+  // Switching back to Season 1 still shows Season 1's active run.
+  await selectSeason(1);
+  expect(shown.textContent).toContain("Adding 1 of 2");
+  expect(shown.textContent).toContain("Cancel remaining");
+
+  // Finish Season 1 cleanly.
+  await act(async () => pending.shift()?.("added"));
+  await vi.waitFor(() => expect(admitted).toHaveLength(2));
+  await act(async () => pending.shift()?.("added"));
+  await vi.waitFor(() => expect(dialog(shown)).toContain("2 queued."));
+  await press(shown, "OK");
+
+  // Now Season 2 has its own independent controller.
+  await selectSeason(2);
+  await press(shown, "Download remaining");
+  await press(shown, "Download 2 episodes");
+  await vi.waitFor(() => expect(admitted).toHaveLength(3));
+  expect(shown.textContent).toContain("Adding 1 of 2");
+
+  // Season 1 does not show Season 2's active run.
+  await selectSeason(1);
+  expect(shown.textContent).not.toContain("Adding");
+  expect(shown.textContent).not.toContain("Cancel remaining");
+
+  // Cancel Season 2 from Season 2's row and finish cleanly.
+  await selectSeason(2);
+  await press(shown, "Cancel remaining");
+  await act(async () => pending.shift()?.("added"));
+  await vi.waitFor(() => expect(dialog(shown)).toContain("1 queued. Cancelled before 1 episode."));
+  await press(shown, "OK");
+});
+
+it("preserves Retry failed for Season 1 after switching to Season 2 and back", async () => {
+  const s = await series();
+  const base = s.details.seasons.flatMap((season) => season.episodes);
+
+  const season1Episodes = [
+    { ...base[0]!, id: "s1e1", season: 1, episode: 1, title: "S1 E1" },
+    { ...base[0]!, id: "s1e2", season: 1, episode: 2, title: "S1 E2" },
+  ];
+
+  const season2Episodes = [
+    { ...base[1]!, id: "s2e1", season: 2, episode: 1, title: "S2 E1" },
+    { ...base[1]!, id: "s2e2", season: 2, episode: 2, title: "S2 E2" },
+  ];
+
+  const details = {
+    ...s.details,
+    seasons: [
+      { ...s.details.seasons[0]!, number: 1, episodes: season1Episodes },
+      { ...s.details.seasons[1]!, number: 2, episodes: season2Episodes },
+    ],
+  };
+
+  const containers = new Map<string, string>([
+    ["s1e1", "mp4"],
+    ["s1e2", "mp4"],
+    ["s2e1", "mp4"],
+    ["s2e2", "mp4"],
+  ]);
+
+  const pending: Array<{
+    resolve(value: string): void;
+    reject(reason: Error): void;
+  }> = [];
+
+  const { admitted } = owner(
+    [],
+    () =>
+      new Promise<string>((resolve, reject) => {
+        pending.push({ resolve, reject });
+      }),
+  );
+
+  const screen = (season: number) =>
+    createElement(
+      SeriesDownloadScope,
+      null,
+      createElement(SeriesDownloadRow, {
+        key: s.details.title.key,
+        details,
+        version: s.title,
+        containers,
+        seasonLabel,
+        versionLabel: "Full HD",
+        sourceLabel: "Source",
+        reader: () => reader,
+        season,
+      }),
+    );
+
+  const shown = show(screen(1));
+
+  const selectSeason = (season: number) =>
+    act(async () =>
+      root?.render(createElement(Fragment, null, screen(season), createElement(SeriesDialogs))),
+    );
+
+  await press(shown, "Download remaining");
+  await press(shown, "Download 2 episodes");
+  await vi.waitFor(() => expect(admitted).toHaveLength(1));
+
+  // Round-trip Season 1 -> Season 2 -> Season 1 while Season 1 is still running.
+  await selectSeason(2);
+  expect(shown.textContent).not.toContain("Adding");
+  await selectSeason(1);
+  expect(shown.textContent).toContain("Adding 1 of 2");
+
+  // First episode succeeds, second fails -> Retry failed must still be offered.
+  await act(async () => pending.shift()?.resolve("added"));
+  await vi.waitFor(() => expect(admitted).toHaveLength(2));
+  await act(async () => pending.shift()?.reject(new Error("network")));
+  await vi.waitFor(() => expect(dialog(shown)).toContain("1 queued. 1 failed."));
+  expect(dialog(shown)).toContain("Retry failed");
+
+  // Retry failed opens Season 1's review for only the failed episode and retries it on Season 1.
+  await press(shown, "Retry failed");
+  await vi.waitFor(() => expect(dialog(shown)).toContain("Download Season 1?"));
+  expect(dialog(shown)).toContain("1 episode");
+  await press(shown, "Download 1 episode");
+  await vi.waitFor(() => expect(admitted).toHaveLength(3));
+  expect(admitted[2]).toBe(admitted[1]);
+  await act(async () => pending.shift()?.resolve("added"));
+  await vi.waitFor(() => expect(dialog(shown)).toContain("1 queued."));
+  await press(shown, "OK");
+});

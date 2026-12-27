@@ -18,6 +18,7 @@ type ScreenOptions = {
 const scenario = vi.hoisted(() => ({
   /** The options a screen set on its top bar, newest last. */
   options: [] as ScreenOptions[],
+  params: { id: "fflate@0.8.2" } as Record<string, string | undefined>,
 }));
 
 vi.mock("expo-file-system", () => import("./native-files.ts"));
@@ -26,11 +27,20 @@ vi.mock("react-native", async () => (await import("./react-native.ts")).reactNat
 
 vi.mock("expo-symbols", () => ({ SymbolView: () => null }));
 
-vi.mock("expo-router", () => ({
-  useLocalSearchParams: () => ({ id: "fflate@0.8.2" }),
-  useNavigation: () => ({
+vi.mock("expo-router", () => {
+  const navigation = {
     setOptions: (options: ScreenOptions) => scenario.options.push(options),
-  }),
+  };
+
+  return {
+    useLocalSearchParams: () => scenario.params,
+    useNavigation: () => navigation,
+  };
+});
+
+vi.mock("../src/guides-screen.tsx", () => ({
+  GuideMapScreen: () => null,
+  GuideMapEditor: () => null,
 }));
 
 vi.mock("../src/open-link.ts", () => ({ openLink: () => undefined }));
@@ -56,6 +66,10 @@ vi.mock("../src/licences.ts", () => ({
 }));
 
 const { default: Diagnostics } = await import("../src/app/(tabs)/(home)/diagnostics.tsx");
+const { default: GuideMap } = await import("../src/app/(tabs)/(home)/guide-map.tsx");
+const { default: FilmsGuideMap } = await import("../src/app/(tabs)/films/guide-map.tsx");
+const { default: LiveGuideMap } = await import("../src/app/(tabs)/live/guide-map.tsx");
+const { default: SeriesGuideMap } = await import("../src/app/(tabs)/series/guide-map.tsx");
 const { default: Licence } = await import("../src/app/(tabs)/(home)/licence.tsx");
 
 let container: ReturnType<typeof document.createElement>;
@@ -80,6 +94,7 @@ afterEach(() => {
   if (root) React.act(() => root!.unmount());
   root = null;
   scenario.options.length = 0;
+  scenario.params = { id: "fflate@0.8.2" };
   setLanguage({ locale: "en-US", formats: "en-US" });
 });
 
@@ -121,4 +136,33 @@ it("labels a licence in the language and keeps its names, versions and paths", (
     "Aangepast door, apps/ios/patches/fflate.patch",
     "Broncode",
   ]);
+});
+
+it("titles Map channels in the interface language and updates when the language changes", () => {
+  expect([FilmsGuideMap, LiveGuideMap, SeriesGuideMap]).toEqual([GuideMap, GuideMap, GuideMap]);
+  scenario.params = {};
+  speak("nl-NL");
+  open(React.createElement(GuideMap));
+  expect(latest()["title"]).toBe("Zenders toewijzen");
+
+  speak("fr-FR");
+  expect(latest()["title"]).toBe("Attribuer les chaînes");
+
+  speak("de-DE");
+  expect(latest()["title"]).toBe("Sender zuordnen");
+
+  speak("es-ES");
+  expect(latest()["title"]).toBe("Asignar canales");
+
+  speak("en-US");
+  expect(latest()["title"]).toBe("Map channels");
+
+  // One channel's editor clears the bar title for its own large title.
+  if (root) React.act(() => root!.unmount());
+  root = null;
+  scenario.options.length = 0;
+  scenario.params = { channel: "a:1" };
+  speak("nl-NL");
+  open(React.createElement(GuideMap));
+  expect(latest()["title"]).toBe("");
 });

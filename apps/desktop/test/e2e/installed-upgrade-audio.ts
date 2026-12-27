@@ -1,3 +1,4 @@
+import { type as arkType } from "arktype";
 import { randomUUID } from "node:crypto";
 import type { Result } from "../../../../packages/contracts/src/errors.ts";
 import type { Preferences } from "../../../../packages/contracts/src/preferences.ts";
@@ -54,8 +55,21 @@ interface AudioEvidence {
   error?: string;
 }
 
-const errorText = (cause: unknown) =>
-  cause instanceof Error ? (cause.stack ?? cause.message) : String(cause);
+const errorText = (cause: unknown): string => {
+  if (cause instanceof Error) return cause.stack ?? cause.message;
+
+  if (arkType.keywords.string.root.allows(cause)) return cause;
+
+  if (arkType.keywords.object.root.allows(cause)) {
+    try {
+      return JSON.stringify(cause);
+    } catch {
+      return String(cause);
+    }
+  }
+
+  return String(cause);
+};
 
 /** Restore only stable's Dutch seed, observing its native input through the public save check. */
 export async function restoreAudioInput(
@@ -225,7 +239,7 @@ export async function restoreAudioInput(
 
       key.completedAt = Date.now();
 
-      if (reply.error) throw new Error(`Restore Audio in ${type}: ${String(reply.error)}`);
+      if (reply.error) throw new Error(`Restore Audio in ${type}: ${errorText(reply.error)}`);
     }
 
     const tab: AudioEvidence["keys"][number] = { at: Date.now(), type: "press", key: "Tab" };

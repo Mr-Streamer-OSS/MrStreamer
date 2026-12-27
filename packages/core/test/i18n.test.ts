@@ -214,6 +214,19 @@ describe("messages", () => {
       ".",
     ]);
   });
+
+  it("distinguishes the household PIN Set action verb from the Set status adjective", () => {
+    expect(translate("en-US", "householdPin.set")).toBe("Set");
+    expect(translate("en-US", "Set")).toBe("Set");
+    expect(translate("de-DE", "householdPin.set")).toBe("Festlegen");
+    expect(translate("de-DE", "Set")).toBe("Festgelegt");
+    expect(translate("nl-NL", "householdPin.set")).toBe("Instellen");
+    expect(translate("nl-NL", "Set")).toBe("Ingesteld");
+    expect(translate("fr-FR", "householdPin.set")).toBe("Définir");
+    expect(translate("fr-FR", "Set")).toBe("Défini");
+    expect(translate("es-ES", "householdPin.set")).toBe("Definir");
+    expect(translate("es-ES", "Set")).toBe("Definido");
+  });
 });
 
 describe("dates, numbers and lists", () => {

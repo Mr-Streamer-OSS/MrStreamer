@@ -1665,6 +1665,11 @@ function make() {
      * and swept at the next start that reads everything.
      */
     const pinned: Release[] = [];
+    /**
+     * Subscription files pinned during a `keepAll` legacy clear: tracked per subscription so
+     * `forget()` releases them instead of waiting forever on `files.settled`.
+     */
+    const subscriptionPinned = new Map<string, Release[]>();
 
     /** What the store keeps of a source. */
     const storedOf = ({ address: _address, ...stored }: Source): StoredSource => stored;
@@ -1878,11 +1883,10 @@ function make() {
 
     /**
      * Lets go of the address a release before set for a subscription, and of its file, once
-     * the source it moved to has a download of its own, or `removed`, the source the viewer
-     * removed, is that one: in the subscription's turn, and only while everything this run
-     * could be read.
+     * the source it moved to has a download of its own: in the subscription's turn, and only
+     * while everything this run could be read.
      */
-    const retireLegacy = (subscription: GuideSubscription, removed: string | null = null) =>
+    const retireLegacy = (subscription: GuideSubscription) =>
       turn(
         subscription.id,
         Effect.gen(function* () {
@@ -1892,7 +1896,7 @@ function make() {
           if (keepAll || !now || !moved) return;
           const at = (sourceList ?? []).find((each) => each.id === moved);
 
-          if (moved !== removed && !ownDownload(at)) return;
+          if (!ownDownload(at)) return;
           const then: Settings = { ...now, legacy: null };
 
           const written = yield* store.setConfig(subscription, storedConfig(then)).pipe(
@@ -1912,15 +1916,85 @@ function make() {
 
     /**
      * Lets go of the addresses releases before set that moved to source `id`, of the
-     * subscriptions read this run, once it has a download of its own, or was `removed`.
+     * subscriptions read this run, once it has a download of its own.
      */
-    const retireMovedTo = (id: string, removed = false) =>
+    const retireMovedTo = (id: string) =>
       Effect.gen(function* () {
         for (const subscription of yield* source.saved) {
           if (settings.get(subscription.id)?.legacy?.source !== id) continue;
-          yield* retireLegacy(subscription, removed ? id : null);
+          yield* retireLegacy(subscription);
         }
       });
+
+    /**
+     * Durably clears a legacy address pointing to `target` (by source id or address identity)
+     * from `subscription`'s config before `target` is removed from `sources.json`, even during a
+     * `keepAll` run. Fails if `subscription`'s config cannot be read or written, so removal never
+     * reports done while a legacy record could re-import `target` on the next launch.
+     */
+    const clearLegacyFor = (
+      subscription: GuideSubscription,
+      target: Pick<Source, "id" | "identity">,
+    ) =>
+      turn(
+        subscription.id,
+        Effect.gen(function* () {
+          const { id, key } = subscription;
+
+          if (forgotten.has(id)) return false;
+
+          const matches = (legacy: LegacyExternal | null) =>
+            legacy !== null && (legacy.source === target.id || legacy.identity === target.identity);
+
+          const cached = settings.get(id);
+
+          if (cached?.key === key && cached.readable) {
+            if (!matches(cached.legacy)) return false;
+            const hadPending = cached.legacy?.source === null;
+            const replaced = cached.legacy?.document.file;
+
+            const mappings = Object.fromEntries(
+              Object.entries(cached.mappings).map(([channelId, mapping]) => [
+                channelId,
+                mapping.source === LEGACY ? { ...mapping, source: target.id } : mapping,
+              ]),
+            );
+
+            const then: Settings = { ...cached, legacy: null, mappings };
+            yield* store.setConfig(subscription, storedConfig(then));
+
+            if (keepAll && replaced) {
+              const claim = files.claim(subscription.store, replaced);
+
+              if (claim) {
+                const held = subscriptionPinned.get(id) ?? [];
+                held.push(claim);
+                subscriptionPinned.set(id, held);
+              }
+            }
+
+            settings.set(id, then);
+            keep(subscription, then);
+
+            return hadPending;
+          }
+
+          const stored = yield* store.config(subscription);
+
+          if (!stored || !matches(stored.external)) return false;
+
+          const mappings = Object.fromEntries(
+            Object.entries(stored.mappings).map(([channelId, mapping]) => [
+              channelId,
+              { ...mapping, source: mapping.source ?? target.id },
+            ]),
+          );
+
+          yield* store.setConfig(subscription, { ...stored, external: null, mappings });
+
+          return true;
+        }),
+      );
 
     /**
      * Whether the registry holds `file` of `folder`, or the file being written into it under
@@ -2967,16 +3041,50 @@ function make() {
 
       removeSource: (id: string) =>
         Effect.gen(function* () {
-          const before = yield* changeSources((now) =>
-            Effect.succeed(
-              now.some((each) => each.id === id) ? now.filter((each) => each.id !== id) : null,
-            ),
-          );
+          const list = yield* turn(SOURCES, readSources);
+          const target = list.find((each) => each.id === id);
+
+          if (!target) return yield* changed;
+          const saved = yield* source.saved;
+
+          // Verify every uncached subscription's config is readable before mutating anything, so
+          // an unreadable `guide-source.json` refuses removal cleanly without partial changes.
+          for (const subscription of saved) {
+            const cached = settings.get(subscription.id);
+
+            if (
+              forgotten.has(subscription.id) ||
+              (cached?.key === subscription.key && cached.readable)
+            ) {
+              continue;
+            }
+
+            yield* turn(subscription.id, store.config(subscription));
+          }
+
+          for (const subscription of saved) {
+            if (yield* clearLegacyFor(subscription, target)) {
+              yield* stopJob(legacyKey(subscription.id));
+              setPending(subscription.id, null);
+            }
+          }
+
+          const before = yield* changeSources((now) => {
+            const gone = now.find((each) => each.id === id);
+
+            if (!gone) return Effect.succeed(null);
+
+            if (keepAll && gone.document) {
+              const claim = files.claim(sourcesOwner.store, gone.document.file);
+
+              if (claim) pinned.push(claim);
+            }
+
+            return Effect.succeed(now.filter((each) => each.id !== id));
+          });
 
           if (!before) return yield* changed;
           yield* stopJob(sourceKey(id));
-          // An address a release before set that moved to it goes with it.
-          yield* Effect.forkIn(retireMovedTo(id, true), scope);
           yield* published;
         }),
 
@@ -3169,6 +3277,9 @@ function make() {
               guideSets.delete(id);
               keep(subscription, null);
               kept.delete(id);
+
+              for (const release of subscriptionPinned.get(id) ?? []) release();
+              subscriptionPinned.delete(id);
             }),
           );
           yield* stopJob(id);

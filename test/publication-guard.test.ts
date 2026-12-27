@@ -707,6 +707,7 @@ describe("the website", () => {
         [".github/workflows/release.yml", false],
         ["docs/maintainers/ci.md", false],
         ["apps/marketing/src/page.ts", true],
+        ["packages/contracts/src/json.ts", true],
         ["apps/marketing/README.md", false],
         [".cursor/skills/verify-mrstreamer/features/website.md", false],
         [".cursor/skills/verify-mrstreamer/features/website/routes.md", false],

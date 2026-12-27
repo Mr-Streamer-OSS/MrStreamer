@@ -18,7 +18,7 @@ const memory = vi.hoisted(() => ({
   files: new Map<string, string>(),
   keychain: new Map<string, string>(),
   /** Keychain items whose write fails. */
-  refused: new Set<string>(),
+  refused: null as null | ((key: string) => boolean),
   /** Documents whose write fails. */
   full: new Set<string>(),
   actions: [] as string[],
@@ -58,7 +58,7 @@ vi.mock("expo-file-system", () => memoryFiles(memory));
 vi.mock("expo-secure-store", () => ({
   ...keychain(() => memory.keychain),
   setItemAsync: async (key: string, value: string) => {
-    if (memory.refused.has(key)) throw new Error("errSecInteractionNotAllowed");
+    if (memory.refused?.(key)) throw new Error("errSecInteractionNotAllowed");
     memory.keychain.set(key, value);
 
     if (memory.holdSecrets && key.startsWith("s.")) {
@@ -291,7 +291,7 @@ const firstMovie = (panel: FakeProvider, subscriptionId: string): TitleRef => {
 beforeEach(() => {
   memory.files.clear();
   memory.keychain.clear();
-  memory.refused.clear();
+  memory.refused = null;
   memory.full.clear();
   memory.actions.length = 0;
   memory.played.length = 0;
@@ -462,15 +462,71 @@ describe("adding a subscription", () => {
 
   it("leaves no password behind when the Keychain refuses it", async () => {
     const app = await launch();
-    memory.refused.add("s.xtream-" + Date.now().toString(36).slice(0, 3));
-    memory.refused.add("index");
+
+    // Case 1: the password item's own Keychain write fails after the index entry was written.
+    const refusedPasswords: string[] = [];
+    memory.refused = (key) => {
+      if (!key.startsWith("s.xtream")) return false;
+      refusedPasswords.push(key);
+
+      return true;
+    };
+
     await expect(app.add({ server: one.url, ...ONE })).rejects.toMatchObject({
       error: { kind: "keychain-refused" },
     });
-    memory.refused.clear();
+    expect(refusedPasswords).toHaveLength(1);
+    memory.refused = null;
+    expect([...memory.keychain.keys()].filter((key) => key.startsWith("s.xtream"))).toEqual([]);
+    expect(keychainIds()).toEqual([]);
     expect(registry().subscriptions).toEqual([]);
+    expect(registry().pendingSecrets).toEqual([]);
+
+    // Case 2: the Keychain index write itself fails (protects against write-order changes too).
+    // Cleanup's index rewrite also fails while "index" is refused, so pendingSecrets stays set
+    // until the next launch settles it, while no password item exists in Keychain.
+    memory.refused = (key) => key === "index";
+    await expect(app.add({ server: one.url, ...ONE })).rejects.toMatchObject({
+      error: { kind: "keychain-refused" },
+    });
+    memory.refused = null;
+    expect([...memory.keychain.keys()].filter((key) => key.startsWith("s.xtream"))).toEqual([]);
+    expect(keychainIds()).toEqual([]);
+    expect(registry().subscriptions).toEqual([]);
+    expect(registry().pendingSecrets).toHaveLength(1);
+
     const again = await launch();
     expect(ids(again)).toEqual([]);
+    expect([...memory.keychain.keys()].filter((key) => key.startsWith("s.xtream"))).toEqual([]);
+    expect(keychainIds()).toEqual([]);
+    expect(registry().pendingSecrets).toEqual([]);
+  });
+
+  it("removes a written password when a later write fails during add", async () => {
+    const app = await launch();
+    memory.holdSecrets = true;
+    const adding = app.add({ server: one.url, ...ONE });
+    await until(() => memory.heldSecrets.length === 1, "the password's write");
+    expect([...memory.keychain.keys()].filter((key) => key.startsWith("s.xtream"))).toHaveLength(1);
+    expect(keychainIds()).toHaveLength(1);
+
+    // Fail the registry commit that follows the password write.
+    memory.full.add("subscriptions.json");
+    memory.holdSecrets = false;
+
+    for (const go of memory.heldSecrets.splice(0)) go();
+    await expect(adding).rejects.toThrow("The disk is full");
+
+    // Cleanup immediately removed the password and index entry from Keychain.
+    expect([...memory.keychain.keys()].filter((key) => key.startsWith("s.xtream"))).toEqual([]);
+    expect(keychainIds()).toEqual([]);
+    expect(registry().subscriptions).toEqual([]);
+
+    memory.full.clear();
+    const again = await launch();
+    expect(ids(again)).toEqual([]);
+    expect([...memory.keychain.keys()].filter((key) => key.startsWith("s.xtream"))).toEqual([]);
+    expect(keychainIds()).toEqual([]);
     expect(registry().pendingSecrets).toEqual([]);
   });
 
@@ -596,6 +652,35 @@ describe("everything together", () => {
     expect(memory.played[0]).toContain(two.url);
     expect(memory.played[0]).toContain(`/live/two/`);
     expect(playingNow(app)).toMatchObject({ id: `${b}:${first.id}`, subscriptionId: b });
+  });
+
+  it("drops a joined channel's sibling variant key in recentChannels when watched through playChannel", async () => {
+    const { app, a } = await twoProviders();
+    const fromOne = channels(app).filter((each) => each.subscriptionId === a);
+    const joined = fromOne.find((each) => each.variants.length > 1);
+
+    if (!joined) throw new Error("No joined channel with multiple variants");
+    const sibling = joined.variants.find((variant) => variant.id !== joined.id);
+
+    if (!sibling) throw new Error("No sibling variant on joined channel");
+    const others = fromOne.filter((each) => each.key !== joined.key).slice(0, 11);
+    expect(others).toHaveLength(11);
+
+    const siblingKey = `${a}:${sibling.id}`;
+    app.writeState((state) => ({
+      ...state,
+      recentChannels: [
+        others[0]!.key,
+        others[1]!.key,
+        siblingKey,
+        ...others.slice(2).map((each) => each.key),
+      ],
+    }));
+
+    watchChannel(app, a, joined.id);
+
+    expect(app.readState().recentChannels).toEqual([joined.key, ...others.map((each) => each.key)]);
+    expect(app.readState().recentChannels).not.toContain(siblingKey);
   });
 
   it("joins a film both list by TMDB id, its progress kept for each provider's file", async () => {

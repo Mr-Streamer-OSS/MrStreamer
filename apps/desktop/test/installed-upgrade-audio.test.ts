@@ -445,4 +445,25 @@ describe("installed-upgrade's original Dutch audio restore", () => {
       expect(trace.events).toHaveLength(which === "native input" ? 0 : 2);
     },
   );
+
+  it("formats structured CDP error objects in thrown errors and saved evidence", async () => {
+    const app = standIn();
+    app.d.page.send = async () => ({
+      error: { code: -32602, message: "Invalid parameters" },
+    });
+
+    const error = await restoreAudioInput(app.d, app.write).catch((cause: unknown) => cause);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("Restore Audio in keyDown:");
+    expect((error as Error).message).toContain("-32602");
+    expect((error as Error).message).toContain("Invalid parameters");
+    expect((error as Error).message).not.toContain("[object Object]");
+
+    const trace = app.state.written[0]!;
+    expect(trace.error).toContain("-32602");
+    expect(trace.error).toContain("Invalid parameters");
+    expect(trace.error).not.toContain("[object Object]");
+    expectRemoved(app);
+  });
 });

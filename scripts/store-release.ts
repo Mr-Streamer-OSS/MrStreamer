@@ -1,4 +1,4 @@
-import type { Json, JsonObject } from "../packages/contracts/src/json.ts";
+import { textOf, type Json, type JsonObject } from "../packages/contracts/src/json.ts";
 // The GitHub side of a Microsoft Store submission: whether the package a release run built carries
 // the Store's identity, whether the Store jobs may run, which release it is for, and whether
 // the package a release run kept is that release's. scripts/store-submission.ts is the Microsoft
@@ -457,17 +457,11 @@ export function readStoreRelease(path: string): StoreRelease {
   const file: Json = JSON.parse(readFileSync(path, "utf8"));
 
   const text = (from: Json | undefined, key: string) => {
-    const value = isRecord(from) ? from[key] : undefined;
+    const value = isRecord(from) ? textOf(from[key]) : null;
 
-    try {
-      const text = String.prototype.valueOf.call(value);
+    if (value === null) throw new Error(`${path} names no ${key}.`);
 
-      if (text === value) return text;
-    } catch {
-      // Keep the release file's field-specific failure below.
-    }
-
-    throw new Error(`${path} names no ${key}.`);
+    return value;
   };
 
   const checked = isRecord(file) ? file["package"] : undefined;

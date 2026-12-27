@@ -1,6 +1,7 @@
 import { request } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { type } from "arktype";
+import { loopbackEndpoint } from "@mrstreamer/contracts/analytics";
 import { CaptureEvent, usageKeys } from "./model.ts";
 
 type CaptureResult = "accepted" | "retry" | "not_sent" | "discard";
@@ -52,27 +53,9 @@ export function analyticsTransport(options: {
  * Local mode never reads a production host or project token and cannot fall back to production.
  */
 export function localCapture(endpoint: string): CaptureTransport | null {
-  let url: URL;
+  const url = loopbackEndpoint(endpoint);
 
-  try {
-    url = new URL(endpoint);
-
-    if (
-      url.protocol !== "http:" ||
-      !["127.0.0.1", "[::1]"].includes(url.hostname) ||
-      !url.port ||
-      url.pathname !== "/i/v0/e/" ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash
-    )
-      return null;
-  } catch {
-    return null;
-  }
-
-  return capture(url, "mrstreamer-local-verification", "local");
+  return url && capture(url, "mrstreamer-local-verification", "local");
 }
 
 function capture(url: URL, projectToken: string, kind: CaptureTransport["kind"]): CaptureTransport {

@@ -606,6 +606,7 @@ export const es: Translation = {
   },
   "Not reported": "No indicado",
   "{active} in use": "{active} en uso",
+  "Up to {max}": "Hasta {max}",
   "{active} of {max} in use": "{active} de {max} en uso",
   "just now": "ahora mismo",
   "{minutes} min ago": "hace {minutes} min",
@@ -889,6 +890,8 @@ export const es: Translation = {
   "No genres for these titles.": "No hay géneros para estos títulos.",
   "No streaming services for these titles here.":
     "No hay servicios de streaming para estos títulos aquí.",
+  "Nothing here yet.": "Aún no hay nada aquí.",
+  "Where titles stream, from JustWatch.": "Dónde se emiten los títulos, según JustWatch.",
   "{language} subtitles": "Subtítulos {language}",
   "Hints from the provider's names, not verified picture quality.":
     "Pistas de los nombres del proveedor, no calidad de imagen verificada.",
@@ -2200,6 +2203,7 @@ export const es: Translation = {
   "Removed when you save": "Se quita al guardar",
   Set: "Definido",
   "Not set": "Sin definir",
+  "householdPin.set": "Definir",
   "Set PIN": "Definir PIN",
   "Remove PIN": "Quitar PIN",
   "Keep PIN": "Mantener PIN",

@@ -3,7 +3,7 @@ import { JsonValue } from "../../../packages/contracts/src/json-value.ts";
 // Programme reminders through the app's services, against the fake provider and a guide served
 // for the test, with a test clock the test moves and a stand-in for the system's notifications.
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import { Guide } from "@mrstreamer/core/guide/service";
@@ -837,6 +837,33 @@ describe("programme reminders", () => {
     const again = await start(new Date(at("23:00")).setHours(24, 1, 0, 0));
     expect((await again.reminders.list()).reminders).toEqual([]);
   });
+
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "retries background reminder checks on its own after a transient startup subscription read error",
+    async () => {
+      const { app, channel, dataDir, notices, start } = await reminding();
+      const reminder = await app.reminders.set(app.own(channel.id), at("20:30"));
+      await app.close();
+
+      const file = join(dataDir, "subscription.json");
+      await chmod(file, 0);
+
+      try {
+        // The initial background check fails transiently on subscriptions.saved.
+        const again = await start(at("20:30"));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(notices.shown).toEqual([]);
+
+        // Once the file is readable again, the loop retries on its own after RESCAN_MS.
+        await chmod(file, 0o600);
+        await again.clockTo(at("20:31"));
+        await vi.waitFor(() => expect(notices.shown.map((each) => each.id)).toEqual([reminder.id]));
+        await again.close();
+      } finally {
+        await chmod(file, 0o600).catch(() => {});
+      }
+    },
+  );
 
   it("handles missing, array, null, and malformed subscriptions in reminders.json", async () => {
     const dir = await tempDir();

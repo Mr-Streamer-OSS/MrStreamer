@@ -182,7 +182,7 @@ export function CollectionGrid({
         (filters && Object.keys(filters).length > 0 ? (
           <FilterEmpty filters={filters} />
         ) : (
-          <p className="text-[0.9375rem] text-muted-foreground">Nothing here yet.</p>
+          <p className="text-[0.9375rem] text-muted-foreground">{t("Nothing here yet.")}</p>
         ))}
       {listed.error ? (
         <p className="text-sm text-destructive">

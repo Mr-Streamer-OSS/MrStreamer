@@ -1,8 +1,8 @@
-import type { Download, DownloadFailure } from "@mrstreamer/contracts/downloads";
+import type { Download } from "@mrstreamer/contracts/downloads";
 import type { TitleRef } from "@mrstreamer/contracts/ondemand";
+import { downloadSentences } from "@mrstreamer/core/downloads/status";
 import { formatBytes, formatPercent } from "@mrstreamer/core/i18n";
 import { episodeLabel } from "@mrstreamer/core/ondemand/names";
-import { minutesLeft } from "@mrstreamer/core/viewing/continue";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import {
   ActionSheetIOS,
@@ -71,21 +71,16 @@ export function episodeLine(download: Download): string | null {
   return download.episodeName ? `${label} · ${download.episodeName}` : label;
 }
 
-/** Why a download stopped, in the desktop's sentence, with what to do about it. */
-export function describeFailure(failure: DownloadFailure): string {
-  switch (failure.kind) {
-    case "disk-full":
-      return failure.needed === null
-        ? t("Disk full. Free some space, then retry.")
-        : t("Disk full. Free {size}, then retry.", { size: formatBytes(failure.needed) });
-    case "folder":
-      return t("The downloads folder can't be written. Retry, or check the disk.");
-    case "stream":
-      return describeError(inLanguage({ kind: "stream", failure: failure.failure }));
-    case "app":
-      return describeError(inLanguage(failure.error));
-  }
-}
+/** Why a download stopped, and how one stands, as Downloads says it under the facts. */
+export const { describeFailure, statusLine } = downloadSentences({
+  t,
+  describeError: (error) => describeError(inLanguage(error)),
+  waitingWhile: (params) => t("Waiting while {subscription} plays", params),
+  receivedOf: (params) => t("{received} of {size}", params),
+  freeSpace: (params) => t("Disk full. Free {size}, then retry.", params),
+  restarted: () => t("started again"),
+  missing: () => t("File missing"),
+});
 
 /** How far a transfer is, from 0 to 1, when its size is known. */
 export function transferred(download: Download): number | null {
@@ -95,56 +90,6 @@ export function transferred(download: Download): number | null {
 }
 
 const percentOf = (done: number) => formatPercent(Math.floor(done * 100) / 100);
-
-/** What arrived, of its size once known. */
-const amount = (received: number, size: number | null) =>
-  size
-    ? t("{received} of {size}", { received: formatBytes(received), size: formatBytes(size) })
-    : formatBytes(received);
-
-/** How a download stands, as Downloads says it under the facts; empty for a copy. */
-export function statusLine(download: Download): string {
-  const { status } = download;
-
-  switch (status.kind) {
-    case "queued":
-      return t("Queued");
-    case "waiting":
-      return download.subscription
-        ? t("Waiting while {subscription} plays", { subscription: download.subscription.name })
-        : t("Waiting for playback");
-    case "paused":
-      return status.received > 0
-        ? `${t("Paused")} · ${amount(status.received, status.size)}`
-        : t("Paused");
-    case "transferring": {
-      const done = transferred(download);
-
-      if (done === null || status.size === null) {
-        return status.received > 0 ? formatBytes(status.received) : t("Starting");
-      }
-
-      const left =
-        status.rate && status.rate > 0 ? (status.size - status.received) / status.rate : null;
-
-      return [
-        percentOf(done),
-        amount(status.received, status.size),
-        left !== null ? minutesLeft(Math.max(1, Math.round(left / 60))) : null,
-        status.restarted ? t("started again") : null,
-      ]
-        .filter(Boolean)
-        .join(" · ");
-    }
-
-    case "failed":
-      return describeFailure(status.failure);
-    case "complete":
-      return "";
-    case "missing":
-      return t("File missing");
-  }
-}
 
 /** The state in a word or two, as the details' facts and episode lines add it. */
 export function stateWord(download: Download): string {

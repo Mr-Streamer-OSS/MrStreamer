@@ -14,7 +14,7 @@
 // missing repeat mark, a premiere or a new-show mark as proof that an episode is new.
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, X } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { create } from "zustand";
 import type {
   GuideSearchPageInput,
@@ -56,10 +56,7 @@ export const useGuideSearch = create<{ readonly open: boolean; readonly query: s
 }));
 
 /** Opens guide search in Live TV for `query`, as from ⌘K's last row. */
-let opener: HTMLElement | null = null;
-
 export function openGuideSearch(query: string): void {
-  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   useGuideSearch.setState({ open: true, query });
   openView("live");
 }
@@ -67,11 +64,7 @@ export function openGuideSearch(query: string): void {
 export function closeGuideSearch(): void {
   useGuideSearch.setState({ open: false });
   requestAnimationFrame(() => {
-    const target = opener?.isConnected
-      ? opener
-      : document.querySelector<HTMLElement>("[data-guide-search-opener]");
-
-    target?.focus();
+    document.querySelector<HTMLElement>("[data-guide-search-opener]")?.focus();
   });
 }
 
@@ -259,10 +252,6 @@ export function GuideSearch({
 
   const searching = query !== "" && input !== null && (!settled || results.isPending);
   const failed = settled && results.isError && !results.isFetchNextPageError;
-
-  useEffect(() => {
-    if (!opener) opener = document.querySelector<HTMLElement>("[data-guide-search-opener]");
-  }, []);
 
   const knownDays = choices.some((choice) => sameDays(choice.days, days));
 

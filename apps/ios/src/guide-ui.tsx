@@ -115,10 +115,13 @@ export function useGuideRead<T>(
 ) {
   const { snapshot, focused, now, identity, valid } = useGuideOwner(subscriptionIds);
   const request = useMemo(() => ({ load, identity }), [load, identity]);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((count) => count + 1), []);
 
   const [result, setResult] = useState<{
     request: typeof request;
     snapshot: typeof snapshot;
+    attempt: number;
     value: T | undefined;
     failed: boolean;
   } | null>(null);
@@ -129,13 +132,14 @@ export function useGuideRead<T>(
     void load(controller.signal).then(
       (value) => {
         if (!controller.signal.aborted && valid())
-          setResult({ request, snapshot, value, failed: false });
+          setResult({ request, snapshot, attempt, value, failed: false });
       },
       () => {
         if (!controller.signal.aborted && valid())
           setResult((before) => ({
             request,
             snapshot,
+            attempt,
             value: before?.request === request ? before.value : undefined,
             failed: true,
           }));
@@ -143,13 +147,14 @@ export function useGuideRead<T>(
     );
 
     return () => controller.abort();
-  }, [request, load, snapshot, focused, valid]);
+  }, [request, load, snapshot, attempt, focused, valid]);
   const current = result?.request === request ? result : null;
 
   return {
     value: current?.value,
     failed: current?.failed ?? false,
-    pending: focused && (!current || current.snapshot !== snapshot),
+    pending: focused && (!current || current.snapshot !== snapshot || current.attempt !== attempt),
+    retry,
     request,
     snapshot,
     now,
@@ -189,6 +194,7 @@ const GRID_PAGES = 2;
 export interface GridDay {
   readonly programmes: readonly ScheduleItem[];
   readonly more: boolean;
+  readonly failed?: true;
 }
 
 interface GridRead extends GridDay {
@@ -241,14 +247,14 @@ function lanes(width: number) {
   };
 }
 
-/** Reads `key`'s day, up to GRID_PAGES pages; undefined when aborted or thrown. */
+/** Reads `key`'s day, up to GRID_PAGES pages; undefined when aborted, `failed` on first-page error. */
 async function readRow(key: string, day: Day, signal: AbortSignal) {
   const programmes: ScheduleItem[] = [];
   let cursor: string | undefined;
   let refused = false;
 
-  try {
-    for (let page = 0; page < GRID_PAGES && !signal.aborted; page++) {
+  for (let page = 0; page < GRID_PAGES && !signal.aborted; page++) {
+    try {
       const got = await guide.schedule(key, day, cursor, { signal });
       programmes.push(...got.programmes);
       // A page after a cursor has programmes, so an empty one was refused.
@@ -256,10 +262,16 @@ async function readRow(key: string, day: Day, signal: AbortSignal) {
       cursor = got.cursor ?? undefined;
 
       if (!cursor) break;
+    } catch {
+      // First page failed: mark failed so the row says so and retries next minute;
+      // keep earlier pages when a later page failed.
+      if (page === 0)
+        return signal.aborted
+          ? undefined
+          : { programmes: [], more: false, refused: true, failed: true as const };
+      refused = true;
+      break;
     }
-  } catch {
-    // Left out, so it is read again in the next minute, and the other rows still land.
-    return undefined;
   }
 
   return signal.aborted
@@ -379,15 +391,25 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
           // those notifies, so the row is read again under what changed.
           if (!got || signal.aborted || versionOf(key, day.from, guide.getSnapshot()) !== version)
             return;
-          const landed = { ...got, version, minute: Math.floor(Date.now() / 60_000) };
+          const landed: GridRead = { ...got, version, minute: Math.floor(Date.now() / 60_000) };
           setSettled((prior) => {
             const kept =
               prior?.from === day.from && prior.catalogue === catalogue ? prior.rows : undefined;
 
+            const existing = kept?.get(key);
+
+            const nextRow: GridRead =
+              landed.failed &&
+              existing &&
+              existing.version === version &&
+              existing.programmes.length > 0
+                ? { ...existing, refused: true, minute: landed.minute }
+                : landed;
+
             const rows = new Map<string, GridRead>();
 
             for (const shown of inView.current) {
-              const row = shown === key ? landed : kept?.get(shown);
+              const row = shown === key ? nextRow : kept?.get(shown);
 
               if (row) rows.set(shown, row);
             }
@@ -429,6 +451,7 @@ export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
     pages: number;
     revision: string;
     failed: boolean;
+    failedAppend: boolean;
   };
 
   type Work = { controller: AbortController; busy: boolean };
@@ -486,7 +509,7 @@ export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
 
           // An immutable day cannot become empty during a routine read refusal. Keep known rows.
           if (!append && programmes.length === 0 && before?.page.programmes.length) {
-            commit({ ...before, failed: true });
+            commit({ ...before, failed: true, failedAppend: false });
           } else
             commit({
               request,
@@ -494,6 +517,7 @@ export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
               pages,
               revision: version,
               failed: false,
+              failedAppend: false,
             });
         } catch {
           if (wanted())
@@ -503,6 +527,7 @@ export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
               pages: before?.pages ?? 1,
               revision: before?.revision ?? version,
               failed: true,
+              failedAppend: append,
             });
         } finally {
           work.busy = false;
@@ -534,6 +559,15 @@ export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
     failed: current?.failed ?? false,
     loading,
     stale,
+    retry: () => {
+      const latestPage = settled.current?.request === request ? settled.current : null;
+
+      const retryAppend =
+        Boolean(latestPage?.failedAppend && latestPage.page.cursor) &&
+        latestPage?.revision === revisionOf(ids);
+
+      read(retryAppend);
+    },
     more: () => read(true),
     canLoadMore: focused && !loading && !stale,
     snapshot,

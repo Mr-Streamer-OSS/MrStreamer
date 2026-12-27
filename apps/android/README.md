@@ -213,8 +213,9 @@ the android-emulator skill's cleanup procedure.
   reading the playlist link again until their entry; the shared playlist adapter can answer that
   from its catalogue instead.
 
-- **Long work.** `src/platform/tasks.ts` runs core's paced steps a few slices per task, as the iOS
-  app does, so catalogue mapping and naming leave taps and Back responsive.
+- **Long work.** `src/platform/tasks.ts` runs core's paced steps a few slices per idle task, so
+  catalogue mapping and naming leave taps and Back responsive. The iOS app waits for a screen frame
+  between its tasks instead, since idle tasks that follow each other hold back its timers.
 - **Storage.** `src/platform/storage.ts` reads and replaces whole JSON files in the app's files
   folder. Downloads and other durable native data choose their own private folders.
 - **Backup and network.** Nothing of the app is backed up or moved to another phone:
@@ -224,12 +225,15 @@ the android-emulator skill's cleanup procedure.
   every host, since viewers type their own providers' addresses; https keeps Android's default
   certificate checks, system authorities only. Provider requests keep no HTTP cache and send or
   store no cookies.
+- **Movies and series.** The app opens on Live, so `src/library/runtime.ts` asks a subscription for
+  its movies and series once its channels are listed or have failed. Opening a screen that shows
+  titles (Home, Movies, Series, Search, Watchlist or a title's details) asks every one at once.
 - **Launch.** Restore erases orphaned sealed authorities only after an authoritative read of the
   committed `sources.json` (or when it is genuinely absent on first launch), so a connect cut short
   leaves no login behind while an unreadable, malformed, newer or uncommitted temporary registry
   keeps saved logins and bytes intact for Retry.
 - **Temporary copies.** `src/connect/playlist.ts` reads M3U links under the iOS app's limits, and
-  `src/platform/storage.ts`, `store.ts` and `tasks.ts` follow the iOS app's. The card "Share mobile account
+  `src/platform/storage.ts` and `store.ts` follow the iOS app's. The card "Share mobile account
   and catalogue behavior without changing iOS outcomes" owns their one shared replacement.
 
 ## Where it stands

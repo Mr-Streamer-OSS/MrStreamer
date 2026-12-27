@@ -775,10 +775,9 @@ function dvbUpdates(stream: Buffer, times: readonly number[]): Buffer {
 /** The transport stream with a teletext subtitle page, 888, added as a stream of its own. */
 function withTeletext(stream: Buffer, sent: readonly TeletextPage[]): Buffer {
   const packets = transportPackets(stream);
-  const pid = pidOf;
 
   const pmtPid = (() => {
-    const pat = packets.find((packet) => pid(packet) === 0)!;
+    const pat = packets.find((packet) => pidOf(packet) === 0)!;
     const section = pat.subarray(5 + pat[4]!);
 
     return ((section[10]! & 0x1f) << 8) | section[11]!;
@@ -787,7 +786,7 @@ function withTeletext(stream: Buffer, sent: readonly TeletextPage[]): Buffer {
   let videoPid = -1;
 
   for (const packet of packets) {
-    if (pid(packet) === pmtPid && packet[1]! & 0x40) {
+    if (pidOf(packet) === pmtPid && packet[1]! & 0x40) {
       videoPid = addTeletextStream(packet);
     }
   }
@@ -795,7 +794,7 @@ function withTeletext(stream: Buffer, sent: readonly TeletextPage[]): Buffer {
   // Pages count from the first picture, and go in where the stream's clock reaches their time,
   // as a broadcaster sends them: readers trust that clock over a teletext page's own time.
   const firstPts = ptsOf(
-    packets.find((packet) => pid(packet) === videoPid && ptsOf(packet) !== null)!,
+    packets.find((packet) => pidOf(packet) === videoPid && ptsOf(packet) !== null)!,
   )!;
 
   const pages = sent.map((page, index) => {
@@ -878,7 +877,7 @@ function addTeletextStream(packet: Buffer): number {
 function teletextPacket(pts: number, page: TeletextPage, continuity: number): Buffer {
   const units: Buffer[] = [];
   // A subtitle, no header shown, and the page erased or kept: C6, C7 and C4.
-  units.push(teletextUnit(0, header({ erase: page.erase, subtitle: true, suppressHeader: true })));
+  units.push(teletextUnit(0, header(page.erase)));
 
   for (const each of page.rows) units.push(teletextUnit(each.row, row(each.text)));
 
@@ -918,7 +917,7 @@ function teletextUnit(rowNumber: number, data: readonly number[]): Buffer {
   return Buffer.from([0x03, 0x2c, 0xe0 | 22, 0xe4, ...line]);
 }
 
-function header(control: { erase: boolean; subtitle: boolean; suppressHeader: boolean }): number[] {
+function header(erase: boolean): number[] {
   const units = PAGE & 0x0f;
   const tens = PAGE >> 4;
 
@@ -926,10 +925,11 @@ function header(control: { erase: boolean; subtitle: boolean; suppressHeader: bo
     hamming(units),
     hamming(tens),
     hamming(0),
-    hamming(control.erase ? 0x08 : 0),
+    hamming(erase ? 0x08 : 0),
     hamming(0),
-    hamming(control.subtitle ? 0x08 : 0),
-    hamming(control.suppressHeader ? 0x01 : 0),
+    // C6 and C7: a subtitle, no header shown.
+    hamming(0x08),
+    hamming(0x01),
     // C11 to C14: the English national subset.
     hamming(0),
     ...[..."MR STREAMER 888".padEnd(32)].map((char) => oddParity(char.charCodeAt(0))),

@@ -657,10 +657,15 @@ describe("analytics delivery and deadlines", () => {
       "http://127.0.0.1:1234/other",
       "http://user:secret@127.0.0.1:1234/i/v0/e/",
       "http://127.0.0.1:1234/i/v0/e/?token=secret",
+      "http://127.0.0.1:1234/i/v0/e/#token",
+      "https://127.0.0.1:1234/i/v0/e/",
+      "http://127.0.0.1/i/v0/e/",
       "bad address",
     ]) {
       expect(localCapture(endpoint)).toBeNull();
     }
+
+    expect(localCapture("http://[::1]:1234/i/v0/e/")?.kind).toBe("local");
   });
 
   it("copies only allowed values at capture even when a loaded caller supplies extra content", async () => {

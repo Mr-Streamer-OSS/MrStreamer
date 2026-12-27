@@ -1,4 +1,5 @@
 import { type } from "arktype";
+import { loopbackEndpoint } from "@mrstreamer/contracts/analytics";
 import { CaptureEvent } from "./model.ts";
 import { defined } from "@mrstreamer/core/defined";
 
@@ -32,9 +33,7 @@ export function analyticsTransport(config: {
   readonly projectToken: string | undefined;
   readonly localEndpoint: string | undefined;
 }): CaptureTransport | null {
-  if (config.development) {
-    return config.localEndpoint ? localCapture(config.localEndpoint) : null;
-  }
+  if (config.development) return localCapture(config.localEndpoint);
 
   const { host, projectToken } = config;
 
@@ -50,24 +49,11 @@ export function analyticsTransport(config: {
   return capture(PRODUCTION[host], projectToken);
 }
 
-/** Verification only: literal loopback over plain HTTP, PostHog's capture path, nothing else. */
-function localCapture(endpoint: string): CaptureTransport | null {
-  const url = URL.parse(endpoint);
+/** Verification only, and only to a loopback endpoint. */
+function localCapture(endpoint: string | undefined): CaptureTransport | null {
+  const url = loopbackEndpoint(endpoint);
 
-  if (
-    !url ||
-    url.protocol !== "http:" ||
-    !["127.0.0.1", "[::1]"].includes(url.hostname) ||
-    !url.port ||
-    url.pathname !== "/i/v0/e/" ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash
-  )
-    return null;
-
-  return capture(url.href, "mrstreamer-local-verification");
+  return url && capture(url.href, "mrstreamer-local-verification");
 }
 
 function capture(endpoint: string, projectToken: string): CaptureTransport {

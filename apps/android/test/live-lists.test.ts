@@ -193,6 +193,51 @@ it("discovery retains loaded rows and counts alongside partial failures and load
   expect(discover({ kind: "restoring" }).restoring).toBe(true);
 });
 
+it("groups channels by category and by the country the category's name starts with", () => {
+  const named = (sourceId: string, categories: readonly (string | null)[]) => ({
+    id: sourceId,
+    kind: "xtream" as const,
+    label: sourceId,
+    channels: {
+      kind: "ready" as const,
+      rows: categories.map((category, at) => ({
+        key: `${sourceId}:${at}`,
+        sourceId,
+        title: `${sourceId} ${at}`,
+        number: at,
+        category,
+      })),
+    },
+  });
+
+  const view = discover({
+    kind: "ready",
+    sources: [
+      named("a", ["NL | Sport", "BE | News", "NL | Sport", "🇳🇱 Kids", null, "EU | Films"]),
+      named("b", ["NL | Sport", "NL - News", "Netherlands: Music", "Radio", "BE | News"]),
+    ],
+  });
+
+  const keys = (groups: typeof view.countries) =>
+    Object.fromEntries(groups.map((group) => [group.name, group.rows.map((each) => each.key)]));
+
+  expect(view.countries.map((group) => group.name)).toEqual(["Belgium", "Netherlands"]);
+  expect(keys(view.countries)).toEqual({
+    Belgium: ["a:1", "b:4"],
+    Netherlands: ["a:0", "a:2", "a:3", "b:0", "b:1", "b:2"],
+  });
+  expect(keys(view.categories)).toEqual({
+    "🇳🇱 Kids": ["a:3"],
+    "BE | News": ["a:1", "b:4"],
+    "EU | Films": ["a:5"],
+    "Netherlands: Music": ["b:2"],
+    "NL - News": ["b:1"],
+    "NL | Sport": ["a:0", "a:2", "b:0"],
+    Radio: ["b:3"],
+  });
+  expect(view.rows).toHaveLength(11);
+});
+
 it("plays only a current unambiguous channel identity, with its current title", () => {
   const entry = identity(row);
   const renamed = { ...row, title: "News now" };

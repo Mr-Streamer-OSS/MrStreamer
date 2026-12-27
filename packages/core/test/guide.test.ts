@@ -1,9 +1,13 @@
 import { type } from "arktype";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gzipSync } from "node:zlib";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as ManagedRuntime from "effect/ManagedRuntime";
 import { afterEach, describe, expect, it } from "vitest";
 import { AppFailure } from "@mrstreamer/contracts/errors";
 import {
@@ -14,6 +18,7 @@ import {
 } from "@mrstreamer/contracts/guide";
 import { ipcInputs } from "@mrstreamer/contracts/ipc";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
+import { failedWith } from "../src/failure.ts";
 import { guideAddress } from "../src/guide/address.ts";
 import { xmltvDocument } from "../src/guide/document.ts";
 import {
@@ -46,6 +51,19 @@ import {
   type GuideMapping,
   type MappedChannels,
 } from "../src/guide/programmes.ts";
+import {
+  Guide,
+  GUIDE_ARCHIVE_MS,
+  GuideAddresses,
+  GuideCatalogue,
+  GuideIndexer,
+  GuideSearcher,
+  GuideSource,
+  GuideStore,
+  type GuideDocument,
+  type StoredConfig,
+  type StoredSource,
+} from "../src/guide/service.ts";
 import { xmltvReader, type XmltvChannel, type XmltvProgramme } from "../src/guide/xmltv.ts";
 
 /** Noon on a day in October 2026, in UTC. */
@@ -1869,3 +1887,445 @@ it.each([
     expect(read.matches[0]?.programme.metadata).toBeUndefined();
   },
 );
+
+describe("removing a legacy migrated guide source", () => {
+  const ADDRESS = "https://guide.example.org/legacy.xml";
+  const created: string[] = [];
+
+  afterEach(async () => {
+    for (const dir of created.splice(0)) await rm(dir, { recursive: true, force: true });
+  });
+
+  interface Persisted {
+    readonly root: string;
+    readonly own: Map<string, GuideDocument | null>;
+    readonly config: Map<string, StoredConfig | null>;
+    sources: readonly StoredSource[];
+  }
+
+  interface Faults {
+    readonly failOwnFor?: ReadonlySet<string>;
+    readonly failConfigFor?: ReadonlySet<string>;
+    readonly failSetConfigFor?: ReadonlySet<string>;
+    readonly failCopyFor?: ReadonlySet<string>;
+    readonly failSetSources?: boolean;
+    readonly yieldSetConfig?: boolean;
+  }
+
+  async function persistedWithLegacy(subscriptionIds: readonly string[]): Promise<Persisted> {
+    const root = await mkdtemp(join(tmpdir(), "mrstreamer-guide-b063-"));
+    created.push(root);
+    await mkdir(join(root, "sources"), { recursive: true });
+
+    for (const id of subscriptionIds) await mkdir(join(root, id), { recursive: true });
+
+    const parsed = guideAddress(ADDRESS)!;
+    const file = `guide-index.${randomUUID()}.sqlite`;
+    const xmlPath = join(root, "a", "legacy.xml");
+    await writeFile(xmlPath, tv(later("one.test", "Legacy show")));
+    await buildGuideIndex(
+      {
+        document: xmlPath,
+        target: join(root, "a", file),
+        previous: null,
+        since: NOON,
+        archive: GUIDE_ARCHIVE_MS,
+        strict: true,
+      },
+      () => {},
+    );
+    await rm(xmlPath, { force: true });
+
+    return {
+      root,
+      own: new Map(),
+      config: new Map([
+        [
+          join(root, "a"),
+          {
+            external: {
+              origin: parsed.origin,
+              identity: parsed.identity,
+              sealedAddress: parsed.href,
+              document: { file, fetchedAt: NOON - HOUR, kind: "index" },
+              failure: null,
+              source: null,
+              since: NOON - HOUR,
+            },
+            mappings: { "1": { guideId: "one.test", name: "One", source: null } },
+          },
+        ],
+      ]),
+      sources: [],
+    };
+  }
+
+  async function startService(
+    persisted: Persisted,
+    subscriptionIds: readonly string[],
+    faults: Faults = {},
+  ) {
+    let fetches = 0;
+
+    const storeLayer = Layer.succeed(GuideStore, {
+      own: ({ store }) =>
+        faults.failOwnFor?.has(store)
+          ? Effect.fail(failedWith(new Error("unreadable own guide")))
+          : Effect.succeed(persisted.own.get(store) ?? null),
+      setOwn: ({ store }, document) =>
+        Effect.sync(() => {
+          persisted.own.set(store, document);
+        }),
+      config: ({ store }) =>
+        faults.failConfigFor?.has(store)
+          ? Effect.fail(failedWith(new Error("unreadable guide config")))
+          : Effect.succeed(persisted.config.get(store) ?? null),
+      setConfig: ({ store }, config) =>
+        Effect.tryPromise({
+          try: async () => {
+            if (faults.yieldSetConfig) {
+              await new Promise<void>((resolve) => setImmediate(resolve));
+            }
+
+            if (faults.failSetConfigFor?.has(store)) {
+              throw new Error("cannot write guide config");
+            }
+
+            persisted.config.set(store, config);
+          },
+          catch: failedWith,
+        }),
+      sources: () => Effect.succeed(persisted.sources),
+      setSources: (_place, next) =>
+        faults.failSetSources
+          ? Effect.fail(failedWith(new Error("cannot write sources")))
+          : Effect.sync(() => {
+              persisted.sources = next;
+            }),
+      bytesOf: ({ store }, file) =>
+        Effect.tryPromise({
+          try: async () => {
+            try {
+              return (await stat(join(store, file))).size;
+            } catch {
+              return null;
+            }
+          },
+          catch: failedWith,
+        }),
+      copy: (from, to, file) =>
+        Effect.promise(async () => {
+          if (faults.failCopyFor?.has(from.store)) return "failed" as const;
+
+          try {
+            await copyFile(join(from.store, file), join(to.store, file));
+
+            return "copied" as const;
+          } catch {
+            return "failed" as const;
+          }
+        }),
+      download: ({ store }, file) =>
+        Effect.sync(() => {
+          const chunks: Uint8Array[] = [];
+
+          return {
+            file,
+            async write(bytes: Uint8Array) {
+              chunks.push(bytes);
+            },
+            async close() {
+              await writeFile(join(store, file), Buffer.concat(chunks));
+            },
+            async discard() {
+              await rm(join(store, file), { force: true });
+            },
+          };
+        }),
+      newDownload: () => `guide-download.${randomUUID()}.part`,
+      newIndex: () => `guide-index.${randomUUID()}.sqlite`,
+      path: ({ store }, file) => join(store, file),
+      discard: ({ store }, file) => Effect.promise(() => rm(join(store, file), { force: true })),
+      sweep: () => Effect.void,
+      erase: () => Effect.void,
+    });
+
+    const ports = Layer.mergeAll(
+      storeLayer,
+      Layer.succeed(GuideSource, {
+        sources: join(persisted.root, "sources"),
+        saved: Effect.succeed(
+          subscriptionIds.map((id) => ({
+            id,
+            revision: 1,
+            key: "account",
+            store: join(persisted.root, id),
+            archive: GUIDE_ARCHIVE_MS,
+            download: async () => ({ kind: "none" as const }),
+          })),
+        ),
+      }),
+      Layer.succeed(GuideCatalogue, {
+        channels: () => Effect.succeed(catalogueOf({ "1": ["one.test"] })),
+      }),
+      Layer.succeed(GuideAddresses, {
+        seal: (address) => Effect.succeed(address),
+        open: (sealed) => Effect.succeed(sealed),
+        fetch: async () => {
+          fetches++;
+
+          return { body: pieces(tv(later("one.test", "Fresh show"))), size: null };
+        },
+      }),
+      Layer.succeed(GuideIndexer, {
+        build: (build, progress) => buildGuideIndex(build, progress),
+      }),
+      Layer.succeed(GuideSearcher, inProcess),
+    );
+
+    const runtime = ManagedRuntime.make(Guide.layer.pipe(Layer.provide(ports)));
+    const guide = await runtime.runPromise(Guide);
+
+    return {
+      guide,
+      run: <A, E>(effect: Effect.Effect<A, E>) => runtime.runPromise(effect),
+      fetches: () => fetches,
+      close: () => runtime.dispose(),
+    };
+  }
+
+  it("does not re-import a removed legacy source after a run where another subscription's own guide was unreadable", async () => {
+    const persisted = await persistedWithLegacy(["a", "b"]);
+
+    const first = await startService(persisted, ["a", "b"], {
+      failOwnFor: new Set([join(persisted.root, "b")]),
+    });
+
+    const [migrated] = await first.run(first.guide.sources);
+    expect(migrated?.origin).toBe("https://guide.example.org");
+    await first.run(first.guide.removeSource(migrated!.id));
+    expect(await first.run(first.guide.sources)).toEqual([]);
+    await first.close();
+
+    // Next start with all files healthy: the removed source must stay gone and never re-download.
+    const second = await startService(persisted, ["a", "b"]);
+    expect(await second.run(second.guide.sources)).toEqual([]);
+    await second.run(second.guide.refreshIfStale("a"));
+    expect(second.fetches()).toBe(0);
+    await second.close();
+  });
+
+  it("does not re-import a removed legacy source when the app quits immediately after removeSource resolves", async () => {
+    const persisted = await persistedWithLegacy(["a"]);
+    const first = await startService(persisted, ["a"], { yieldSetConfig: true });
+
+    const [migrated] = await first.run(first.guide.sources);
+    expect(migrated?.origin).toBe("https://guide.example.org");
+    await first.run(first.guide.removeSource(migrated!.id));
+    // Immediate shutdown right after removeSource resolves.
+    await first.close();
+
+    const second = await startService(persisted, ["a"]);
+    expect(await second.run(second.guide.sources)).toEqual([]);
+    await second.run(second.guide.refreshIfStale("a"));
+    expect(second.fetches()).toBe(0);
+    await second.close();
+  });
+
+  it("fails removeSource and keeps the source intact when clearing the legacy subscription config fails", async () => {
+    const persisted = await persistedWithLegacy(["a"]);
+    const first = await startService(persisted, ["a"]);
+    const [migrated] = await first.run(first.guide.sources);
+    expect(migrated?.origin).toBe("https://guide.example.org");
+    await first.close();
+
+    // Re-open with setConfig failing for subscription "a".
+    const failing = await startService(persisted, ["a"], {
+      failSetConfigFor: new Set([join(persisted.root, "a")]),
+    });
+
+    const [listed] = await failing.run(failing.guide.sources);
+    expect(listed?.id).toBe(migrated!.id);
+
+    await expect(failing.run(failing.guide.removeSource(migrated!.id))).rejects.toThrow();
+    // Source must remain intact under its original id so removal does not look done while legacy stays.
+    expect((await failing.run(failing.guide.sources)).map((each) => each.id)).toEqual([
+      migrated!.id,
+    ]);
+    await failing.close();
+
+    // Once disk writes work again, the original source is still there and removing it succeeds cleanly.
+    const recovered = await startService(persisted, ["a"]);
+    expect((await recovered.run(recovered.guide.sources)).map((each) => each.id)).toEqual([
+      migrated!.id,
+    ]);
+    await recovered.run(recovered.guide.removeSource(migrated!.id));
+    await recovered.close();
+
+    const final = await startService(persisted, ["a"]);
+    expect(await final.run(final.guide.sources)).toEqual([]);
+    await final.close();
+  });
+
+  it("does not re-import a removed legacy source when its own download ran only during a keepAll run", async () => {
+    const persisted = await persistedWithLegacy(["a", "b"]);
+
+    const first = await startService(persisted, ["a", "b"], {
+      failOwnFor: new Set([join(persisted.root, "b")]),
+    });
+
+    const [migrated] = await first.run(first.guide.sources);
+    // Download succeeds during keepAll (so "a" still keeps legacy.external until healthy sweep).
+    await first.run(first.guide.refreshSource(migrated!.id));
+    expect(first.fetches()).toBe(1);
+
+    await first.run(first.guide.removeSource(migrated!.id));
+    await first.close();
+
+    const second = await startService(persisted, ["a", "b"]);
+    expect(await second.run(second.guide.sources)).toEqual([]);
+    await second.run(second.guide.refreshIfStale("a"));
+    expect(second.fetches()).toBe(0);
+    await second.close();
+  });
+
+  it("refuses removeSource when another subscription's guide-source.json is unreadable", async () => {
+    const persisted = await persistedWithLegacy(["a", "b"]);
+    const first = await startService(persisted, ["a", "b"]);
+    const [migrated] = await first.run(first.guide.sources);
+    await first.close();
+
+    const failing = await startService(persisted, ["a", "b"], {
+      failConfigFor: new Set([join(persisted.root, "b")]),
+    });
+
+    await expect(failing.run(failing.guide.removeSource(migrated!.id))).rejects.toThrow();
+    expect((await failing.run(failing.guide.sources)).map((each) => each.id)).toEqual([
+      migrated!.id,
+    ]);
+    await failing.close();
+  });
+
+  it("clears a legacy subscription's external address even when its own guide.json is unreadable in that run", async () => {
+    const persisted = await persistedWithLegacy(["a"]);
+    const first = await startService(persisted, ["a"]);
+    const [migrated] = await first.run(first.guide.sources);
+    await first.close();
+
+    // Subscription "a"'s own guide.json fails to read (so settings isn't cached), but guide-source.json is readable.
+    const second = await startService(persisted, ["a"], {
+      failOwnFor: new Set([join(persisted.root, "a")]),
+    });
+
+    expect((await second.run(second.guide.sources)).map((each) => each.id)).toEqual([migrated!.id]);
+    await second.run(second.guide.removeSource(migrated!.id));
+    await second.close();
+
+    const third = await startService(persisted, ["a"]);
+    expect(await third.run(third.guide.sources)).toEqual([]);
+    await third.run(third.guide.refreshIfStale("a"));
+    expect(third.fetches()).toBe(0);
+    await third.close();
+  });
+
+  it("releases keepAll subscription pins during forget() so subscription removal never hangs", async () => {
+    const persisted = await persistedWithLegacy(["a", "b"]);
+
+    const service = await startService(persisted, ["a", "b"], {
+      failOwnFor: new Set([join(persisted.root, "b")]),
+    });
+
+    const [migrated] = await service.run(service.guide.sources);
+    await service.run(service.guide.removeSource(migrated!.id));
+
+    // forget() waits on files.settled(store); it must complete promptly after keepAll clear.
+    await service.run(service.guide.forget({ id: "a", store: join(persisted.root, "a") }));
+    await service.close();
+  });
+
+  it("remaps cached LEGACY mappings to the removed source id instead of binding them to OWN_GUIDE on restart", async () => {
+    const persisted = await persistedWithLegacy(["a", "b"]);
+    const legacyA = persisted.config.get(join(persisted.root, "a"))!;
+    // Give "b" the same legacy address so "b" adopts it into source S while "a"'s copy fails.
+    const fileB = `guide-index.${randomUUID()}.sqlite`;
+    await copyFile(
+      join(persisted.root, "a", legacyA.external!.document.file),
+      join(persisted.root, "b", fileB),
+    );
+    persisted.config.set(join(persisted.root, "b"), {
+      external: {
+        ...legacyA.external!,
+        document: { ...legacyA.external!.document, file: fileB },
+      },
+      mappings: {},
+    });
+
+    const first = await startService(persisted, ["a", "b"], {
+      failCopyFor: new Set([join(persisted.root, "a")]),
+    });
+
+    // "a" keeps legacy with source: null (cached mappings have source: LEGACY); "b" creates S.
+    const [migrated] = await first.run(first.guide.sources);
+    expect(migrated).toBeDefined();
+    expect(persisted.config.get(join(persisted.root, "a"))?.external?.source).toBeNull();
+
+    await first.run(first.guide.removeSource(migrated!.id));
+    expect(persisted.config.get(join(persisted.root, "a"))).toMatchObject({
+      external: null,
+      mappings: { "1": { guideId: "one.test", source: migrated!.id } },
+    });
+    await first.close();
+
+    // After restart, mapping stays tied to removed source id (unresolved), never OWN_GUIDE.
+    const second = await startService(persisted, ["a", "b"]);
+    const [statusA] = await second.run(second.guide.status);
+    expect(statusA).toMatchObject({ mapped: 1, unresolved: 1 });
+    await second.close();
+  });
+
+  it("stops subscription A's pending legacy job on partial config failure and keeps source intact when sources.json write fails", async () => {
+    const persisted = await persistedWithLegacy(["a", "b"]);
+    const legacyA = persisted.config.get(join(persisted.root, "a"))!;
+    const fileB = `guide-index.${randomUUID()}.sqlite`;
+    await copyFile(
+      join(persisted.root, "a", legacyA.external!.document.file),
+      join(persisted.root, "b", fileB),
+    );
+    persisted.config.set(join(persisted.root, "b"), {
+      external: {
+        ...legacyA.external!,
+        document: { ...legacyA.external!.document, file: fileB },
+      },
+      mappings: {},
+    });
+
+    // Partial failure: "a" has pending legacy (copy failed), "b" adopts S, then "b"'s setConfig fails.
+    const partial = await startService(persisted, ["a", "b"], {
+      failCopyFor: new Set([join(persisted.root, "a")]),
+      failSetConfigFor: new Set([join(persisted.root, "b")]),
+    });
+
+    const [migrated] = await partial.run(partial.guide.sources);
+    expect(migrated).toBeDefined();
+    await expect(partial.run(partial.guide.removeSource(migrated!.id))).rejects.toThrow();
+    // "a" cleared its legacy record and stopped serving pending legacy, while S stays intact in sources.
+    expect(persisted.config.get(join(persisted.root, "a"))?.external).toBeNull();
+    expect((await partial.run(partial.guide.sources)).map((each) => each.id)).toEqual([
+      migrated!.id,
+    ]);
+    await partial.close();
+
+    // Final sources.json write failure: "b" clears, setSources fails, S remains intact and retry succeeds.
+    const sourcesFail = await startService(persisted, ["a", "b"], { failSetSources: true });
+    await expect(sourcesFail.run(sourcesFail.guide.removeSource(migrated!.id))).rejects.toThrow();
+    expect((await sourcesFail.run(sourcesFail.guide.sources)).map((each) => each.id)).toEqual([
+      migrated!.id,
+    ]);
+    await sourcesFail.close();
+
+    const recovered = await startService(persisted, ["a", "b"]);
+    await recovered.run(recovered.guide.removeSource(migrated!.id));
+    expect(await recovered.run(recovered.guide.sources)).toEqual([]);
+    await recovered.close();
+  });
+});

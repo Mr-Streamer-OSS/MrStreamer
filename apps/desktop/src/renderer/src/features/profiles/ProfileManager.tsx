@@ -226,7 +226,7 @@ export function ProfileManager({
                 {policy.protected ? t("Household PIN · set") : t("No household PIN yet")}
               </span>
               <Button size="sm" variant="secondary" onClick={() => setPane({ kind: "household" })}>
-                {policy.protected ? t("Change") : t("Set")}
+                {policy.protected ? t("Change") : t("householdPin.set")}
               </Button>
             </>
           )}

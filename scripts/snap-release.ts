@@ -108,12 +108,13 @@ function revisions(allowClosedEdge = false) {
 async function release(channel: "edge" | "stable", ...args: string[]) {
   checkRelease();
   execFileSync("snapcraft", args, { stdio: "inherit" });
-  let state = revisions();
+  const allowClosedEdge = channel === "edge";
+  let state = revisions(allowClosedEdge);
 
   for (const ms of [500, 1000]) {
     if (state[channel]?.version === version) break;
     await delay(ms);
-    state = revisions();
+    state = revisions(allowClosedEdge);
   }
 
   return state;

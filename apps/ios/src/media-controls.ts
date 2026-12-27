@@ -1,3 +1,5 @@
+import { onLanguageChange } from "@mrstreamer/core/i18n";
+import { t } from "./i18n/watch.ts";
 import {
   nextEpisode,
   playbackClock,
@@ -82,7 +84,7 @@ function nowPlaying(): {
 
   const info = {
     title: item.title,
-    subtitle: item.live ? "" : item.past ? "Catch-up" : item.place,
+    subtitle: item.live ? "" : item.past ? t("Catch-up") : item.place,
     live: item.live,
     duration: item.live || length <= 0 ? null : length,
     elapsed: item.live ? 0 : playbackClock.get(),
@@ -175,9 +177,12 @@ export function startMediaControls(): () => void {
 
   const update = () => publish(module);
 
-  const stops = [playbackState, playbackClock, playbackLength, playbackSpeed].map((store) =>
-    store.subscribe(update),
-  );
+  const stops = [
+    ...[playbackState, playbackClock, playbackLength, playbackSpeed].map((store) =>
+      store.subscribe(update),
+    ),
+    onLanguageChange(update),
+  ];
 
   const listening = module.addListener("command", answer);
   update();

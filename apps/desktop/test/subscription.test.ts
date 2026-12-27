@@ -1,5 +1,5 @@
 import type { Json } from "@mrstreamer/contracts/json";
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
@@ -906,4 +906,51 @@ describe("several subscriptions", () => {
     ]);
     expect((await service.sources())[1]?.revision).toBe(stored?.revision);
   });
+
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "retries loading saved subscriptions after a transient startup file read failure",
+    async () => {
+      const provider = await fakeProvider();
+      const { dataDir, create, service } = await subscriptions();
+      const added = await service.add(demoLogin(provider));
+
+      const restarted = await create();
+      const file = join(dataDir, "subscription.json");
+      await chmod(file, 0);
+
+      try {
+        await expect(restarted.list()).rejects.toThrow();
+        await chmod(file, 0o600);
+
+        expect(await restarted.list()).toMatchObject([{ id: added.id, username: "demo" }]);
+        expect((await restarted.sources()).map((each) => each.id)).toEqual([added.id]);
+      } finally {
+        await chmod(file, 0o600).catch(() => {});
+      }
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "fails and retries when scanning the added subscriptions directory is transiently refused",
+    async () => {
+      const { dataDir, create, original, beside } = await two();
+      // Without subscriptions.json, settle() relies on scanning subscriptions/ to discover `beside`.
+      await rm(join(dataDir, "subscriptions.json"));
+      const addedDir = join(dataDir, "subscriptions");
+      await chmod(addedDir, 0);
+
+      try {
+        const restarted = await create();
+        await expect(restarted.list()).rejects.toThrow();
+
+        await chmod(addedDir, 0o700);
+        expect(await restarted.list()).toMatchObject([
+          { server: original.server, username: original.username },
+          { id: beside.id },
+        ]);
+      } finally {
+        await chmod(addedDir, 0o700).catch(() => {});
+      }
+    },
+  );
 });
