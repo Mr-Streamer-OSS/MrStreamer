@@ -31,6 +31,7 @@ import {
   publishRecordingProgress,
 } from "../src/main/handlers/recordings.ts";
 import { Library } from "../src/main/services/library.ts";
+import { ownedKey, type OwnedId } from "@mrstreamer/contracts/subscription";
 import { OnDemand } from "../src/main/services/ondemand.ts";
 import { Roster } from "../src/main/services/roster.ts";
 import { Subscriptions } from "../src/main/services/subscription.ts";
@@ -996,6 +997,240 @@ it("keeps an approved noncanonical live variant visible", async () => {
   });
 
   expect(direct.ok).toBe(true);
+});
+
+it("shows kids exactly the channels approved now, however that or the lists change", async () => {
+  const f = await fixture({ manualRefresh: true });
+  const roster = await f.app.runPromise(Roster);
+  const kids = { one: f.kid, two: await f.app.runPromise(f.sessions.create("Two", f.adult)) };
+  // Two providers that number their channels alike, so an approval names its subscription too.
+  const providers = { A: f.provider, B: await fakeProvider() };
+  const subscriptions = await f.app.runPromise(Subscriptions);
+  const added = await f.app.runPromise(subscriptions.add(demoLogin(providers.B)));
+  const sources = { A: f.source.id, B: added.id };
+  const refs = ["A1", "A2", "A3", "B1", "B2", "B3"] as const;
+
+  type Ref = (typeof refs)[number];
+
+  const own = (ref: Ref) => ({
+    subscriptionId: ref.startsWith("A") ? sources.A : sources.B,
+    id: `90000${ref.slice(1)}`,
+  });
+
+  const list = async (source: "A" | "B", options: { adult?: Ref; without?: Ref } = {}) => {
+    const added = refs.filter((ref) => ref.startsWith(source) && ref !== options.without);
+    providers[source].serveChannels((all) => [
+      ...all,
+      ...added.map((ref, at) => ({
+        ...all.at(-1)!,
+        streamId: Number(own(ref).id),
+        name: `UK: Ravo ${ref}`,
+        categoryId: at % 2 ? "2" : "3",
+        adult: ref === options.adult,
+      })),
+    ]);
+    await f.app.runPromise(f.library.refresh(sources[source]));
+  };
+
+  await list("A");
+  await list("B");
+  let current = f.adult;
+
+  const as = async (id: string) => {
+    current = await f.app.runPromise(f.sessions.switch(id, current, "1234"));
+  };
+
+  let pin: { pin: string } | { newPin: string } = { newPin: "1234" };
+
+  /** Saves both kids' approvals as Main does, then opens the first one's profile. */
+  const approve = async (one: readonly Ref[], two: readonly Ref[] = []) => {
+    await as(f.adult.id);
+
+    const approved = (of: readonly Ref[]) =>
+      of.map((ref) => ({ kind: "channel" as const, ...own(ref) }));
+
+    await f.app.runPromise(
+      f.sessions.setPolicy({
+        current,
+        ...pin,
+        profiles: [
+          { id: kids.one.id, approved: approved(one) },
+          { id: kids.two.id, approved: approved(two) },
+        ],
+      }),
+    );
+    pin = { pin: "1234" };
+    await as(kids.one.id);
+  };
+
+  /** As a request reads: each one is admitted anew. */
+  const read = <A>(work: Effect.Effect<A, Failed>) =>
+    f.app.runPromise(Effect.flatMap(f.sessions.admit, (admission) => admission.run(work)));
+
+  /** What each way to channels gives the viewer now, by the names above. */
+  const seen = async () => {
+    const named = (channels: readonly OwnedId[]) =>
+      channels
+        .map(
+          (channel) =>
+            refs.find((ref) => ownedKey(own(ref)) === ownedKey(channel)) ?? ("another" as const),
+        )
+        .toSorted();
+
+    const { library } = f;
+
+    const ofCategories = Effect.flatMap(library.categories, (categories) =>
+      Effect.forEach(categories, (category) => library.channels({ category })),
+    );
+
+    const direct = Effect.forEach(refs, (ref) =>
+      Effect.match(library.channel(own(ref)), {
+        onFailure: () => [],
+        onSuccess: (channel) => [channel],
+      }),
+    );
+
+    const browsed = library.browse({
+      scope: { kind: "all" },
+      filters: { browseTopics: [], countries: [], languages: [], subscriptions: [] },
+      visibility: "viewer",
+    });
+
+    return {
+      all: named(await read(library.channels({}))),
+      browsed: named((await read(browsed)).channels),
+      categories: named((await read(ofCategories)).flat()),
+      searched: named(await read(library.channels({ query: "ravo" }))),
+      asked: named(await read(library.channels({ channels: refs.map(own) }))),
+      direct: named((await read(direct)).flat()),
+      count: (await read(library.status)).reduce((sum, each) => sum + each.channelCount, 0),
+    };
+  };
+
+  const only = (...of: Ref[]) => ({
+    all: of,
+    browsed: of,
+    categories: of,
+    searched: of,
+    asked: of,
+    direct: of,
+    count: of.length,
+  });
+
+  await approve(["A1", "A2", "B1"], ["A3", "B2", "B3"]);
+  expect(await seen()).toEqual(only("A1", "A2", "B1"));
+  expect(await seen()).toEqual(only("A1", "A2", "B1"));
+  await as(kids.two.id);
+  expect(await seen()).toEqual(only("A3", "B2", "B3"));
+  await as(kids.one.id);
+  expect(await seen()).toEqual(only("A1", "A2", "B1"));
+  const before = await f.app.runPromise(f.sessions.admit);
+
+  // Revoked; then as many as before, but another one; then the same ids, of the other subscription.
+  await approve(["A1", "B1"]);
+  expect(await seen()).toEqual(only("A1", "B1"));
+  await approve(["A2", "B1"]);
+  expect(await seen()).toEqual(only("A2", "B1"));
+  await approve(["B2", "A1"]);
+  expect(await seen()).toEqual(only("A1", "B2"));
+
+  // An operation admitted before all that reads nothing any more, and brings nothing back.
+  expect((await f.app.runPromiseExit(before.run(f.library.channels({}))))._tag).toBe("Failure");
+  expect(await seen()).toEqual(only("A1", "B2"));
+
+  // The saved policy counts, also when something else wrote it, as a restored database.
+  const db = new DatabaseSync(join(f.dataDir, "mrstreamer.db"));
+
+  try {
+    db.prepare("UPDATE kids_policy SET value = replace(value, ?, ?)").run(
+      own("B2").id,
+      own("B3").id,
+    );
+  } finally {
+    db.close();
+  }
+
+  expect(await seen()).toEqual(only("A1", "B3"));
+  await approve([]);
+  expect(await seen()).toEqual(only());
+
+  // The lists change under the same approvals.
+  await approve(["A1", "A2", "B1"]);
+  expect(await seen()).toEqual(only("A1", "A2", "B1"));
+  await list("A", { adult: "A2" });
+  expect(await seen()).toEqual(only("A1", "B1"));
+  await list("A");
+  expect(await seen()).toEqual(only("A1", "A2", "B1"));
+  await list("A", { without: "A1" });
+  expect(await seen()).toEqual(only("A2", "B1"));
+  await f.app.runPromise(roster.remove(sources.B, false));
+  expect(await seen()).toEqual(only("A2"));
+
+  // Nothing of it is left to an adult, nor the adult's to the child after.
+  await as(f.adult.id);
+  expect((await seen()).searched).toEqual(["A2", "A3"]);
+  await as(kids.one.id);
+  expect(await seen()).toEqual(only("A2"));
+
+  await f.app.dispose();
+
+  const restarted = runtimeFor(
+    mainLayer({
+      ...testConfig(f.dataDir),
+      profiles: {
+        consent: { read: Effect.succeed(true), write: () => Effect.void },
+        stopInteractive: () => Effect.void,
+      },
+    }),
+  );
+
+  const admission = await restarted.runPromise(
+    Effect.flatMap(ProfileSessions, (sessions) => sessions.admit),
+  );
+
+  const library = await restarted.runPromise(Library);
+  const channels = await restarted.runPromise(admission.run(library.channels({})));
+  expect(channels.map((channel) => channel.id)).toEqual([own("A2").id]);
+}, 30_000);
+
+it("keeps a kids viewer's channels as made while neither the approvals nor the lists change", async () => {
+  const f = await fixture({ manualRefresh: true });
+
+  const approve = (
+    current: ActiveProfile,
+    ids: readonly string[],
+    pin: { pin: string } | { newPin: string },
+  ) =>
+    f.app.runPromise(
+      f.sessions.setPolicy({
+        current,
+        ...pin,
+        profiles: [
+          {
+            id: f.kid.id,
+            approved: ids.map((id) => ({ kind: "channel", subscriptionId: f.source.id, id })),
+          },
+        ],
+      }),
+    );
+
+  /** As a request gets them: each one is admitted anew. */
+  const guided = () =>
+    f.app.runPromise(
+      Effect.flatMap(f.sessions.admit, (admission) =>
+        admission.run(f.library.guideChannels(f.source.id)),
+      ),
+    );
+
+  await approve(f.adult, ["100000", "100001"], { newPin: "1234" });
+  const kid = await f.app.runPromise(f.sessions.switch(f.kid.id, f.adult));
+  const first = await guided();
+  expect(await guided()).toBe(first);
+
+  const adult = await f.app.runPromise(f.sessions.switch(f.adult.id, kid, "1234"));
+  await approve(adult, ["100000"], { pin: "1234" });
+  await f.app.runPromise(f.sessions.switch(f.kid.id, adult));
+  expect(await guided()).not.toBe(first);
 });
 
 it("ensures Home recommendations do not publish restricted primary seed name", async () => {

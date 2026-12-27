@@ -207,11 +207,22 @@ export function makeProfiles({
       catch: policyFailure,
     });
 
+    /** The policy last read and the text saved for it. */
+    let lastRead: { readonly text: string; readonly policy: typeof policySchema.infer } | null =
+      null;
+
+    /**
+     * The policy as saved now: read from the database every time, and the same object while its
+     * text is the same. What is made for a viewer goes by their `approved` array, so it is frozen:
+     * another approval or revocation always comes as another array.
+     */
     const readPolicy = Effect.try({
       try: () => {
         const row = db().prepare("SELECT value FROM kids_policy WHERE id = 1").get();
 
         if (!row || !type("string").allows(row.value)) throw policyFailure();
+
+        if (lastRead?.text === row.value) return lastRead.policy;
         const parsed = policySchema(JSON.parse(row.value));
 
         if (
@@ -222,6 +233,9 @@ export function makeProfiles({
           parsed.profiles.some((row) => row.id === DEFAULT_PROFILE_ID)
         )
           throw policyFailure();
+
+        for (const { approved } of parsed.profiles) Object.freeze(approved);
+        lastRead = { text: row.value, policy: parsed };
 
         return parsed;
       },
