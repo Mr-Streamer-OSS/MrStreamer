@@ -267,46 +267,77 @@ describe("the Downloads page while something downloads", () => {
 
   const listed = { seasons: [{ number: 1, episodes: [1, 2, 3] }], sourceOrder: false };
 
-  it("spends a transfer's progress on its own row, not on every copy and series below", async () => {
-    const copies = Array.from({ length: 50 }, (_, index) =>
-      download({ id: `copy${index}`, name: `Copy ${index}` }),
-    );
+  it("redraws only the transfer's row for its progress, not the copies and series below", async () => {
+    const items = (received: number) => [
+      transfer(received),
+      download({ id: "copy1", name: "Copy 1" }),
+      download({ id: "copy2", name: "Copy 2" }),
+      episode(1, 1),
+      episode(1, 3),
+    ];
 
-    const groups = Array.from({ length: 100 }, (_, index) => index);
-    const episodes = groups.flatMap((group) => [episode(group, 1), episode(group, 3)]);
-    const series = Object.fromEntries(groups.map((group) => [`s${group}`, listed]));
-    const sent = (received: number) => event([transfer(received), ...copies, ...episodes], series);
-    ipc.always("downloads.list", sent(10));
-    let took = 0;
-    let whole = 0;
+    ipc.always("downloads.list", event(items(10), { s1: listed }));
+    const page = await show(createElement(DownloadsPage), "[data-download]");
+    const redrawn = new Set<string | undefined>();
 
-    const page = await show(
-      createElement(
-        Profiler,
-        {
-          id: "page",
-          onRender: (_id, _phase, spent, all) => {
-            took += spent;
-            whole = all;
-          },
-        },
-        createElement(DownloadsPage),
-      ),
-      "[data-download]",
-    );
+    // Drawing a row or a series again writes its box again, even where it reads the same.
+    const boxes = new MutationObserver((records) => {
+      for (const { target } of records) {
+        if (!(target instanceof HTMLInputElement)) continue;
 
-    // How long an update took, of how long drawing the whole page takes: the least of several, as
-    // anything else this computer does meanwhile only adds to one.
-    let share = Infinity;
+        const { download: id, series } = target.closest<HTMLElement>(
+          "[data-download], [data-series]",
+        )!.dataset;
 
-    for (let received = 11; received <= 18; received++) {
-      took = 0;
-      await changed(sent(received), () => page.textContent?.includes(`${received}%`) === true);
-      share = Math.min(share, took / whole);
+        redrawn.add(id ?? series);
+      }
+    });
+
+    boxes.observe(page, { subtree: true, attributes: true });
+
+    try {
+      for (const received of [11, 12, 13])
+        await changed(event(items(received), { s1: listed }), () =>
+          page.textContent!.includes(`${received}%`),
+        );
+      expect([...redrawn]).toEqual(["running"]);
+
+      // British numbers read as American ones here: every row is drawn again and says the same,
+      // which the boxes must show, or the line above would hold whatever is drawn.
+      const said = page.textContent;
+      redrawn.clear();
+      act(() => setLanguage({ locale: "en-US", formats: "en-GB" }));
+      await act(settle);
+      expect(page.textContent).toBe(said);
+      expect([...redrawn].toSorted()).toEqual(["copy1", "copy2", "running", "s1", "s1e1", "s1e3"]);
+    } finally {
+      boxes.disconnect();
+      act(() => setLanguage({ locale: "en-US", formats: "en-US" }));
     }
+  });
 
-    expect(page.querySelectorAll("[data-download]")).toHaveLength(251);
-    expect(share).toBeLessThan(0.08);
+  it("turns off the arrows of a row that others left first or last in line", async () => {
+    const queued = (id: string) => download({ id, name: id, status: { kind: "queued" } });
+    const [a, b, c, d] = [queued("a"), queued("b"), queued("c"), queued("d")];
+    ipc.always("downloads.list", event([a, b, c, d]));
+    const page = await show(createElement(DownloadsPage), "[data-download]");
+
+    const off = () =>
+      [...page.querySelectorAll<HTMLButtonElement>("[data-move]:disabled")].map((arrow) =>
+        arrow.getAttribute("aria-label"),
+      );
+
+    expect(off()).toEqual(["Move a up", "Move d down"]);
+
+    // The first starts and the last fails, each where it was: nothing of b and c changed.
+    const started = { ...transfer(10), id: "a", name: "a" };
+    const failed: Download["status"] = { kind: "failed", failure: { kind: "folder", detail: "" } };
+    await changed(event([started, b, c, d]), () => page.textContent!.includes("10%"));
+    expect(off()).toEqual(["Move b up", "Move d down"]);
+    await changed(event([started, b, c, { ...d, status: failed }]), () =>
+      page.textContent!.includes("The downloads folder can't be written"),
+    );
+    expect(off()).toEqual(["Move b up", "Move c down"]);
   });
 
   it("shows what changed of the other rows as an update brings it", async () => {
