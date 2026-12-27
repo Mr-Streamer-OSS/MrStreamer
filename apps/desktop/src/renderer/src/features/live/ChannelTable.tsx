@@ -1300,10 +1300,7 @@ function ChannelOptions({
 
   useEffect(
     () => () => {
-      if (opened.current) {
-        opened.current = false;
-        onOpenChange(false);
-      }
+      if (opened.current) onOpenChange(false);
     },
     [onOpenChange],
   );

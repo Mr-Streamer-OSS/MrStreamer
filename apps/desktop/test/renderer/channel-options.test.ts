@@ -64,7 +64,6 @@ const CLIPPED: LiveChannel = {
 let cleanup = () => {};
 
 beforeEach(() => {
-  vi.useFakeTimers();
   ipc.reset();
   ipc.always("subscription.list", [SAVED]);
   ipc.always("profiles.list", [{ id: "default", name: "Default", deleting: false }]);
@@ -142,8 +141,6 @@ function tableElement(channels: readonly LiveChannel[], selected: number | null)
   );
 }
 
-const settle = () => act(() => vi.advanceTimersByTimeAsync(20));
-
 async function mountTable(channels: readonly LiveChannel[], selected: number | null = null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(queries.subscriptions().queryKey, [SAVED]);
@@ -156,15 +153,14 @@ async function mountTable(channels: readonly LiveChannel[], selected: number | n
   };
 
   await view.render(tableElement(channels, selected));
-  await settle();
-  expect(document.querySelector("[aria-label='Options for My Sports']")).not.toBeNull();
+  await vi.waitFor(() => {
+    expect(document.querySelector("[aria-label='Options for My Sports']")).not.toBeNull();
+  });
 
   return {
     container: view.container,
-    rerender: async (nextChannels: readonly LiveChannel[], nextSelected: number | null) => {
-      await view.render(tableElement(nextChannels, nextSelected));
-      await settle();
-    },
+    rerender: (nextChannels: readonly LiveChannel[], nextSelected: number | null) =>
+      view.render(tableElement(nextChannels, nextSelected)),
   };
 }
 
@@ -183,6 +179,10 @@ function buttonByText(label: string): HTMLButtonElement | undefined {
   );
 }
 
+function optionsDialog(title: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[role="dialog"][aria-label="Options for ${title}"]`);
+}
+
 describe("ChannelTable channel options popover", () => {
   it("clears the table's open-menu state when Restore channel closes the popover", async () => {
     const view = await mountTable([RENAMED, CLIPPED]);
@@ -193,9 +193,7 @@ describe("ChannelTable channel options popover", () => {
     )!;
 
     await act(async () => trigger.click());
-    await settle();
-
-    expect(buttonByText("Restore channel")).toBeDefined();
+    await vi.waitFor(() => expect(buttonByText("Restore channel")).toBeDefined());
 
     // While the popover is open, keyboard selection on a clipped channel must stay covered.
     await view.rerender([RENAMED, CLIPPED], 1);
@@ -209,17 +207,19 @@ describe("ChannelTable channel options popover", () => {
     ]);
 
     await act(async () => restore.resolve(RESTORED));
-    await settle();
-    expect(buttonByText("Restore channel")).toBeUndefined();
+    await vi.waitFor(() => expect(buttonByText("Restore channel")).toBeUndefined());
 
     // After Restore channel closes the popover, keyboard selection shows the full name again.
     await view.rerender([RESTORED, CLIPPED], 1);
-    expect(fullNameTooltips(view.container, CLIPPED.title).length).toBeGreaterThan(0);
+    await vi.waitFor(() => {
+      expect(fullNameTooltips(view.container, CLIPPED.title).length).toBeGreaterThan(0);
+    });
 
     // And hover on a clipped channel name also shows its full name again.
     await view.rerender([RESTORED, CLIPPED], null);
-    expect(fullNameTooltips(view.container, CLIPPED.title)).toHaveLength(0);
+    await vi.waitFor(() => expect(fullNameTooltips(view.container, CLIPPED.title)).toHaveLength(0));
 
+    vi.useFakeTimers();
     const clippedName = view.container.querySelector<HTMLElement>(`[data-name="${CLIPPED.name}"]`)!;
 
     await act(async () => {
@@ -228,9 +228,11 @@ describe("ChannelTable channel options popover", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(400);
     });
-    await settle();
+    vi.useRealTimers();
 
-    expect(fullNameTooltips(view.container, CLIPPED.title).length).toBeGreaterThan(0);
+    await vi.waitFor(() => {
+      expect(fullNameTooltips(view.container, CLIPPED.title).length).toBeGreaterThan(0);
+    });
   });
 
   it("clears the table's open-menu state when a row unmounts with its options popover open", async () => {
@@ -241,13 +243,14 @@ describe("ChannelTable channel options popover", () => {
     )!;
 
     await act(async () => trigger.click());
-    await settle();
-    expect(buttonByText("Restore channel")).toBeDefined();
+    await vi.waitFor(() => expect(buttonByText("Restore channel")).toBeDefined());
 
     // Removing the row while its popover is open must not leave the remaining rows covered.
     await view.rerender([CLIPPED], 0);
-    expect(buttonByText("Restore channel")).toBeUndefined();
-    expect(fullNameTooltips(view.container, CLIPPED.title).length).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(buttonByText("Restore channel")).toBeUndefined());
+    await vi.waitFor(() => {
+      expect(fullNameTooltips(view.container, CLIPPED.title).length).toBeGreaterThan(0);
+    });
   });
 
   it("does not clear another row's open menu when a previously restored row unmounts", async () => {
@@ -256,14 +259,12 @@ describe("ChannelTable channel options popover", () => {
     await act(async () => {
       document.querySelector<HTMLButtonElement>("[aria-label='Options for My Sports']")!.click();
     });
-    await settle();
-    expect(buttonByText("Restore channel")).toBeDefined();
+    await vi.waitFor(() => expect(buttonByText("Restore channel")).toBeDefined());
 
     const restore = ipc.hold("library.chooseForChannel");
     await act(async () => buttonByText("Restore channel")!.click());
     await act(async () => restore.resolve(RESTORED));
-    await settle();
-    expect(buttonByText("Restore channel")).toBeUndefined();
+    await vi.waitFor(() => expect(buttonByText("Restore channel")).toBeUndefined());
 
     // Open the second row's options popover, then remove the first row.
     await act(async () => {
@@ -271,10 +272,11 @@ describe("ChannelTable channel options popover", () => {
         .querySelector<HTMLButtonElement>(`[aria-label='Options for ${CLIPPED.title}']`)!
         .click();
     });
-    await settle();
+    await vi.waitFor(() => expect(optionsDialog(CLIPPED.title)).not.toBeNull());
 
     await view.rerender([CLIPPED], 0);
-    // The second row's popover is still open, so clipped tooltips stay suppressed.
+    // The second row's popover remains open and clipped tooltips stay suppressed.
+    expect(optionsDialog(CLIPPED.title)).not.toBeNull();
     expect(fullNameTooltips(view.container, CLIPPED.title)).toHaveLength(0);
   });
 });
