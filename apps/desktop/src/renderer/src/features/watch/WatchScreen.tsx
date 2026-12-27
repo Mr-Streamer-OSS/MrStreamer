@@ -68,6 +68,7 @@ import {
   type MultiviewMenu,
   type TransportSlots,
 } from "./multiview/Multiview.tsx";
+import { behindLive } from "./multiview/state.ts";
 
 /** Controls fade out after this long without input. */
 const IDLE_MS = 3000;
@@ -711,10 +712,7 @@ function RetainedTimeline({
   const cursor = Math.min(end, Math.max(start, dragging ?? timeline.cursor));
   const live = !paused && dragging === null && end - cursor < LIVE_EDGE_MS;
 
-  const behind = (at: number) =>
-    end - at < LIVE_EDGE_MS
-      ? t("Live")
-      : t("{time} behind live", { time: clock((end - at) / 1000) });
+  const behind = (at: number) => behindLive({ ...timeline, cursor: at }) ?? t("Live");
 
   const seek = (at: number) =>
     void (end - at < LIVE_EDGE_MS ? player.goLive() : player.seekLive(at));

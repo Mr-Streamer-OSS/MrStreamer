@@ -72,9 +72,10 @@ import { ChannelTable } from "./ChannelTable.tsx";
 import { GuideGrid, type GridKeys } from "./GuideGrid.tsx";
 import { GUIDE_DENSITIES } from "./guide-grid.ts";
 import { closeGuideSearch, openGuideSearch, GuideSearch, useGuideSearch } from "./GuideSearch.tsx";
-import { ListPicker, listKey } from "./ListPicker.tsx";
+import { ListPicker } from "./ListPicker.tsx";
 import {
   resolveDiscovery,
+  listKey,
   listTitle,
   useListChannels,
   useListPicker,

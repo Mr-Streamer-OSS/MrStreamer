@@ -438,6 +438,17 @@ export type ListEntry = (
   readonly apart?: true;
 };
 
+/** A stable key for a list. */
+export function listKey(list: ChannelList): string {
+  return list.kind === "category"
+    ? `c:${ownedKey(list.category)}`
+    : list.kind === "topic"
+      ? `t:${list.topic}`
+      : list.kind === "custom"
+        ? `l:${list.id}`
+        : list.kind;
+}
+
 /**
  * Fixed topics first; Provider lists keeps native countries/categories and catalogue-wide Find.
  * The viewer's lists come after All channels, with New list after them where `create` says so,
@@ -452,14 +463,7 @@ export function useListPicker(selected: ChannelList, { create = false } = {}) {
   const subscriptions = useSubscriptions();
   const locale = useLocale();
 
-  const selectedKey =
-    selected.kind === "category"
-      ? ownedKey(selected.category)
-      : selected.kind === "topic"
-        ? selected.topic
-        : selected.kind === "custom"
-          ? `custom:${selected.id}`
-          : selected.kind;
+  const selectedKey = listKey(selected);
 
   const selectedGroup =
     selected.kind === "category"

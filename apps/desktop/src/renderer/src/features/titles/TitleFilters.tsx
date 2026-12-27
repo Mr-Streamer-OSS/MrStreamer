@@ -62,17 +62,7 @@ const NEEDS_OPTIONS = [
   "verified",
 ] as const satisfies readonly Rule[];
 
-const RULES: readonly Rule[] = [
-  "genres",
-  "year",
-  "runtime",
-  "rating",
-  "watched",
-  "sourceIds",
-  "quality",
-  "language",
-  "verified",
-];
+const RULES = Object.keys(RULE_NAMES) as readonly Rule[];
 
 /** Runtime picks, as inclusive bounds in seconds: "Under 90 min" ends at 89:59. */
 const RUNTIMES = [

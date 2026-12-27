@@ -19,6 +19,7 @@ import type { GuideStatus } from "@mrstreamer/contracts/guide";
 import type { CatalogueStatus } from "@mrstreamer/contracts/library";
 import type { TitleListsStatus } from "@mrstreamer/contracts/ondemand";
 import type { SubscriptionSummary } from "@mrstreamer/contracts/subscription";
+import { DAY_MS } from "@mrstreamer/core/catchup";
 import { formatDate, formatList, formatNumber, type PlainKey, t } from "@mrstreamer/core/i18n";
 import { leaveSubscription, resetForAccount, useUi } from "../../app/ui-store.ts";
 import { Button } from "../../components/ui/button.tsx";
@@ -37,8 +38,6 @@ import { GuideMap } from "./GuideMap.tsx";
 import { GuideRows } from "./GuideSource.tsx";
 import { Row, RowForm } from "./Rows.tsx";
 import { defined } from "@mrstreamer/core/defined";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** An account that ends within this many days says how many are left, in place of the date. */
 const SOON_DAYS = 30;

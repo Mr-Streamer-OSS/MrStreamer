@@ -13,6 +13,7 @@ import {
   SUMMARY_TTL_MS,
   WINDOW_MS,
   OUTBOX_BYTES,
+  isLegacyLifecycle,
   type ProfileOrigin,
 } from "./model.ts";
 
@@ -205,10 +206,7 @@ const decodeAnalytics: Decode<{ record: AnalyticsRecord; migrated: boolean }, Er
           pending: block.pending.filter((item) => Date.parse(item.event.timestamp) >= cutoff),
           legacyRetries: block.legacyRetries.filter((retry) =>
             checked.pending.some(
-              (item) =>
-                item.event.uuid === retry.uuid &&
-                (item.event.event === "installation_observed" ||
-                  item.event.event === "app_active_day"),
+              (item) => item.event.uuid === retry.uuid && isLegacyLifecycle(item.event),
             ),
           ),
         };

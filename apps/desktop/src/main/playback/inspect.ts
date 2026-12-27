@@ -211,7 +211,11 @@ export function createTableInspector() {
 
         if (!raw) return null;
 
-        if (pmtPid === lastPmtPid && lastSection !== null && bytesEqual(raw, lastSection)) {
+        if (
+          pmtPid === lastPmtPid &&
+          lastSection !== null &&
+          Buffer.compare(raw, lastSection) === 0
+        ) {
           parsed = true;
 
           return lastInspection;
@@ -257,14 +261,6 @@ function buildInspection(pmtPid: number, table: ProgramTable): Inspection {
     },
     open: table.tracks.flatMap((track) => (track.pending ? [CANDIDATES[track.pending]] : [])),
   };
-}
-
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-
-  return true;
 }
 
 /** Scan each elementary byte once, retaining only a bounded sequence header and split PES header. */

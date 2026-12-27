@@ -30,17 +30,17 @@ import { Input } from "../../components/ui/input.tsx";
 import { NativeCheckbox } from "../../components/ui/checkbox.tsx";
 import { SearchField } from "../../components/ui/search-field.tsx";
 import { downloadsQuery } from "../../lib/downloads.ts";
-import { call } from "../../lib/ipc.ts";
 import { queries, subscriptionName } from "../../lib/queries.ts";
 import { cn } from "../../lib/utils.ts";
 import { defined } from "@mrstreamer/core/defined";
+import { useRecordings } from "../recordings/recordings.ts";
 import {
   Avatar,
   Failure,
   nameOf,
-  PIN_MIN,
+  NewPinFields,
+  newPinProblem,
   PicturePicker,
-  PinInput,
   PinPrompt,
 } from "./ProfileControls.tsx";
 import { ProfileSettings } from "./ProfileEditor.tsx";
@@ -83,14 +83,6 @@ const SHOWN = 20;
 
 /** The longest name main accepts, after trimming. */
 const NAME_MAX = 80;
-
-/** Why a new PIN can't be saved yet, if it can't. */
-const newPinProblem = (pin: string, again: string) =>
-  pin.length < PIN_MIN
-    ? t("A PIN has 4 to 12 digits.")
-    : pin !== again
-      ? t("The PINs don't match.")
-      : null;
 
 /** How many kids profiles the draft changes against the saved policy. */
 function changedProfiles(policy: KidsPolicy, draft: Draft): number {
@@ -752,22 +744,13 @@ function NewPerson({
             )}
           </p>
           <div className="flex flex-wrap gap-2">
-            <div className="w-40">
-              <PinInput
-                label={t("New PIN")}
-                value={newPin}
-                onChange={setNewPin}
-                invalid={checked && !!problem && !!trimmed}
-              />
-            </div>
-            <div className="w-40">
-              <PinInput
-                label={t("Confirm PIN")}
-                value={confirmPin}
-                onChange={setConfirmPin}
-                invalid={checked && !!problem && !!trimmed}
-              />
-            </div>
+            <NewPinFields
+              pin={newPin}
+              onPin={setNewPin}
+              again={confirmPin}
+              onAgain={setConfirmPin}
+              invalid={checked && !!problem && !!trimmed}
+            />
           </div>
         </section>
       )}
@@ -783,8 +766,8 @@ function NewPerson({
           {problem}
         </p>
       )}
-      {!create.isError && (
-        <div className="mt-5 flex gap-3">
+      <div className="mt-5 flex gap-3">
+        {!create.isError && (
           <Button
             type="submit"
             size="sm"
@@ -797,18 +780,11 @@ function NewPerson({
                 ? t("Create {name}", { name: trimmed })
                 : t("Create")}
           </Button>
-          <Button size="sm" variant="ghost" onClick={onCancel}>
-            {t("Cancel")}
-          </Button>
-        </div>
-      )}
-      {create.isError && (
-        <div className="mt-5">
-          <Button size="sm" variant="ghost" onClick={onCancel}>
-            {t("Cancel")}
-          </Button>
-        </div>
-      )}
+        )}
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          {t("Cancel")}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -860,22 +836,13 @@ function HouseholdPin({
         )}
       </p>
       <div className="flex flex-wrap gap-2">
-        <div className="w-40">
-          <PinInput
-            label={t("New PIN")}
-            value={newPin}
-            onChange={setNewPin}
-            invalid={checked && !!problem}
-          />
-        </div>
-        <div className="w-40">
-          <PinInput
-            label={t("Confirm PIN")}
-            value={confirmPin}
-            onChange={setConfirmPin}
-            invalid={checked && !!problem}
-          />
-        </div>
+        <NewPinFields
+          pin={newPin}
+          onPin={setNewPin}
+          again={confirmPin}
+          onAgain={setConfirmPin}
+          invalid={checked && !!problem}
+        />
       </div>
       <p className="pt-2 text-muted-foreground">{t("A PIN has 4 to 12 digits.")}</p>
       {(save.isError || (checked && problem)) && (
@@ -979,12 +946,7 @@ function Approvals({
   const channels = useQuery(queries.search(query));
   const titles = useQuery(queries.titleSearch(query));
   const downloads = useQuery(downloadsQuery());
-
-  const recordings = useQuery({
-    queryKey: ["profiles", "manage", "recordings"],
-    queryFn: () => call("recordings.list"),
-    gcTime: 0,
-  });
+  const recordings = useRecordings({ refetchOnMount: "always" });
 
   const source = (subscriptionId: string) => {
     const subscription = subscriptions.data?.find((each) => each.id === subscriptionId);
