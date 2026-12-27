@@ -36,7 +36,7 @@ import {
   prepareMedia,
   startMarketingDemo,
 } from "../../desktop/scripts/marketing-demo.ts";
-import { livePlaylist, type Media } from "./native-fixtures/media.ts";
+import { livePlaylist, segmentsOf, type Media } from "./native-fixtures/media.ts";
 
 /** The login the app signs in with, and the fake provider's default, which the demo keeps. */
 const LOGIN = { user: "viewer7", pass: "Lantern-Q4m-Harbour" };
@@ -188,14 +188,7 @@ function earthSegments(source: string, dir: string): Media {
     ]);
   }
 
-  const lines = readFileSync(index, "utf8").split("\n");
-
-  const segments = lines.flatMap((line, at) => {
-    const seconds = /^#EXTINF:([\d.]+)/.exec(line)?.[1];
-    const file = lines[at + 1];
-
-    return seconds && file ? [{ file, seconds: Number(seconds) }] : [];
-  });
+  const segments = segmentsOf(index);
 
   if (segments.length !== readdirSync(dir).filter((file) => file.endsWith(".ts")).length) {
     throw new Error(`${index} doesn't list every segment in ${dir}.`);

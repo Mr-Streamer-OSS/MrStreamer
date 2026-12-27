@@ -319,7 +319,7 @@ export function mediaMaker(root: string, out: string, declaration: string, cache
 }
 
 /** The segments an HLS media playlist lists, with their durations. */
-function segmentsOf(playlist: string): Media["segments"] {
+export function segmentsOf(playlist: string): Media["segments"] {
   const lines = readFileSync(playlist, "utf8").split("\n");
 
   return lines.flatMap((line, index) => {
