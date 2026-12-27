@@ -538,3 +538,116 @@ it("surfaces a localized failure on Details Play offline when refresh cannot est
     label: "Replace",
   });
 });
+
+it("invalidates a failed removal retry across Downloads retry even when the post-retry snapshot fails", async () => {
+  const base: DownloadRow = {
+    id: "copy",
+    key: JSON.stringify(["source", "movie", "movie", "avi"]),
+    sourceId: "source",
+    sourceLabel: "Saved source",
+    title: "Saved title",
+    kind: "movie",
+    mediaId: "movie",
+    container: "avi",
+    state: "failed",
+    bytes: 4,
+    total: 8,
+    reason: "remove",
+  };
+
+  mocks.rows = [{ ...base }];
+  const { owner, presentation } = await start();
+
+  // Fail removal retry from Details
+  mocks.command.mockRejectedValueOnce(new Error("write"));
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() => expect(presentation.state.get()?.read(movie)?.label).toBe("Try again"));
+  const staleDetailsRetry = presentation.state.get()?.read(movie)?.activate;
+
+  // Downloads retry succeeds in native storage, but the follow-up snapshot read fails
+  mocks.command.mockImplementationOnce(async () => {
+    mocks.rows = [{ ...base, state: "complete", bytes: 8, reason: "" }];
+  });
+  mocks.snapshot.mockRejectedValueOnce(new Error("read"));
+  await owner.command(base, "retry");
+  expect(owner.state.get().error).toBe("read");
+
+  // Tapping Downloads' Try again banner or the captured Details retry must refresh, never remove
+  mocks.command.mockClear();
+  staleDetailsRetry?.();
+  await owner.retry();
+  expect(mocks.command).not.toHaveBeenCalled();
+  expect(owner.state.get().rows[0]?.state).toBe("complete");
+  expect(owner.state.get().error).toBeNull();
+  expect(presentation.state.get()?.read(movie)?.label).toBe("Play offline");
+
+  // Out-of-band native recovery after a failed removal + failed poll must also never delete
+  mocks.rows = [{ ...base }];
+  await owner.refresh();
+  mocks.command.mockRejectedValueOnce(new Error("write"));
+  await owner.command(base, "remove");
+  mocks.rows = [{ ...base, state: "complete", bytes: 8, reason: "" }];
+  mocks.snapshot.mockRejectedValueOnce(new Error("read"));
+  await owner.refresh();
+  expect(owner.state.get().rows[0]?.state).toBe("failed");
+
+  mocks.command.mockClear();
+  await owner.retry();
+  expect(mocks.command).not.toHaveBeenCalled();
+  expect(owner.state.get().rows[0]?.state).toBe("complete");
+});
+
+it("keeps a failed Downloads delete from replacing Play offline on Details and re-translates Details errors on language change", async () => {
+  const { setLanguage } = await import("@mrstreamer/mobile/language");
+
+  const complete: DownloadRow = {
+    id: "copy",
+    key: JSON.stringify(["source", "movie", "movie", "avi"]),
+    sourceId: "source",
+    sourceLabel: "Saved source",
+    title: "Saved title",
+    kind: "movie",
+    mediaId: "movie",
+    container: "avi",
+    state: "complete",
+    bytes: 8,
+    total: 8,
+    reason: "",
+  };
+
+  mocks.rows = [{ ...complete }];
+  const { owner, presentation } = await start();
+
+  // A failed Delete initiated from Downloads must not turn Details' Play offline into Delete retry
+  mocks.command.mockRejectedValueOnce(new Error("write"));
+  await owner.command(complete, "remove");
+  expect(owner.state.get().error).toBe("write");
+  expect(presentation.state.get()?.read(movie)).toMatchObject({
+    text: "Downloaded",
+    label: "Play offline",
+    icon: "done",
+  });
+
+  mocks.command.mockClear();
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/offline/play"));
+  expect(mocks.command).not.toHaveBeenCalled();
+
+  // A Details-originated error translates dynamically when the app language changes
+  mocks.path.mockRejectedValueOnce(new Error("read"));
+  mocks.snapshot.mockRejectedValueOnce(new Error("read"));
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() =>
+    expect(presentation.state.get()?.read(movie)?.text).toBe("Couldn't read downloads."),
+  );
+
+  try {
+    setLanguage({ locale: "nl-NL", formats: "nl-NL" });
+    expect(presentation.state.get()?.read(movie)).toMatchObject({
+      text: "Downloads konden niet worden gelezen.",
+      label: "Opnieuw proberen",
+    });
+  } finally {
+    setLanguage({ locale: "en-US", formats: "en-US" });
+  }
+});

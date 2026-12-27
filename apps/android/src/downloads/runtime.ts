@@ -36,7 +36,7 @@ function createRuntime() {
   type RowError = {
     readonly state: DownloadRow["state"];
     readonly reason: string;
-    readonly text: string;
+    readonly kind: "read" | "write";
     readonly retry: () => void;
   };
 
@@ -294,10 +294,24 @@ function createRuntime() {
   }
 
   const removing = new Set<string>();
+  const rowEpoch = new Map<string, number>();
+
+  async function durableRow(id: string): Promise<DownloadRow | null | "unreadable"> {
+    try {
+      const parsed = Snapshot(JSON.parse(await native.snapshot()));
+
+      if (parsed instanceof type.errors) return "unreadable";
+
+      return parsed.rows.find((entry) => entry.id === id) ?? null;
+    } catch {
+      return "unreadable";
+    }
+  }
 
   async function runCommand(
     row: DownloadRow,
     action: Action,
+    recordDetailsError = false,
   ): Promise<"playing" | "closing" | null> {
     if (providerRequired("download", row.sourceId)) return null;
 
@@ -305,21 +319,46 @@ function createRuntime() {
     removing.add(row.id);
 
     const hadRow = model.state.get().rows.some((entry) => entry.id === row.id);
+    const epoch = rowEpoch.get(row.id) ?? 0;
     let refusal: "playing" | "closing" | null = null;
 
     const retry = async () => {
-      const current = model.state.get().rows.find((entry) => entry.id === row.id);
-      const stale = current ? current.state !== row.state || current.reason !== row.reason : hadRow;
-
-      if (stale) {
+      if ((rowEpoch.get(row.id) ?? 0) !== epoch) {
         rowErrors.delete(row.id);
         presentation.set((value) => value + 1);
-        await model.change(async () => {}, `${row.id}:${action}`);
+        await model.change(async () => {}, row.id);
 
         return;
       }
 
-      alertRefusal(await runCommand(current ?? row, action));
+      let current = model.state.get().rows.find((entry) => entry.id === row.id);
+      let stale = current ? current.state !== row.state || current.reason !== row.reason : hadRow;
+
+      if (!stale && hadRow && (action === "remove" || action === "cancel")) {
+        const durable = await durableRow(row.id);
+
+        if (durable === "unreadable") {
+          await model.refresh();
+
+          return;
+        }
+
+        if (!durable || durable.state !== row.state || durable.reason !== row.reason) {
+          stale = true;
+        } else {
+          current = durable;
+        }
+      }
+
+      if (stale) {
+        rowErrors.delete(row.id);
+        presentation.set((value) => value + 1);
+        await model.change(async () => {}, row.id);
+
+        return;
+      }
+
+      alertRefusal(await runCommand(current ?? row, action, recordDetailsError));
     };
 
     try {
@@ -339,20 +378,24 @@ function createRuntime() {
             }
 
             await native.command(row.id, action);
+            rowEpoch.set(row.id, (rowEpoch.get(row.id) ?? 0) + 1);
             rowErrors.delete(row.id);
           } catch (cause) {
-            rowErrors.set(row.id, {
-              state: row.state,
-              reason: row.reason,
-              text: t("Couldn't save that change."),
-              retry: () => void retry(),
-            });
+            if (recordDetailsError) {
+              rowErrors.set(row.id, {
+                state: row.state,
+                reason: row.reason,
+                kind: "write",
+                retry: () => void retry(),
+              });
+            }
+
             throw cause;
           } finally {
             presentation.set((value) => value + 1);
           }
         },
-        `${row.id}:${action}`,
+        row.id,
         retry,
       );
 
@@ -387,15 +430,10 @@ function createRuntime() {
       const current = model.state.get().rows.find((entry) => entry.id === row.id);
 
       if (current?.state === "complete") {
-        const text =
-          model.state.get().error === "read"
-            ? t("Couldn't read downloads.")
-            : t("Couldn't save that change.");
-
         rowErrors.set(row.id, {
           state: current.state,
           reason: current.reason,
-          text,
+          kind: model.state.get().error === "read" ? "read" : "write",
           retry: () => void openCopy(current),
         });
         presentation.set((value) => value + 1);
@@ -477,7 +515,9 @@ function createRuntime() {
 
             if (error && error.state === matched.state && error.reason === matched.reason)
               return {
-                text: error.text,
+                text: t(
+                  error.kind === "read" ? "Couldn't read downloads." : "Couldn't save that change.",
+                ),
                 label: t("Try again"),
                 icon: "retry",
                 progress: 0,
@@ -491,7 +531,7 @@ function createRuntime() {
                 if (providerRequired("download", row.sourceId)) return;
                 askReplace(downloads(), row);
               } else {
-                void runCommand(row, action).then(alertRefusal);
+                void runCommand(row, action, true).then(alertRefusal);
               }
             });
           }
@@ -571,11 +611,18 @@ function createRuntime() {
 
         if (inUse) return inUse;
 
-        return await admissionPort.admit(
+        const outcome = await admissionPort.admit(
           parsed.token,
           row.key,
           row.reason === "file-changed" ? "changed" : "missing",
         );
+
+        if (outcome === "replaced") {
+          rowEpoch.set(row.id, (rowEpoch.get(row.id) ?? 0) + 1);
+          rowErrors.delete(row.id);
+        }
+
+        return outcome;
       } finally {
         await native.endReview(parsed.token);
         await model.refresh();
