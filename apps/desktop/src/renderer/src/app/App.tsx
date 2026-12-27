@@ -27,6 +27,7 @@ import { TitleWatch } from "../features/titles/TitleWatch.tsx";
 import { SavedSheet } from "../features/watchlist/SavedSheet.tsx";
 import { WatchlistPage } from "../features/watchlist/WatchlistPage.tsx";
 import { ReceiverBar, useReceiverBar } from "../features/watch/ReceiverBar.tsx";
+import { Flash } from "../features/watch/Flash.tsx";
 import { WatchScreen } from "../features/watch/WatchScreen.tsx";
 import { downloadsQuery } from "../lib/downloads.ts";
 import { queries, useLastChannel } from "../lib/queries.ts";
@@ -223,6 +224,8 @@ function Shell({ liveOnly, alerted = false }: { liveOnly: boolean; alerted?: boo
   const visit = useUi((state) => state.visit);
   const savedEntry = useUi((state) => state.savedEntry);
   const settingsOpen = useUi((state) => state.settings !== null);
+  const searchOpen = useUi((state) => state.searchOpen);
+  const updateDialog = useUi((state) => state.updateDialog);
   const covered = watching || playingTitle;
   useReceiverBar();
   const client = useQueryClient();
@@ -265,6 +268,9 @@ function Shell({ liveOnly, alerted = false }: { liveOnly: boolean; alerted?: boo
   }, []);
 
   const pageActive = !covered && !details && !savedEntry;
+
+  const liveHasFlash =
+    view === "live" && pageActive && !settingsOpen && !searchOpen && !updateDialog;
 
   return (
     <>
@@ -317,6 +323,7 @@ function Shell({ liveOnly, alerted = false }: { liveOnly: boolean; alerted?: boo
       <UpdateReminder />
       <SearchPalette />
       <SettingsPage />
+      {!covered && !liveHasFlash && <Flash />}
     </>
   );
 }

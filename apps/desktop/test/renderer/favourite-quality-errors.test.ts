@@ -7,13 +7,17 @@ import { queryView } from "./mount.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { defaultSubscriptionPreferences } from "@mrstreamer/contracts/preferences";
+import { App } from "../../src/renderer/src/app/App.tsx";
 import { closeWatch, openWatch, useUi } from "../../src/renderer/src/app/ui-store.ts";
+import { TooltipProvider } from "../../src/renderer/src/components/ui/tooltip.tsx";
 import { GuidePage } from "../../src/renderer/src/features/live/GuidePage.tsx";
 import { SearchPalette } from "../../src/renderer/src/features/search/SearchPalette.tsx";
 import { useFlash } from "../../src/renderer/src/features/watch/flash-state.ts";
 import { WatchScreen } from "../../src/renderer/src/features/watch/WatchScreen.tsx";
+import { selectProfileOwner } from "../../src/renderer/src/lib/ipc.ts";
 import { queries } from "../../src/renderer/src/lib/queries.ts";
 import { player } from "../../src/renderer/src/player/player.ts";
+import { titlePlayer } from "../../src/renderer/src/player/title-player.ts";
 
 Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
   configurable: true,
@@ -51,6 +55,7 @@ afterEach(() => {
   act(() => {
     closeWatch();
     player.reset();
+    titlePlayer.close();
   });
   useUi.setState({
     view: "live",
@@ -225,6 +230,81 @@ describe("B061: favourite save failures", () => {
 
     expect(mounted.container.textContent).toContain("Couldn't save favourite.");
     expect(mounted.container.textContent).toContain("late search favourite failed");
+  });
+
+  it("shows the fallback Flash error on Home when Search closes before a favourite save rejects", async () => {
+    const client = seedClient();
+    selectProfileOwner({ id: "default", revision: 1 });
+    ipc.always("liveBrowse.get", { kind: "all" });
+    ipc.always("output.status", {
+      owner: { id: "default", revision: 1 },
+      offers: [],
+      airplayRoutes: null,
+      scanning: false,
+      receivers: [],
+      output: { kind: "local" },
+    });
+    ipc.always("ondemand.status", { lists: [], metadata: null });
+    ipc.always("viewing.get", {
+      sequence: 1,
+      favourites: [],
+      recent: [],
+      continueWatching: [],
+      marked: [],
+    });
+    ipc.always("library.categories", [
+      {
+        subscriptionId: SUBSCRIPTION,
+        id: "be",
+        members: [{ subscriptionId: SUBSCRIPTION, id: "be" }],
+        name: "BE",
+        group: null,
+        title: "Belgium",
+        channelCount: 1,
+      },
+    ]);
+    useUi.setState({ view: "home", list: { kind: "all" }, watching: false, searchOpen: false });
+    const mounted = queryView(client);
+    unmount = mounted.unmount;
+    await mounted.render(createElement(TooltipProvider, null, createElement(App)));
+    await settle();
+
+    // Open Search over Home (neither Live TV nor Watch is mounted).
+    await act(async () => useUi.setState({ searchOpen: true, searchFrom: "" }));
+    await settle();
+
+    const searchInput = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        searchInput,
+        "VRT",
+      );
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    await settle();
+
+    const pending = ipc.hold("viewing.setFavourite");
+
+    const star = document.querySelector<HTMLButtonElement>(
+      '[role="dialog"] button[aria-label="Add to favourites"]',
+    )!;
+
+    expect(star).toBeTruthy();
+    await act(async () => star.click());
+
+    // Close Search back to Home before the save rejects.
+    await act(async () => useUi.setState({ searchOpen: false }));
+    await settle();
+
+    await act(async () =>
+      pending.reject({ kind: "unexpected", detail: "home search favourite failed" }),
+    );
+    await settle();
+
+    expect(mounted.container.textContent).toContain("Couldn't save favourite.");
+    expect(mounted.container.textContent).toContain("home search favourite failed");
+    expect(mounted.container.querySelector('[aria-label="Close message"]')).not.toBeNull();
   });
 
   it("tracks favourite failures per channel and ignores obsolete rejections after a newer success", async () => {

@@ -492,12 +492,16 @@ function Picker({
           }}
         />
       )}
-      <div aria-live="polite" className="min-h-6 pt-1 text-[0.8125rem] text-muted-foreground">
-        {map.error ? (
-          <span role="alert" className="text-destructive">
+      <div
+        aria-live="polite"
+        className="min-h-6 space-y-1 pt-1 text-[0.8125rem] text-muted-foreground"
+      >
+        {map.error && (
+          <p role="alert" className="text-destructive">
             {describeError(appError(map.error))}
-          </span>
-        ) : failed && first ? (
+          </p>
+        )}
+        {failed && first && (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
             <span className="select-text">{describeError(appError(failed))}</span>
             <Button
@@ -513,9 +517,10 @@ function Picker({
               {t("Try again")}
             </Button>
           </div>
-        ) : query && first ? (
-          t("{shown} of {total} shown", { shown: total, total: first.listed })
-        ) : null}
+        )}
+        {!map.error && !(failed && first) && query && first
+          ? t("{shown} of {total} shown", { shown: total, total: first.listed })
+          : null}
       </div>
     </section>
   );
