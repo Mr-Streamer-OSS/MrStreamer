@@ -17,8 +17,8 @@ describe("isJsonObject", () => {
     expect(isJsonObject(value)).toBe(true);
   });
 
-  it("refuses null, a missing field, an array and plain values", () => {
-    const others: Json[] = [null, 0, Number.NaN, "text", true, [], [{}]];
+  it("refuses null, a missing field, an array, functions and plain values", () => {
+    const others: readonly unknown[] = [null, 0, Number.NaN, "text", true, [], [{}], () => {}];
     expect([undefined, ...others].filter(isJsonObject)).toEqual([]);
   });
 });
