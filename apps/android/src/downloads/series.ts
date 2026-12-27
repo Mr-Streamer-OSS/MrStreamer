@@ -3,6 +3,7 @@ import type { SeriesDetails } from "@mrstreamer/contracts/ondemand";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import { episodesIn, type Scope } from "@mrstreamer/mobile/series-download";
 import { store, type Store } from "../platform/store.ts";
+import { fileProblem } from "./presentation.ts";
 import type { ReplaceOwner } from "./replace.ts";
 import { Snapshot, type DownloadRow, type BulkTransferPort, type DownloadState } from "./state.ts";
 
@@ -31,11 +32,7 @@ export function copyStatus(row: DownloadRow | undefined): Status {
 
   if (row.state !== "failed") return "held";
 
-  return row.reason === "missing"
-    ? "missing"
-    : row.reason === "file-changed"
-      ? "changed"
-      : "failed";
+  return fileProblem(row) ?? "failed";
 }
 
 /** Uses the iOS exact-file ordering contract rather than sorting season or episode labels. */
@@ -124,18 +121,11 @@ export function seriesDownloads(
   refresh: () => Promise<void>,
 ) {
   const state = store<SeriesRun | null>(null);
-
-  const owner = {
-    stop(reason: NonNullable<SeriesResult["stopped"]>) {
-      stopped ??= reason;
-    },
-  };
-
   let active = false;
   let stopped: SeriesResult["stopped"] = null;
   let review: SeriesPlan | undefined;
 
-  return {
+  const controller = {
     state,
     async plan(files: readonly SeriesFile[]): Promise<SeriesPlan> {
       if (active) throw new Error("running");
@@ -184,7 +174,7 @@ export function seriesDownloads(
       stands: () => SeriesResult["stopped"],
     ): Promise<SeriesResult | null> {
       if (runningOwner || active || review !== plan || stopped || stands()) return null;
-      runningOwner = owner;
+      runningOwner = controller;
       seriesBusy.set(true);
       active = true;
 
@@ -267,11 +257,8 @@ export function seriesDownloads(
           await refresh();
         }
       } finally {
-        if (runningOwner === owner) {
-          runningOwner = undefined;
-          seriesBusy.set(false);
-        }
-
+        runningOwner = undefined;
+        seriesBusy.set(false);
         active = false;
 
         try {
@@ -284,6 +271,8 @@ export function seriesDownloads(
       return { ...result, failed: [...failed] };
     },
   };
+
+  return controller;
 }
 
 export type SeriesController = ReturnType<typeof seriesDownloads>;

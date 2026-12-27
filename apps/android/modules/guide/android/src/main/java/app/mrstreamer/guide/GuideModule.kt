@@ -5,6 +5,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import expo.modules.kotlin.Promise
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 
 class GuideModule : Module() {
@@ -15,9 +16,13 @@ class GuideModule : Module() {
     cached ?: runCatching { GuideOwner(File(context.noBackupFilesDir, "guides")) }.getOrNull()?.also { cached = it }
   }
   private val owner get() = available ?: throw GuideFailure("unavailable")
-  private fun dispatch(promise: Promise, fallback: Any = mapOf("kind" to "failed", "error" to "unavailable"), work: () -> Unit) {
+  private fun dispatch(promise: Promise, fallback: Any = mapOf("kind" to "failed", "error" to "unavailable"), work: () -> CompletableFuture<*>) {
     workers.execute {
-      try { work() } catch (_: Exception) { promise.resolve(fallback) }
+      try {
+        work().whenComplete { value, error -> promise.resolve(if (error == null) value else fallback) }
+      } catch (_: Exception) {
+        promise.resolve(fallback)
+      }
     }
   }
   override fun definition() = ModuleDefinition {
@@ -30,22 +35,22 @@ class GuideModule : Module() {
     AsyncFunction("restore") { ids: List<String>, kept: List<String> -> owner.restore(ids, kept) }
     AsyncFunction("attach") { id: String, revision: Int -> owner.attach(id, revision) }
     AsyncFunction("forget") { id: String, promise: Promise ->
-      dispatch(promise, false) { owner.forget(id).whenComplete { value, error -> promise.resolve(if (error == null) value else false) } }
+      dispatch(promise, false) { owner.forget(id) }
     }
     AsyncFunction("cancel") { id: String -> owner.cancel(id) }
     // Object arguments avoid Expo's positional arity limit. The public JS adapter stays iOS-compatible.
     AsyncFunction("prepareRequest") { args: Map<String, Any?>, promise: Promise ->
-      dispatch(promise) { owner.prepare(args.text("lease"), args.text("job"), args.text("url"), args.headers(), args.strings("login"), args.strings("uncertain"), args.number("now"), args.number("from"), args.number("until")).whenComplete { value, error -> promise.resolve(if (error == null) value else mapOf("kind" to "failed", "error" to "unavailable")) } }
+      dispatch(promise) { owner.prepare(args.text("lease"), args.text("job"), args.text("url"), args.headers(), args.strings("login"), args.strings("uncertain"), args.number("now"), args.number("from"), args.number("until")) }
     }
     AsyncFunction("publish") { lease: String, job: String, candidate: String -> owner.publish(lease, job, candidate) }
     AsyncFunction("queryRequest") { args: Map<String, Any?>, promise: Promise ->
-      dispatch(promise) { owner.read(args.text("lease"), args.text("generation"), args.text("job")) { it.query(args.strings("ids"), args.number("at"), args.text("mode"), args.number("from"), args.number("until"), args.number("after")) }.whenComplete { value, error -> promise.resolve(if (error == null) value else mapOf("kind" to "failed", "error" to "unavailable")) } }
+      dispatch(promise) { owner.read(args.text("lease"), args.text("generation"), args.text("job")) { it.query(args.strings("ids"), args.number("at"), args.text("mode"), args.number("from"), args.number("until"), args.number("after")) } }
     }
     AsyncFunction("current") { lease: String, generation: String, job: String, at: Double, promise: Promise ->
-      dispatch(promise) { owner.read(lease, generation, job) { it.current(at.toLong()) }.whenComplete { value, error -> promise.resolve(if (error == null) value else mapOf("kind" to "failed", "error" to "unavailable")) } }
+      dispatch(promise) { owner.read(lease, generation, job) { it.current(at.toLong()) } }
     }
     AsyncFunction("search") { lease: String, generation: String, job: String, ids: List<String>, words: List<String>, at: Double, limit: Int, promise: Promise ->
-      dispatch(promise) { owner.read(lease, generation, job) { it.search(ids, words, at.toLong(), limit) }.whenComplete { value, error -> promise.resolve(if (error == null) value else mapOf("kind" to "failed", "error" to "unavailable")) } }
+      dispatch(promise) { owner.read(lease, generation, job) { it.search(ids, words, at.toLong(), limit) } }
     }
     AsyncFunction("readLink") { id: String -> GuideCredentials.read(context, id) }
     AsyncFunction("writeLink") { id: String, link: String -> GuideCredentials.write(context, id, link) }

@@ -20,9 +20,6 @@ import { watchHref } from "./intent.ts";
 import type { Playing } from "./player.ts";
 import { PlayerSurface } from "./surface.ts";
 
-/** Paper A's live marker, on Watch and here. */
-export const LIVE_RED = "#FF5A4E";
-
 /** Paper A's mini player sits one step above the true black behind it. */
 const RAISED = "#0A0A0A";
 
@@ -174,7 +171,9 @@ export function MiniPlayer() {
           {status ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               {state.live && state.phase !== "failed" ? (
-                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: LIVE_RED }} />
+                <View
+                  style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.failure }}
+                />
               ) : null}
               <Text
                 numberOfLines={1}

@@ -6,11 +6,18 @@ import { formatNumber } from "@mrstreamer/core/i18n";
 import { sources } from "../bootstrap/sources.ts";
 import { Artwork, Icon, RowAction, TextButton, typeScale } from "../library/parts.tsx";
 import { useLibraryModel } from "../library/runtime.ts";
-import { Dialog, FitSheet, RED, Snackbar, TextButton as DialogButton } from "../live/chrome.tsx";
+import {
+  closeSheetLabel,
+  Dialog,
+  RED,
+  Snackbar,
+  TextButton as DialogButton,
+} from "../live/chrome.tsx";
 import { Empty } from "../live/ui.tsx";
 import { layoutFor } from "../navigation/destinations.ts";
 import { Screen } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
+import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import { ProgressDialog } from "./feedback.tsx";
@@ -224,10 +231,13 @@ export function WatchlistScreen() {
           onAction={() => undo(strip.entries)}
         />
       ) : null}
-      <FitSheet
+      <Sheet
         visible={menu !== null}
         label={menu ? nameOf(menu) : ""}
+        closeLabel={closeSheetLabel(menu ? nameOf(menu) : "")}
         onClose={() => setMenu(null)}
+        fit
+        padded
       >
         {menu ? (
           <>
@@ -256,7 +266,7 @@ export function WatchlistScreen() {
             </View>
           </>
         ) : null}
-      </FitSheet>
+      </Sheet>
       <Dialog
         visible={refused !== null}
         title={t("Couldn't remove {name}", { name: refused ? nameOf(refused) : "" })}

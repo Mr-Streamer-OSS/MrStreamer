@@ -37,7 +37,7 @@ import { player } from "../player/instance.ts";
 import { intentKey, linkedIntent } from "../player/intent.ts";
 import { t as mediaT } from "../player/copy.ts";
 import { MediaDialog, MediaRow, MediaSheets, type MediaSheet } from "../player/media-controls.tsx";
-import { LIVE_RED, playPause } from "../player/mini-player.tsx";
+import { playPause } from "../player/mini-player.tsx";
 import type { NativeFailure } from "../player/native.ts";
 import type { PlaybackFailure, Playing } from "../player/player.ts";
 import { PlayerSurface } from "../player/surface.ts";
@@ -57,7 +57,7 @@ import {
 } from "../cast/watch.tsx";
 import { tvAvailable } from "../cast/sender.ts";
 import { FocusWithin, useKeyboardFocus } from "../ui/focus.ts";
-import { IconButton, type IconName } from "../ui/icon-button.tsx";
+import { IconButton } from "../ui/icon-button.tsx";
 import { colors } from "../ui/theme.ts";
 
 // Watch: what plays, full screen, as Paper A's Watch frame has it. It plays the intent in its
@@ -70,7 +70,7 @@ import { colors } from "../ui/theme.ts";
 // where it seeks, the seek bar and Subtitles; once it stopped there, Play here or again on it.
 
 /** Paper A's secondary text over the picture, a step brighter than over black. */
-const DIM = "#D0D0D0";
+const DIM = colors.dim;
 
 /** Behind the round controls over the picture. */
 const CONTROL = "rgba(0, 0, 0, 0.5)";
@@ -569,63 +569,37 @@ function Transport({ now, onTouch }: { now: Playing; onTouch: () => void }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 48 }}>
       {now.seekable ? (
-        <Round
+        <IconButton
           icon="replay-10"
           label={t("Back 10 seconds")}
-          size={56}
+          width={56}
+          height={56}
+          iconSize={32}
+          background={CONTROL}
           onPress={press(() => jump(-JUMP_MS))}
         />
       ) : null}
-      <Round icon={control.icon} label={control.label} size={72} onPress={press(control.run)} />
+      <IconButton
+        icon={control.icon}
+        label={control.label}
+        width={72}
+        height={72}
+        iconSize={40}
+        background={CONTROL}
+        onPress={press(control.run)}
+      />
       {now.seekable ? (
-        <Round
+        <IconButton
           icon="forward-10"
           label={t("Forward 10 seconds")}
-          size={56}
+          width={56}
+          height={56}
+          iconSize={32}
+          background={CONTROL}
           onPress={press(() => jump(JUMP_MS))}
         />
       ) : null}
     </View>
-  );
-}
-
-/** Paper A's round control over the picture: 72dp with a 40dp icon for play and pause. */
-function Round({
-  icon,
-  label,
-  size,
-  onPress,
-}: {
-  icon: IconName;
-  label: string;
-  size: number;
-  onPress: () => void;
-}) {
-  const { focused, handlers } = useKeyboardFocus();
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      {...handlers}
-      android_ripple={{ color: colors.ripple, borderless: true, radius: size / 2 }}
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: focused ? colors.focus : CONTROL,
-      }}
-    >
-      <MaterialIcons
-        importantForAccessibility="no-hide-descendants"
-        name={icon}
-        size={size === 72 ? 40 : 32}
-        color={colors.text}
-      />
-    </Pressable>
   );
 }
 
@@ -654,7 +628,7 @@ function Progress({
     >
       {now.live ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: LIVE_RED }} />
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.failure }} />
           <Text
             accessibilityLabel="Live"
             style={{
