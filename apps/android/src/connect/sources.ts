@@ -3,7 +3,7 @@ import type { Json } from "@mrstreamer/contracts/json";
 import type { Decode, FileRead } from "@mrstreamer/contracts/persisted-file";
 import { appError, AppFailure, type AppError } from "@mrstreamer/contracts/errors";
 import type { LoginInput } from "@mrstreamer/contracts/ipc";
-import { isAdultCategory } from "@mrstreamer/core/adult";
+import { adultIn } from "@mrstreamer/core/adult";
 import type { PlaylistCatalogue, PlaylistStream } from "@mrstreamer/core/playlist/catalogue";
 import { normalizeSteps } from "@mrstreamer/core/catalogue/normalize";
 import type { LiveCatalogue, Provider } from "@mrstreamer/core/provider";
@@ -169,14 +169,8 @@ async function rowsOf(
   catalogue: LiveCatalogue,
   wanted: () => boolean,
 ): Promise<readonly ChannelRow[] | null> {
-  const adultCategories = new Set(
-    catalogue.categories.filter((each) => isAdultCategory(each.name)).map((each) => each.id),
-  );
-
   const adult = new Set(
-    catalogue.channels
-      .filter((each) => each.adult || each.categoryIds.some((id) => adultCategories.has(id)))
-      .map((each) => each.id),
+    catalogue.channels.filter(adultIn(catalogue.categories)).map((each) => each.id),
   );
 
   const normalized = await inTasks(normalizeSteps(catalogue), wanted);

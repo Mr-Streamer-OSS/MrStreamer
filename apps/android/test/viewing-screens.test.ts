@@ -99,8 +99,6 @@ vi.mock("../src/live/runtime.ts", async () => {
   };
 });
 
-vi.mock("../src/home/storage.ts", () => ({ readViewing: () => structuredClone(scenario.saved) }));
-
 vi.mock("../src/platform/storage.ts", () => ({
   readJson: () => null,
   readJsonResult: () => ({ kind: "missing" }),
@@ -625,7 +623,6 @@ it("shows Play and retry when the Stage preview fails, ending only its handle", 
         attempt: "preview",
         intent,
         phase: "failed",
-        positionMs: 0,
       });
     });
     await expect.poll(() => shown.textContent).toContain("Preview couldn't start.");

@@ -2,7 +2,7 @@ import { type as arkType } from "arktype";
 import type { Json } from "@mrstreamer/contracts/json";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
-import { isAdultCategory } from "@mrstreamer/core/adult";
+import { adultIn } from "@mrstreamer/core/adult";
 import { normalizeSteps } from "@mrstreamer/core/catalogue/normalize";
 import { liveChannelSteps } from "@mrstreamer/core/catalogue/variants";
 import type {
@@ -95,14 +95,8 @@ export function* partSteps({
   const due = pacer();
   const { categories, streams } = yield* normalizeSteps(catalogue);
 
-  const adultCategories = new Set(
-    catalogue.categories.filter((each) => isAdultCategory(each.name)).map((each) => each.id),
-  );
-
   const adultStreams = new Set(
-    catalogue.channels
-      .filter((each) => each.adult || each.categoryIds.some((id) => adultCategories.has(id)))
-      .map((each) => each.id),
+    catalogue.channels.filter(adultIn(catalogue.categories)).map((each) => each.id),
   );
 
   const byId = new Map<string, Channel>();

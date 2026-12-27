@@ -111,8 +111,6 @@ vi.mock("../src/live/runtime.ts", async () => {
   };
 });
 
-vi.mock("../src/home/storage.ts", () => ({ readViewing: () => null }));
-
 vi.mock("../src/platform/storage.ts", () => ({
   readJson: (name: string) =>
     name === "library-versions.json" ? structuredClone(savedVersionsJson.value) : null,

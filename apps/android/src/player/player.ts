@@ -58,7 +58,6 @@ export type PreviewState =
       readonly attempt: string;
       readonly intent: PlayIntent;
       readonly phase: PlaybackPhase;
-      readonly positionMs: number;
     };
 
 export interface Preview {
@@ -239,7 +238,6 @@ export function playerOwner(
           : {
               ...preview,
               phase: observation.phase,
-              positionMs: observation.positionMs,
             },
       );
 
@@ -371,7 +369,7 @@ export function playerOwner(
       const controller = new AbortController();
       resolving = controller;
       const attempt = `preview-${++attempts}-${Date.now().toString(36)}`;
-      previewState.set({ kind: "previewing", attempt, intent, phase: "resolving", positionMs: 0 });
+      previewState.set({ kind: "previewing", attempt, intent, phase: "resolving" });
       resolve(intent, controller.signal).then(
         async (request) => {
           if (resolving !== controller) return;

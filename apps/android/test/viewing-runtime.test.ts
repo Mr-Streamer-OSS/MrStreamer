@@ -58,8 +58,6 @@ vi.mock("../src/live/runtime.ts", async () => {
   };
 });
 
-vi.mock("../src/home/storage.ts", () => ({ readViewing: () => structuredClone(scenario.saved) }));
-
 vi.mock("../src/platform/storage.ts", () => ({
   readJsonStrict: () => structuredClone(scenario.saved),
   writeJson: (_: string, value: Json) => {
