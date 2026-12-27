@@ -32,6 +32,7 @@ import { t } from "@mrstreamer/core/i18n";
 import {
   atTime,
   expired,
+  foundAs,
   lateMinutes,
   nextAt,
   relisted,
@@ -413,14 +414,6 @@ function make(deps: RemindersDeps) {
       status: statusOf(reminder),
       banner:
         reminder.state.kind === "told" && now < reminder.stop && banners.get(reminder.id) === true,
-    });
-
-    /** A channel of the lists as a reminder knows it. */
-    const foundAs = (channel: LiveChannel): FoundChannel => ({
-      id: channel.id,
-      streams: [...new Set([channel.id, ...channel.variants.map((variant) => variant.id)])],
-      name: channel.title,
-      adult: channel.adult === true,
     });
 
     /** Whether a subscription has a catalogue at all, so a channel not in it is no longer listed. */

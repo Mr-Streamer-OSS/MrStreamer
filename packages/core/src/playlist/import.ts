@@ -55,6 +55,20 @@ export function importPlaylist(
   };
 }
 
+/** The details of movie or series `id`, failing when `snapshot` lists no such title there. */
+export function playlistDetails(
+  snapshot: ImportedPlaylist,
+  list: "movies" | "series",
+  id: string,
+): ProviderDetails {
+  const details = snapshot.details.get(id);
+
+  if (!details || !snapshot.catalogue[list].some((each) => each.id === id))
+    throw new AppFailure({ kind: "title-not-found", titleId: id });
+
+  return details;
+}
+
 /** Settings inspects an unmapped source under the same limits as its first explicit mapping. */
 export function inspectPlaylist(entries: readonly PlaylistEntry[]): ImportedPlaylist {
   return classifiedPlaylist(entries);

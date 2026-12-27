@@ -201,3 +201,38 @@ function headerValue(value: string | undefined): string | null {
   // oxlint-disable-next-line no-control-regex
   return trimmed && !/[\u0000-\u001f\u007f\u0100-\uffff]/.test(trimmed) ? trimmed : null;
 }
+
+/** A playlist download shared by every call waiting on it; `stop` ends it once none are left. */
+export interface PlaylistReading<Read> {
+  readonly stop: AbortController;
+  readonly promise: Promise<Read>;
+  waiting: number;
+}
+
+/**
+ * Waits for `read` until `signal` aborts. When no other call is left waiting, `release` makes way
+ * for the next read before this one stops. A call without a signal waits to the end.
+ */
+export function waitForPlaylist<Read>(
+  read: PlaylistReading<Read>,
+  signal: AbortSignal | undefined,
+  release: () => void,
+): Promise<Read> {
+  read.waiting++;
+
+  if (!signal) return read.promise;
+
+  return new Promise((resolve, reject) => {
+    const leave = () => {
+      reject(signal.reason);
+
+      if (--read.waiting > 0) return;
+
+      release();
+      read.stop.abort();
+    };
+
+    signal.addEventListener("abort", leave, { once: true });
+    read.promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", leave));
+  });
+}

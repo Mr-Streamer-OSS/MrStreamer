@@ -1,6 +1,7 @@
 import {
   atTime,
   expired,
+  foundAs,
   keptUntil,
   nextAt,
   relisted,
@@ -31,6 +32,25 @@ const set = (changes: Partial<KeptReminder> = {}): KeptReminder => ({
   title: "Ski Jumping",
   state: { kind: "pending" },
   ...changes,
+});
+
+describe("a channel as a reminder knows it", () => {
+  const variant = (id: string) => ({ id, name: id, tags: [], quality: null });
+
+  it("has its own id first, then each other stream once", () => {
+    expect(
+      foundAs({
+        id: "12",
+        title: "Eurosport 1",
+        variants: [variant("11"), variant("12"), variant("11")],
+        adult: true,
+      }),
+    ).toEqual({ id: "12", streams: ["12", "11"], name: "Eurosport 1", adult: true });
+  });
+
+  it("isn't for adults without the mark", () => {
+    expect(foundAs({ id: "11", title: "News", variants: [variant("11")] }).adult).toBe(false);
+  });
 });
 
 const zone = process.env["TZ"];
