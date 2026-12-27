@@ -111,7 +111,10 @@ export function viewingOwner(
                     const title = titleOf(of);
 
                     if (!title) throw new Error("title-not-found");
-                    const result = await library().details({ ...title, ...of });
+
+                    const result = await library().details({ ...title, ...of }, undefined, {
+                      metadata: false,
+                    });
 
                     if (result.providerFailed || result.value?.kind !== "series")
                       throw new Error("details");

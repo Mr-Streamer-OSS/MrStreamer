@@ -73,6 +73,26 @@ export function chosenVersion(
   );
 }
 
+/**
+ * Picks a readable version to pass as `requested` when the default or remembered version's
+ * provider cannot open; returns undefined when the remembered or default choice is already readable.
+ */
+export function readableFallbackVersion(
+  title: Title,
+  readable: (sourceId: string) => boolean,
+  rememberedKey?: string | undefined,
+): TitleVersion | undefined {
+  const remembered = rememberedKey
+    ? title.versions.find((v) => ownedKey(v) === rememberedKey)
+    : undefined;
+
+  if (remembered && readable(remembered.subscriptionId)) return undefined;
+
+  if (!remembered && readable(title.subscriptionId)) return undefined;
+
+  return title.versions.find((v) => readable(v.subscriptionId));
+}
+
 export function versionMemory(storage: VersionMemoryStorage): {
   readonly state: Store<VersionMemoryState>;
   readonly read: () => FileRead<JsonObject, "unreadable">;

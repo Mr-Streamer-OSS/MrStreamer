@@ -59,6 +59,8 @@ export const t = catalogue(
       "This phone's storage didn't take the change. It's still on your watchlist.",
     "Sort, {order}": "Sort, {order}",
     "More options for {name}": "More options for {name}",
+    "TMDB isn't answering.": "TMDB isn't answering.",
+    "TMDB refused the key.": "TMDB refused the key.",
   },
   {
     "nl-NL": {
@@ -121,6 +123,8 @@ export const t = catalogue(
         "De opslag van deze telefoon nam de wijziging niet over. De titel staat nog op je kijklijst.",
       "Sort, {order}": "Sorteren, {order}",
       "More options for {name}": "Meer opties voor {name}",
+      "TMDB isn't answering.": "TMDB antwoordt niet.",
+      "TMDB refused the key.": "TMDB weigerde de sleutel.",
     },
   },
 );

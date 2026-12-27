@@ -8,7 +8,7 @@ import {
 } from "@mrstreamer/core/ondemand/collections";
 import { movieDetails, seriesDetails } from "@mrstreamer/core/ondemand/details";
 import type { TitleAbout, TitleMetadata } from "@mrstreamer/core/metadata/tmdb";
-import type { metadataStore } from "@mrstreamer/core/metadata/store";
+import type { metadataStore, Wanted } from "@mrstreamer/core/metadata/store";
 import { TMDB_EXPIRE_MS } from "@mrstreamer/core/metadata/policy";
 import { store } from "../platform/store.ts";
 
@@ -22,15 +22,26 @@ export interface LibrarySource {
   details(kind: TitleKind, id: string): Promise<ProviderDetails>;
 }
 
+export type MetadataLookupState = "idle" | "fetching" | "ready" | "failed" | "refused";
+
 /**
- * Settings supplies this only with consent and access. No port means no network and no retry.
+ * Supplies TMDB metadata when access is configured. No port means no network and no retry.
  * Publish every facts change through subscribe and advance revision before notifying listeners.
  */
 export interface MetadataPort {
-  readonly facts?: Pick<ReturnType<typeof metadataStore>, "get" | "name" | "services">;
+  readonly facts?: Pick<ReturnType<typeof metadataStore>, "get" | "name" | "services"> &
+    Partial<Pick<ReturnType<typeof metadataStore>, "expiresAt">>;
   revision(): number;
   subscribe(listener: () => void): () => void;
   about(kind: TitleKind, id: string, language: string): Promise<TitleAbout | null>;
+  /** Declares the non-adult titles currently listed so background lookups can enrich them. */
+  want?(titles: readonly Wanted[], language: string): void;
+  /** Current background lookup state; changes notify subscribe without advancing revision. */
+  lookupState?(): MetadataLookupState;
+  /** Retries any un-fetched titles after a lookup failure, keeping cached facts intact. */
+  retry?(): void;
+  /** Flushes and stops background work when the port is replaced or disposed. */
+  close?(): Promise<void>;
 }
 
 export interface ListState {
@@ -68,6 +79,7 @@ export function libraryModel(options: {
 
   const now = options.now ?? Date.now;
   let generation = 0;
+  let metadataTimer: ReturnType<typeof setTimeout> | undefined;
 
   let indexed: ReturnType<typeof indexCatalogue> | undefined;
   let indexedLists: readonly { subscriptionId: string; catalogue: OnDemandCatalogue }[] = [];
@@ -117,14 +129,41 @@ export function libraryModel(options: {
     const language = options.language();
     const facts = options.metadata?.facts;
     const tmdbKind = kind === "movie" ? "movie" : "tv";
+    let lastId: string | undefined;
+    let lastExpiry = Infinity;
+
+    const expiryOf = (id?: string) => {
+      if (!facts?.expiresAt) return Infinity;
+      const at = facts.expiresAt(tmdbKind, id);
+
+      if (id !== undefined) {
+        lastId = id;
+        lastExpiry = at;
+      }
+
+      return at;
+    };
 
     const value = collections({
       kind,
       titles: kindOf(index, kind).titles,
       language,
-      metadata: (id): TitleMetadata | null => facts?.get(tmdbKind, id) ?? null,
-      names: (id) => facts?.name(tmdbKind, id, language) ?? null,
+      metadata: (id): TitleMetadata | null => {
+        if (!facts) return null;
+
+        if (facts.expiresAt && id === lastId && lastExpiry === Infinity) return null;
+
+        return facts.get(tmdbKind, id);
+      },
+      names: (id) => {
+        if (!facts) return null;
+
+        if (facts.expiresAt && id === lastId && lastExpiry === Infinity) return null;
+
+        return facts.name(tmdbKind, id, language);
+      },
       services: facts?.services(tmdbKind) ?? ([] satisfies readonly ServiceTitles[]),
+      expiresAt: expiryOf,
       now: now(),
     });
 
@@ -133,9 +172,43 @@ export function libraryModel(options: {
     return value;
   }
 
+  /** Sends non-adult listed titles with TMDB ids to the metadata port, newest first. */
+  function syncMetadata() {
+    if (!options.metadata?.want) return;
+
+    if (kept.size === 0) {
+      options.metadata.want([], options.language());
+
+      return;
+    }
+
+    const index = catalogue();
+    const wanted: Wanted[] = [];
+
+    for (const kind of ["movie", "series"] as const) {
+      const tmdbKind = kind === "movie" ? "movie" : "tv";
+
+      for (const title of kindOf(index, kind).titles) {
+        if (title.tmdbId && !title.adult)
+          wanted.push({ kind: tmdbKind, tmdbId: title.tmdbId, addedAt: title.addedAt ?? 0 });
+      }
+    }
+
+    options.metadata.want(wanted, options.language());
+  }
+
   return {
     state,
     metadata: options.metadata,
+    syncMetadata,
+    dispose() {
+      generation += 1;
+
+      if (metadataTimer !== undefined) {
+        clearTimeout(metadataTimer);
+        metadataTimer = undefined;
+      }
+    },
     reader(id: string) {
       return options.sources().find((s) => s.id === id)?.reader;
     },
@@ -145,10 +218,24 @@ export function libraryModel(options: {
     },
     async refresh() {
       const run = ++generation;
+
+      if (metadataTimer !== undefined) {
+        clearTimeout(metadataTimer);
+        metadataTimer = undefined;
+      }
+
       state.set((s) => ({ ...s, loading: true }));
       const active = options.sources();
+      let removed = false;
 
-      for (const id of kept.keys()) if (!active.some((s) => s.id === id)) kept.delete(id);
+      for (const id of kept.keys()) {
+        if (!active.some((s) => s.id === id)) {
+          kept.delete(id);
+          removed = true;
+        }
+      }
+
+      if (removed) syncMetadata();
 
       const results = await Promise.all(
         active.map(async (source) => {
@@ -165,13 +252,23 @@ export function libraryModel(options: {
         }),
       );
 
-      if (run === generation)
+      if (run === generation) {
         state.set((s) => ({
           loading: false,
           failures: results.filter((s): s is string => s !== null),
           needsLogin: active.filter((s) => s.needsLogin).map((s) => s.label),
           revision: s.revision + 1,
         }));
+
+        if (options.metadata?.want) {
+          // Defer metadata demand until after the lists' render pass completes.
+          metadataTimer = setTimeout(() => {
+            metadataTimer = undefined;
+
+            if (run === generation) syncMetadata();
+          }, 0);
+        }
+      }
     },
     /** The browse tabs that have titles, in their order. */
     tabs(kind: TitleKind) {
@@ -218,7 +315,11 @@ export function libraryModel(options: {
     search(kind: TitleKind, query: string, pages = 1) {
       return searchPage(catalogue(), kind, query, undefined, Math.max(1, pages) * 20);
     },
-    async details(title: Title, onUpdate?: (state: DetailState) => void): Promise<DetailState> {
+    async details(
+      title: Title,
+      onUpdate?: (state: DetailState) => void,
+      detailOptions?: { readonly metadata?: boolean },
+    ): Promise<DetailState> {
       const language = options.language();
       const key = `${title.kind}:${title.subscriptionId}:${title.id}`;
       const source = options.sources().find((s) => s.id === title.subscriptionId);
@@ -293,7 +394,9 @@ export function libraryModel(options: {
 
       if (stands()) onUpdate?.(result());
 
-      if (options.metadata && title.tmdbId) {
+      const enrich = detailOptions?.metadata !== false;
+
+      if (enrich && options.metadata && title.tmdbId && !title.adult) {
         try {
           const value = await options.metadata.about(title.kind, title.tmdbId, language);
 
