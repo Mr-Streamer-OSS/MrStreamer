@@ -107,6 +107,7 @@ const dayOf = (at: number) => {
 };
 
 const FRESH = 6 * 3600_000;
+const BACKOFF = 15 * 60_000;
 
 /**
  * Channel days whose withdrawals `withdrawn` tells apart: a week of the Guide grid's 24 rows
@@ -139,6 +140,8 @@ export function createGuide(
   const state = store<ReadonlyMap<string, GuideStatus>>(new Map());
   const tokens = new Map<string, Minted>();
   const versions = new Map<string, number>();
+  const attachFailedAt = new Map<string, number>();
+  const attaching = new Map<string, GuideOrigin>();
   let sequence = 0;
   let era = 0;
   let foreground = true;
@@ -345,7 +348,7 @@ export function createGuide(
 
     if (entry.refresh) return entry.refresh;
 
-    if (!explicit && now() - entry.failedAt < 15 * 60_000) return;
+    if (!explicit && now() - entry.failedAt < BACKOFF) return;
     const source = entry.source;
     const lease = entry.activation.lease;
     const job = id();
@@ -391,6 +394,7 @@ export function createGuide(
             if (stands(key, entry)) {
               cancelEntry(entry);
               entries.delete(key);
+              attachFailedAt.set(key, now());
               update(key, { availability: "none", activity: "idle", error: "unavailable" });
             }
 
@@ -607,6 +611,18 @@ export function createGuide(
 
       if (status(key).stale) void refresh(key, false);
     }
+
+    if (!foreground) return;
+
+    for (const [key, current] of state.get()) {
+      if (entries.has(key) || current.error !== "unavailable") continue;
+      const source = originOf(key);
+
+      if (!source || attaching.get(key) === source) continue;
+
+      if (now() - (attachFailedAt.get(key) ?? -Infinity) < BACKOFF) continue;
+      void service.attach(key);
+    }
   };
 
   const service = {
@@ -649,6 +665,8 @@ export function createGuide(
 
       for (const entry of entries.values()) cancelEntry(entry);
       entries.clear();
+      attachFailedAt.clear();
+      attaching.clear();
       withdrawAll();
 
       try {
@@ -659,6 +677,15 @@ export function createGuide(
 
         for (const value of restored) {
           if (!ids.includes(value.subscriptionId)) continue;
+
+          if ("error" in value) {
+            update(value.subscriptionId, {
+              availability: "unknown",
+              activity: "idle",
+              error: value.error,
+            });
+            continue;
+          }
 
           const entry: Entry = {
             activation: value.activation,
@@ -708,6 +735,7 @@ export function createGuide(
 
       const version = (versions.get(key) ?? 0) + 1;
       versions.set(key, version);
+      attaching.set(key, source);
 
       try {
         connect();
@@ -731,6 +759,7 @@ export function createGuide(
 
         if (part) entry.part = part;
         entries.set(key, entry);
+        attachFailedAt.delete(key);
         update(key, {
           availability: usable(entry.generation) ? "available" : "unknown",
           activity: "idle",
@@ -744,8 +773,13 @@ export function createGuide(
           entries.delete(key);
         }
 
-        if (originOf(key) === source && versions.get(key) === version && cycle === era)
-          update(key, { error: "unavailable" });
+        if (originOf(key) === source && versions.get(key) === version && cycle === era) {
+          attachFailedAt.set(key, now());
+          update(key, { availability: "unknown", activity: "idle", error: "unavailable" });
+        }
+      } finally {
+        if (attaching.get(key) === source && versions.get(key) === version && cycle === era)
+          attaching.delete(key);
       }
     },
     setPart(part: Part) {
@@ -939,6 +973,8 @@ export function createGuide(
       versions.set(key, (versions.get(key) ?? 0) + 1);
       const entry = entries.get(key);
       entries.delete(key);
+      attachFailedAt.delete(key);
+      attaching.delete(key);
       parts.delete(key);
       state.set(new Map([...state.get()].filter(([id]) => id !== key)));
 

@@ -43,16 +43,12 @@ user-confirmed updater stays available. There are no install scripts, signed
 resource changes, package-manager detection, credential changes or zap stanza.
 Normal uninstall keeps the profile, Keychain credentials and downloaded copies.
 
-Historical 0.0.16/0.0.17 and non-candidate nightly reconciliation casks are
-hand-pinned local fixtures outside production output, using the canonical versioned
-asset URL. The shared renderer refuses those historical stable versions.
-Use `render --candidate <0.0.18-nightly.YYYYMMDD.RUN> --run <id> --out <new-directory>`
-for a published prerelease from a successful main release-workflow run, with exact
-source/origin/digests and package receipts checked. Retain its receipt within the
-three-day artifact window. Its leading comment says `NEVER PUBLISH`; keep it separate
-from stable output. See [package updates](../../docs/maintainers/releasing.md#package-updates).
-Never copy a fixture or candidate cask into the public tap. Rendering precedes native
-installed acceptance of its output.
+Historical 0.0.16/0.0.17 and nightly reconciliation casks are hand-pinned local
+fixtures outside production output, using the canonical versioned asset URL. The
+shared renderer accepts only published stable versions at least 0.0.18. See
+[package updates](../../docs/maintainers/releasing.md#package-updates). Never copy
+a fixture cask into the public tap. Rendering precedes native installed acceptance
+of its output.
 
 ## Isolated local validation
 

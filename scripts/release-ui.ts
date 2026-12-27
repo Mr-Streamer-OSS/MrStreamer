@@ -331,6 +331,7 @@ export async function runReleaseUI(options: {
   const results: ScenarioResult[] = [];
   let build: BuildReceipt | undefined;
   let failure: string | undefined;
+  let cancelled = false;
   let exitCode = 0;
 
   try {
@@ -350,14 +351,8 @@ export async function runReleaseUI(options: {
 
     for (const scenario of requiredScenarios) {
       if (signal.aborted) {
-        results.push({
-          scenario,
-          status: "missing",
-          errors: ["Cancelled before scenario started."],
-          code: null,
-          signal: null,
-        });
-        continue;
+        cancelled = true;
+        break;
       }
 
       const args =
@@ -400,7 +395,9 @@ export async function runReleaseUI(options: {
       results.push({
         scenario,
         status: "missing",
-        errors: ["Aggregate could not start scenario."],
+        errors: [
+          cancelled ? "Cancelled before scenario started." : "Aggregate could not start scenario.",
+        ],
         code: null,
         signal: null,
       });

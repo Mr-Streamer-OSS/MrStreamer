@@ -1012,6 +1012,116 @@ describe("how far movies and episodes got", () => {
     ]);
   });
 
+  it("answers about a whole catalogue of movies in the order asked, from the account's own plays and marks", async () => {
+    later();
+    const app = await viewingApp();
+    await app.connect(1);
+    const viewing = await app.start();
+    await viewing.played(movie("m1"), 60, 6000);
+    await viewing.record.markTitles(
+      randomUUID(),
+      { kind: "film", versions: [await viewing.own("m5")] },
+      true,
+    );
+    await app.connect(0);
+    await viewing.played(movie("m1"), 100, 6000);
+    await viewing.played(episode("m2", "s1", 1, 1), 200, 2700);
+    await viewing.played(movie("m3"), 300, 6000);
+    await viewing.played(movie("m4"), 400, 6000);
+
+    for (const [id, watched] of [
+      ["m1", false],
+      ["m4", true],
+      ["m6", true],
+    ] as const)
+      await viewing.record.markTitles(
+        randomUUID(),
+        { kind: "film", versions: [await viewing.own(id)] },
+        watched,
+      );
+
+    const answers = async (movieIds: readonly string[]) => {
+      const movies = await Promise.all(movieIds.map(viewing.own));
+      const played = await viewing.progress({ movieIds });
+      const marks = await viewing.record.filmMarks(movies);
+
+      return {
+        played: played.map(({ title, position }) => [title.id, position]),
+        marked: marks.map((mark) => [mark.movie.id, mark.watched]),
+      };
+    };
+
+    // More movies than the account has, most of them never played.
+    const unplayed = Array.from({ length: 40 }, (_, at) => `unplayed-${at}`);
+    expect(await answers(["m6", "m5", "m4", ...unplayed, "m2", "m1", "m3"])).toEqual({
+      played: [
+        ["m4", 400],
+        ["m1", 100],
+        ["m3", 300],
+      ],
+      marked: [
+        ["m6", true],
+        ["m4", true],
+        ["m1", false],
+      ],
+    });
+    // Fewer than it has.
+    expect(await answers(["m4", "m1"])).toEqual({
+      played: [
+        ["m4", 400],
+        ["m1", 100],
+      ],
+      marked: [
+        ["m4", true],
+        ["m1", false],
+      ],
+    });
+  });
+
+  it("leaves out a title it can't read, and still lists the others", async () => {
+    const app = await viewingApp();
+    await app.connect(0);
+    const viewing = await app.start();
+    await viewing.played(movie("m1"), 600, 6000);
+    await viewing.played(movie("m2"), 600, 6000);
+    app.database((db) => db.exec(`update titles set title = '{"kind":' where key = 'movie:m1'`));
+
+    expect((await viewing.state()).continueWatching.map((entry) => entry.title)).toEqual([
+      movie("m2"),
+    ]);
+    expect(await viewing.progress({ movieIds: ["m1", "m2", "m3"] })).toMatchObject([
+      { title: movie("m2"), position: 600 },
+    ]);
+  });
+
+  it("finds each movie by its whole id, also beside a row the database can't hand over", async () => {
+    const app = await viewingApp();
+    await app.connect(0);
+    const viewing = await app.start();
+    const cut = "m1\u0000b";
+    await viewing.played(movie("m1"), 100, 6000);
+    await viewing.played(movie(cut), 200, 6000);
+    await viewing.played(movie("m2"), 300, 6000);
+    const listed = ["m1", cut, ...Array.from({ length: 40 }, (_, at) => `unplayed-${at}`)];
+
+    const found = async () =>
+      (await viewing.progress({ movieIds: listed })).map(({ title, position }) => [
+        title.id,
+        position,
+      ]);
+
+    const both = [
+      ["m1", 100],
+      [cut, 200],
+    ];
+
+    expect(await found()).toEqual(both);
+    app.database((db) =>
+      db.exec("update titles set at = 9223372036854775807 where key = 'movie:m2'"),
+    );
+    expect(await found()).toEqual(both);
+  });
+
   it("fails its calls, and keeps the lists in preferences.json, when the database can't open", async () => {
     const app = await viewingApp();
     await app.writePreferences({ ...settings, favouriteChannelIds: ["f1"] });
@@ -1662,5 +1772,46 @@ describe("marking a film, a season or a series at once", () => {
       mark: null,
       progress: { position: 120 },
     });
+  });
+
+  it("lists each series once by the episode its own account played last, and what played at once in one order", async () => {
+    later();
+    const app = await viewingApp();
+    await app.connect(0);
+    const viewing = await app.start();
+
+    const history = async () =>
+      (await viewing.record.history()).map((entry) => [
+        entry.kind === "movie" ? entry.movie.id : entry.series.id,
+        entry.progress?.title.id,
+      ]);
+
+    await viewing.played(episode("a1", "s1", 1, 1), 100, 2700);
+    later();
+    await viewing.played(episode("a3", "s1", 1, 3), 100, 2700);
+    await viewing.played(episode("b1", "s2", 1, 1), 100, 2700);
+    later();
+    await viewing.played(episode("a2", "s1", 1, 2), 100, 2700);
+    await viewing.played(movie("m2"), 100, 6000);
+    await viewing.played(episode("c1", "s0", 1, 1), 100, 2700);
+    await viewing.played(movie("m1"), 100, 6000);
+
+    const own = [
+      ["m2", "m2"],
+      ["m1", "m1"],
+      ["s0", "c1"],
+      ["s1", "a2"],
+      ["s2", "b1"],
+    ];
+
+    expect(await history()).toEqual(own);
+
+    // Another account plays another episode of the same series later.
+    later();
+    await app.connect(1);
+    await viewing.played(episode("a1", "s1", 1, 1), 100, 2700);
+    expect(await history()).toEqual([["s1", "a1"]]);
+    await app.connect(0);
+    expect(await history()).toEqual(own);
   });
 });

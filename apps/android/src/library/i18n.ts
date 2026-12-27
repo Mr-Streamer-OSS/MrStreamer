@@ -71,6 +71,7 @@ const english = {
   "Restore the login for {providers} in Settings.":
     "Restore the login for {providers} in Settings.",
   "TMDB isn't answering.": "TMDB isn't answering.",
+  "Couldn't read saved versions.": "Couldn't read saved versions.",
   "Couldn't save version.": "Couldn't save version.",
   Movie: "Movie",
   "{shown} of {count}": "{shown} of {count}",
@@ -151,6 +152,7 @@ const dutch = {
   "Restore the login for {providers} in Settings.":
     "Herstel de login voor {providers} in Instellingen.",
   "TMDB isn't answering.": "TMDB antwoordt niet.",
+  "Couldn't read saved versions.": "Opgeslagen versies konden niet worden gelezen.",
   "Couldn't save version.": "Versie kon niet worden opgeslagen.",
   Movie: "Film",
   "{shown} of {count}": "{shown} van {count}",

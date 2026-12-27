@@ -33,7 +33,7 @@ import type { UsageObservers } from "../analytics/observers.ts";
 // next start: none are kept without the events that made them. Builds from before films were
 // marked, or several episodes at once, skip those events and never read `marked_movies`; their
 // differing state version rebuilds the marks from the events they know, and this one's again.
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { RawTitleRef, titleKey } from "@mrstreamer/contracts/ondemand";
 import { CONTINUE_OFFERED } from "@mrstreamer/contracts/viewing";
 import {
@@ -306,9 +306,12 @@ interface AccountRecord {
   readonly sequence: number;
 }
 
+/** The title a row names. Read apart from its row: a shape that parses a column copies all of it. */
+const StoredTitle = lazy(() => type("string.json.parse").pipe(RawTitleRef()));
+
 const TitleRowSchema = lazy(() =>
   type({
-    title: type("string.json.parse").pipe(RawTitleRef()),
+    title: "string",
     position: "number",
     duration: "number",
     finished: "number",
@@ -564,6 +567,14 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     recentTitles: db.prepare("select * from titles where account = ? order by at desc limit ?"),
     seriesTitles: db.prepare("select * from titles where account = ? and series_id = ?"),
     title: db.prepare("select * from titles where account = ? and key = ?"),
+    // Every movie an account played and marked, and whether there are more of them than so many:
+    // what `moviesOf` picks many movies' rows from.
+    movieTitles: db.prepare("select * from titles where account = ? and series_id is null"),
+    movieMarks: db.prepare("select movie, mark from marked_movies where account = ?"),
+    moreTitles: db.prepare(
+      "select 1 from titles where account = ? and series_id is null limit 1 offset ?",
+    ),
+    moreMarks: db.prepare("select 1 from marked_movies where account = ? limit 1 offset ?"),
     hide: db.prepare("update titles set hidden = 1, removed_at = ? where account = ? and key = ?"),
     // The movie's row, or every row of the episode's series.
     removedAt: db.prepare(
@@ -583,9 +594,10 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     ),
     film: db.prepare("select mark from marked_movies where account = ? and movie = ?"),
     films: db.prepare("select mark from marked_movies where account = ?"),
-    // Every movie's row, and the latest of each series version's episodes.
+    // Every movie's row, and the latest of each series version's episodes, in the order of the
+    // index by series: History lists what played at the same moment in it.
     played: db.prepare(
-      "select * from titles where account = ? and (series_id is null or at = (select max(at) from titles as latest where latest.account = titles.account and latest.series_id = titles.series_id))",
+      "select * from titles where account = ?1 and (series_id is null or (series_id, at) in (select series_id, max(at) from titles where account = ?1 and series_id is not null group by series_id)) order by series_id, rowid",
     ),
   };
 
@@ -615,10 +627,13 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
       const row = TitleRowSchema()(raw);
 
       if (row instanceof type.errors) return [];
+      const title = StoredTitle()(row.title);
+
+      if (title instanceof type.errors) return [];
 
       return [
         {
-          title: row.title,
+          title,
           position: row.position,
           duration: row.duration,
           finished: row.finished === 1,
@@ -634,14 +649,47 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
   const progressOf = (rows: readonly unknown[]): RawProgress[] =>
     titleRows(rows).map(({ hidden: _hidden, removedAt: _removedAt, ...progress }) => progress);
 
+  /**
+   * The rows `account` keeps for the movies `asked`, in their order. A few are looked up one by
+   * one. The Watched filter asks about every movie listed, most of them never played: when the
+   * account has no more rows than it is asked about, they are read once and picked from by `column`.
+   */
+  const moviesOf = (
+    account: string,
+    asked: readonly string[],
+    { more, all, one, column }: Record<"more" | "all" | "one", StatementSync> & { column: string },
+  ) => {
+    const pick = (() => {
+      if (asked.length < 2 || more.get(account, asked.length)) return null;
+
+      try {
+        return new Map(all.all(account).map((row) => [row[column], row]));
+      } catch {
+        // One row SQLite can't hand over, of any movie, must not take the others with it.
+        return null;
+      }
+    })();
+
+    return asked.flatMap((key) => {
+      const row = pick ? pick.get(key) : one.get(account, key);
+
+      return row ? [row] : [];
+    });
+  };
+
   const titlesOf = (account: string, filter: RawTitleFilter): RawProgress[] =>
     progressOf([
       ...(filter.seriesIds ?? []).flatMap((id) => statements.seriesTitles.all(account, id)),
-      ...(filter.movieIds ?? []).flatMap((id) => {
-        const row = statements.title.get(account, `movie:${id}`);
-
-        return row ? [row] : [];
-      }),
+      ...moviesOf(
+        account,
+        (filter.movieIds ?? []).map((id) => `movie:${id}`),
+        {
+          more: statements.moreTitles,
+          all: statements.movieTitles,
+          one: statements.title,
+          column: "key",
+        },
+      ),
     ]);
 
   /** What `account` keeps under a series' key, or null when nothing was ever marked under it. */
@@ -678,7 +726,14 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     });
 
   const filmsOf = (account: string, movieIds: readonly string[]): StoredFilmMark[] =>
-    filmMarks(movieIds.map((id) => statements.film.get(account, id)));
+    filmMarks(
+      moviesOf(account, movieIds, {
+        more: statements.moreMarks,
+        all: statements.movieMarks,
+        one: statements.film,
+        column: "movie",
+      }),
+    );
 
   /** The keys of the series of `account` that listed one of these versions when last marked. */
   const seriesIn = (account: string, seriesIds: readonly string[]): string[] =>

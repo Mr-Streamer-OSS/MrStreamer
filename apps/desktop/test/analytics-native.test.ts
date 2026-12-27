@@ -127,7 +127,6 @@ describe("native telemetry verification CLI", () => {
     for (const flag of [
       "--native-case=periodic",
       "--native-case=windows-retry",
-      "--installed-pair=/packages",
       "--prior-source=" + sha,
     ])
       expect(() => analyticsOptions([flag])).toThrow("require --native-telemetry");

@@ -1,4 +1,5 @@
 import type { Json } from "@mrstreamer/contracts/json";
+import type { Decode, FileRead } from "@mrstreamer/contracts/persisted-file";
 import { describe, expect, it } from "vitest";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { indexCatalogue } from "@mrstreamer/core/ondemand/catalogue";
@@ -7,6 +8,24 @@ import type { ProviderTitle } from "@mrstreamer/core/provider";
 import { browseCollection } from "../src/library/browse.ts";
 import { chosenVersion, versionMemory } from "../src/library/versions.ts";
 import { about, fixture } from "./library-fixture.ts";
+
+function fakeVersionReader(read: () => Json | undefined) {
+  return <A, E>(
+    _name: string,
+    decode: Decode<A, E>,
+    unreadable: (cause: unknown) => E,
+  ): FileRead<A, E> => {
+    try {
+      const value = read();
+
+      if (value === undefined) return { kind: "missing" };
+
+      return decode(value);
+    } catch (cause) {
+      return { kind: "unreadable", error: unreadable(cause) };
+    }
+  };
+}
 
 function versions() {
   const row = (id: string, name: string): ProviderTitle => ({
@@ -145,7 +164,7 @@ describe("Android library public behavior", () => {
     let saved: Json = {};
 
     const storage = {
-      readJson: () => saved,
+      readJson: fakeVersionReader(() => saved),
       writeJson: (_: string, value: Json) => {
         if (refused) throw new Error("Read only");
         saved = value;
@@ -153,10 +172,10 @@ describe("Android library public behavior", () => {
     };
 
     const memory = versionMemory(storage);
-    memory.set(title.key, nl);
+    expect(memory.set(title.key, nl)).toEqual({ kind: "written" });
     expect(versionMemory(storage).get(title.key)).toBe(nl);
     refused = true;
-    expect(() => memory.set(title.key, en)).toThrow();
+    expect(memory.set(title.key, en)).toEqual({ kind: "refused", error: "save-failed" });
     expect(memory.get(title.key)).toBe(nl);
   });
 
@@ -204,17 +223,18 @@ describe("Android library public behavior", () => {
 });
 
 it("protects ambiguous or invalid preference reads", () => {
-  for (const raw of [[], "broken"]) {
+  for (const raw of [null, [], "broken"]) {
     let writes = 0;
 
     const memory = versionMemory({
-      readJson: () => raw,
+      readJson: fakeVersionReader(() => raw),
       writeJson: () => {
         writes++;
       },
     });
 
-    expect(() => memory.set("title", "version")).toThrow();
+    expect(memory.state.get().kind).toBe("failed");
+    expect(memory.set("title", "version")).toEqual({ kind: "refused", error: "unreadable" });
     expect(writes).toBe(0);
   }
 });
@@ -280,7 +300,7 @@ it("ignores unknown preference values without blocking valid choices or erasing 
   let saved: Json | undefined;
 
   const memory = versionMemory({
-    readJson: () => ({ valid: "version", future: 42 }),
+    readJson: fakeVersionReader(() => ({ valid: "version", future: 42 })),
     writeJson: (_, value) => {
       saved = value;
     },
@@ -288,23 +308,24 @@ it("ignores unknown preference values without blocking valid choices or erasing 
 
   expect(memory.get("valid")).toBe("version");
   expect(memory.get("future")).toBeUndefined();
-  memory.set("next", "choice");
+  expect(memory.set("next", "choice")).toEqual({ kind: "written" });
   expect(saved).toEqual({ valid: "version", future: 42, next: "choice" });
 });
 
 it("persists and restores the first version choice on a fresh install", () => {
-  let saved: Json = null;
+  let saved: Json | undefined;
 
   const storage = {
-    readJson: () => saved,
+    readJson: fakeVersionReader(() => saved),
     writeJson: (_name: string, value: Json) => {
       saved = value;
     },
   };
 
   const memory = versionMemory(storage);
+  expect(memory.state.get().kind).toBe("ready");
   expect(memory.get("title")).toBeUndefined();
-  memory.set("title", "version");
+  expect(memory.set("title", "version")).toEqual({ kind: "written" });
   expect(saved).toEqual({ title: "version" });
   expect(versionMemory(storage).get("title")).toBe("version");
 });
@@ -377,29 +398,40 @@ it("keeps loaded episodes after a failed provider retry", async () => {
 it.each(["throws", "invalid"])(
   "can save after a preferences read %s and then recovers",
   (failure) => {
-    let raw: Json | undefined = failure === "invalid" ? [] : undefined;
+    let state: { kind: "throws" } | { kind: "missing" } | { kind: "json"; value: Json } =
+      failure === "invalid" ? { kind: "json", value: [] } : { kind: "throws" };
+
     let writes = 0;
 
     const memory = versionMemory({
-      readJson: () => {
-        if (raw === undefined) throw new Error("Unavailable");
+      readJson: fakeVersionReader(() => {
+        if (state.kind === "throws") throw new Error("Unavailable");
 
-        return raw;
-      },
+        if (state.kind === "missing") return undefined;
+
+        return state.value;
+      }),
       writeJson: (_, next) => {
         writes++;
-        raw = next;
+        state = { kind: "json", value: next };
       },
     });
 
-    expect(() => memory.set("title", "first")).toThrow();
+    expect(memory.state.get().kind).toBe("failed");
+    expect(memory.set("title", "first")).toEqual({ kind: "refused", error: "unreadable" });
     expect(writes).toBe(0);
-    raw = { future: { kept: true } };
-    memory.set("title", "second");
-    expect(raw).toEqual({ future: { kept: true }, title: "second" });
-    raw = null;
-    memory.set("title", null);
-    expect(raw).toEqual({});
+    state = { kind: "json", value: { future: { kept: true } } };
+    expect(memory.set("title", "second")).toEqual({ kind: "written" });
+    expect(state).toEqual({ kind: "json", value: { future: { kept: true }, title: "second" } });
+    expect(memory.state.get().kind).toBe("ready");
+    // A subsequent read failure keeps already-known picks in memory while reporting failure.
+    state = { kind: "throws" };
+    expect(memory.read()).toEqual({ kind: "unreadable", error: "unreadable" });
+    expect(memory.state.get().kind).toBe("failed");
+    expect(memory.get("title")).toBe("second");
+    state = { kind: "missing" };
+    expect(memory.set("title", null)).toEqual({ kind: "written" });
+    expect(state).toEqual({ kind: "json", value: {} });
   },
 );
 

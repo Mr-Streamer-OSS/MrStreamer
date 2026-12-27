@@ -18,11 +18,6 @@ on:
       candidate-sha:
         description: Full source SHA for a Snap rebuild, optional for installed upgrade proof
         type: string
-      native_case:
-        description: Installed telemetry coverage
-        type: choice
-        options: [all, compatibility]
-        default: all
       candidate:
         description: Published nightly for an installed upgrade check
         type: string
@@ -1024,16 +1019,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ (needs.plan.outputs.promoted || inputs.candidate) }}
           SHA: ${{ needs.plan.outputs.sha || inputs.candidate-sha }}
-          NATIVE_CASE: ${{ inputs.operation == 'upgrade' && inputs.native_case || 'all' }}
         run: |
-          case "$NATIVE_CASE" in
-            all) ;;
-            compatibility)
-              [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Focused compatibility requires a full candidate SHA'; exit 1; }
-              [[ "$CANDIDATE" == v0.0.16-nightly.* ]] || { echo 'Focused compatibility requires a .16 nightly'; exit 1; }
-              ;;
-            *) echo 'Unknown native telemetry selection'; exit 1 ;;
-          esac
           args=(--candidate "$CANDIDATE" --out "$RUNNER_TEMP/installed-upgrade-packages")
           [ -n "$SHA" ] && args+=(--sha "$SHA")
           node apps/desktop/test/e2e/installed-upgrade.ts resolve "${args[@]}"
@@ -1041,65 +1027,6 @@ jobs:
         run: |
           node apps/desktop/test/e2e/installed-upgrade.ts run \
             --packages "$RUNNER_TEMP/installed-upgrade-packages" --root "$RUNNER_TEMP/installed-upgrade"
-      # Explicit long native acceptance stays outside the bounded release-UI aggregate.
-      - name: Native telemetry and installed .15 compatibility
-        if: startsWith((needs.plan.outputs.promoted || inputs.candidate), 'v0.0.16-nightly.')
-        env:
-          NATIVE_CASE: ${{ inputs.operation == 'upgrade' && inputs.native_case || 'all' }}
-          SHA: ${{ needs.plan.outputs.sha || inputs.candidate-sha }}
-        run: |
-          args=(--native-case "$NATIVE_CASE")
-          [ -n "$SHA" ] && args+=(--sha "$SHA")
-          node apps/desktop/test/e2e/installed-upgrade.ts telemetry \
-            --packages "$RUNNER_TEMP/installed-upgrade-packages" --root "$RUNNER_TEMP/native-telemetry" "${args[@]}"
-      - name: Installed AV1 and copied-video recovery
-        if: startsWith((needs.plan.outputs.promoted || inputs.candidate), 'v0.0.16-nightly.')
-        env:
-          SHA: ${{ needs.plan.outputs.sha || inputs.candidate-sha }}
-        run: |
-          args=()
-          [ -n "$SHA" ] && args+=(--sha "$SHA")
-          node apps/desktop/test/e2e/installed-media.ts \
-            --packages "$RUNNER_TEMP/installed-upgrade-packages" --out "$RUNNER_TEMP/installed-media" "${args[@]}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: installed-media-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/installed-media/evidence/
-          retention-days: 14
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: installed-media-profiles-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/installed-media/profiles/
-            !${{ runner.temp }}/installed-media/profiles/**/Cache/
-            !${{ runner.temp }}/installed-media/profiles/**/Code Cache/
-            !${{ runner.temp }}/installed-media/profiles/**/GPUCache/
-            !${{ runner.temp }}/installed-media/profiles/**/DawnGraphiteCache/
-            !${{ runner.temp }}/installed-media/profiles/**/DawnWebGPUCache/
-          retention-days: 7
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: native-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/native-telemetry/evidence/
-          retention-days: 14
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: native-telemetry-profiles-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/native-telemetry/profiles/
-            !${{ runner.temp }}/native-telemetry/profiles/**/Cache/
-            !${{ runner.temp }}/native-telemetry/profiles/**/Code Cache/
-            !${{ runner.temp }}/native-telemetry/profiles/**/GPUCache/
-          retention-days: 7
-          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -1432,7 +1359,7 @@ jobs:
           touch site/.nojekyll
           node scripts/release-plan.ts feed "${args[@]}"
       # Named per release and per attempt, so re-running this job never meets an earlier artifact.
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
           name: github-pages-${{ needs.plan.outputs.tag || 'regenerated' }}-${{ github.run_attempt }}

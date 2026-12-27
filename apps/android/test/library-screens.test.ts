@@ -49,6 +49,7 @@ vi.mock("../src/bootstrap/sources.ts", () => bootstrap);
 
 vi.mock("../src/platform/storage.ts", () => ({
   readJson: () => ({}),
+  readJsonResult: () => ({ kind: "read", value: {} }),
   writeJson: () => {
     throw new Error("Read only");
   },
