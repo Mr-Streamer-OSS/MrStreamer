@@ -458,9 +458,11 @@ export function titlePlan(
   args.push(
     // Shift both tracks by one shared offset so `tfdt` keeps their real relative start times under
     // `frag_discont` while staying non-negative and bounded near 0. Without `frag_discont`, ffmpeg
-    // resets each track's `tfdt` to 0 and records start skew only in `moov/elst`, which Chromium
-    // MSE ignores. Scoped to this MP4 output so the `-copyts` subtitle and `framecrc` outputs keep
-    // the file's original clock.
+    // resets each track's `tfdt` to 0 and records start skew in leading empty `moov/elst` edits
+    // (`media_time = -1`), which Chromium MSE ignores; under `frag_discont`, ffmpeg keeps only a
+    // single positive `media_time` edit for B-frame reorder delay, which Chromium applies (do not
+    // add `-use_editlist 0`). Scoped to this MP4 output so the `-copyts` subtitle and `framecrc`
+    // outputs keep the file's original clock.
     ...["-avoid_negative_ts", "make_zero"],
     // delay_moov waits for the first packets before describing the tracks, which copied AC-3 and
     // E-AC-3 need.
@@ -673,14 +675,18 @@ function subtitleSide(
 }
 
 /**
- * The first packet's decoding time in seconds on the file's clock, from ffmpeg's framecrc report:
- * "#tb 0: 1/1000" then "0,      80040,      80040,       40, ...". Null until a packet line.
+ * The first packet's presentation time in seconds on the file's clock (falling back to decoding
+ * time when PTS is absent), from ffmpeg's framecrc report:
+ * "#tb 0: 1/1000" then "0,      80000,      80080,       40, ...". Null until a packet line.
  */
 export function firstPacketTime(report: string): number | null {
   const base = /^#tb 0: (\d+)\/(\d+)/m.exec(report);
-  const packet = /^0,\s*(-?\d+),/m.exec(report);
+  const packet = /^0,\s*(-?\d+|AV_NOPTS_VALUE),\s*(-?\d+|AV_NOPTS_VALUE),/m.exec(report);
 
   if (!base || !packet) return null;
+  const raw = packet[2] !== "AV_NOPTS_VALUE" ? packet[2] : packet[1];
 
-  return (Number(packet[1]) * Number(base[1])) / Number(base[2]);
+  if (raw === "AV_NOPTS_VALUE") return null;
+
+  return (Number(raw) * Number(base[1])) / Number(base[2]);
 }

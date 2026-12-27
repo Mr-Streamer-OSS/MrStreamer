@@ -2842,7 +2842,7 @@ describe("growing copy readers", () => {
       seek: null,
     },
   ])(
-    "aligns video and audio tfdt timelines on a $label recording (and keeps negative-DTS titles non-negative)",
+    "aligns video and audio tfdt timelines on a $label recording",
     async ({ fraction, expectedSkewS, expectedXStartS, seek }) => {
       const full = fixture("h264-subtitles.mpegts");
       const packets = Math.floor(full.length / 188);
@@ -2871,9 +2871,10 @@ describe("growing copy readers", () => {
         const body0 = Buffer.from(await atZero.arrayBuffer());
         const moofs0 = mp4FragmentDecodeTimes(body0);
         expect(moofs0.length).toBeGreaterThanOrEqual(2);
-        // Chromium MSE ignores moov/elst empty edits, so moof[0] tfdt must preserve the real
-        // track-start skew (first video IDR minus first audio packet) rather than resetting both
-        // tracks to 0, and subsequent fragments must share one timeline.
+        // Chromium MSE ignores leading empty edits in moov/elst (what ffmpeg emitted without
+        // frag_discont), so moof[0] tfdt must preserve the real track-start skew (first video IDR
+        // minus first audio packet) rather than resetting both tracks to 0, and subsequent
+        // fragments must share one timeline.
         expect(moofs0[0]!.vide! - moofs0[0]!.soun!).toBeCloseTo(expectedSkewS, 1);
         expect(Math.abs(moofs0[1]!.soun! - moofs0[1]!.vide!)).toBeLessThan(0.1);
         expect(readMp4Start(body0).firstFragment).toBeCloseTo(moofs0[0]!.vide!, 3);
@@ -2883,6 +2884,7 @@ describe("growing copy readers", () => {
           const sought = await fetch(`${copy.url}?start=${seek}`, {
             signal: AbortSignal.timeout(4000),
           });
+
           expect(sought.status).toBe(200);
           const bodySeek = Buffer.from(await sought.arrayBuffer());
           const moofsSeek = mp4FragmentDecodeTimes(bodySeek);
@@ -2890,11 +2892,23 @@ describe("growing copy readers", () => {
           expect(Math.abs(moofsSeek[1]!.soun! - moofsSeek[1]!.vide!)).toBeLessThan(0.1);
           expect(readMp4Start(bodySeek).firstFragment).toBeCloseTo(moofsSeek[0]!.vide!, 3);
         }
+      } finally {
+        await runtime.dispose();
+        await file.clean();
+      }
+    },
+  );
 
-        // A file starting with negative AAC priming DTS (title-h264-aac.mp4) must stay bounded
-        // and non-negative in tfdt (no uint64 underflow from frag_discont).
-        const mp4Path = join(file.root, "primed.mp4");
-        await writeFile(mp4Path, fixture("title-h264-aac.mp4"));
+  it.skipIf(!hasFfmpeg)(
+    "keeps negative-DTS titles non-negative and anchors B-frame seeks on presentation time",
+    async () => {
+      const root = await tempDir();
+      const mp4Path = join(root, "primed.mp4");
+      await writeFile(mp4Path, fixture("title-h264-aac.mp4"));
+      const runtime = copyRuntime(root);
+      const local = await promised(runtime, Playback);
+
+      try {
         const primed = await local.openCopy(
           {
             id: "primed-mp4",
@@ -2906,18 +2920,33 @@ describe("growing copy readers", () => {
           },
           LINUX,
         );
-        const primedRes = await fetch(primed.url, { signal: AbortSignal.timeout(4000) });
-        expect(primedRes.status).toBe(200);
-        const primedMoofs = mp4FragmentDecodeTimes(Buffer.from(await primedRes.arrayBuffer()));
-        expect(primedMoofs.length).toBeGreaterThanOrEqual(2);
-        expect(primedMoofs[0]!.vide!).toBeGreaterThanOrEqual(0);
-        expect(primedMoofs[0]!.vide!).toBeLessThan(1);
-        expect(primedMoofs[0]!.soun!).toBeGreaterThanOrEqual(0);
-        expect(primedMoofs[0]!.soun!).toBeLessThan(1);
-        expect(Math.abs(primedMoofs[1]!.soun! - primedMoofs[1]!.vide!)).toBeLessThan(0.1);
+
+        // Starting at 0 with negative AAC priming DTS must stay bounded and non-negative in tfdt
+        // (no uint64 underflow under frag_discont).
+        const atZero = await fetch(primed.url, { signal: AbortSignal.timeout(4000) });
+        expect(atZero.status).toBe(200);
+        const moofs0 = mp4FragmentDecodeTimes(Buffer.from(await atZero.arrayBuffer()));
+        expect(moofs0.length).toBeGreaterThanOrEqual(2);
+        expect(moofs0[0]!.vide!).toBeGreaterThanOrEqual(0);
+        expect(moofs0[0]!.vide!).toBeLessThan(1);
+        expect(moofs0[0]!.soun!).toBeGreaterThanOrEqual(0);
+        expect(moofs0[0]!.soun!).toBeLessThan(1);
+        expect(Math.abs(moofs0[1]!.soun! - moofs0[1]!.vide!)).toBeLessThan(0.1);
+
+        // Seeking a copied B-frame title (keyframe DTS 5.920 s, PTS 6.000 s) emits a single
+        // positive media-time edit that Chromium applies, so x-start must report the keyframe's
+        // presentation time (6.000 s) to keep subtitles and saved positions on the title clock.
+        const sought = await fetch(`${primed.url}?start=7`, { signal: AbortSignal.timeout(4000) });
+        expect(sought.status).toBe(200);
+        const bodySeek = Buffer.from(await sought.arrayBuffer());
+        const moofsSeek = mp4FragmentDecodeTimes(bodySeek);
+        expect(moofsSeek.length).toBeGreaterThanOrEqual(2);
+        expect(Number(sought.headers.get("x-start"))).toBeCloseTo(6, 3);
+        expect(readMp4Start(bodySeek).firstFragment).toBeCloseTo(moofsSeek[0]!.vide!, 3);
+        expect(Math.abs(moofsSeek[1]!.soun! - moofsSeek[1]!.vide!)).toBeLessThan(0.1);
       } finally {
         await runtime.dispose();
-        await file.clean();
+        await rm(root, { recursive: true, force: true });
       }
     },
   );
