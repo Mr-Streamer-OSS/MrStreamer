@@ -4,7 +4,7 @@ import { type as arkType } from "arktype";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as Layer from "effect/Layer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Library } from "../src/main/services/library.ts";
 import { Settings } from "../src/main/services/preferences.ts";
 import { Subscriptions } from "../src/main/services/subscription.ts";
@@ -20,6 +20,8 @@ import {
   userAgent,
 } from "./support.ts";
 import { defined } from "@mrstreamer/core/defined";
+import { playlistGroupId } from "@mrstreamer/core/playlist/import";
+import type { ProviderChannel } from "@mrstreamer/core/provider";
 import { fallbackAfter, type LiveChannel } from "@mrstreamer/contracts/library";
 import { RESTORE_CHANNEL } from "@mrstreamer/contracts/preferences";
 
@@ -368,6 +370,154 @@ describe("live library", () => {
     expect(loaded.every((channel) => !Object.hasOwn(channel, "searchIdentity"))).toBe(true);
     expect(await restarted.isStale(60 * 60 * 1000)).toBe(true);
     expect(await library.isStale(60 * 60 * 1000)).toBe(false);
+  });
+
+  it("keeps its channels when a refresh lists the same, and says when that was", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const dataDir = await tempDir();
+
+    const playlist = async () =>
+      new Response(
+        ["One", "Two"]
+          .map((name) => `#EXTINF:-1 group-title="News",${name}\nhttps://tv.test/${name}.ts`)
+          .join("\n")
+          .replace(/^/, "#EXTM3U\n"),
+      );
+
+    try {
+      const first = await started(dataDir, playlist);
+      const link = { server: "https://tv.test/list.m3u", username: "", password: "" };
+      const { id } = await first.subscriptions.add(link);
+      await first.library.refresh(id);
+
+      // A playlist never says which channels are for adults, so its saved copy is due a refresh.
+      const { library, updates } = await started(dataDir, playlist);
+      const before = await library.channels({});
+      const kept = (await library.lookup(id))("One");
+      expect(kept).toMatchObject({ title: "One" });
+      expect(await library.isStale(id, "1 day")).toBe(true);
+      vi.setSystemTime(Date.now() + 60_000);
+      const status = await library.refresh(id);
+
+      expect(status).toMatchObject({ channelCount: 2, fetchedAt: Date.now(), failure: null });
+      expect(await library.status()).toEqual([status]);
+      expect(updates).toEqual([status]);
+      expect(await library.isStale(id, "1 day")).toBe(false);
+      expect(JSON.parse(await readFile(join(dataDir, "catalogue.json"), "utf8"))).toMatchObject({
+        fetchedAt: status.fetchedAt,
+        channels: [{ id: "One" }, { id: "Two" }],
+      });
+      expect(await library.channels({})).toEqual(before);
+      // The very same channel: a long list isn't worked out again while video plays.
+      expect((await library.lookup(id))("One")).toBe(kept);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("isn't due a refresh once one ran for a mapping that left its channels alone", async () => {
+    const { library, subscriptions } = await started(
+      await tempDir(),
+      async () =>
+        new Response(
+          '#EXTM3U\n#EXTINF:-1 group-title="News",One\nhttps://tv.test/One.ts\n' +
+            '#EXTINF:-1 group-title="Films",Film\nhttps://tv.test/Film.mp4',
+        ),
+    );
+
+    const link = { server: "https://tv.test/list.m3u", username: "", password: "" };
+    const { id } = await subscriptions.add(link);
+    await subscriptions.mapPlaylist(id, playlistGroupId("Films"), "movie");
+    await library.refresh(id);
+    const before = await library.channels({});
+    await subscriptions.mapPlaylist(id, playlistGroupId("Films"), "skip");
+    expect(await library.isStale(id, "1 day")).toBe(true);
+    await library.refresh(id);
+
+    expect(await library.channels({})).toEqual(before);
+    expect(await library.isStale(id, "1 day")).toBe(false);
+  });
+
+  it("shows whatever one thing a refresh lists differently, as a new start would", async () => {
+    const provider = await fakeProvider({ channels: 60 });
+
+    const channel = (id: number, changes = {}) => ({
+      stream_id: id,
+      num: id,
+      name: `UK: Channel ${id} HD`,
+      stream_icon: `https://img.test/${id}.png`,
+      epg_channel_id: `channel${id}.uk`,
+      category_id: "1",
+      is_adult: 0,
+      tv_archive: 1,
+      tv_archive_duration: 7,
+      ...changes,
+    });
+
+    const category = (id: number, name: string) => ({ category_id: id, category_name: name });
+    // The second names a category the provider doesn't list yet.
+    const channels = [channel(1), channel(2, { category_id: "3" }), channel(3)];
+    const categories = [category(1, "UK | News"), category(2, "UK | Sports")];
+
+    const last = (changes = {}) => ({
+      channels: [...channels.slice(0, 2), channel(3, changes)],
+      categories,
+    });
+
+    let lists = { channels, categories };
+    const dataDir = await tempDir();
+
+    const served: typeof fetch = async (input, init) => {
+      const action = new URL(String(input)).searchParams.get("action");
+
+      if (action === "get_live_categories") return Response.json(lists.categories);
+
+      if (action === "get_live_streams") return Response.json(lists.channels);
+
+      return fetch(input, init);
+    };
+
+    const { library, settings, subscriptions } = await started(dataDir, served);
+    const { id } = await subscriptions.add(demoLogin(provider));
+    await settings.update({ adultTitles: true });
+
+    const shown = async (from: typeof library) => ({
+      channels: await from.channels({}),
+      guideIds: (await from.guideChannels(id)).guideIdsOf("3"),
+      categories: await from.categories(),
+    });
+
+    // One for every field, so that a field added later is compared too.
+    const fields = {
+      id: { stream_id: 4 },
+      name: { name: "UK: Channel 4 HD" },
+      number: { num: 9 },
+      logoUrl: { stream_icon: "https://img.test/new.png" },
+      categoryIds: { category_id: "2" },
+      guideId: { epg_channel_id: "new.uk" },
+      adult: { is_adult: 1 },
+      catchupDays: { tv_archive_duration: 3 },
+    } satisfies Record<keyof ProviderChannel, Partial<ReturnType<typeof channel>>>;
+
+    for (const next of [
+      ...Object.values(fields).map(last),
+      last({ category_ids: [1, 2] }),
+      { channels: channels.toReversed(), categories },
+      { channels: [...channels, channel(4)], categories },
+      { channels: channels.slice(0, 2), categories },
+      { channels, categories: [category(1, "UK | Films"), category(2, "UK | Sports")] },
+      { channels, categories: [...categories, category(3, "UK | Kids")] },
+    ]) {
+      lists = { channels, categories };
+      await library.refresh(id);
+      const before = await shown(library);
+      lists = next;
+      await library.refresh(id);
+      const after = await shown(library);
+
+      expect(after).not.toEqual(before);
+      expect(after).toEqual(await shown((await started(dataDir, served)).library));
+    }
   });
 
   it("keeps the last catalogue when a refresh fails", async () => {
