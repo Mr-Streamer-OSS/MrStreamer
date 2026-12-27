@@ -24,6 +24,7 @@ import type { Title } from "@mrstreamer/contracts/ondemand";
 import { useUi } from "../../src/renderer/src/app/ui-store.ts";
 import { CollectionsPage } from "../../src/renderer/src/features/collections/CollectionsPage.tsx";
 import { TitleCollections } from "../../src/renderer/src/features/collections/TitleCollections.tsx";
+import { PAGE } from "../../src/renderer/src/features/titles/CollectionGrid.tsx";
 import { DetailsView } from "../../src/renderer/src/features/titles/DetailsView.tsx";
 import { selectProfileOwner } from "../../src/renderer/src/lib/ipc.ts";
 import { collectionQueries } from "../../src/renderer/src/features/collections/collections.ts";
@@ -1090,6 +1091,11 @@ it("discards cached adult collection content before a delayed preference reread"
   unmount = view.unmount;
   await view.render(createElement(CollectionsPage, { kind: "movie", active: true }));
   await poster("Kite Season, Movie, 2022");
+  const pageKey = collectionQueries.page("c0", 0, PAGE).queryKey;
+  expect(client.getQueryData(pageKey)).toEqual({
+    total: 1,
+    members: [member({ ...kite, adult: true })],
+  });
   const reread = ipc.hold("collections.page");
   await act(async () => {
     acceptPreferences(client, {
@@ -1097,7 +1103,7 @@ it("discards cached adult collection content before a delayed preference reread"
       preferences: { ...defaultPreferences, adultTitles: false },
     });
   });
-  expect(client.getQueryData(["collections", "page", "c0", 0, 48])).toBeUndefined();
+  expect(client.getQueryData(pageKey)).toBeUndefined();
   await vi.waitFor(() => expect(document.querySelector("[data-index]")).toBeNull());
   expect(document.body.textContent).not.toContain("1 title");
   expect(document.body.textContent).not.toContain("Kite Season");
