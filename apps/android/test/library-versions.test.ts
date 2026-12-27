@@ -465,6 +465,22 @@ describe("Android library version persistence (B004)", () => {
     expect(JSON.parse(disk.files.get("library-versions.json.next")!)).toEqual({
       "other:movie": "next",
     });
+
+    // A second failed save while .next is the sole surviving copy must never delete .next.
+    disk.deleteTargetBeforeMoveFail = false;
+    disk.failMoveSync = true;
+    expect(() => writeJson("library-versions.json", { "other:movie": "retry" })).toThrow();
+    expect(disk.files.has("library-versions.json")).toBe(false);
+    expect(disk.files.has("library-versions.json.next")).toBe(true);
+    expect(JSON.parse(disk.files.get("library-versions.json.next")!)).toEqual({
+      "other:movie": "retry",
+    });
+
+    disk.failMoveSync = false;
+    disk.failWriteSync = true;
+    expect(() => writeJson("library-versions.json", { "other:movie": "retry-2" })).toThrow();
+    expect(disk.files.has("library-versions.json")).toBe(false);
+    expect(disk.files.has("library-versions.json.next")).toBe(true);
   });
 
   it("clears a pending failed version save when its provider disappears from title.versions", async () => {

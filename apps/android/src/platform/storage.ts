@@ -74,20 +74,21 @@ export function writeJson(name: string, value: Json): void {
   const target = fileOf(name);
   const hadTarget = target.exists;
   const pending = pendingOf(name);
+  const onlyCopy = !hadTarget && pending.exists;
   const serialized = JSON.stringify(value);
 
   try {
     if (!pending.exists) pending.create();
     pending.writeSync(serialized);
   } catch (cause) {
-    removePending(pending);
+    if (!onlyCopy) removePending(pending);
     throw cause;
   }
 
   try {
     pending.moveSync(target, { overwrite: true });
   } catch (cause) {
-    if (!hadTarget || target.exists) removePending(pending);
+    if (!onlyCopy && (!hadTarget || target.exists)) removePending(pending);
     throw cause;
   }
 }
