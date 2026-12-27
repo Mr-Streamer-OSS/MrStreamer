@@ -1203,11 +1203,12 @@ describe("Android Home TMDB movie recommendations", () => {
       releaseSeries?.();
       await mixedPort.close?.();
 
-      // 3b) Non-TmdbError failures (e.g. invalid JSON abandoned by core on try 1) also settle
-      // immediately while a series request is held.
-      let releaseMalformedSeries!: () => void;
+      // 3b) Non-TmdbError failures abandoned by core on try 1 also settle immediately while a
+      // series request is held (malformed JSON is wrapped by tmdb() as retryable TmdbError).
+      let releaseUnexpectedSeries!: () => void;
+      let unexpectedMovieCalls = 0;
 
-      const malformedPort = createAndroidMetadata({
+      const unexpectedPort = createAndroidMetadata({
         key: "test-key",
         api: tmdb.url,
         now: () => now,
@@ -1219,18 +1220,24 @@ describe("Android Home TMDB movie recommendations", () => {
               init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
                 once: true,
               });
-              releaseMalformedSeries = () =>
+              releaseUnexpectedSeries = () =>
                 resolve(Response.json({ status_code: 34 }, { status: 404 }));
             });
           }
 
-          return new Response("{not-json", { status: 200 });
+          unexpectedMovieCalls += 1;
+
+          return Object.defineProperty(new Response("", { status: 200 }), "status", {
+            get() {
+              throw new Error("unexpected response error");
+            },
+          });
         },
         read: async () => null,
         write: async () => {},
       })!;
 
-      malformedPort.want?.(
+      unexpectedPort.want?.(
         [
           { kind: "movie", tmdbId: "101", addedAt: 2000 },
           { kind: "tv", tmdbId: "701", addedAt: 3000 },
@@ -1238,11 +1245,12 @@ describe("Android Home TMDB movie recommendations", () => {
         "en",
       );
 
-      await vi.waitFor(() => expect(malformedPort.lookupState?.()).toBe("failed"), {
+      await vi.waitFor(() => expect(unexpectedPort.lookupState?.()).toBe("failed"), {
         timeout: 2000,
       });
-      releaseMalformedSeries?.();
-      await malformedPort.close?.();
+      expect(unexpectedMovieCalls).toBe(1);
+      releaseUnexpectedSeries?.();
+      await unexpectedPort.close?.();
 
       // 4) Switching back to a cached language clears failures from an earlier failed language.
       const langPort = createAndroidMetadata({
