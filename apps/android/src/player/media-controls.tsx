@@ -4,7 +4,7 @@ import { formatNumber } from "@mrstreamer/core/i18n";
 import { languageName } from "@mrstreamer/core/ondemand/tracks";
 import { Alert, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useLocale } from "../live/catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { SheetRow, SheetTitle, TextButton } from "../live/chrome.tsx";
 import { t as liveT } from "../live/copy.ts";
 import { same } from "../live/model.ts";

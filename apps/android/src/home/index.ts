@@ -9,10 +9,9 @@ import { player } from "../player/instance.ts";
 import { episodeRef } from "@mrstreamer/core/ondemand/details";
 import { continuation } from "@mrstreamer/core/viewing/episodes";
 import { resumePoint } from "@mrstreamer/core/viewing/continue";
-import { writeJson } from "../platform/storage.ts";
+import { readJsonStrict, writeJson } from "../platform/storage.ts";
 import { store } from "../platform/store.ts";
 import type { Settled } from "../player/player.ts";
-import { readViewing } from "./storage.ts";
 import { titleWith } from "./titles.ts";
 import { viewingOwner, titleRef } from "./viewing.ts";
 import { isSaved, type Continuing } from "./model.ts";
@@ -28,7 +27,7 @@ const owners = () => {
   return state.kind === "ready" ? state.sources.map((s) => s.id) : [];
 };
 
-export const viewing = viewingOwner({ readJson: readViewing, writeJson }, owners, library);
+export const viewing = viewingOwner({ readJson: readJsonStrict, writeJson }, owners, library);
 
 /** Designer renders this failure and invokes retry. A failed save never changes viewing.state. */
 export const viewingFailure = store<{

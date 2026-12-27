@@ -15,7 +15,7 @@ import {
 import { m3uReader } from "@mrstreamer/core/playlist/m3u";
 import { normalizeSteps } from "@mrstreamer/core/catalogue/normalize";
 import { liveChannelSteps } from "@mrstreamer/core/catalogue/variants";
-import { isAdultCategory } from "@mrstreamer/core/adult";
+import { adultIn } from "@mrstreamer/core/adult";
 import type { Steps } from "@mrstreamer/core/steps";
 import { playlistReader } from "../connect/playlist.ts";
 import type { CatalogueReader } from "../connect/sources.ts";
@@ -76,14 +76,8 @@ async function playlistGuide(link: string, signal?: AbortSignal): Promise<GuideR
 
 /** Canonical channels and trusted ids use the same normalization as the mobile catalogue. */
 export function* partSteps(subscriptionId: string, catalogue: LiveCatalogue): Steps<Part> {
-  const adultCategories = new Set(
-    catalogue.categories.filter((c) => isAdultCategory(c.name)).map((c) => c.id),
-  );
-
   const adult = new Set(
-    catalogue.channels
-      .filter((c) => c.adult || c.categoryIds.some((id) => adultCategories.has(id)))
-      .map((c) => c.id),
+    catalogue.channels.filter(adultIn(catalogue.categories)).map((each) => each.id),
   );
 
   const { streams } = yield* normalizeSteps(catalogue);

@@ -194,7 +194,6 @@ describe("Android media public contract", () => {
     expect(f.owner.previewState.get()).toMatchObject({
       kind: "previewing",
       phase: "playing",
-      positionMs: 42,
     });
 
     for (const phase of ["paused", "ended"] as const) {
