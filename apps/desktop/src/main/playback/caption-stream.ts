@@ -180,13 +180,15 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
       return out;
     }
 
-    // If PCR jumps above `2^32` while late captions from an earlier PCR epoch are still queued,
-    // flush them before this PCR packet so mpegts.js parses their clamped `0` timestamp before
-    // `last_pcr_base_` rises above `2^32` (which would otherwise wrap `0` forward by +2^33).
+    // If PCR jumps above `2^32` while captions from an earlier PCR epoch (or low-PTS captions more
+    // than 2^32 ticks behind `pcr`) are still queued, flush them before this PCR packet so
+    // mpegts.js parses them before `last_pcr_base_` rises above `2^32` (which would wrap `0`
+    // forward by +2^33).
     if (pcr > PTS_WRAP / 2) {
       while (
         waiting[0] &&
-        waiting[0].epoch < pcrEpoch &&
+        (waiting[0].epoch < pcrEpoch ||
+          (waiting[0].epoch === pcrEpoch && waiting[0].pts + PTS_WRAP / 2 < pcr)) &&
         (openLimit === null || waiting[0].unwrapped <= openLimit)
       ) {
         out.push(...pesPackets(waiting.shift()!));
@@ -353,6 +355,11 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
                 pendingDiscontinuity = false;
               }
 
+              // Update PCR tracking before assigning the new picture's epoch, matching mpegts.js
+              // (adaptation-field PCR is parsed before PES PTS on the same packet), while keeping
+              // all flushed captions ahead of this packet.
+              captions.push(...pcrWrapCaptions(data, offset, pid));
+
               if (captions.length > 0) {
                 flush(offset);
                 out.push(...captions);
@@ -367,23 +374,29 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
               if (picture && payload) picture.parts.push(payload);
 
               if (markedDiscontinuity) noteDiscontinuity(offset);
+
+              const pcrCaptions = pcrWrapCaptions(data, offset, pid);
+
+              if (pcrCaptions.length > 0) {
+                flush(offset);
+                out.push(...pcrCaptions);
+              }
             }
-          }
+          } else {
+            const pcrCaptions = pcrWrapCaptions(data, offset, pid);
 
-          const pcrCaptions = pcrWrapCaptions(data, offset, pid);
+            if (pcrCaptions.length > 0) {
+              flush(offset);
+              out.push(...pcrCaptions);
+            }
 
-          if (pcrCaptions.length > 0) {
-            flush(offset);
-            out.push(...pcrCaptions);
-          }
-
-          if (
-            !isVideo &&
-            markedDiscontinuity &&
-            (pid === pcrPid ||
-              (pcrOf(data, offset) !== null && ((data[offset + 3]! >> 4) & 0x03) === 3))
-          ) {
-            noteDiscontinuity(offset);
+            if (
+              markedDiscontinuity &&
+              (pid === pcrPid ||
+                (pcrOf(data, offset) !== null && ((data[offset + 3]! >> 4) & 0x03) === 3))
+            ) {
+              noteDiscontinuity(offset);
+            }
           }
         }
       }

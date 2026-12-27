@@ -1169,4 +1169,61 @@ describe("caption stream 33-bit PTS wrap", () => {
       [2 * PTS_WRAP, "W0"],
     ]);
   });
+
+  it("uses the incoming packet's PCR when assigning epoch on a post-wrap 14-hour PCR+PTS jump", () => {
+    const copy = createCaptionCopy(() => {});
+    const chunks: Uint8Array[] = [];
+    const push = (chunk: Uint8Array) => chunks.push(copy.push(chunk));
+
+    push(concat([patPacket(), pmtPacket()]));
+    push(
+      videoPicture(PTS_WRAP - 2 * FRAME_TICKS, {
+        pcr: PTS_WRAP - 2 * FRAME_TICKS,
+        pair: [0x50, 0x31], // "P1"
+        counter: 0,
+      }),
+    );
+    push(
+      videoPicture(PTS_WRAP - FRAME_TICKS, {
+        pcr: PTS_WRAP - FRAME_TICKS,
+        pair: [0x50, 0x32], // "P2"
+        counter: 1,
+      }),
+    );
+    push(pmtPacket());
+    // Wrap PCR from ~2^33 to 0 (pcrEpoch becomes 1, lastPcr = 0).
+    push(videoPicture(0, { pcr: 0, pair: [0x57, 0x30], counter: 2 })); // "W0"
+    // Post-wrap video packet carrying BOTH a 14-hour PCR jump AND a matching 14-hour PTS.
+    const fourteenHours = 14 * 3_600 * 90_000;
+    push(
+      videoPicture(fourteenHours, {
+        pcr: fourteenHours,
+        pair: [0x4a, 0x31], // "J1"
+        counter: 3,
+      }),
+    );
+    push(
+      videoPicture(fourteenHours + FRAME_TICKS, {
+        pcr: fourteenHours + FRAME_TICKS,
+        pair: [0x4a, 0x32], // "J2"
+        counter: 4,
+      }),
+    );
+
+    for (let i = 2; i < 20; i++) {
+      const t = fourteenHours + i * FRAME_TICKS;
+      push(videoPicture(t, { pcr: t, counter: 3 + i }));
+    }
+
+    const demuxed = demuxWithMpegtsEpoch(concat(chunks));
+
+    // "J1" must keep its exact 14-hour timestamp (PTS_WRAP + 14h), NOT be clamped ~13.25h early!
+    expect(demuxed.map((entry) => [entry.unwrappedPts, pairText(entry.payload)])).toEqual([
+      [PTS_WRAP - 2 * FRAME_TICKS, "P1"],
+      [PTS_WRAP - FRAME_TICKS, "P2"],
+      [PTS_WRAP, "W0"],
+      [PTS_WRAP + fourteenHours, "J1"],
+      [PTS_WRAP + fourteenHours + FRAME_TICKS, "J2"],
+    ]);
+  });
 });
