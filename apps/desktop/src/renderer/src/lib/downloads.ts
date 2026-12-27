@@ -4,10 +4,10 @@
 // theirs by the subscription that lists it now and the provider's ids.
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
-import type { Download, DownloadFailure, DownloadList } from "@mrstreamer/contracts/downloads";
+import type { Download, DownloadList } from "@mrstreamer/contracts/downloads";
 import type { RawTitleRef } from "@mrstreamer/contracts/ondemand";
-import { formatBytes, formatPercent, t } from "@mrstreamer/core/i18n";
-import { minutesLeft } from "@mrstreamer/core/viewing/continue";
+import { downloadSentences } from "@mrstreamer/core/downloads/status";
+import { t } from "@mrstreamer/core/i18n";
 import { useUi } from "../app/ui-store.ts";
 import { copyNow, titlePlayer } from "../player/title-player.ts";
 import { describeError } from "./errors.ts";
@@ -96,74 +96,16 @@ export function watchOffline(download: Download): void {
   void titlePlayer.open(copyNow(download), 0);
 }
 
-/** Why a download stopped, in one sentence, with what to do about it. */
-export function describeFailure(failure: DownloadFailure): string {
-  switch (failure.kind) {
-    case "disk-full":
-      return failure.needed === null
-        ? t("Disk full. Free some space, then retry.")
-        : t("Disk full. Free {size}, then retry.", { size: formatBytes(failure.needed) });
-    case "folder":
-      return t("The downloads folder can't be written. Retry, or check the disk.");
-    case "stream":
-      return describeError({ kind: "stream", failure: failure.failure });
-    case "app":
-      return describeError(failure.error);
-  }
-}
-
-/** How a download stands, as its row says it under the title. */
-export function statusLine(download: Download): string {
-  const { status } = download;
-
-  switch (status.kind) {
-    case "queued":
-      return t("Queued");
-    case "waiting":
-      return download.subscription
-        ? t("Waiting while {subscription} plays", { subscription: download.subscription.name })
-        : t("Waiting for playback");
-    case "paused":
-      if (status.received === 0) return t("Paused");
-
-      return [
-        t("Paused"),
-        status.size
-          ? t("{received} of {size}", {
-              received: formatBytes(status.received),
-              size: formatBytes(status.size),
-            })
-          : formatBytes(status.received),
-      ].join(" · ");
-    case "transferring": {
-      if (status.size === null || status.size === 0) {
-        return status.received > 0 ? formatBytes(status.received) : t("Starting");
-      }
-
-      const left =
-        status.rate && status.rate > 0 ? (status.size - status.received) / status.rate : null;
-
-      return [
-        formatPercent(Math.floor((status.received / status.size) * 100) / 100),
-        t("{received} of {size}", {
-          received: formatBytes(status.received),
-          size: formatBytes(status.size),
-        }),
-        left !== null ? minutesLeft(Math.max(1, Math.round(left / 60))) : null,
-        status.restarted ? t("started again, the file changed") : null,
-      ]
-        .filter(Boolean)
-        .join(" · ");
-    }
-
-    case "failed":
-      return describeFailure(status.failure);
-    case "complete":
-      return "";
-    case "missing":
-      return t("The file is no longer on this computer.");
-  }
-}
+/** Why a download stopped, and how one stands, as its row says it under the title. */
+export const { describeFailure, statusLine } = downloadSentences({
+  t,
+  describeError,
+  waitingWhile: (params) => t("Waiting while {subscription} plays", params),
+  receivedOf: (params) => t("{received} of {size}", params),
+  freeSpace: (params) => t("Disk full. Free {size}, then retry.", params),
+  restarted: () => t("started again, the file changed"),
+  missing: () => t("The file is no longer on this computer."),
+});
 
 /** How far a transfer is, or got before it was paused, from 0 to 1, when its size is known. */
 export function transferred(download: Download): number | null {

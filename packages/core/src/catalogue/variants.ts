@@ -435,7 +435,7 @@ function* joined(
 
   for (const stream of group) {
     if (due()) yield;
-    id = lower(id, stream.id);
+    id = lowerStreamId(id, stream.id);
     tags = tags.filter((tag) => stream.tags.includes(tag));
     logoUrl ??= stream.logoUrl || null;
 
@@ -463,8 +463,11 @@ function* joined(
   };
 }
 
-/** The lower of two stream ids: by number when both are numbers, as Xtream's are. */
-function lower(a: string, b: string): string {
+/**
+ * The lower of two stream ids: by number when both are numbers, as Xtream's are. A channel goes by
+ * the lowest of its streams'.
+ */
+export function lowerStreamId(a: string, b: string): string {
   const numbers = /^\d+$/.test(a) && /^\d+$/.test(b);
 
   return (numbers ? Number(b) < Number(a) : b < a) ? b : a;

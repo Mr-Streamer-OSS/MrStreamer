@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { failureOf } from "../src/errors.ts";
+import { describeError, failureOf } from "../src/errors.ts";
 
 // What Connect, Live and Home say when the provider fails: the provider by its host alone, what
 // happened and what to do. Status codes and the system's own words stay off the screen.
@@ -42,5 +42,19 @@ describe("failureOf", () => {
       headline: "Add the server address.",
       advice: null,
     });
+  });
+});
+
+describe("describeError", () => {
+  it("ends a network failure without detail at its sentence", () => {
+    expect(describeError({ kind: "stream", failure: { kind: "network", detail: "" } })).toBe(
+      "The connection to the provider failed.",
+    );
+  });
+
+  it("gives an unexpected error's detail alone", () => {
+    expect(describeError({ kind: "unexpected", detail: "The pause couldn't be kept." })).toBe(
+      "The pause couldn't be kept.",
+    );
   });
 });
