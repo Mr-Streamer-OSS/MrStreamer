@@ -1,4 +1,5 @@
-import type { Activation, GuideNative, Match, Query, Result } from "../src/guide-native.ts";
+import type { Activation, Match, Query, Result } from "@mrstreamer/mobile/guide/native";
+import type { GuideNative } from "../src/guide-native.ts";
 
 /** Linux lifecycle fixture, not a parser or a claim of native ingest support. */
 export function guideFixture() {

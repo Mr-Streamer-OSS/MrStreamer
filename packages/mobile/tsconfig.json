@@ -6,5 +6,5 @@
     "lib": ["ES2024"],
     "types": ["node"]
   },
-  "include": ["accounts", "language", "consent", "test"]
+  "include": ["accounts", "language", "consent", "guide", "telemetry", "test"]
 }

@@ -18,7 +18,7 @@ import {
   type IosAction,
   type IosFeature,
 } from "./model.ts";
-import type { CaptureTransport } from "./transport.ts";
+import type { CaptureTransport } from "@mrstreamer/mobile/telemetry/transport";
 
 /** Captures per minute. A viewer stays far below it; a runaway producer loses the rest. */
 const RATE_LIMIT = 60;
@@ -45,7 +45,7 @@ export interface PlaybackView {
 export interface AnalyticsPorts {
   /** `analytics.json`: null when there is none. Throws when it can't be written. */
   readonly store: { load(intent?: "withdraw"): Json; save(record: AnalyticsRecord): void };
-  readonly transport: CaptureTransport | null;
+  readonly transport: CaptureTransport<CaptureEvent> | null;
   readonly build: IosBuild;
   readonly monotonic: () => number;
   readonly uuid: () => string;

@@ -238,6 +238,20 @@ export function loopbackEndpoint(endpoint: string | undefined): URL | null {
   return url;
 }
 
+/** One capture: a fixed name (or names) with its own property set. Unknown keys are deleted. */
+export function captureEvent<const Name extends string, Properties extends object>(
+  name: type.Any<Name>,
+  properties: type.Any<Properties>,
+) {
+  return type({
+    uuid: "string.uuid",
+    distinct_id: "string.uuid",
+    timestamp: "string.date.iso",
+    event: name,
+    properties,
+  }).onUndeclaredKey("delete");
+}
+
 /** Ephemeral gameplay correlation only. Main mints runs, owns clocks and events. */
 export const PlaybackControl = lazy(() =>
   type({

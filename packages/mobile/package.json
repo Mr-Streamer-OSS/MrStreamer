@@ -7,8 +7,10 @@
   "exports": {
     "./accounts/*": "./accounts/*.ts",
     "./consent/*": "./consent/*.ts",
+    "./guide/*": "./guide/*.ts",
     "./series-download": "./series-download/index.ts",
     "./language": "./language/index.ts",
+    "./telemetry/*": "./telemetry/*.ts",
     "./metro-config": "./metro-config.cjs"
   },
   "dependencies": {

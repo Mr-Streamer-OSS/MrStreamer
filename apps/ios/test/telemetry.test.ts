@@ -8,7 +8,8 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Analytics, type AnalyticsPorts } from "../src/telemetry/analytics.ts";
 import type { AnalyticsRecord, CaptureEvent } from "../src/telemetry/model.ts";
-import { analyticsTransport, type CaptureTransport } from "../src/telemetry/transport.ts";
+import type { CaptureTransport } from "@mrstreamer/mobile/telemetry/transport";
+import { analyticsTransport } from "../src/telemetry/transport.ts";
 
 /** A parsed JSON object whose fields stay as stored. */
 const JsonRecord = arkType({ "[string]": JsonValue });
@@ -777,7 +778,7 @@ describe("the outbox", () => {
     let mono = 0;
     let id = 0;
 
-    const transport: CaptureTransport = {
+    const transport: CaptureTransport<CaptureEvent> = {
       kind: "local",
       send: (event) => {
         sent.push(event);

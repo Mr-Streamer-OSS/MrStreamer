@@ -1,5 +1,9 @@
 import { type } from "arktype";
-import { type AnalyticsAction, type AnalyticsFeature } from "@mrstreamer/contracts/analytics";
+import {
+  captureEvent,
+  type AnalyticsAction,
+  type AnalyticsFeature,
+} from "@mrstreamer/contracts/analytics";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 
 // The Android app's product events: the desktop's event names, properties and literals
@@ -43,23 +47,10 @@ const Common = lazy(() =>
     .onUndeclaredKey("delete"),
 );
 
-function event<const Name extends string, Properties extends object>(
-  name: type.Any<Name>,
-  properties: type.Any<Properties>,
-) {
-  return type({
-    uuid: "string.uuid",
-    distinct_id: "string.uuid",
-    timestamp: "string.date.iso",
-    event: name,
-    properties,
-  }).onUndeclaredKey("delete");
-}
-
 /** Every capture: one fixed name with its own fixed property set. Unknown keys are deleted. */
 export const CaptureEvent = lazy(() =>
-  event(type.enumerated(...androidActions), Common()).or(
-    event(
+  captureEvent(type.enumerated(...androidActions), Common()).or(
+    captureEvent(
       type.unit("feature_opened"),
       Common()
         .merge({ feature: type.enumerated(...androidFeatures) })

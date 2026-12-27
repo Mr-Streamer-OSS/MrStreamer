@@ -2,15 +2,14 @@ import { GUIDE_DAY_MS, type Listing, type Programme } from "@mrstreamer/contract
 import {
   GuideFault,
   ingest,
-  nativeGuide,
   type Activation,
   type Generation,
-  type GuideNative,
   type GuideProblem,
   type Match,
   type Query,
   type Result,
-} from "./guide-native.ts";
+} from "@mrstreamer/mobile/guide/native";
+import { nativeGuide, type GuideNative } from "./guide-native.ts";
 import type { Provider } from "@mrstreamer/core/provider";
 import { searchWords } from "@mrstreamer/core/text";
 import type { Part } from "./library.ts";
