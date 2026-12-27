@@ -286,6 +286,181 @@ describe("guide public owner", () => {
     expect(owner.status("a").error).toBe("unavailable");
     expect(await owner.forget("a")).toBe(false);
   });
+
+  it("reports a per-source transient restore read failure and recovers the intact guide on retry", async () => {
+    const { owner, native, control, sources } = setup();
+    control.activations.set("b", {
+      lease: "other",
+      generation: { id: "db-b", fetchedAt: at, until: at + 86400_000 },
+    });
+    const baseRestore = native.restore;
+    const baseAttach = native.attach;
+    let unreadable = true;
+    native.restore = async (ids, kept) => {
+      const result = await baseRestore(ids, kept);
+
+      if (!unreadable) return result;
+
+      return result.map((item) =>
+        item.subscriptionId === "a" ? { subscriptionId: "a", error: "unavailable" } : item,
+      );
+    };
+
+    native.attach = async (id, rev) => {
+      if (id === "a" && unreadable) throw new Error("unavailable");
+
+      return baseAttach(id, rev);
+    };
+
+    await owner.restore(["a", "b"]);
+    expect(owner.status("a")).toMatchObject({
+      availability: "unknown",
+      activity: "idle",
+      error: "unavailable",
+    });
+    expect(owner.status("b")).toMatchObject({
+      availability: "available",
+      activity: "idle",
+      error: null,
+    });
+
+    sources.set("a", source);
+    owner.setPart(part());
+    await owner.attach("a");
+    expect(owner.status("a")).toMatchObject({
+      availability: "unknown",
+      activity: "idle",
+      error: "unavailable",
+    });
+
+    unreadable = false;
+    control.query = async () => ({
+      kind: "ok",
+      value: { guideId: "trusted.tv", rows: [programme], more: false },
+    });
+    await owner.attach("a");
+    expect(owner.status("a")).toMatchObject({
+      availability: "available",
+      activity: "idle",
+      error: null,
+    });
+    expect((await owner.listings(["a:1"])).get("a:1")?.now).toEqual(programme);
+  });
+
+  it("resets availability and activity when attach fails after a restored cache", async () => {
+    const { owner, native, sources } = setup();
+    await owner.restore(["a"]);
+    expect(owner.status("a")).toMatchObject({ availability: "available", error: null });
+    sources.set("a", source);
+    vi.spyOn(native, "attach").mockRejectedValueOnce(new Error("unavailable"));
+    await owner.attach("a");
+    expect(owner.status("a")).toMatchObject({
+      availability: "unknown",
+      activity: "idle",
+      error: "unavailable",
+    });
+  });
+
+  it("retries failed attach on foreground and minute ticks after backoff without spinning", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(at);
+
+    try {
+      const { native, control } = guideFixture();
+      const sources = new Map<string, Source>([["a", source]]);
+      control.activations.set("a", {
+        lease: "offline",
+        generation: { id: "db", fetchedAt: at, until: at + 86400_000 },
+      });
+
+      const owner = createGuide(
+        () => native,
+        Date.now,
+        (id) => sources.get(id),
+      );
+
+      let unreadable = true;
+      let attaches = 0;
+      const baseRestore = native.restore;
+      const baseAttach = native.attach;
+      native.restore = async (ids, kept) => {
+        const result = await baseRestore(ids, kept);
+
+        return result.map((item) =>
+          item.subscriptionId === "a" ? { subscriptionId: "a", error: "unavailable" } : item,
+        );
+      };
+
+      native.attach = async (id, rev) => {
+        attaches++;
+
+        if (id === "a" && unreadable) throw new Error("unavailable");
+
+        return baseAttach(id, rev);
+      };
+
+      await owner.restore(["a"]);
+      owner.setPart(part());
+      await owner.attach("a");
+      expect(attaches).toBe(1);
+      expect(owner.status("a")).toMatchObject({
+        availability: "unknown",
+        activity: "idle",
+        error: "unavailable",
+      });
+
+      const stop = owner.subscribe(() => {});
+
+      try {
+        // Minute ticks and foreground within the 15-minute backoff do not spin attach.
+        await vi.advanceTimersByTimeAsync(14 * 60_000);
+        owner.foreground();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(attaches).toBe(1);
+
+        // Once readable and backoff elapses, tick() retries attach and recovers the intact guide.
+        unreadable = false;
+        const ongoing = { ...programme, stop: at + 3600_000 };
+        control.query = async () => ({
+          kind: "ok",
+          value: { guideId: "trusted.tv", rows: [ongoing], more: false },
+        });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(attaches).toBe(2);
+        expect(owner.status("a")).toMatchObject({
+          availability: "available",
+          activity: "idle",
+          error: null,
+        });
+        expect((await owner.listings(["a:1"])).get("a:1")?.now).toEqual(ongoing);
+      } finally {
+        stop();
+      }
+
+      // Also verify foreground() recovery when no tick subscription is active.
+      unreadable = true;
+      sources.set("a", { ...source, revision: 2 });
+      await owner.attach("a");
+      expect(attaches).toBe(3);
+      expect(owner.status("a")).toMatchObject({
+        availability: "unknown",
+        activity: "idle",
+        error: "unavailable",
+      });
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      unreadable = false;
+      owner.foreground();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(attaches).toBe(4);
+      expect(owner.status("a")).toMatchObject({
+        availability: "available",
+        activity: "idle",
+        error: null,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("uses a minute foreground clock only while subscribed and never fast-retries a failure", async () => {
     vi.useFakeTimers();
 

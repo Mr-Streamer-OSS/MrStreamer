@@ -19,15 +19,21 @@ final class GuideDisk {
   let raw: OpaquePointer
   private let policyLock = NSLock()
   private var policy: ((GuideIORequest) -> GuideIOLimits)?
+  private var readPolicy: ((Int64, Int32) -> Bool)?
   init(root: URL, freeFloor: UInt64 = UInt64(GuideBudget.free)) throws {
     guard let raw = mr_guide_disk_create(root.path, UInt64(GuideBudget.disk), freeFloor, UInt64(GuideBudget.database)) else { throw GuideFailure("disk") }
     self.raw = raw
   }
   deinit { mr_guide_disk_destroy(raw) }
   func setPolicy(_ policy: ((GuideIORequest) -> GuideIOLimits)?) { policyLock.lock(); self.policy = policy; policyLock.unlock() }
+  func setReadPolicy(_ policy: ((Int64, Int32) -> Bool)?) { policyLock.lock(); self.readPolicy = policy; policyLock.unlock() }
   func limits(_ request: GuideIORequest) -> GuideIOLimits {
     policyLock.lock(); let current = policy; policyLock.unlock()
     return current?(request) ?? GuideIOLimits()
+  }
+  func failRead(offset: Int64, count: Int32) -> Bool {
+    policyLock.lock(); let current = readPolicy; policyLock.unlock()
+    return current?(offset, count) ?? false
   }
   func check() throws { if mr_guide_disk_check(raw) != SQLITE_OK { throw GuideFailure("disk") } }
   func open(_ file: URL) throws -> FileHandle {
@@ -80,9 +86,16 @@ final class GuideConnection {
         return 0
       } catch { return 1 }
     }, Unmanaged.passUnretained(state).toOpaque()) else { throw GuideFailure("disk") }
+    mr_guide_vfs_set_read_check(raw, { context, _, offset, count in
+      guard let context = context else { return 0 }
+      let state = Unmanaged<GuideIOState>.fromOpaque(context).takeUnretainedValue()
+      return state.disk.failRead(offset: offset, count: count) ? 1 : 0
+    }, Unmanaged.passUnretained(state).toOpaque())
     self.raw = raw
   }
   var name: UnsafePointer<CChar>? { mr_guide_vfs_name(raw) }
+  var readError: Bool { mr_guide_vfs_read_error(raw) != 0 }
+  func clearReadError() { mr_guide_vfs_clear_read_error(raw) }
   deinit {
     let code = mr_guide_vfs_destroy(raw)
     assert(code == SQLITE_OK, "Guide connection closed with live files")

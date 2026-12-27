@@ -1142,7 +1142,7 @@ The provider guide foundation is `src/guide.ts`, fed by account restore, sign-in
 erasure lifecycle calls. It resolves only the current catalogue's trusted IDs, including stream
 aliases. The private Expo Guide module downloads on a utility callback queue, refuses automatic
 redirects, validates gzip and XML before indexing, and publishes complete immutable SQLite
-generations through one atomic manifest. Cached queries and account controls run independently of unrelated ingestion; cancellation waits for the relevant job to close its resources. Failed refreshes retain last-good data, quiet background cancellation permits a foreground retry, and committed publication receipts reconcile the cache across lifecycle changes. Missing native
+generations through one atomic manifest. Cached queries and account controls run independently of unrelated ingestion; cancellation waits for the relevant job to close its resources. Failed refreshes retain last-good data, transient read errors at restore or attach keep intact saved guide files on disk and report unavailable until a retry reads them again (while confirmed absence or corruption still prunes), quiet background cancellation permits a foreground retry, and committed publication receipts reconcile the cache across lifecycle changes. Missing native
 bindings report unavailable. Removal and password replacement revoke work before awaited erasure,
 including when viewing history is kept.
 
@@ -1178,8 +1178,8 @@ There is no UI polling clock, guide cache, provider request or XML parser. The o
 foreground minute notifications update progress and Today after midnight. Stale last-good data
 stays marked; cold, missing, discarded and failed reads finish with honest empty/unavailable
 copy. Provider settings is the recovery entry. There is no pull-to-refresh or promised queued
-retry: a pending attach suppresses refresh, and failed attach needs the existing account sign-in
-path. The Expo bridge and native UI geometry, VoiceOver, Dynamic Type, rotation and physical
+retry: a pending attach suppresses refresh, and a failed attach retries on foreground or minute
+ticks after backoff, or through manual refresh and account sign-in. The Expo bridge and native UI geometry, VoiceOver, Dynamic Type, rotation and physical
 phone performance still need the exact-app verification below; source tests do not establish them.
 
 Focused source verification is `pnpm exec vitest run apps/ios/test/guide-screen.test.ts`.

@@ -255,6 +255,7 @@ import SQLite3
     try require(new["generation"] is NSNull, "revision-process-only")
     let denied = restart.restore([])
     try require(denied.isEmpty && !fm.fileExists(atPath: root.appendingPathComponent("provider-b").path), "allowlist")
+    try restorePreservation(root, base, now)
     print("PASS production-core fixtures: plain chunks gzip members CRC truncation XML DTD attributes depth empty ended login text redirects timeline restart last-good unknown-registry source collisions revoke forget allowlist")
   }
 }
