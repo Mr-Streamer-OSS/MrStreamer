@@ -919,8 +919,12 @@ function createLiveController(video: HTMLVideoElement) {
 
       if (mine === selection) {
         if (pane && current) {
+          const soundNow = store.getState();
           store.setState({
             ...previousState,
+            volume: soundNow.volume,
+            muted: soundNow.muted,
+            audible: soundNow.audible,
             // Single can invalidate a pending pane admission while retaining its old media.
             // Keep that request available for reconciliation through ordinary admission.
             channel:
@@ -2799,6 +2803,8 @@ export const paneGroup = {
             sameOwned(latest.channel, controller.player.current())
           ) {
             // This accepted newer pane supersedes Single, but its committed peers are closed.
+            paneGroup.select(id);
+
             for (const [peer, value] of controllers) {
               if (peer === id) continue;
               controllers.delete(peer);
