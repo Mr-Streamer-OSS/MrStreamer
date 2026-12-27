@@ -1339,7 +1339,17 @@ it("keeps collection memberships exact and filters restricted versions before la
     ok: true,
     value: {
       total: 4,
-      members: expect.arrayContaining([expect.objectContaining({ titleId: "90011", adult: true })]),
+      // Two versions of one film stay two members, each with its own facts alone.
+      members: [
+        {
+          titleId: "90001",
+          name: "Restricted primary",
+          title: { id: "90001", versions: [{ id: "90001" }] },
+        },
+        { titleId: "90002", adult: true, title: { id: "90002", versions: [{ id: "90002" }] } },
+        { titleId: "90003", title: { id: "90003" } },
+        { titleId: "90011", adult: true },
+      ],
     },
   });
 });
