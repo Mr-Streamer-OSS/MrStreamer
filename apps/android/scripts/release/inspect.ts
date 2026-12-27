@@ -434,13 +434,19 @@ export function parseApksignerOutput(
 
   if (exitCode !== 0) {
     if (
+      exitCode === 1 &&
       !/Exception in thread/i.test(combined) &&
-      /DOES NOT VERIFY|No APK Signature Scheme|not signed/i.test(combined)
+      /^DOES NOT VERIFY\b/m.test(combined)
     ) {
-      const unsigned =
-        /No JAR signatures|not signed|Missing META-INF\/MANIFEST\.MF|No APK Signature Scheme v2/i.test(
+      const hasWholeApkUnsignedDiagnostic =
+        /\b(?:Missing META-INF\/MANIFEST\.MF|No JAR signatures)\b/i.test(combined);
+
+      const hasSignerEvidence =
+        /(?:^|\n)(?:(?:V\d+(?:\.\d+)?\s+)?Signer\b|ERROR:\s*(?:JAR signer|APK Signature Scheme v\d+(?:\.\d+)? signer)\b)/im.test(
           combined,
-        ) && !/Signer #1 certificate SHA-256/.test(combined);
+        );
+
+      const unsigned = hasWholeApkUnsignedDiagnostic && !hasSignerEvidence;
 
       return {
         signed: !unsigned,
@@ -477,7 +483,7 @@ export function parseApksignerOutput(
   const prefixes = new Set<string>();
 
   for (const match of stdout.matchAll(
-    /^((?:V\d+(?:\.\d+)?\s+)?Signer(?:\s+#\d+|:))\s+certificate DN:/gm,
+    /^((?:V\d+(?:\.\d+)?\s+)?Signer(?:\s+#\d+|\s+\([^)]+\)|:))\s+certificate DN:/gm,
   )) {
     const prefix = match[1];
 
@@ -625,6 +631,25 @@ export function inspectAabSignature(aabPath: string, tools: AndroidSdkTools): Aa
 
   const verifyStatus = assertToolSpawned("jarsigner", tools.jarsigner, verifyRun, aabPath);
 
+  const verifyStdout = verifyRun.stdout ?? "";
+  const verifyCombined = `${verifyStdout}\n${verifyRun.stderr ?? ""}`;
+
+  if (
+    verifyStatus !== 0 &&
+    !(
+      verifyStatus === 1 &&
+      /(?:java\.lang\.SecurityException|jarsigner:\s*java\.security\.|jar is unsigned|contains unsigned entries|no manifest\.|SignatureException|Invalid signature)/i.test(
+        verifyCombined,
+      )
+    )
+  ) {
+    const detail = verifyCombined.trim() || "(no output)";
+
+    throw new Error(
+      `jarsigner -verify failed (exit ${verifyStatus}) while inspecting ${aabPath}: ${detail}`,
+    );
+  }
+
   const certRun = spawnSync(
     tools.keytool,
     ["-J-Duser.language=en", "-J-Duser.country=US", "-printcert", "-jarfile", aabPath],
@@ -635,16 +660,20 @@ export function inspectAabSignature(aabPath: string, tools: AndroidSdkTools): Aa
   );
 
   const certStatus = assertToolSpawned("keytool", tools.keytool, certRun, aabPath);
+  const certCombined = `${certRun.stdout ?? ""}\n${certRun.stderr ?? ""}`;
 
-  if (verifyStatus === 0 && certStatus !== 0) {
-    const detail = `${certRun.stdout ?? ""}\n${certRun.stderr ?? ""}`.trim() || "(no output)";
+  if (
+    certStatus !== 0 &&
+    (verifyStatus === 0 ||
+      !(certStatus === 1 && /keytool error:\s*java\.(?:security|util\.zip)\./i.test(certCombined)))
+  ) {
+    const detail = certCombined.trim() || "(no output)";
 
     throw new Error(
       `keytool -printcert failed (exit ${certStatus}) while inspecting ${aabPath}: ${detail}`,
     );
   }
 
-  const verifyStdout = verifyRun.stdout ?? "";
   const certificates = parseKeytoolJarCerts(certRun.stdout ?? "");
 
   const verified =
@@ -680,7 +709,18 @@ export function checkZipalign16k(apkPath: string, tools: AndroidSdkTools): boole
 
   const exitCode = assertToolSpawned("zipalign", tools.zipalign, result, apkPath);
 
-  return exitCode === 0;
+  if (exitCode === 0) {
+    return true;
+  }
+
+  const combined = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+
+  if (exitCode === 1 && /^Verification FAILED\b/m.test(combined)) {
+    return false;
+  }
+
+  const detail = combined.trim() || "(no output)";
+  throw new Error(`zipalign failed (exit ${exitCode}) while inspecting ${apkPath}: ${detail}`);
 }
 
 export interface LicenceInventoryAudit {

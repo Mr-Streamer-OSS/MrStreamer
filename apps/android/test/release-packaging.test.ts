@@ -643,6 +643,17 @@ describe("manifest, signature and shipped-bytes audits", () => {
     expect(parsedV3.verified).toBe(true);
     expect(parsedV3.certificates[0]?.sha256).toBe(digest);
 
+    const rotatedSignedOut = signedOut.replaceAll(
+      "Signer #1",
+      "Signer (minSdkVersion=33, maxSdkVersion=2147483647)",
+    );
+
+    const parsedRotated = parseApksignerOutput(rotatedSignedOut, "", 0);
+    expect(parsedRotated.verified).toBe(true);
+    expect(parsedRotated.signed).toBe(true);
+    expect(parsedRotated.certificates[0]?.sha256).toBe(digest);
+    expect(parsedRotated.certificates[0]?.keyAlgorithm).toBe("RSA-3072");
+
     const debugOut = signedOut.replace(digest, KNOWN_DEBUG_CERT_SHA256);
     const parsedDebug = parseApksignerOutput(debugOut, "", 0);
     expect(parsedDebug.certificates[0]?.isDebugCertificate).toBe(true);
@@ -683,6 +694,36 @@ describe("manifest, signature and shipped-bytes audits", () => {
     expect(tampered.signed).toBe(true);
     expect(tampered.verified).toBe(false);
 
+    const v1OnlySdk36 = parseApksignerOutput(
+      "",
+      "DOES NOT VERIFY\nERROR: Target SDK version 36 requires a minimum of signature scheme v2; the APK is not signed with this or a later signature scheme\n",
+      1,
+    );
+
+    expect(v1OnlySdk36.signed).toBe(true);
+    expect(v1OnlySdk36.verified).toBe(false);
+
+    const partiallySigned = parseApksignerOutput(
+      "",
+      "DOES NOT VERIFY\nERROR: classes2.dex entry not signed\n",
+      1,
+    );
+
+    expect(partiallySigned.signed).toBe(true);
+    expect(partiallySigned.verified).toBe(false);
+
+    expect(() =>
+      parseApksignerOutput("", "DOES NOT VERIFY\nERROR: Missing META-INF/MANIFEST.MF\n", 2),
+    ).toThrow(/apksigner/i);
+
+    expect(() =>
+      parseApksignerOutput(
+        "",
+        'DOES NOT VERIFY\nException in thread "main" java.lang.RuntimeException: Missing META-INF/MANIFEST.MF\n',
+        1,
+      ),
+    ).toThrow(/apksigner|Exception in thread/i);
+
     expect(() =>
       parseApksignerOutput(
         "",
@@ -719,6 +760,34 @@ describe("manifest, signature and shipped-bytes audits", () => {
         mode: 0o755,
       });
 
+      const jvmBroken = join(scratch, "jvm-broken.sh");
+      writeFileSync(
+        jvmBroken,
+        "#!/usr/bin/env bash\necho 'Error: could not open jvm.cfg' >&2\nexit 1\n",
+        { mode: 0o755 },
+      );
+
+      const tamperedJarsigner = join(scratch, "tampered-jarsigner.sh");
+      writeFileSync(
+        tamperedJarsigner,
+        "#!/usr/bin/env bash\necho 'jarsigner: java.lang.SecurityException: SHA-256 digest error'\nexit 1\n",
+        { mode: 0o755 },
+      );
+
+      const certErrorKeytool = join(scratch, "cert-error-keytool.sh");
+      writeFileSync(
+        certErrorKeytool,
+        "#!/usr/bin/env bash\necho 'keytool error: java.security.cert.CertificateException: invalid cert'\nexit 1\n",
+        { mode: 0o755 },
+      );
+
+      const unreadableZipalign = join(scratch, "unreadable-zipalign.sh");
+      writeFileSync(
+        unreadableZipalign,
+        "#!/usr/bin/env bash\necho \"Unable to open 'app.apk' for verification\" >&2\nexit 1\n",
+        { mode: 0o755 },
+      );
+
       const missingTools: AndroidSdkTools = {
         androidHome: scratch,
         buildToolsVersion: "37.0.0",
@@ -749,12 +818,41 @@ describe("manifest, signature and shipped-bytes audits", () => {
       expect(() =>
         inspectAabSignature(signedAab, {
           ...missingTools,
+          jarsigner: jvmBroken,
+          keytool: jvmBroken,
+        }),
+      ).toThrow(/jarsigner.*jvm\.cfg/i);
+
+      expect(() =>
+        inspectAabSignature(signedAab, {
+          ...missingTools,
+          jarsigner: tamperedJarsigner,
+          keytool: jvmBroken,
+        }),
+      ).toThrow(/keytool.*jvm\.cfg/i);
+
+      expect(() =>
+        inspectAabSignature(signedAab, {
+          ...missingTools,
           jarsigner: okJarsigner,
           keytool: fail1,
         }),
       ).toThrow(/keytool/i);
 
+      const tamperedAab = inspectAabSignature(signedAab, {
+        ...missingTools,
+        jarsigner: tamperedJarsigner,
+        keytool: certErrorKeytool,
+      });
+
+      expect(tamperedAab.signed).toBe(true);
+      expect(tamperedAab.verified).toBe(false);
+
       expect(checkZipalign16k(dummyApk, { ...missingTools, zipalign: fail1 })).toBe(false);
+
+      expect(() =>
+        checkZipalign16k(dummyApk, { ...missingTools, zipalign: unreadableZipalign }),
+      ).toThrow(/zipalign.*Unable to open/i);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

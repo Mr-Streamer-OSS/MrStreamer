@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
 const WIZARD = resolve("scripts/setup-release-signing.sh");
 
 interface WizardRunOptions {
+  /** Shell snippet executed on `gh repo view` (defaults to `echo "example/repo"`). */
+  readonly repoViewBody?: string;
   /** Shell snippet executed on `gh secret list` (call count in `$count`). */
   readonly secretListBody: string;
   /** Lines sent to the wizard's stdin. */
@@ -43,11 +45,15 @@ function runSigningWizard(options: WizardRunOptions): WizardOutcome {
     mkdirSync(join(checkout, "scripts"), { recursive: true });
     execFileSync("git", ["init", "--quiet"], { cwd: checkout, env });
 
+    const repoViewBody = options.repoViewBody ?? '    echo "example/repo"';
+
     writeFileSync(
       join(binDir, "gh"),
       `#!/usr/bin/env bash
 case "$1 $2" in
-  "repo view") echo "example/repo" ;;
+  "repo view")
+${repoViewBody}
+    ;;
   "auth status") exit 0 ;;
   "variable set") exit 0 ;;
   "secret set") cat >/dev/null ;;
@@ -123,10 +129,38 @@ describe("scripts/setup-release-signing.sh", () => {
       input: STAGE_1_TO_3_INPUT + "n\n\n",
     });
 
+    expect(outcome.signal).toBeNull();
     expect(outcome.status).not.toBe(0);
     expect(outcome.stderr).toMatch(/API rate limit exceeded|gh secret list/i);
     expect(outcome.ciIdentityCalls).toEqual([]);
     expect(outcome.stdout).not.toContain("Setup complete");
+  });
+
+  it("exits non-zero with an error when gh repo view fails or returns an empty repository name", () => {
+    const failed = runSigningWizard({
+      repoViewBody: `    echo "error: not logged into any GitHub hosts" >&2
+    exit 1`,
+      secretListBody: "    exit 0",
+      input: STAGE_1_TO_3_INPUT,
+    });
+
+    expect(failed.signal).toBeNull();
+    expect(failed.status).not.toBe(0);
+    expect(failed.stderr).toMatch(/not logged into any GitHub hosts/i);
+    expect(failed.stdout).not.toContain("Mac release signing");
+    expect(failed.ciIdentityCalls).toEqual([]);
+
+    const empty = runSigningWizard({
+      repoViewBody: "    exit 0",
+      secretListBody: "    exit 0",
+      input: STAGE_1_TO_3_INPUT,
+    });
+
+    expect(empty.signal).toBeNull();
+    expect(empty.status).not.toBe(0);
+    expect(empty.stderr).toMatch(/Could not determine repository name/i);
+    expect(empty.stdout).not.toContain("Mac release signing");
+    expect(empty.ciIdentityCalls).toEqual([]);
   });
 
   it("exits non-zero with an error when gh secret list fails at the notarization key check stage", () => {
