@@ -33,6 +33,10 @@ export interface Activation {
   readonly generation: Generation | null;
 }
 
+export type RestoredGuide =
+  | { readonly subscriptionId: string; readonly activation: Activation }
+  | { readonly subscriptionId: string; readonly error: GuideProblem };
+
 export type Result<T> =
   | { readonly kind: "ok"; readonly value: T }
   | { readonly kind: "failed"; readonly error: GuideProblem }
@@ -60,12 +64,11 @@ type Prepared =
 export interface GuideNative {
   /**
    * Activates `ids` and erases every other saved guide, but those whose id starts with one of
-   * `kept`: they stay on disk, unread, for a later restore to name or erase.
+   * `kept`: they stay on disk, unread, for a later restore to name or erase. A source whose saved
+   * guide hits a transient read error stays on disk unpruned and returns `{ subscriptionId, error }`
+   * instead of an activation.
    */
-  restore(
-    ids: readonly string[],
-    kept: readonly string[],
-  ): Promise<readonly { readonly subscriptionId: string; readonly activation: Activation }[]>;
+  restore(ids: readonly string[], kept: readonly string[]): Promise<readonly RestoredGuide[]>;
   attach(id: string, revision: number): Promise<Activation>;
   revoke(id: string): void;
   forget(id: string): Promise<boolean>;

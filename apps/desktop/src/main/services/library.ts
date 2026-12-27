@@ -46,7 +46,7 @@ import { liveChannels } from "@mrstreamer/core/catalogue/variants";
 import { diagnosed } from "@mrstreamer/core/diagnostics";
 import { Failed, failedWith } from "@mrstreamer/core/failure";
 import type { CatalogueChannels, GuideChannels } from "@mrstreamer/core/guide/programmes";
-import type { LiveCatalogue } from "@mrstreamer/core/provider";
+import type { LiveCatalogue, ProviderChannel } from "@mrstreamer/core/provider";
 import { normalize } from "@mrstreamer/core/text";
 import { indexNames, nameQuery, scoreNames, type SearchNames } from "@mrstreamer/core/search/names";
 import * as Cause from "effect/Cause";
@@ -456,7 +456,7 @@ function make(options: LibraryOptions) {
 
         // Nor is it shown for a subscription that went while it was written.
         if (!(yield* subscriptions.stands(source))) return yield* switched;
-        catalogues.set(source.id, index(file, source.id, false));
+        catalogues.set(source.id, reindex(file, source.id, catalogues.get(source.id)));
         failures.delete(source.id);
         const status = yield* statusNow(source);
         yield* PubSub.publish(updates, status);
@@ -993,6 +993,60 @@ function index(file: CatalogueFile, subscriptionId: string, outdated: boolean): 
       guideIdsOf: (channelId) => guideIds.get(byId.get(channelId)?.id ?? channelId) ?? [],
     },
   };
+}
+
+/**
+ * The catalogue just fetched in `file`. Indexing a large one holds up the main process for a
+ * second, so when `previous` was made from exactly these channels and categories, its index and
+ * lists are kept and only what says when and how they were fetched is new. The index shares its
+ * text with the lists it was made from, so holding the new ones beside it would take more memory.
+ */
+function reindex(
+  file: CatalogueFile,
+  subscriptionId: string,
+  previous: IndexedCatalogue | undefined,
+): IndexedCatalogue {
+  if (!previous || !sameLists(previous.file, file)) return index(file, subscriptionId, false);
+
+  const { importRevision: _importRevision, ...kept } = previous;
+  const { categories, channels } = previous.file;
+
+  return {
+    ...kept,
+    file: { ...file, categories, channels },
+    fetchedAt: file.fetchedAt,
+    ...defined({ importRevision: file.importRevision || undefined }),
+    outdated: false,
+  };
+}
+
+/** Whether two lists are the same in every field of every channel and category, and in order. */
+function sameLists(a: LiveCatalogue, b: LiveCatalogue): boolean {
+  return (
+    a.channels.length === b.channels.length &&
+    a.categories.length === b.categories.length &&
+    a.categories.every(({ id, name }, at) => {
+      const other = b.categories[at];
+
+      return id === other?.id && name === other.name;
+    }) &&
+    a.channels.every((channel, at) => sameChannel(channel, b.channels[at]))
+  );
+}
+
+// Field by field: node's `isDeepStrictEqual` is slow enough to notice on a long list that changed.
+function sameChannel(a: ProviderChannel, b: ProviderChannel | undefined): boolean {
+  return (
+    a.id === b?.id &&
+    a.name === b.name &&
+    a.number === b.number &&
+    a.logoUrl === b.logoUrl &&
+    a.guideId === b.guideId &&
+    a.adult === b.adult &&
+    a.catchupDays === b.catchupDays &&
+    a.categoryIds.length === b.categoryIds.length &&
+    a.categoryIds.every((id, at) => id === b.categoryIds[at])
+  );
 }
 
 /** The catalogue without channels for adults, kept per catalogue once worked out. */

@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { type } from "arktype";
 import { unzipSync } from "fflate";
 import { PLATFORMS, platformFiles } from "@mrstreamer/contracts/release-files";
-import type { Json } from "@mrstreamer/contracts/json";
 import { packageVersion } from "./msix-version.ts";
 
 const Sha = type(/^[0-9a-f]{40}$/);
@@ -62,7 +61,6 @@ export const Artifact = type({
 
 export interface PackageGitHub {
   readonly repository: string;
-  json(path: string): Promise<Json>;
   bytes(path: string): Promise<Uint8Array>;
 }
 
@@ -133,27 +131,6 @@ export function producePackageReceipt(
     status: "success",
     files: [...files].map(([name, bytes]) => ({ name, bytes: bytes.length, sha256: hash(bytes) })),
   });
-}
-
-/** Lists every artifact without mistaking a truncated response for a missing receipt. */
-export async function packageArtifacts(github: PackageGitHub, runId: number) {
-  const all: (typeof Artifact.infer)[] = [];
-
-  for (let page = 1; page <= 10; page++) {
-    const result = type({ total_count: "number.integer >= 0", artifacts: Artifact.array() }).assert(
-      await github.json(`/actions/runs/${runId}/artifacts?per_page=100&page=${page}`),
-    );
-
-    all.push(...result.artifacts);
-
-    if (all.length === result.total_count) return all;
-    check(
-      result.artifacts.length > 0 && all.length < result.total_count,
-      "incomplete artifact listing.",
-    );
-  }
-
-  throw new Error("Package receipt: run has too many artifacts to check.");
 }
 
 async function download(
