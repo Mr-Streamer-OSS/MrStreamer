@@ -35,7 +35,7 @@ import {
 import { movieDetails, seasonEpisodes, seriesDetails } from "@mrstreamer/core/ondemand/details";
 import type { FilterFile, FilterFiles } from "@mrstreamer/core/ondemand/filters";
 import type { OnDemandCatalogue, ProviderDetails, ProviderFile } from "@mrstreamer/core/provider";
-import { finish, pacer, type Steps } from "@mrstreamer/core/steps";
+import { pacer, type Steps } from "@mrstreamer/core/steps";
 import { File, Paths } from "expo-file-system";
 import { useEffect, useSyncExternalStore } from "react";
 import {
@@ -897,17 +897,8 @@ export const titleCount = (index: IndexedCatalogue, kind: TitleKind) =>
  * Titles of `kind` whose names hold every word of `query`, by any name TMDB gave them too: the
  * best `limit` of them, best first, and how many match in all. A larger `limit` over the same
  * index and metadata gives the same titles first, then the next best.
+ * Works in slices that Search can cancel.
  */
-export function searchTitles(
-  index: IndexedCatalogue,
-  kind: TitleKind,
-  query: string,
-  limit: number,
-) {
-  return finish(searchTitlesSteps(index, kind, query, limit));
-}
-
-/** The same names and ranking as `searchTitles`, in slices that Search can cancel. */
 export function* searchTitlesSteps(
   index: IndexedCatalogue,
   kind: TitleKind,

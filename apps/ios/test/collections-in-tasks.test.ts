@@ -539,7 +539,6 @@ describe("the collections Movies, Series, Home and details show", () => {
   const holds = (titles: readonly Title[], id: string) =>
     titles.some((title) => title.versions.some((each) => each.subscriptionId === id));
 
-  /** Whether `made` lists a title of subscription `id`. */
   const listsFrom = (made: Collections, id: string) => holds(made.list("all"), id);
 
   /** Whether `made` holds the titles `index` lists of `kind`, whatever metadata ranked them. */

@@ -1,7 +1,7 @@
 import type { LiveCatalogue, ProviderChannel } from "@mrstreamer/core/provider";
 import { describe, expect, it } from "vitest";
 import { finish } from "@mrstreamer/core/steps";
-import { buildLibrary, searchChannels, searchChannelsSteps, searchPlaces } from "../src/library.ts";
+import { buildLibrary, searchChannelsSteps, searchPlaces } from "../src/library.ts";
 
 // What Live can show of a provider's channel list: every channel it may show is in some region,
 // whatever categories the provider lists, and channels for adults stay out. A second provider's
@@ -31,14 +31,10 @@ const only = (catalogue: LiveCatalogue) =>
 const shown = (regions: ReturnType<typeof buildLibrary>["regions"]) =>
   regions.map((region) => [region.name, region.channels.map((each) => each.title)]);
 
-describe.each([
-  { mode: "synchronous", search: searchChannels },
-  {
-    mode: "sliced",
-    search: (library: ReturnType<typeof buildLibrary>, query: string) =>
-      finish(searchChannelsSteps(library, query)),
-  },
-])("$mode channel search", ({ search }) => {
+describe("channel search", () => {
+  const search = (library: ReturnType<typeof buildLibrary>, query: string) =>
+    finish(searchChannelsSteps(library, query));
+
   it("keeps every matching provider identity in catalogue order, with all words required", () => {
     const catalogue: LiveCatalogue = {
       categories: [],
@@ -73,7 +69,7 @@ it("pauses throughout a search of a long list, so taps come through", () => {
   }
 
   expect(pauses).toBeGreaterThanOrEqual(10);
-  expect(next.value).toEqual(searchChannels(library, "tele 99"));
+  expect(next.value).toEqual(finish(searchChannelsSteps(library, "tele 99")));
   expect(next.value).toHaveLength(19);
 });
 

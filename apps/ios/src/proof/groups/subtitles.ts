@@ -8,8 +8,6 @@ export const cases: readonly ProofCase[] = [
   {
     name: "core: SubRip text cues",
     compare: "same",
-    run: async () => {
-      return plain(JSON.stringify(subtitleTextFile(SRT)));
-    },
+    run: () => plain(JSON.stringify(subtitleTextFile(SRT))),
   },
 ];
