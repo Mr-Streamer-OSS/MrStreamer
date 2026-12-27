@@ -57,52 +57,6 @@ type ArtworkId = (typeof ARTWORK)[number]["id"];
 
 export type RenditionId = "540p" | "180p";
 
-export interface ObjectFact {
-  readonly key: string;
-  readonly bytes: number;
-  readonly sha256: string;
-  readonly mime: "video/mp4" | "video/mp2t" | "image/png";
-}
-
-interface Rendition {
-  readonly id: RenditionId;
-  readonly width: number;
-  readonly height: number;
-  readonly frameRate: number;
-  readonly codecs: string;
-  readonly bandwidth: number;
-  readonly averageBandwidth: number;
-}
-
-export interface ProgrammeMedia {
-  readonly id: MediaId;
-  readonly videoFrames: number;
-  readonly audio: {
-    readonly accessUnitsSha256: string;
-    readonly firstEdgeTicks: number;
-    readonly lastEdgeTicks: number;
-    readonly continuous: boolean;
-  };
-}
-
-export interface Segment {
-  readonly programme: MediaId;
-  readonly frames: number;
-  readonly videoDurationTicks: number;
-  readonly files: Readonly<Record<RenditionId, ObjectFact>>;
-}
-
-export interface MediaIndex {
-  readonly version: 1;
-  readonly sourceCommit: string;
-  readonly release: string;
-  readonly originals: Readonly<Record<MediaId, ObjectFact>>;
-  readonly artwork: Readonly<Record<ArtworkId, ObjectFact>>;
-  readonly programmes: readonly ProgrammeMedia[];
-  readonly renditions: readonly Rendition[];
-  readonly segments: readonly Segment[];
-}
-
 const Finite = type("number").narrow(Number.isFinite);
 
 const ObjectFact = type({
@@ -112,7 +66,31 @@ const ObjectFact = type({
   mime: "'video/mp4' | 'video/mp2t' | 'image/png'",
 });
 
+export type ObjectFact = typeof ObjectFact.infer;
+
 const MediaId = type("'movie' | 'episode-1' | 'episode-2'");
+
+const ProgrammeMedia = type({
+  id: MediaId,
+  videoFrames: Finite,
+  audio: {
+    accessUnitsSha256: "string",
+    firstEdgeTicks: Finite,
+    lastEdgeTicks: Finite,
+    continuous: "boolean",
+  },
+});
+
+export type ProgrammeMedia = typeof ProgrammeMedia.infer;
+
+const Segment = type({
+  programme: MediaId,
+  frames: Finite,
+  videoDurationTicks: Finite,
+  files: { "540p": ObjectFact, "180p": ObjectFact },
+});
+
+export type Segment = typeof Segment.infer;
 
 const MediaIndex = type({
   version: "1",
@@ -125,16 +103,7 @@ const MediaIndex = type({
     "series-cover": ObjectFact,
     "series-backdrop": ObjectFact,
   },
-  programmes: type({
-    id: MediaId,
-    videoFrames: Finite,
-    audio: {
-      accessUnitsSha256: "string",
-      firstEdgeTicks: Finite,
-      lastEdgeTicks: Finite,
-      continuous: "boolean",
-    },
-  }).array(),
+  programmes: ProgrammeMedia.array(),
   renditions: type({
     id: "'540p' | '180p'",
     width: Finite,
@@ -144,13 +113,10 @@ const MediaIndex = type({
     bandwidth: Finite,
     averageBandwidth: Finite,
   }).array(),
-  segments: type({
-    programme: MediaId,
-    frames: Finite,
-    videoDurationTicks: Finite,
-    files: { "540p": ObjectFact, "180p": ObjectFact },
-  }).array(),
+  segments: Segment.array(),
 });
+
+export type MediaIndex = typeof MediaIndex.infer;
 
 /** Parse generated JSON and certify its cycle before any provider can serve it. */
 export const readMediaIndex = MediaIndex.pipe((index): MediaIndex => {
