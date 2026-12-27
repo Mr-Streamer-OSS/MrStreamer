@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { xtreamProvider } from "../src/main/providers/xtream.ts";
+import { xtreamProvider } from "@mrstreamer/core/xtream";
 
 // Scalar string IDs and numeric arrays are documented at the pinned source in
 // docs/user/category-compatibility.md. The malformed/duplicate cases are defensive fixtures.

@@ -248,7 +248,6 @@ vi.mock("@mrstreamer/core/metadata/store", () => ({
 
         return name ? { name, original: null } : null;
       },
-      searchName: () => "",
       searchAliases: () => [],
       services: () => [],
       expiresAt: () => Infinity,

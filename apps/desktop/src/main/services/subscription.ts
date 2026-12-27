@@ -47,6 +47,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
 import { t } from "@mrstreamer/core/i18n";
+import { httpsUnavailable, parseLogin } from "@mrstreamer/core/xtream";
 import {
   readJson,
   readJsonFile,
@@ -56,12 +57,7 @@ import {
 } from "../platform/json-file.ts";
 import type { Secrets } from "../platform/secrets.ts";
 import { providerFor, type ProviderAccount } from "../providers/account.ts";
-import {
-  connectionIgnored,
-  httpsUnavailable,
-  parseLogin,
-  type TcpConnect,
-} from "../providers/xtream.ts";
+import { connectionIgnored, type TcpConnect } from "../providers/xtream.ts";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import { defined } from "@mrstreamer/core/defined";
 

@@ -24,7 +24,7 @@ import {
   type ProviderOptions,
 } from "@mrstreamer/core/provider";
 import { t } from "@mrstreamer/core/i18n";
-import { bodySize, describeNetworkError } from "./xtream.ts";
+import { bodySize, describeNetworkError } from "@mrstreamer/core/xtream";
 
 export interface PlaylistAccount {
   /** The playlist's address as the user gave it. It can hold a token, so it is sealed on disk. */

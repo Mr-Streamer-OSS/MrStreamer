@@ -7,7 +7,6 @@ import type { Json } from "@mrstreamer/contracts/json";
 // each says how its file is read and written.
 import { type } from "arktype";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
-import { normalize } from "../text.ts";
 import { TMDB_EXPIRE_MS, TMDB_REFRESH_MS } from "./policy.ts";
 import {
   TmdbError,
@@ -146,8 +145,6 @@ export function metadataStore(deps: MetadataDeps) {
 
       if (!found || found instanceof type.errors) return;
       file = found;
-      // A title searched before this was given no names: they are worked out again.
-      searchNames.clear();
 
       // Lists built before this show the provider's names and no genres, and nothing later
       // would say so when the cache needs no fetching: that is content, told once.
@@ -168,8 +165,6 @@ export function metadataStore(deps: MetadataDeps) {
   let wanted: readonly Wanted[] = [];
   /** The viewer's language, which names are asked for in. */
   let language = "en";
-  /** Each entry's names, folded for search, worked out when first searched. */
-  const searchNames = new Map<string, string>();
   let refused = false;
   let running: Promise<void> | null = null;
   let controller: AbortController | null = null;
@@ -404,7 +399,6 @@ export function metadataStore(deps: MetadataDeps) {
         const shown = current(title.kind, title.tmdbId);
         const counted = answered(title.kind, title.tmdbId);
         file.entries[key] = entry;
-        searchNames.delete(key);
 
         // A wrong "same" would leave lists stale, so anything but equal is content, and an entry
         // that had expired is always content: lists built before and after it differ.
@@ -665,24 +659,6 @@ export function metadataStore(deps: MetadataDeps) {
       return [...Object.values(entry.names ?? {}), entry.original].filter(
         (name): name is string => name != null && name !== "",
       );
-    },
-
-    /** Every name TMDB gave a title, folded for search, or "" before it said. */
-    searchName(kind: TmdbKind, tmdbId: string): string {
-      const key = keyOf(kind, tmdbId);
-      // Check time before the memo: a warm alias must expire just like get/name, key or no key.
-      const entry = current(kind, tmdbId);
-
-      if (!entry || entry.missing) return "";
-      let found = searchNames.get(key);
-
-      if (found === undefined) {
-        const names = Object.values(entry.names ?? {}).filter((name) => name !== null);
-        found = normalize([...names, entry.original ?? ""].join(" "));
-        searchNames.set(key, found);
-      }
-
-      return found;
     },
 
     /** The streaming services of the region, each with what it streams. */

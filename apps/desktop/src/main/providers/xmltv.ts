@@ -7,7 +7,7 @@
 import { AppFailure } from "@mrstreamer/contracts/errors";
 import type { GuideFailure } from "@mrstreamer/contracts/guide";
 import type { ProviderOptions } from "@mrstreamer/core/provider";
-import { bodySize, describeNetworkError } from "./xtream.ts";
+import { bodySize, describeNetworkError } from "@mrstreamer/core/xtream";
 
 /**
  * The whole guide download: the answer, every redirect before it and the document itself,

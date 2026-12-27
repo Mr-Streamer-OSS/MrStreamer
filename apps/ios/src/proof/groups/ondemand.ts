@@ -493,7 +493,7 @@ const correctness: readonly ProofCase[] = [
             status: store.status(),
             genres: store.get("movie", "501")?.genres ?? null,
             name: store.name("movie", "504", "nl"),
-            search: store.searchName("movie", "501"),
+            search: store.searchAliases("movie", "501"),
             netflix: store.services("movie").map((service) => [service.name, [...service.ids]]),
           },
         }),
