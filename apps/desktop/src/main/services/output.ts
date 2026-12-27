@@ -4,11 +4,12 @@ import type { ActiveProfile } from "@mrstreamer/contracts/profiles";
 import { AdmittedViewing } from "./profiles.ts";
 import {
   appDiagnostic,
+  appFailure,
   streamDiagnostic,
+  streamFailure,
   type PlaybackDiagnostic,
 } from "@mrstreamer/contracts/analytics";
 import type { RemotePlaybackObservers, RemotePlaybackObserver } from "../analytics/observers.ts";
-import { streamFailure, appFailure } from "../analytics/operations.ts";
 // Where playback goes: this computer, or a receiver on the local network, a TV the viewer sends
 // it to with Google Cast or AirPlay.
 //

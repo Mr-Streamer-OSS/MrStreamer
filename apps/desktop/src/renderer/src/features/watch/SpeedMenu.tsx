@@ -4,7 +4,7 @@
 import { Gauge } from "lucide-react";
 import { formatNumber, t } from "@mrstreamer/core/i18n";
 import { SPEEDS, titlePlayer, type Speed } from "../../player/title-player.ts";
-import { flash } from "./Flash.tsx";
+import { flash } from "./flash-state.ts";
 import { Choice, Menu, MenuNote } from "./TrackMenus.tsx";
 
 /** < and >: a movie or episode one speed slower or faster. */

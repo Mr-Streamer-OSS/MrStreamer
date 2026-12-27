@@ -63,7 +63,8 @@ import {
 import { CloseMessage, useClosed, type Closable } from "../watch/CloseMessage.tsx";
 import { openDownloads } from "../downloads/DownloadsNotice.tsx";
 import { isLive } from "../recordings/recordings.ts";
-import { Flash, flash, flashNote } from "../watch/Flash.tsx";
+import { Flash } from "../watch/Flash.tsx";
+import { flash, flashNote } from "../watch/flash-state.ts";
 import { useFullscreen, useWake } from "../watch/layout.ts";
 import { MINI_NEEDS_PICTURE, MiniControls, MiniPlayerButton } from "../watch/MiniPlayer.tsx";
 import {

@@ -51,7 +51,8 @@ import {
   type ListEntry,
 } from "../live/lists.ts";
 import { ChannelOverlay } from "./ChannelOverlay.tsx";
-import { Flash, flash, flashNote, LiveSubtitleHint } from "./Flash.tsx";
+import { Flash, LiveSubtitleHint } from "./Flash.tsx";
+import { flash, flashNote } from "./flash-state.ts";
 import { useFullscreen, useWake } from "./layout.ts";
 import { MINI_NEEDS_PICTURE, MiniControls } from "./MiniPlayer.tsx";
 import { NowPlayingBar } from "./NowPlaying.tsx";

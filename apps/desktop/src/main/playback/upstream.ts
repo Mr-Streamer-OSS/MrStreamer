@@ -64,7 +64,6 @@ export interface UpstreamState {
 interface UpstreamCounts {
   /** Turns of recovery's that were taken away before their request was over. */
   revoked: number;
-  /** Milliseconds recovery held the slot. */
   recoveryMs: number;
   /** The longest playback waited for a turn while recovery held the slot, in ms. */
   longestWaitMs: number;

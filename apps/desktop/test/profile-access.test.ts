@@ -67,7 +67,7 @@ async function started(dataDir: string) {
 
   registerIpc(
     app.runPromiseExit,
-    profileHandlers({ profiles: sessions, sessions, enabled: true }) as IpcHandlers,
+    profileHandlers({ profiles: sessions, sessions }) as IpcHandlers,
     () => true,
     {
       admit: sessions.admitFor,

@@ -17,7 +17,7 @@ import {
   TIMING_STEP_S,
   useSubtitleSettings,
 } from "../../player/subtitles.ts";
-import { flash, flashNote } from "./Flash.tsx";
+import { flash, flashNote } from "./flash-state.ts";
 
 import { SUBTITLE_SIZES, SUBTITLE_BACKGROUNDS, SUBTITLE_POSITIONS } from "./subtitle-choices.ts";
 
@@ -110,10 +110,9 @@ export function LookRows({ text }: { text: boolean }) {
   const look = useSubtitleSettings((state) => state.look);
 
   const pick = (patch: Partial<SubtitleLook>) => {
-    void updateSubtitleLook(patch, {
-      onError: (error) =>
-        flashNote(`${t("Subtitle look")}: ${describeError(appError(error))}`, true),
-    }).catch(() => {});
+    void updateSubtitleLook(patch).catch((error) =>
+      flashNote(`${t("Subtitle look")}: ${describeError(appError(error))}`, true),
+    );
   };
 
   return (

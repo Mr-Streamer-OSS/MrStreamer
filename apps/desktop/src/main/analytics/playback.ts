@@ -1,5 +1,6 @@
 import {
   appDiagnostic,
+  appFailure,
   type PlaybackDiagnostic,
   type AnalyticsFailure,
 } from "@mrstreamer/contracts/analytics";
@@ -8,7 +9,6 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type { PlaybackCoordination } from "../services/playback-coordination.ts";
-import { appFailure } from "./operations.ts";
 
 /**
  * Admission guards run before a turn or observation. Only a current open's own failure reaches

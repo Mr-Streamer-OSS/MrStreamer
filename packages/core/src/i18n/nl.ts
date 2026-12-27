@@ -54,7 +54,6 @@ export const nl: Translation = {
     "Profielwisselen is nog niet beschikbaar.",
   "Finish deleting the pending profile before erasing a source.":
     "Voltooi het verwijderen van het profiel voordat je een bron wist.",
-  "Profile isolation is not ready.": "Profielen zijn nog niet beschikbaar.",
   "Viewing profile changed; retry this subtitle choice.":
     "Kijkprofiel gewijzigd. Kies de ondertiteling opnieuw.",
 

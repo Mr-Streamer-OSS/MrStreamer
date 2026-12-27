@@ -52,7 +52,7 @@ export function SubtitlePanel({ open, onClose }: { open: boolean; onClose: () =>
   const note = subtitleChoiceNote(useSubtitleNote());
   // A downloaded copy plays offline: what was saved for it is all there is, with no search.
   const offline = useTitlePlayer((state) => state.now?.kind === "copy");
-  const search = useOnlineSubtitles((state) => state);
+  const search = useOnlineSubtitles();
   const settings = useQuery({ ...subtitleSettingsQuery, enabled: open && !offline });
   const root = useRef<HTMLElement>(null);
   const [language, setLanguage] = useState("saved");

@@ -12,7 +12,7 @@ import { Tooltip } from "../../components/ui/tooltip.tsx";
 import { cn } from "../../lib/utils.ts";
 import { outputs, useOutput } from "../../player/output.ts";
 import { CloseMessage, useClosed, type Closable } from "./CloseMessage.tsx";
-import { flash } from "./Flash.tsx";
+import { flash } from "./flash-state.ts";
 
 export function MiniControls({
   visible,

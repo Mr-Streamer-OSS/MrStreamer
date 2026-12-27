@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { type } from "arktype";
 import { unzipSync } from "fflate";
 import { PLATFORMS, platformFiles } from "@mrstreamer/contracts/release-files";
-import { packageVersion } from "./msix-version.ts";
+import { packageVersion } from "@mrstreamer/contracts/package-version";
 
 export const Sha = type(/^[0-9a-f]{40}$/);
 export const Hash = type(/^[0-9a-f]{64}$/);

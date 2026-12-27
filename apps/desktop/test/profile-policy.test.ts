@@ -77,7 +77,7 @@ describe("kids policy public commands", () => {
     );
 
     const sessions = await app.runPromise(ProfileSessions);
-    const commands = profileHandlers({ profiles: sessions, sessions, enabled: true });
+    const commands = profileHandlers({ profiles: sessions, sessions });
     const adult = await app.runPromise(sessions.active);
 
     const kid = await app.runPromise(
@@ -242,7 +242,7 @@ async function fixture(
   await app.runPromise(library.refresh(source.id));
   await app.runPromise(onDemand.refresh(source.id));
   const personal = await app.runPromise(sessions.admit);
-  const lifecycle = profileHandlers({ profiles: sessions, sessions, enabled: true });
+  const lifecycle = profileHandlers({ profiles: sessions, sessions });
 
   const updates = await app.runPromise(Updates);
 
@@ -1255,7 +1255,7 @@ it("keeps the previous policy retryable after a refused save and restores it acr
   );
 
   const sessions = await restarted.runPromise(ProfileSessions);
-  const commands = profileHandlers({ profiles: sessions, sessions, enabled: true });
+  const commands = profileHandlers({ profiles: sessions, sessions });
   expect(await restarted.runPromise(sessions.active)).toEqual(kid);
   expect(
     (
