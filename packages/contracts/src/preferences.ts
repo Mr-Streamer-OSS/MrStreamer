@@ -2,14 +2,17 @@ import { type } from "arktype";
 import { QUALITIES, type Quality } from "./library.ts";
 import { lazy, type Infer } from "./lazy.ts";
 
+/** An `OwnedId`: what a provider lists, with the subscription that lists it. `id` may be empty. */
+export const owned = () => type({ subscriptionId: "string > 0", id: "string" });
+
+/** The `OwnedId` of a channel the viewer chose for a setting or a rule. `id` is never empty. */
+export const ownedChannel = () => type({ subscriptionId: "string > 0", id: "string > 0" });
+
 /** Only layouts this version understands can be activated; future leaves stay on disk. */
 export const MultiviewLayout = lazy(() =>
   type({
     name: "string > 0",
-    channels: type({ subscriptionId: "string > 0", id: "string > 0" })
-      .array()
-      .atLeastLength(2)
-      .atMostLength(4),
+    channels: ownedChannel().array().atLeastLength(2).atMostLength(4),
   }).onDeepUndeclaredKey("reject"),
 );
 
@@ -223,8 +226,6 @@ export const CHANNEL_NUMBER_MAX = 99_999;
 
 /** How many fallback channels one channel can name. */
 export const FALLBACKS_MAX = 3;
-
-const ownedChannel = () => type({ subscriptionId: "string > 0", id: "string > 0" });
 
 /**
  * A sound or subtitle track the viewer picked on a channel: its id, which stays the same whenever

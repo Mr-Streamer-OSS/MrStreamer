@@ -1,6 +1,7 @@
 import { type } from "arktype";
 import { lazy, type Infer } from "./lazy.ts";
 import type { LiveChannel } from "./library.ts";
+import { owned } from "./preferences.ts";
 
 /** Stable discovery IDs. These never participate in channel identity or trusted joins. */
 export const BROWSE_TOPICS = [
@@ -17,7 +18,6 @@ export const BROWSE_TOPICS = [
 
 export type BrowseTopic = (typeof BROWSE_TOPICS)[number];
 
-const owned = () => type({ subscriptionId: "string > 0", id: "string" });
 const topic = () => type.enumerated(...BROWSE_TOPICS);
 
 /**

@@ -105,10 +105,10 @@ import {
 import type { SoundChoice } from "./hls-tracks.ts";
 import { outputs } from "./output.ts";
 import { mediaClaim, video as sharedVideo } from "./shared-media.ts";
-import { RECONNECT_DELAYS_MS, STABLE_PLAYBACK_MS } from "./recovery-policy.ts";
 import { rememberSubtitles } from "./subtitle-preferences.ts";
 import { hydrateSubtitleLook } from "./subtitle-look.ts";
 import { defined } from "@mrstreamer/core/defined";
+import { RECONNECT_DELAYS_MS, STABLE_PLAYBACK_MS } from "@mrstreamer/core/playback";
 
 import {
   addTextCue,

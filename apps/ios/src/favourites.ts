@@ -1,5 +1,6 @@
 import { ownedKey, type OwnedId } from "@mrstreamer/contracts/subscription";
 import type { Viewing } from "@mrstreamer/contracts/viewing";
+import { channelStreamIds } from "@mrstreamer/core/catalogue/variants";
 import { useMemo } from "react";
 import { Alert } from "react-native";
 import {
@@ -212,7 +213,7 @@ export function listedNow(
   const library = catalogue.kind === "ready" ? catalogue.library : null;
   const found = new Map<string, Channel>();
 
-  for (const id of new Set([channel.id, ...channel.variants.map((variant) => variant.id)])) {
+  for (const id of channelStreamIds(channel)) {
     const now = library?.byKey.get(ownedKey({ subscriptionId, id }));
 
     if (now) found.set(now.key, now);

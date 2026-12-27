@@ -9,6 +9,7 @@
 import type { Programme } from "@mrstreamer/contracts/guide";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import type { ReminderStatus } from "@mrstreamer/contracts/reminders";
+import { channelStreamIds } from "../catalogue/variants.ts";
 
 /** A reminder as the main process keeps it. */
 export type KeptReminder = {
@@ -54,7 +55,7 @@ export const foundAs = (
   channel: Pick<LiveChannel, "id" | "variants" | "title" | "adult">,
 ): FoundChannel => ({
   id: channel.id,
-  streams: [...new Set([channel.id, ...channel.variants.map((variant) => variant.id)])],
+  streams: channelStreamIds(channel),
   name: channel.title,
   adult: channel.adult === true,
 });

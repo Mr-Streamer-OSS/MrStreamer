@@ -2,7 +2,7 @@ import type { Json } from "@mrstreamer/contracts/json";
 import { lazy } from "@mrstreamer/contracts/lazy";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
-import { lowerStreamId } from "@mrstreamer/core/catalogue/variants";
+import { channelStreamIds, lowerStreamId } from "@mrstreamer/core/catalogue/variants";
 import type { FavouriteGroup } from "@mrstreamer/core/viewing/service";
 import { type } from "arktype";
 
@@ -72,11 +72,6 @@ export function membershipFile(membership: Membership): MembershipFile | undefin
 /** A subscription's channels now, by the `ownedKey` of each channel and stream. */
 type ChannelsNow = ReadonlyMap<string, LiveChannel>;
 
-/** A channel's stream ids, its own first. */
-const idsOf = (channel: LiveChannel) => [
-  ...new Set([channel.id, ...channel.variants.map(({ id }) => id)]),
-];
-
 /**
  * One account's cohorts after the record's `starred` stream ids and its subscription's channels
  * now, looked up by those ids and the cohorts' alone. `channels` without the subscription's
@@ -93,7 +88,7 @@ function reconcileAccount(
   const joined = new Map<string, Set<string>>();
 
   const join = (channel: LiveChannel, ids: Iterable<string>) => {
-    const group = joined.get(channel.id) ?? new Set(idsOf(channel));
+    const group = joined.get(channel.id) ?? new Set(channelStreamIds(channel));
 
     for (const id of ids) group.add(id);
     joined.set(channel.id, group);
@@ -142,15 +137,17 @@ function connected(channels: readonly LiveChannel[]): boolean {
   const [first, ...rest] = channels;
 
   if (!first) return false;
-  const reached = new Set(idsOf(first));
+  const reached = new Set(channelStreamIds(first));
   let left = rest;
 
   for (;;) {
-    const joining = left.filter((channel) => idsOf(channel).some((id) => reached.has(id)));
+    const joining = left.filter((channel) =>
+      channelStreamIds(channel).some((id) => reached.has(id)),
+    );
 
     if (joining.length === 0) return left.length === 0;
 
-    for (const channel of joining) for (const id of idsOf(channel)) reached.add(id);
+    for (const channel of joining) for (const id of channelStreamIds(channel)) reached.add(id);
     left = left.filter((channel) => !joining.includes(channel));
   }
 }
@@ -233,7 +230,7 @@ export function favouriteOf(
         return !listedIn || listedIn.id === channel.id;
       });
 
-      return { id: channel.id, streamIds: [...new Set([...idsOf(channel), ...others])] };
+      return { id: channel.id, streamIds: [...new Set([...channelStreamIds(channel), ...others])] };
     }
 
     if (listed.size > 0 || cohort.length < 2) return undefined;

@@ -4,6 +4,7 @@ import type { StreamFailure } from "@mrstreamer/contracts/playback";
 import type { FilterFile } from "@mrstreamer/core/ondemand/filters";
 import { knownLanguage } from "@mrstreamer/core/ondemand/languages";
 import { languageCode } from "@mrstreamer/core/ondemand/tracks";
+import { RECONNECT_DELAYS_MS, STABLE_PLAYBACK_MS } from "@mrstreamer/core/playback";
 import type {
   ObservedAudioTrack,
   ObservedFailure,
@@ -316,20 +317,7 @@ export function observedFileTracks(tracks: ObservedTrackSnapshot): ObservedFileT
   return { audio: audio.map(languageOf), subtitles: subtitles.map(languageOf) };
 }
 
-// Recovery of a Live stream that failed. The values are the desktop's
-// (renderer/player/recovery-policy.ts and engine.ts), which Hermes can't import.
-
-/** Waits before each reconnect; their number is the reconnect limit. */
-export const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000] as const;
-
-/** Playing this long, without pause or waiting, earns every reconnect back. */
-export const STABLE_PLAYBACK_MS = 30_000;
-
-/** A Live attempt with no picture or sound this long after native attach fails. */
-export const START_TIMEOUT_MS = 20_000;
-
-/** A Live stream whose time stands still this long after it played, not paused, fails. */
-export const STALL_TIMEOUT_MS = 15_000;
+// Recovery of a Live stream that failed.
 
 /** Why an attempt failed, as playback keeps it. Only a category ever reaches analytics. */
 export type PlaybackFailure =

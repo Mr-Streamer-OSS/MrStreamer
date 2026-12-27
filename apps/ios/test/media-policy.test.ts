@@ -6,8 +6,6 @@ import type {
 } from "expo-video";
 import { describe, expect, it } from "vitest";
 import {
-  RECONNECT_DELAYS_MS,
-  STABLE_PLAYBACK_MS,
   audioTarget,
   confirms,
   decideAudio,
@@ -23,6 +21,7 @@ import {
   type TrackContext,
 } from "../src/media-policy.ts";
 import { defined } from "@mrstreamer/core/defined";
+import { STABLE_PLAYBACK_MS } from "@mrstreamer/core/playback";
 
 // Native snapshots as the patched expo-video player reports them: option ids are positions in the
 // item's selection group, languages as the file tags them, defaults and forced flags the player's.
@@ -515,11 +514,6 @@ describe("Live recovery", () => {
     playedMs: 0,
     qualities: null,
   };
-
-  it("keeps the desktop's reconnect waits and stable time", () => {
-    expect(RECONNECT_DELAYS_MS).toEqual([1000, 2000, 4000, 8000]);
-    expect(STABLE_PLAYBACK_MS).toBe(30_000);
-  });
 
   it("tries again only for a watched Live stream the viewer didn't pause, under its own login", () => {
     expect(nextStep(network, starting, watched)).toEqual({ kind: "candidate", candidate: 1 });

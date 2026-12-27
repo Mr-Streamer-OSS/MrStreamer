@@ -88,7 +88,7 @@ import {
   type TitleSession,
 } from "./playback.ts";
 import { LOCALES, type InterfaceLanguage } from "./language.ts";
-import { Preferences, SubscriptionPreferences } from "./preferences.ts";
+import { owned, Preferences, SubscriptionPreferences } from "./preferences.ts";
 import { ChannelChoicesChange } from "./preferences.ts";
 import type { ChosenChannel } from "./library.ts";
 import {
@@ -144,9 +144,6 @@ export interface PreferenceSnapshot {
 const none = () => type("undefined");
 const titleKind = () => type.enumerated(...TITLE_KINDS);
 const decoders = () => type.enumerated(...CODECS).array();
-
-/** An `OwnedId`: what a provider lists, with the subscription that lists it. */
-const owned = () => type({ subscriptionId: "string > 0", id: "string" });
 
 /** A list's or a list channel's id, as the window or the main process made it up. */
 const listId = () => type("string").atLeastLength(1).atMostLength(64);

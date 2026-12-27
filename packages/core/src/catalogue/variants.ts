@@ -283,6 +283,11 @@ export function streamsToPlay(
   return channel.variants.toSorted((a, b) => rank(a) - rank(b)).slice(0, AUTO_TRIES);
 }
 
+/** Every stream id of a channel, its own first, each once. */
+export function channelStreamIds(channel: Pick<LiveChannel, "id" | "variants">): string[] {
+  return [...new Set([channel.id, ...channel.variants.map(({ id }) => id)])];
+}
+
 /**
  * The stream the viewer chose for a channel, or null for Automatic. A choice is kept under the
  * channel's id then, which may since be another of its streams'; one the channel no longer lists
