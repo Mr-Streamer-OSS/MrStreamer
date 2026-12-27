@@ -73,7 +73,6 @@ Object.assign(globalThis, {
         },
         closed: (id: string) => session(id).closed.promise,
         failure: (id: string) => session(id).failure,
-        trace: () => [],
         addListener: (
           _event: "onFailure",
           listener: (event: { id: string; failure: NativeFailure }) => void,

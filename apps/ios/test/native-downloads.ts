@@ -1437,7 +1437,6 @@ export interface FixtureModules {
     close(): void;
     closed(): Promise<void>;
     failure(): null;
-    trace(): never[];
     addListener(): { remove(): void };
   };
 }
