@@ -795,6 +795,8 @@ export const es: Translation = {
   "Move down, or to the bottom with Shift": "Bajar, o al final con Mayús",
   "{name}, {position} of {count}": "{name}, {position} de {count}",
   "Couldn't save the order.": "No se pudo guardar el orden.",
+  "Couldn't save favourite.": "No se pudo guardar el favorito.",
+  "Couldn't save quality.": "No se pudo guardar la calidad.",
   "Option with Up or Down moves the selected row":
     "Opción con Arriba o Abajo mueve la fila elegida",
   "Alt with Up or Down moves the selected row": "Alt con Arriba o Abajo mueve la fila elegida",

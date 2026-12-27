@@ -36,9 +36,12 @@ import {
 import type { TitleFilter, Viewing } from "@mrstreamer/contracts/viewing";
 import type { WatchlistSort } from "@mrstreamer/contracts/watchlist";
 import { TitleFilters } from "@mrstreamer/contracts/title-filters";
+import { t } from "@mrstreamer/core/i18n";
 import { invalidateDetailsCatalogue } from "../app/ui-store.ts";
 import { collectionQueries } from "../features/collections/collections.ts";
+import { flashNote, useFlash, type Note } from "../features/watch/flash-state.ts";
 import { player } from "../player/player.ts";
+import { appError, describeError } from "./errors.ts";
 import { hostOf } from "./format.ts";
 import {
   call,
@@ -581,12 +584,28 @@ export const queries = {
     }),
 };
 
+let lastFavouriteNote: Note | null = null;
+let lastQualityNote: Note | null = null;
+
+function showFailureNote(message: string): Note | null {
+  flashNote(message, true);
+
+  return useFlash.getState().note;
+}
+
+function clearFailureNote(note: Note | null): void {
+  if (note && useFlash.getState().note === note) flashNote(null);
+}
+
 /** Stars or unstars a channel. The favourites list updates as soon as the main process has it. */
-export function useToggleFavourite(): (channel: OwnedId) => void {
+export function useToggleFavourite(
+  onFailure?: (message: string | null) => void,
+): (channel: OwnedId) => void {
   const client = useQueryClient();
 
   return useCallback(
     (channel: OwnedId) => {
+      const owner = profileOwner();
       const favourites = client.getQueryData(queries.viewing().queryKey)?.favourites ?? [];
       const roster = rosterOf(client);
       void call("viewing.setFavourite", {
@@ -594,11 +613,27 @@ export function useToggleFavourite(): (channel: OwnedId) => void {
         channel: ownedId(channel),
         favourite: !favourites.some((each) => sameOwned(each, channel)),
       }).then(
-        (viewing) => keepViewing(client, viewing, roster),
-        () => {},
+        (viewing) => {
+          keepViewing(client, viewing, roster);
+
+          if (!currentProfile(owner)) return;
+
+          if (onFailure) onFailure(null);
+          else {
+            clearFailureNote(lastFavouriteNote);
+            lastFavouriteNote = null;
+          }
+        },
+        (cause: unknown) => {
+          if (!currentProfile(owner)) return;
+          const message = `${t("Couldn't save favourite.")} ${describeError(appError(cause))}`;
+
+          if (onFailure) onFailure(message);
+          else lastFavouriteNote = showFailureNote(message);
+        },
       );
     },
-    [client],
+    [client, onFailure],
   );
 }
 
@@ -648,8 +683,17 @@ export function useChooseQuality(): (channel: LiveChannel, variantId: string | n
 
         await updateSubscriptionPreferences(client, subscriptionId, { channelVariants }, owner);
 
-        if (currentProfile(owner) && sameOwned(player.current(), channel)) player.reopen();
-      })().catch(() => {});
+        if (!currentProfile(owner)) return;
+        clearFailureNote(lastQualityNote);
+        lastQualityNote = null;
+
+        if (sameOwned(player.current(), channel)) player.reopen();
+      })().catch((cause: unknown) => {
+        if (!currentProfile(owner)) return;
+        lastQualityNote = showFailureNote(
+          `${t("Couldn't save quality.")} ${describeError(appError(cause))}`,
+        );
+      });
     },
     [client],
   );

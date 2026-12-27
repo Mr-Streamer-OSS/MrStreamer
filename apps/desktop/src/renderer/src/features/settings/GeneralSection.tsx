@@ -1,5 +1,11 @@
 import { Checkbox } from "@base-ui/react/checkbox";
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { QUALITIES } from "@mrstreamer/contracts/library";
@@ -22,11 +28,7 @@ import { Input } from "../../components/ui/input.tsx";
 import { seekStep, updatePreferences } from "../../lib/preferences.ts";
 import { updateSubtitleLook } from "../../player/subtitle-look.ts";
 import { preferenceName } from "../../lib/quality.ts";
-import {
-  queries,
-  updateSubscriptionPreferences,
-  useSubscriptionPreferences,
-} from "../../lib/queries.ts";
+import { queries, updateSubscriptionPreferences } from "../../lib/queries.ts";
 import {
   SUBTITLE_SIZES,
   SUBTITLE_BACKGROUNDS,
@@ -278,16 +280,41 @@ export function PlaybackSection() {
 
 export function LiveSettingsSection() {
   const client = useQueryClient();
-  const subscriptions = useSubscriptionPreferences("always");
+  const subscriptionsQuery = useQuery(queries.subscriptions());
+  const subscriptions = subscriptionsQuery.data ?? [];
 
-  const picked = [...(subscriptions ?? [])].filter(
-    ([, saved]) => Object.keys(saved.channelVariants ?? {}).length > 0,
-  );
+  const preferenceQueries = useQueries({
+    queries: subscriptions.map(({ id }) => ({
+      ...queries.subscriptionPreferences(id),
+      refetchOnMount: "always" as const,
+    })),
+  });
+
+  const picked = subscriptions.flatMap((subscription, at) => {
+    const saved = preferenceQueries[at]?.data;
+
+    return saved && Object.keys(saved.channelVariants ?? {}).length > 0
+      ? ([[subscription.id, saved]] as const)
+      : [];
+  });
 
   const count = picked.reduce(
     (sum, [, saved]) => sum + Object.keys(saved.channelVariants ?? {}).length,
     0,
   );
+
+  const failedReads = preferenceQueries.filter((each) => each.isError);
+  const readError = subscriptionsQuery.error ?? failedReads[0]?.error ?? null;
+
+  const retryingReads =
+    (subscriptionsQuery.isError && subscriptionsQuery.isFetching) ||
+    failedReads.some((each) => each.isFetching);
+
+  const retryReads = () => {
+    if (subscriptionsQuery.isError) void subscriptionsQuery.refetch();
+
+    for (const each of failedReads) void each.refetch();
+  };
 
   const writing = useRef(false);
 
@@ -346,6 +373,12 @@ export function LiveSettingsSection() {
         </Button>
       </Row>
       <SaveFeedback pending={reset.isPending} error={reset.error} retry={resetQualities} />
+      <SaveFeedback
+        pending={false}
+        error={readError}
+        retryDisabled={retryingReads}
+        retry={retryReads}
+      />
     </Section>
   );
 }

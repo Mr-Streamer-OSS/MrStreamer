@@ -26,6 +26,7 @@ import { guideNames } from "../../lib/guide-names.ts";
 import { call } from "../../lib/ipc.ts";
 import { queries } from "../../lib/queries.ts";
 import { cn } from "../../lib/utils.ts";
+import { SaveFeedback } from "./SaveFeedback.tsx";
 
 /** Where the keyboard goes once the list is read again after a row's change. */
 type Refocus =
@@ -38,7 +39,8 @@ const pressable = (element: Element | null | undefined) =>
 
 export function GuidesSection() {
   const client = useQueryClient();
-  const read = useQuery(queries.guideSources()).data;
+  const sourcesQuery = useQuery(queries.guideSources());
+  const read = sourcesQuery.data;
   const sources = read ?? [];
   const names = useMemo(() => guideNames(read ?? []), [read]);
   const section = useRef<HTMLElement>(null);
@@ -87,6 +89,12 @@ export function GuidesSection() {
   return (
     <section ref={section}>
       <h2 className="mb-1 text-[0.9375rem] font-semibold">{t("Guides")}</h2>
+      <SaveFeedback
+        pending={false}
+        error={sourcesQuery.error}
+        retryDisabled={sourcesQuery.isFetching}
+        retry={() => void sourcesQuery.refetch()}
+      />
       <ul className="text-[0.9375rem]">
         {sources.map((source, at) => (
           <SourceRow

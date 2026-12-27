@@ -284,6 +284,12 @@ function Picker({
 
   const byPage = new Map(pages.map((page, index) => [page, loaded[index]?.data]));
   const total = byPage.get(0)?.total ?? 0;
+  const failed = loaded.find((each) => each.error)?.error;
+  const retrying = loaded.some((each) => each.isError && each.isFetching);
+
+  const retry = () => {
+    for (const each of loaded) if (each.isError) void each.refetch();
+  };
 
   /** Automatic is the first option; the guides' channels follow it. */
   const optionAt = (index: number): GuideChannel | undefined =>
@@ -338,68 +344,89 @@ function Picker({
         onChange={setText}
         onDown={() => list.current?.focus()}
       />
-      <Options
-        key={listKey}
-        box={list}
-        label={t("Guide channels for {name}", { name: channel.title })}
-        total={total + 1}
-        active={active}
-        onActive={(next) => setAt({ list: listKey, index: next })}
-        onVisible={visible}
-        onEnter={choose}
-        onLeave={onLeave}
-        row={(index, isActive) => {
-          if (index === 0) {
+      {failed ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 py-2 text-sm text-destructive"
+        >
+          <span className="select-text">{describeError(appError(failed))}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-disabled={retrying}
+            onClick={() => {
+              if (retrying) return;
+              field.current?.focus();
+              retry();
+            }}
+          >
+            {t("Try again")}
+          </Button>
+        </div>
+      ) : (
+        <Options
+          key={listKey}
+          box={list}
+          label={t("Guide channels for {name}", { name: channel.title })}
+          total={total + 1}
+          active={active}
+          onActive={(next) => setAt({ list: listKey, index: next })}
+          onVisible={visible}
+          onEnter={choose}
+          onLeave={onLeave}
+          row={(index, isActive) => {
+            if (index === 0) {
+              return (
+                <>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                    {channel.mapped === null
+                      ? `${t("Automatic")} · ${channel.shown ? nameOf(channel.shown, sources) : t("no id match")}`
+                      : t("Automatic")}
+                  </span>
+                  <Choice
+                    current={channel.mapped === null}
+                    offered={isActive}
+                    pending={map.isPending}
+                    label={t("Restore")}
+                    onChoose={() => choose(0)}
+                  />
+                </>
+              );
+            }
+
+            const option = optionAt(index);
+
             return (
-              <>
-                <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                  {channel.mapped === null
-                    ? `${t("Automatic")} · ${channel.shown ? nameOf(channel.shown, sources) : t("no id match")}`
-                    : t("Automatic")}
-                </span>
-                <Choice
-                  current={channel.mapped === null}
-                  offered={isActive}
-                  pending={map.isPending}
-                  label={t("Restore")}
-                  onChoose={() => choose(0)}
-                />
-              </>
+              option && (
+                <>
+                  <span className="min-w-0 flex-1 truncate">
+                    <Marked text={option.name} words={words} />
+                    {!option.programmes && (
+                      <span className="text-muted-foreground"> · {t("no programmes")}</span>
+                    )}
+                  </span>
+                  <span className="max-w-[45%] flex-none truncate font-mono text-xs text-muted-foreground">
+                    {nameOf(option, sources)}
+                  </span>
+                  <Choice
+                    current={option.ref === channel.mapped?.ref}
+                    offered={isActive && channel.listed}
+                    pending={map.isPending}
+                    label={t("Map")}
+                    onChoose={() => choose(index)}
+                  />
+                </>
+              )
             );
-          }
-
-          const option = optionAt(index);
-
-          return (
-            option && (
-              <>
-                <span className="min-w-0 flex-1 truncate">
-                  <Marked text={option.name} words={words} />
-                  {!option.programmes && (
-                    <span className="text-muted-foreground"> · {t("no programmes")}</span>
-                  )}
-                </span>
-                <span className="max-w-[45%] flex-none truncate font-mono text-xs text-muted-foreground">
-                  {nameOf(option, sources)}
-                </span>
-                <Choice
-                  current={option.ref === channel.mapped?.ref}
-                  offered={isActive && channel.listed}
-                  pending={map.isPending}
-                  label={t("Map")}
-                  onChoose={() => choose(index)}
-                />
-              </>
-            )
-          );
-        }}
-      />
+          }}
+        />
+      )}
       <div aria-live="polite" className="min-h-6 pt-1 text-[0.8125rem] text-muted-foreground">
         {map.error ? (
           <span role="alert" className="text-destructive">
             {describeError(appError(map.error))}
           </span>
-        ) : query ? (
+        ) : !failed && query && byPage.get(0) ? (
           t("{shown} of {total} shown", { shown: total, total: byPage.get(0)?.listed ?? 0 })
         ) : null}
       </div>

@@ -83,6 +83,7 @@ import { Picture } from "../../player/Picture.tsx";
 import { player, usePlayer } from "../../player/player.ts";
 import { RemindersMenu } from "../reminders/RemindersMenu.tsx";
 import { RecordButton } from "../recordings/RecordButton.tsx";
+import { Flash, flashNote } from "../watch/Flash.tsx";
 import { numberEntry, NumberEntry } from "../watch/NumberEntry.tsx";
 import { rowPlays, searchChannelRows } from "./search-rows.ts";
 import { BrowseFilters } from "./BrowseFilters.tsx";
@@ -161,6 +162,14 @@ export function GuidePage({ active }: { active: boolean }) {
   // Something covers the list: Watch or a details sheet, which end `active`, Settings, Search or
   // the update dialog.
   const covered = useUi((ui) => !active || !!ui.settings || ui.searchOpen || !!ui.updateDialog);
+  useEffect(
+    () => () => {
+      const { watching, playingTitle } = useUi.getState();
+
+      if (!watching && !playingTitle) flashNote(null);
+    },
+    [],
+  );
   const [filterOpen, setFilterOpen] = useState(false);
   const client = useQueryClient();
   const customLists = useQuery(queries.customLists());
@@ -1199,6 +1208,7 @@ export function GuidePage({ active }: { active: boolean }) {
         </div>
       )}
       {active && <NumberEntry onChannel={watchLive} />}
+      {!covered && <Flash />}
     </div>
   );
 }

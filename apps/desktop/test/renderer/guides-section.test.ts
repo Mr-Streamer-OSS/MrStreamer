@@ -507,6 +507,39 @@ describe("Settings > Guides", () => {
       expect(rows()[0]?.host).toBe("epg.example.net 3f9a");
     });
   });
+
+  it("surfaces a guide sources read failure with Try again instead of showing an empty list", async () => {
+    ipc.reset();
+    ipc.refuse("guide.sources", { kind: "unexpected", detail: "sources.json corrupt" });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const stop = syncGuideUpdates(client);
+    const view = queryView(client);
+    const { container } = view;
+    await view.render(createElement(GuidesSection));
+    unmount = () => {
+      stop();
+      view.unmount();
+    };
+
+    const settled = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+    await settled();
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("sources.json corrupt");
+
+    const retry = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Try again",
+    )!;
+
+    expect(retry).toBeTruthy();
+    ipc.always("guide.sources", [ready]);
+    await act(async () => retry.click());
+    await settled();
+
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelectorAll("li")).toHaveLength(1);
+    expect(container.textContent).toContain("iptv-epg.example");
+  });
 });
 
 vi.setConfig({ testTimeout: 10_000 });

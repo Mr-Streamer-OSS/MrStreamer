@@ -603,8 +603,8 @@ export class Guide extends Context.Service<
      * when the computer wakes, as the clock may have moved meanwhile.
      */
     readonly checkTime: Effect.Effect<void>;
-    /** The global sources, in their order. */
-    readonly sources: Effect.Effect<readonly GuideSourceStatus[]>;
+    /** The global sources, in their order. Fails while `sources.json` cannot be read. */
+    readonly sources: Effect.Effect<readonly GuideSourceStatus[], Failed>;
     /**
      * Adds the XMLTV guide at the address typed after the other sources, named `label`, at once,
      * and starts its download. The same address again leaves the source it is as it is, its name
@@ -1964,28 +1964,41 @@ function make() {
      * as XMLTV is indexed in the background meanwhile. The first time everything could be read,
      * the run's sweep begins. Never runs in a turn.
      */
+    const openStoredSources = (saved: readonly GuideSubscription[], list: readonly Source[]) =>
+      Effect.gen(function* () {
+        const unopened = ({ id, document }: Source) =>
+          document !== null &&
+          !cacheLoaded.has(document.file) &&
+          !cacheUnread.has(document.file) &&
+          jobs.get(sourceKey(id))?.kind !== "reindex";
+
+        if (list.some(unopened)) yield* turn(SOURCES, readStoredSources);
+
+        if (!swept && !keepAll && sourceList) {
+          swept = true;
+          // In the background: it takes each folder's turn, which a change under way may hold,
+          // and nothing waits for it, every file in use being held.
+          yield* Effect.forkIn(sweepAll(saved), scope);
+        }
+
+        return sourceList ?? list;
+      });
+
     const currentSources = Effect.gen(function* () {
       // Reading what is set for each subscription moves an address a release before gave it.
       const saved = yield* source.saved;
       yield* Effect.forEach(saved, settingsOf, { discard: true });
       const list = yield* sourcesNow;
 
-      const unopened = ({ id, document }: Source) =>
-        document !== null &&
-        !cacheLoaded.has(document.file) &&
-        !cacheUnread.has(document.file) &&
-        jobs.get(sourceKey(id))?.kind !== "reindex";
+      return yield* openStoredSources(saved, list);
+    });
 
-      if (list.some(unopened)) yield* turn(SOURCES, readStoredSources);
+    const requireSources = Effect.gen(function* () {
+      const saved = yield* source.saved;
+      yield* Effect.forEach(saved, settingsOf, { discard: true });
+      const list = sourceList ?? (yield* turn(SOURCES, readSources));
 
-      if (!swept && !keepAll && sourceList) {
-        swept = true;
-        // In the background: it takes each folder's turn, which a change under way may hold,
-        // and nothing waits for it, every file in use being held.
-        yield* Effect.forkIn(sweepAll(saved), scope);
-      }
-
-      return sourceList ?? list;
+      return yield* openStoredSources(saved, list);
     });
 
     /** Only runs in the sources' turn. */
@@ -2885,7 +2898,7 @@ function make() {
         }),
 
       sources: Effect.gen(function* () {
-        const list = yield* currentSources;
+        const list = yield* requireSources;
         const counts = yield* matched;
 
         return list.map((each) => sourceStatusOf(each, counts.get(each.id) ?? 0));

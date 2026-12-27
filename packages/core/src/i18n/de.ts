@@ -765,6 +765,8 @@ export const de: Translation = {
   "Move down, or to the bottom with Shift": "Nach unten, mit Umschalt ganz nach unten",
   "{name}, {position} of {count}": "{name}, {position} von {count}",
   "Couldn't save the order.": "Die Reihenfolge konnte nicht gespeichert werden.",
+  "Couldn't save favourite.": "Favorit konnte nicht gespeichert werden.",
+  "Couldn't save quality.": "Qualität konnte nicht gespeichert werden.",
   "Option with Up or Down moves the selected row":
     "Wahltaste mit Auf oder Ab verschiebt die gewählte Zeile",
   "Alt with Up or Down moves the selected row": "Alt mit Auf oder Ab verschiebt die gewählte Zeile",

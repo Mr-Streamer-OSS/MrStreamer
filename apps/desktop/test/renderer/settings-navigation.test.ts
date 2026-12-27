@@ -506,3 +506,57 @@ it("finds the Snap refresh route without offering direct channels", () => {
   ]);
   expect(findSettings("nightly", "snap")).toEqual([]);
 });
+
+it("surfaces an added subscription's preferences read failure while keeping healthy counts and reset working", async () => {
+  const added = {
+    ...SAVED,
+    id: "7a9f2d4c-1b3e-4f5a-8c6d-9e0f1a2b3c4d",
+    name: "Second provider",
+    server: "https://second.example.tv",
+  };
+
+  ipc.always("subscription.list", [SAVED, added]);
+  ipc
+    .hold("subscription.preferences", ({ subscriptionId }) => subscriptionId === SUBSCRIPTION)
+    .resolve({
+      ...defaultSubscriptionPreferences,
+      channelVariants: { a: "hd", b: "fhd" },
+    });
+  ipc
+    .hold("subscription.preferences", ({ subscriptionId }) => subscriptionId === added.id)
+    .reject({ kind: "unexpected", detail: "preferences unreadable" });
+
+  const { view } = await render(createElement(LiveSettingsSection));
+
+  // Healthy subscription's 2 overrides still show accurately instead of dropping to 0.
+  expect(view.querySelector('[data-setting="own-quality"]')?.textContent).toContain("2");
+  const alert = view.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain("preferences unreadable");
+
+  // Reset still works for the healthy subscription while the read error remains visible.
+  const reset = [...view.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent === "Reset",
+  )!;
+
+  expect(reset.getAttribute("aria-disabled")).toBe("false");
+  ipc.always("subscription.updatePreferences", defaultSubscriptionPreferences);
+  await act(async () => reset.click());
+  await settle();
+  expect(ipc.argsOf("subscription.updatePreferences")).toEqual([
+    { subscriptionId: SUBSCRIPTION, patch: { channelVariants: {} } },
+  ]);
+
+  // Retrying reloads the failed subscription's preferences and clears the error.
+  ipc
+    .hold("subscription.preferences", ({ subscriptionId }) => subscriptionId === added.id)
+    .resolve({ ...defaultSubscriptionPreferences, channelVariants: { c: "sd" } });
+
+  const retry = [...view.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent === "Try again",
+  )!;
+
+  await act(async () => retry.click());
+  await settle();
+  expect(view.querySelector('[role="alert"]')).toBeNull();
+  expect(view.querySelector('[data-setting="own-quality"]')?.textContent).toContain("1");
+});

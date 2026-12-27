@@ -526,4 +526,35 @@ describe("mapping channels to a guide's by hand", () => {
     await ready(() => expect(dialog()).toBeNull());
     expect(dialog()).toBeNull();
   });
+
+  it("surfaces a guide options read failure with Try again instead of showing only Automatic and 0 of 0 shown", async () => {
+    const { type, fields, dialog, options, click, button } = await sheet();
+    const picker = fields()[1]!.closest("section")!;
+
+    ipc.refuse("guide.mapOptions", { kind: "unexpected", detail: "policy db unreadable" });
+    await type(fields()[1], "BBC");
+
+    await ready(() =>
+      expect(picker.querySelector('[role="alert"]')?.textContent).toContain("policy db unreadable"),
+    );
+    expect(picker.textContent).not.toContain("0 of 0 shown");
+    expect(picker.textContent).not.toContain("Automatic");
+    expect(options()).toEqual([]);
+
+    ipc.always("guide.mapOptions", {
+      total: 1,
+      listed: 1204,
+      channels: [{ ...sourced("bbc1.ex"), name: "BBC One", programmes: true }],
+    });
+    await click(button("Try again", picker));
+
+    await ready(() =>
+      expect(options()).toEqual([
+        "> Automatic · no id matchCurrent",
+        "BBC Oneguide.example.org · bbc1.exMap",
+      ]),
+    );
+    expect(picker.querySelector('[role="alert"]')).toBeNull();
+    expect(dialog()?.textContent).toContain("1 of 1,204 shown");
+  });
 });

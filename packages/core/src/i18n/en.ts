@@ -745,6 +745,8 @@ export const en = {
   "Move down, or to the bottom with Shift": "Move down, or to the bottom with Shift",
   "{name}, {position} of {count}": "{name}, {position} of {count}",
   "Couldn't save the order.": "Couldn't save the order.",
+  "Couldn't save favourite.": "Couldn't save favourite.",
+  "Couldn't save quality.": "Couldn't save quality.",
   "Option with Up or Down moves the selected row": "Option with Up or Down moves the selected row",
   "Alt with Up or Down moves the selected row": "Alt with Up or Down moves the selected row",
   "Reorder (R)": "Reorder (R)",
