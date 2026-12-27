@@ -286,6 +286,53 @@ describe("Android library lists worked out in tasks", () => {
     }
   });
 
+  it("asks TMDB for the listed titles without reading the lists again", async () => {
+    let reads = 0;
+    const asked: string[][] = [];
+    const lists = films("Film", 300);
+
+    // Indexing reads every row's name.
+    const counted = {
+      ...lists,
+      movies: lists.movies.map(({ name, ...row }) => ({
+        ...row,
+        get name() {
+          reads++;
+
+          return name;
+        },
+      })),
+    };
+
+    let sources = [listing("a", async () => counted)];
+
+    const model = libraryModel({
+      sources: () => sources,
+      language: () => "en",
+      metadata: {
+        revision: () => 0,
+        subscribe: () => () => {},
+        about: async () => null,
+        want: (titles) => asked.push(titles.map((title) => title.tmdbId)),
+      },
+    });
+
+    await model.refresh();
+    const indexed = reads;
+    expect(indexed).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(asked.at(-1)).toHaveLength(300));
+    expect(new Set(asked.at(-1)).size).toBe(300);
+    model.syncMetadata();
+    expect(asked).toHaveLength(2);
+    expect(reads).toBe(indexed);
+
+    // Without its last provider nothing is asked for, before the refresh ends.
+    sources = [];
+    const done = model.refresh();
+    expect(asked.at(-1)).toEqual([]);
+    await done;
+  });
+
   it("stops working once the library is replaced", async () => {
     const clock = slowly();
 

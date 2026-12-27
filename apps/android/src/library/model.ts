@@ -291,17 +291,23 @@ export function libraryModel(options: {
     return shown.lists.every((each) => ids.has(each.subscriptionId)) ? shown : nothing();
   }
 
-  /** Sends non-adult listed titles with TMDB ids to the metadata port, newest first. */
+  /**
+   * Sends non-adult listed titles with TMDB ids to the metadata port, newest first: those of the
+   * lists last worked out that a source still lists, so a removed source's leave demand at once.
+   */
   function syncMetadata() {
     if (!options.metadata?.want) return;
-    const index = indexCatalogue(listed(), options.language());
     const wanted: Wanted[] = [];
 
     for (const kind of ["movie", "series"] as const) {
       const tmdbKind = kind === "movie" ? "movie" : "tv";
 
-      for (const title of kindOf(index, kind).titles) {
-        if (title.tmdbId && !title.adult)
+      for (const title of kindOf(shown.index, kind).titles) {
+        if (
+          title.tmdbId &&
+          !title.adult &&
+          title.versions.some((version) => kept.has(version.subscriptionId))
+        )
           wanted.push({ kind: tmdbKind, tmdbId: title.tmdbId, addedAt: title.addedAt ?? 0 });
       }
     }
