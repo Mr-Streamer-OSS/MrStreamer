@@ -2639,22 +2639,24 @@ function make() {
      * stood at the last check, so an end that passed while they were read counts too. The window
      * is told once, and reads its grids and details again.
      */
-    const checkTime = checking.withPermits(1)(
-      Effect.gen(function* () {
-        if (checkedAt === null) return;
-        const since = checkedAt;
-        const next = yield* nextSupplierChange(since);
-        const now = yield* Clock.currentTimeMillis;
-        checkedAt = now;
-        const jumped = now < since || now - since > CLOCK_JUMP_MS;
+    const checkTime = checking
+      .withPermits(1)(
+        Effect.gen(function* () {
+          if (checkedAt === null) return;
+          const since = checkedAt;
+          const next = yield* nextSupplierChange(since);
+          const now = yield* Clock.currentTimeMillis;
+          checkedAt = now;
+          const jumped = now < since || now - since > CLOCK_JUMP_MS;
 
-        if (jumped || (next !== null && next <= now)) yield* published;
-      }).pipe(
+          if (jumped || (next !== null && next <= now)) yield* published;
+        }),
+      )
+      .pipe(
         Effect.catchDefect((defect) =>
           Effect.logWarning("[guide] checking the time failed", defect),
         ),
-      ),
-    );
+      );
 
     // From the first lookup on, each minute.
     yield* Effect.forkScoped(
