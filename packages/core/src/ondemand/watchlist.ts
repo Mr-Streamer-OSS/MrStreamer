@@ -1,18 +1,6 @@
 // What the watchlist goes by, as plain functions: which saved entry and which title in the lists
 // are the same movie or series, and which of the saved subscriptions' records are one entry. The
 // catalogue worker uses them to find an entry's title, and the record to find a title's entry.
-//
-// A title is known by TMDB's id while the lists gather its versions by it, so another language or
-// quality, a new name or a new order changes nothing. A title TMDB doesn't name is known by the
-// provider's id of its row, in the subscription that lists it, and by nothing else: names and
-// years never make two titles one. An entry that has a TMDB id is never taken for a title without
-// that id, whatever the provider's id says: providers give the id of a row they dropped to
-// another film.
-//
-// Each account keeps its own record of a title it saved, by its provider's ids. A film two
-// subscriptions list under one TMDB id is one title in the lists, and what both saved of it is
-// one entry: the same proof joins the records that joins the versions. A record without that
-// proof stays an entry of its own, whatever another subscription saved under the same id or name.
 import type { Title, TitleKind } from "@mrstreamer/contracts/ondemand";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { kindOf, type IndexedCatalogue } from "./catalogue.ts";
@@ -85,9 +73,9 @@ function gathered(title: Pick<TitleFacts, "tmdbId" | "adult">): boolean {
  *
  * A saved title with a TMDB id is the title with that id and no other. One with another id is
  * another title, and one without an id is not surely it, though it has a provider's id the saved
- * title holds. Where the lists gather both by the id, the id is enough, whichever versions the
- * provider lists now. A row for adults stands on its own, so there the saved title has to hold
- * the row's id as well.
+ * title holds: providers give the id of a row they dropped to another film. Where the lists gather
+ * both by the id, the id is enough, whichever versions the provider lists now. A row for adults
+ * stands on its own, so there the saved title has to hold the row's id as well.
  *
  * A saved title without a TMDB id is the title that has one of its versions.
  */

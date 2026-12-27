@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { indexCatalogue, searchPage } from "../src/ondemand/catalogue.ts";
 import { filterOptions, filterTitles, type FilterFiles } from "../src/ondemand/filters.ts";
-import { languageHints, suitability, versionLabels } from "../src/ondemand/languages.ts";
+import { languageHints, suitability, versionHint } from "../src/ondemand/languages.ts";
 import type { OnDemandCatalogue, ProviderTitle } from "../src/provider.ts";
 
 function row(id: string, name: string, tmdbId: string | null): ProviderTitle {
@@ -75,7 +75,7 @@ describe("current-kind library filters", () => {
     expect(languageHints(["MULTI AUDIO"])).toEqual(["multi"]);
     expect(suitability(["VO"], "en")).toBe(3);
     expect(suitability(["MULTISUB"], "en")).toBe(3);
-    expect(versionLabels([{ tags: ["VO"] }, { tags: ["MULTISUB"] }], "en")).toEqual([
+    expect([versionHint(["VO"], "en").label, versionHint(["MULTISUB"], "en").label]).toEqual([
       "Original sound",
       "Several subtitle languages",
     ]);

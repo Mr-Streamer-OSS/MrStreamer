@@ -253,7 +253,6 @@ export interface ProviderLogin {
  * header that holds it goes to no other origin (`sentWith`). `from` is
  * the stream's address when its playlists named `url`, as they name variants, segments and keys:
  * those are held to `from` as its redirects are. Its errors name no address beyond its origin.
- * The transport receives concrete headers and manual redirects; its own response type is retained.
  */
 export function providerFetch<R extends Pick<Response, "status" | "headers" | "body">>(
   fetchImpl: (input: string, init: { headers: Headers; redirect: "manual" }) => Promise<R>,
@@ -350,8 +349,7 @@ export function nextProviderRedirect(input: {
  * Whether a request to `target` sends the login unencrypted, its stream's address `admitted`
  * being https: an http target whose user info, path or query holds any of it (`holdsLogin`). Its
  * host isn't looked at: a request names that in the clear over https too. One that holds none,
- * such as a stream's address with a token of its own, is asked. The stricter rule, never following
- * https to http, would be `admitted.protocol === "https:" && target.protocol === "http:"`.
+ * such as a stream's address with a token of its own, is asked.
  */
 function exposesLogin(admitted: URL, target: URL, login: ProviderLogin): boolean {
   if (admitted.protocol !== "https:" || target.protocol !== "http:") return false;

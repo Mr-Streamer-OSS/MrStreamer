@@ -217,67 +217,51 @@ export function* collectionSteps(source: CollectionSource): Steps<Collections> {
   };
 
   /** The titles included in a collection before sorting. */
-  function members(id: CollectionId): { entries: readonly Ranked[] } {
-    if (id === "all") return { entries: ranked };
+  function members(id: CollectionId): readonly Ranked[] {
+    if (id === "all") return ranked;
 
-    if (id === "adult") return { entries: adult };
+    if (id === "adult") return adult;
 
     if (id === "new-week") {
-      return {
-        entries: suiting.filter((entry) => added(entry) > source.now - 7 * DAY_MS),
-      };
+      return suiting.filter((entry) => added(entry) > source.now - 7 * DAY_MS);
     }
 
     if (id === "new-month") {
-      return {
-        entries: suiting.filter((entry) => added(entry) > source.now - 30 * DAY_MS),
-      };
+      return suiting.filter((entry) => added(entry) > source.now - 30 * DAY_MS);
     }
 
     if (id === "recent") {
       const year = new Date(source.now).getUTCFullYear();
 
-      return {
-        entries: suiting.filter((entry) => (entry.title.year ?? 0) >= year - 1),
-      };
+      return suiting.filter((entry) => (entry.title.year ?? 0) >= year - 1);
     }
 
-    if (id === "popular") return { entries: suiting.filter((entry) => entry.popularity > 0) };
+    if (id === "popular") return suiting.filter((entry) => entry.popularity > 0);
 
     if (id === "top-rated")
-      return {
-        entries: suiting.filter((entry) => entry.rated && entry.rating >= TOP_RATING),
-      };
+      return suiting.filter((entry) => entry.rated && entry.rating >= TOP_RATING);
 
     if (id === "4k") {
-      return {
-        entries: suiting.flatMap((entry) =>
-          entry.fourK ? [{ ...entry, title: entry.fourK }] : [],
-        ),
-      };
+      return suiting.flatMap((entry) => (entry.fourK ? [{ ...entry, title: entry.fourK }] : []));
     }
 
     if (id.startsWith("genre:")) {
       const genre = id.slice("genre:".length);
 
-      return { entries: suiting.filter((entry) => entry.genres.includes(genre)) };
+      return suiting.filter((entry) => entry.genres.includes(genre));
     }
 
     if (id.startsWith("service:")) {
       const service = source.services.find((each) => `service:${each.id}` === id);
 
-      if (!service) return { entries: [] };
+      if (!service) return [];
 
-      return {
-        entries: suiting.filter(
-          (entry) => entry.title.tmdbId && service.ids.has(entry.title.tmdbId),
-        ),
-      };
+      return suiting.filter((entry) => entry.title.tmdbId && service.ids.has(entry.title.tmdbId));
     }
 
-    if (id.startsWith("like:")) return { entries: alike(id.slice("like:".length)) };
+    if (id.startsWith("like:")) return alike(id.slice("like:".length));
 
-    return { entries: [] };
+    return [];
   }
 
   /** The title one of whose versions `key` names, as `ownedKey` writes it. */
@@ -310,8 +294,9 @@ export function* collectionSteps(source: CollectionSource): Steps<Collections> {
       let list = lists.get(key);
 
       if (!list) {
-        const { entries } = members(id);
-        list = entries.toSorted(orders[sort ?? collectionSort(id)]).map((entry) => entry.title);
+        list = members(id)
+          .toSorted(orders[sort ?? collectionSort(id)])
+          .map((entry) => entry.title);
         lists.set(key, list);
       }
 
@@ -319,7 +304,7 @@ export function* collectionSteps(source: CollectionSource): Steps<Collections> {
     },
 
     size(id) {
-      return lists.get(`${id}|`)?.length ?? members(id).entries.length;
+      return lists.get(`${id}|`)?.length ?? members(id).length;
     },
 
     name(id) {

@@ -40,9 +40,10 @@ interface IndexedKind {
    * when first asked for.
    */
   readonly byTmdbId: () => ReadonlyMap<string, Title>;
-  /** Folded names, index-aligned with `titles`, worked out on the first search. */
-  readonly searchNames: () => readonly SearchNames[];
-  /** The same preparation in slices, sharing completed spellings across cancelled searches. */
+  /**
+   * Folded names, index-aligned with `titles`, worked out on the first search in slices so
+   * completed spellings are shared across cancelled searches.
+   */
   readonly searchNamesSteps: () => Steps<readonly SearchNames[]>;
 }
 
@@ -306,7 +307,6 @@ function* indexKind(
           ),
         ),
     ),
-    searchNames: () => finish(searchNamesSteps()),
     searchNamesSteps,
   };
 }

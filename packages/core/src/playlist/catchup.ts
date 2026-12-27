@@ -29,13 +29,8 @@
 //   or by its date and time, `{Y}`, `{m}`, `{d}`, `{H}` and `{M}`, to the minute, or to the second
 //   with `{S}` too. An address named to the minute, as `xc`'s is, starts on the minute before the
 //   window's start; the length counts from there, and divisions round up, so the end is never cut
-//   short. Offsets and the moment asked can go in an address beside its start. The placeholders
-//   are read as the address is written, which is how it is sent: an address with a fragment, a
-//   `.` or `..` path segment, a login before its host, a placeholder in its scheme, host or port,
-//   whitespace or a backslash, which `new URL` would send otherwise, has no catch-up, whatever
-//   its mode made it from; and so has one whose query a provider could read otherwise than it
-//   was meant, with a `;`, a second `?` or a key twice, however spelt or encoded, as a `utc` of the stream's
-//   own beside the one a mode or source adds.
+//   short. Offsets and the moment asked can go in an address beside its start. An address that
+//   `new URL` or a provider could read otherwise than it is written has no catch-up; see `plain()`.
 //
 // Not supported, so no catch-up: a mode without days or days without a mode, whose meaning players
 // don't agree on; `vod` and modes not named here; a source a mode needs that is missing; a stream
