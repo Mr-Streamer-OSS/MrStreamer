@@ -2,7 +2,7 @@ import { Stack } from "expo-router";
 import { useTabScreenOptions } from "../../../header.tsx";
 import { t as live } from "../../../i18n/live.ts";
 import { t } from "../../../i18n/navigation.ts";
-import { t as page } from "../../../i18n/pages.ts";
+import { sharedScreens } from "../../../tab-stacks.tsx";
 
 /**
  * Live: its tabs of shelves, tiles and the channel list, with a category's channels, every
@@ -19,13 +19,7 @@ export default function LiveLayout() {
       <Stack.Screen name="discover" options={{ title: "" }} />
       <Stack.Screen name="schedule" options={{ title: live("Schedule") }} />
       <Stack.Screen name="programme" options={{ title: live("Programme") }} />
-      <Stack.Screen name="downloads" options={{ title: t("Downloads") }} />
-      <Stack.Screen name="settings" options={{ title: t("Settings") }} />
-      <Stack.Screen name="provider" options={{ title: "" }} />
-      <Stack.Screen name="licences" options={{ title: page("Licences") }} />
-      <Stack.Screen name="licence" options={{ title: "" }} />
-      <Stack.Screen name="guides" options={{ title: page("Guides") }} />
-      <Stack.Screen name="guide-map" options={{ title: page("Map channels") }} />
+      {sharedScreens()}
     </Stack>
   );
 }
