@@ -10,7 +10,7 @@ import { libraryDownload, libraryDownloadRow } from "./library-presentation.ts";
 import { libraryDownloads, libraryIntents, type DownloadIntent } from "../library/intents.ts";
 import { player } from "../player/instance.ts";
 import { store } from "../platform/store.ts";
-import { t } from "./copy.ts";
+import { refusalText, t } from "./copy.ts";
 import { offlineNext } from "./offline-next.ts";
 import { askReplace, type ReplacePrompt } from "./replace.ts";
 import { seriesDownloads, seriesOwner } from "./series.ts";
@@ -65,13 +65,7 @@ function createRuntime() {
 
   function alertRefusal(reason: "playing" | "closing" | null) {
     if (!reason) return;
-    Alert.alert(
-      t(
-        reason === "playing"
-          ? "Stop playing this copy first."
-          : "The old copy is still closing. Try again.",
-      ),
-    );
+    Alert.alert(refusalText(reason));
   }
 
   /** Why a copy's file can't be removed now: it is playing, or a retired reader still holds it. */

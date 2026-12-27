@@ -93,3 +93,11 @@ const dutch = {
 } as const;
 
 export const t = catalogue(english, { "nl-NL": dutch });
+
+/** Why a copy's file can't be removed now: it is playing, or a retired reader still holds it. */
+export const refusalText = (reason: "playing" | "closing") =>
+  t(
+    reason === "playing"
+      ? "Stop playing this copy first."
+      : "The old copy is still closing. Try again.",
+  );

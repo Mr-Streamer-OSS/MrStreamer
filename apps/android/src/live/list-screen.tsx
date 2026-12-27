@@ -26,17 +26,7 @@ import { t } from "./copy.ts";
 import { draftOf, keyOf, remove, resolve, same, step, type Draft, type Entry } from "./model.ts";
 import { lists } from "./runtime.ts";
 import { FAVOURITES } from "./store.ts";
-import {
-  Badge,
-  Channel,
-  Empty,
-  Lines,
-  ListsSheet,
-  NameDialog,
-  Note,
-  providerOf,
-  reason,
-} from "./ui.tsx";
+import { Badge, Channel, Empty, heldBack, Lines, ListsSheet, NameDialog, Note } from "./ui.tsx";
 
 /**
  * Whether Favourites shows a saved channel as a row. Those whose provider is still loading or
@@ -47,25 +37,6 @@ const showsInFavourites = (entry: Entry, state: Sources) => {
 
   return found !== "loading" && found !== "failed";
 };
-
-/** Favourites' footer: the channels it doesn't show, counted by provider and reason. */
-function footer(entries: readonly Entry[], state: Sources) {
-  const groups = new Map<string, { provider: string; why: string; count: number }>();
-
-  for (const entry of entries) {
-    const found = resolve(entry, state).kind;
-
-    if (found !== "loading" && found !== "failed") continue;
-    const provider = providerOf(entry.sourceId, state) ?? "";
-    const key = JSON.stringify([provider, found]);
-    const group = groups.get(key);
-
-    if (group) group.count += 1;
-    else groups.set(key, { provider, why: reason(found), count: 1 });
-  }
-
-  return [...groups.values()].map((group) => t("{count} saved from {provider}: {why}", group));
-}
 
 type Failure =
   | { readonly kind: "save" }
@@ -180,7 +151,9 @@ export function ListScreen({ favourites = false }: { favourites?: boolean }) {
   };
 
   const shown = (entry: Entry) => !favourites || showsInFavourites(entry, providers);
-  const notes = favourites && list ? footer(editing ? draft.entries : list.entries, providers) : [];
+
+  const notes =
+    favourites && list ? heldBack(editing ? draft.entries : list.entries, providers) : [];
 
   const bar = editing ? (
     <Bar

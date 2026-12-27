@@ -14,7 +14,7 @@ import { useKeyboardFocus } from "../ui/focus.ts";
 import type { IconName } from "../ui/icon-button.tsx";
 import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
-import { t } from "./copy.ts";
+import { refusalText, t } from "./copy.ts";
 import {
   isCopy,
   rowFacts,
@@ -472,11 +472,7 @@ function OverlayView({
       return (
         <Dialog
           title={t("Couldn't remove {name}", { name })}
-          body={t(
-            overlay.reason === "playing"
-              ? "Stop playing this copy first."
-              : "The old copy is still closing. Try again.",
-          )}
+          body={refusalText(overlay.reason)}
           onClose={onClose}
           actions={action(t("OK"), onClose, false, true)}
         />
