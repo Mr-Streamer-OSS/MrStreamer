@@ -5,6 +5,8 @@ packages:
   - "!apps/ios"
   - "!apps/android"
 allowBuilds:
+  # Its install script only prints a funding message.
+  core-js: false
   electron: true
   electron-winstaller: false
   esbuild: true

@@ -11,13 +11,21 @@
     "./library/*": "./library/*.ts",
     "./series-download": "./series-download/index.ts",
     "./language": "./language/index.ts",
+    "./polyfills": "./polyfills.ts",
     "./store": "./store.ts",
     "./telemetry/*": "./telemetry/*.ts",
     "./metro-config": "./metro-config.cjs"
   },
   "dependencies": {
+    "@formatjs/intl-displaynames": "7.3.15",
+    "@formatjs/intl-getcanonicallocales": "3.3.0",
+    "@formatjs/intl-listformat": "8.3.15",
+    "@formatjs/intl-locale": "5.3.12",
+    "@formatjs/intl-numberformat": "9.4.3",
+    "@formatjs/intl-pluralrules": "6.3.15",
     "@mrstreamer/contracts": "workspace:*",
     "@mrstreamer/core": "workspace:*",
-    "arktype": "2.2.9"
+    "arktype": "2.2.9",
+    "core-js": "3.51.0"
   }
 }

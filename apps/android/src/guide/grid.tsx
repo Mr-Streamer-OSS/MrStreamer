@@ -1,5 +1,6 @@
-import { bellIds } from "../reminders/rules.ts";
-import { reminders, reminderId, reminderText } from "./actions-reminders.ts";
+import { t as reminderText } from "../reminders/copy.ts";
+import { bellIds, reminderId } from "../reminders/rules.ts";
+import { reminders } from "../reminders/state.ts";
 import { formatDate } from "@mrstreamer/core/i18n";
 import { catalogue } from "@mrstreamer/mobile/language";
 import { router, useIsFocused, useLocalSearchParams, useSegments } from "expo-router";

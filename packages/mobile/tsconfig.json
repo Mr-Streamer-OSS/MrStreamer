@@ -12,6 +12,7 @@
     "consent",
     "guide",
     "library",
+    "polyfills.ts",
     "store.ts",
     "telemetry",
     "test"

@@ -1,4 +1,4 @@
-import "./src/bootstrap/polyfills.ts";
+import "@mrstreamer/mobile/polyfills";
 // The saved interface language, set before any screen renders, Connect included.
 import "./src/settings/language.ts";
 import "expo-router/entry";

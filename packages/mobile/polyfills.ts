@@ -1,4 +1,5 @@
-// What the shared rules use that Hermes on iOS lacks or gets wrong, proved by the runtime proof:
+// What the shared rules use that Hermes lacks or gets wrong on iOS and Android, as the iOS app's
+// runtime proof found:
 // Intl.Locale, PluralRules, ListFormat and DisplayNames are missing (catalogue regions, plurals,
 // lists and language names), NumberFormat ignores unit and rounding options (sizes on disk), and
 // Array's toSorted and toReversed are missing. Each installs itself only where it is needed.

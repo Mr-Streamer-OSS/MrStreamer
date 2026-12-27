@@ -165,7 +165,7 @@ vi.mock("react-native", async () => {
   };
 });
 
-vi.mock("../src/bootstrap/polyfills.ts", () => ({}));
+vi.mock("@mrstreamer/mobile/polyfills", () => ({}));
 
 vi.mock("expo-router/entry", () => ({}));
 
