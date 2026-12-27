@@ -26,6 +26,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { MISSING, PAGE_ROUTES, PAGES, SITE } from "./pages.ts";
+import { RELEASES } from "./releases.ts";
 import { INGEST_ROUTE } from "./site-analytics.ts";
 
 const LISTED = Object.fromEntries(PAGES.map(({ address, file }) => [address, file]));
@@ -160,8 +161,6 @@ for (const address of ["/", "/download"]) {
     problems.push(`${file} lacks the script that names the visitor's system.`);
   }
 }
-
-const RELEASES = "https://github.com/Mr-Streamer-OSS/MrStreamer/releases";
 
 const installer = new RegExp(
   `^${RELEASES}/(latest|download/v(\\d+\\.\\d+\\.\\d+)/Mr-Streamer-\\2-[\\w.-]+)$`,

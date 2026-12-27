@@ -1,7 +1,7 @@
 import { type as arkType } from "arktype";
 import { buildFeed } from "../../../packages/contracts/src/update-feed.ts";
 
-const REPOSITORY = "https://github.com/Mr-Streamer-OSS/MrStreamer";
+export const REPOSITORY = "https://github.com/Mr-Streamer-OSS/MrStreamer";
 export const RELEASES = `${REPOSITORY}/releases`;
 const API = "https://api.github.com/repos/Mr-Streamer-OSS/MrStreamer/releases";
 
