@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import type { Download, DownloadFailure } from "@mrstreamer/contracts/downloads";
 import type { TitleRef } from "@mrstreamer/contracts/ondemand";
-import { formatBytes, formatPercent, t } from "@mrstreamer/core/i18n";
+import { formatBytes, formatPercent, percentOf, t } from "@mrstreamer/core/i18n";
 import { episodeLabel } from "@mrstreamer/core/ondemand/names";
 import { Progress } from "../../components/Progress.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -212,7 +212,7 @@ function MovieState({
       );
     case "transferring": {
       const done = transferred(download);
-      const percent = done === null ? null : formatPercent(Math.floor(done * 100) / 100);
+      const percent = done === null ? null : percentOf(done);
 
       return (
         <Button
@@ -407,7 +407,7 @@ export function EpisodeDownloadStatus({ download }: { download: Download | null 
                       .filter(Boolean)
                       .join(" ")
                   : t("Downloading {percent}", {
-                      percent: formatPercent(Math.floor(transferred(download)! * 100) / 100),
+                      percent: percentOf(transferred(download)!),
                     });
 
   return (

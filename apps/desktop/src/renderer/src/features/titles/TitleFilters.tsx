@@ -24,6 +24,7 @@ import { TITLE_LANGUAGES } from "@mrstreamer/core/ondemand/languages";
 import { formatLanguageName, formatNumber, t, type PlainKey } from "@mrstreamer/core/i18n";
 import { Input } from "../../components/ui/input.tsx";
 import { menuItem, menuSurface } from "../../components/ui/menu.ts";
+import { ReadFailure } from "../../components/ui/read-failure.tsx";
 import { queries, subscriptionName, useSubscriptions } from "../../lib/queries.ts";
 import { appError, describeError } from "../../lib/errors.ts";
 import { cn } from "../../lib/utils.ts";
@@ -903,14 +904,13 @@ export function RuleOptionsFailure({ kind }: { kind: TitleKind }) {
   if (!error) return null;
 
   return (
-    <p className="mt-2 text-destructive">
+    <ReadFailure
+      plain
+      role={undefined}
+      className="mt-2 text-destructive"
+      onRetry={() => void available.refetch()}
+    >
       {describeError(error)}{" "}
-      <button
-        className="text-white underline underline-offset-4"
-        onClick={() => void available.refetch()}
-      >
-        {t("Try again")}
-      </button>
-    </p>
+    </ReadFailure>
   );
 }

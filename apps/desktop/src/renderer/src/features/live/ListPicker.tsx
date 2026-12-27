@@ -14,6 +14,7 @@ import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { formatNumber, t } from "@mrstreamer/core/i18n";
 import { sameList, type ChannelList } from "../../app/ui-store.ts";
 import { Input } from "../../components/ui/input.tsx";
+import { ReadFailure } from "../../components/ui/read-failure.tsx";
 import { SearchField } from "../../components/ui/search-field.tsx";
 import { cn } from "../../lib/utils.ts";
 import {
@@ -325,15 +326,15 @@ function ChangedChannels() {
         />
       </button>
       {open && chosen.isError && (
-        <p role="alert" className="flex items-baseline gap-3 px-3 pt-1 text-xs">
+        <ReadFailure
+          plain
+          className="flex items-baseline gap-3 px-3 pt-1 text-xs"
+          action={t("Retry")}
+          actionClassName="flex-none"
+          onRetry={() => void chosen.refetch()}
+        >
           <span className="min-w-0">{t("Couldn't read your changed channels.")}</span>
-          <button
-            onClick={() => void chosen.refetch()}
-            className="flex-none text-white underline underline-offset-4"
-          >
-            {t("Retry")}
-          </button>
-        </p>
+        </ReadFailure>
       )}
       {open && chosen.isSuccess && (
         <ul aria-label={t("Changed channels")} className="flex flex-col gap-0.5 pt-0.5">

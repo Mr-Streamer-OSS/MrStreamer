@@ -3,10 +3,10 @@
 import { X } from "lucide-react";
 import { useState, type Ref } from "react";
 import type { Title } from "@mrstreamer/contracts/ondemand";
+import { hueOf, tmdbSized } from "@mrstreamer/core/artwork";
 import { t } from "@mrstreamer/core/i18n";
 import { useSourceOf } from "../lib/queries.ts";
 import { cn } from "../lib/utils.ts";
-import { hueOf } from "./ChannelLogo.tsx";
 import { Progress } from "./Progress.tsx";
 
 /**
@@ -14,11 +14,6 @@ import { Progress } from "./Progress.tsx";
  * displays. Providers link 600-pixel posters and 1280-pixel backdrops whatever the use.
  */
 const WIDTHS = { thumb: 154, card: 342, wide: 780, full: 1280 } as const;
-
-/** A provider's TMDB link at the width shown; any other link as it is. */
-function sized(url: string, size: keyof typeof WIDTHS): string {
-  return url.replace(/^(https?:\/\/image\.tmdb\.org\/t\/p\/)[^/]+\//, `$1w${WIDTHS[size]}/`);
-}
 
 export function Artwork({
   url,
@@ -41,7 +36,7 @@ export function Artwork({
   if (url && url !== failedUrl) {
     return (
       <img
-        src={sized(url, size)}
+        src={tmdbSized(url, WIDTHS[size])}
         alt=""
         loading="lazy"
         decoding="async"

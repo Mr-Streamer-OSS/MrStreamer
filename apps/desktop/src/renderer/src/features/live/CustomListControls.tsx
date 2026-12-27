@@ -4,25 +4,21 @@
 // line a failed change leaves, with Retry. Menus are UI A's, and keep their keys to themselves.
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Ellipsis, ListPlus, Plus } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
+import { Ellipsis, ListPlus, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { CUSTOM_LIST_NAME_MAX, type CustomList } from "@mrstreamer/contracts/custom-lists";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { t } from "@mrstreamer/core/i18n";
 import { initials } from "../../components/ChannelLogo.tsx";
 import { Button } from "../../components/ui/button.tsx";
+import { CheckRow } from "../../components/ui/check-row.tsx";
 import { Input } from "../../components/ui/input.tsx";
-import { menuItem, menuSurface } from "../../components/ui/menu.ts";
+import { keep, menuItem, menuSurface } from "../../components/ui/menu.ts";
 import { describeError } from "../../lib/errors.ts";
 import { call } from "../../lib/ipc.ts";
 import { cn } from "../../lib/utils.ts";
 import { holds, removeList, useListChange, type ChangeState } from "./custom-lists.ts";
-
-/**
- * Keeps a menu's pointer and keys from the row or page behind it: its popup sits in a portal,
- * whose events still reach the components it was opened from.
- */
-const keep = (event: SyntheticEvent) => event.stopPropagation();
+import { RowMenu } from "./RowMenu.tsx";
 
 /**
  * What a failed change came to, in the window's words, and whether sending it again as it was
@@ -267,126 +263,61 @@ export function ListMenu({
   onNew: () => void;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const [engaged, setEngaged] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const open = useRef(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
-  useEffect(
-    () => () => {
-      if (open.current) onOpenChange?.(false);
-    },
-    [onOpenChange],
-  );
-  useLayoutEffect(() => {
-    if (!engaged || !restoreFocus.current) return;
-    restoreFocus.current = false;
-    triggerRef.current?.focus({ preventScroll: true });
-  }, [engaged]);
-
   const label = t("Lists for {name}", { name: channel.title });
 
-  const triggerClass = cn(
-    "grid size-8 place-items-center rounded-full text-muted-foreground outline-none hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-white/10 data-popup-open:text-white data-popup-open:opacity-100",
-    !shown && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-  );
-
-  if (!engaged) {
-    return (
-      <span onClick={keep} onKeyDown={keep}>
-        <button
-          type="button"
-          aria-label={label}
-          title={t("Lists")}
-          aria-haspopup="menu"
-          aria-expanded={false}
-          onMouseDown={(event) => event.preventDefault()}
-          onPointerEnter={(event) => {
-            if (document.activeElement !== event.currentTarget) setEngaged(true);
-          }}
-          onFocus={() => {
-            restoreFocus.current = true;
-            setEngaged(true);
-          }}
-          onClick={() => {
-            open.current = true;
-            setEngaged(true);
-            setMenuOpen(true);
-            onOpenChange?.(true);
-          }}
-          className={triggerClass}
-        >
-          <ListPlus className="size-4" />
-        </button>
-      </span>
-    );
-  }
-
   return (
-    <span onClick={keep} onKeyDown={keep}>
-      <Menu.Root
-        open={menuOpen}
-        onOpenChange={(next) => {
-          open.current = next;
-          setMenuOpen(next);
-          onOpenChange?.(next);
-        }}
-      >
-        <Menu.Trigger
-          ref={triggerRef}
-          aria-label={label}
-          title={t("Lists")}
-          onMouseDown={(event) => event.preventDefault()}
-          className={triggerClass}
-        >
-          <ListPlus className="size-4" />
-        </Menu.Trigger>
-        <Menu.Portal>
-          <Menu.Positioner side="bottom" align="end" sideOffset={6} className="z-[60]">
-            <Menu.Popup
-              aria-label={label}
-              className={cn(
-                menuSurface,
-                "max-h-[min(60vh,var(--available-height))] w-[15rem] overflow-y-auto text-[0.875rem] text-white",
-              )}
-              onKeyDown={keep}
-              onClick={keep}
-              onMouseDown={keep}
-            >
-              <Menu.Group>
-                <Menu.GroupLabel className="px-2 pt-1 pb-1.5 text-[0.8125rem] text-muted-foreground">
-                  {t("Lists")}
-                </Menu.GroupLabel>
-                {lists.map((list) => (
-                  <Menu.CheckboxItem
-                    key={list.id}
-                    checked={holds(list, channel)}
-                    onCheckedChange={(member) => onSet(list, member)}
-                    className={cn(menuItem, "group/item flex h-9 items-center gap-2.5 px-2")}
-                  >
-                    <span className="grid size-4 flex-none place-items-center rounded-[0.25rem] shadow-[inset_0_0_0_1.5px_rgb(255_255_255/45%)] group-data-checked/item:bg-white group-data-checked/item:shadow-none">
-                      <Menu.CheckboxItemIndicator>
-                        <Check className="size-3 text-black" strokeWidth={3} />
-                      </Menu.CheckboxItemIndicator>
-                    </span>
-                    <span className="min-w-0 truncate">{list.name}</span>
-                  </Menu.CheckboxItem>
-                ))}
-              </Menu.Group>
-              {lists.length > 0 && <Menu.Separator className="mx-1 my-1 h-px bg-white/12" />}
-              <Menu.Item
-                closeOnClick
-                onClick={onNew}
-                className={cn(menuItem, "flex h-9 items-center gap-2.5 px-2")}
+    <RowMenu
+      label={label}
+      title={t("Lists")}
+      icon={ListPlus}
+      popup="menu"
+      shown={shown}
+      onOpenChange={onOpenChange}
+    >
+      {(menu, trigger) => (
+        <Menu.Root {...menu}>
+          <Menu.Trigger {...trigger} />
+          <Menu.Portal>
+            <Menu.Positioner side="bottom" align="end" sideOffset={6} className="z-[60]">
+              <Menu.Popup
+                aria-label={label}
+                className={cn(
+                  menuSurface,
+                  "max-h-[min(60vh,var(--available-height))] w-[15rem] overflow-y-auto text-[0.875rem] text-white",
+                )}
+                onKeyDown={keep}
+                onClick={keep}
+                onMouseDown={keep}
               >
-                <Plus className="size-3.5 flex-none" />
-                {t("New list")}
-              </Menu.Item>
-            </Menu.Popup>
-          </Menu.Positioner>
-        </Menu.Portal>
-      </Menu.Root>
-    </span>
+                <Menu.Group>
+                  <Menu.GroupLabel className="px-2 pt-1 pb-1.5 text-[0.8125rem] text-muted-foreground">
+                    {t("Lists")}
+                  </Menu.GroupLabel>
+                  {lists.map((list) => (
+                    <CheckRow
+                      key={list.id}
+                      checked={holds(list, channel)}
+                      onCheckedChange={(member) => onSet(list, member)}
+                    >
+                      <span className="min-w-0 truncate">{list.name}</span>
+                    </CheckRow>
+                  ))}
+                </Menu.Group>
+                {lists.length > 0 && <Menu.Separator className="mx-1 my-1 h-px bg-white/12" />}
+                <Menu.Item
+                  closeOnClick
+                  onClick={onNew}
+                  className={cn(menuItem, "flex h-9 items-center gap-2.5 px-2")}
+                >
+                  <Plus className="size-3.5 flex-none" />
+                  {t("New list")}
+                </Menu.Item>
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
+      )}
+    </RowMenu>
   );
 }
 

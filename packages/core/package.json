@@ -6,6 +6,7 @@
   "license": "GPL-3.0-only",
   "exports": {
     "./adult": "./src/adult.ts",
+    "./artwork": "./src/artwork.ts",
     "./bitstream": "./src/bitstream.ts",
     "./catalogue/browse": "./src/catalogue/browse.ts",
     "./catalogue/normalize": "./src/catalogue/normalize.ts",
@@ -44,6 +45,7 @@
     "./ondemand/watchlist": "./src/ondemand/watchlist.ts",
     "./playlist/catalogue": "./src/playlist/catalogue.ts",
     "./playlist/catchup": "./src/playlist/catchup.ts",
+    "./playlist/groups": "./src/playlist/groups.ts",
     "./playlist/import": "./src/playlist/import.ts",
     "./playlist/m3u": "./src/playlist/m3u.ts",
     "./provider": "./src/provider.ts",

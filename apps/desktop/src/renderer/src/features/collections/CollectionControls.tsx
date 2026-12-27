@@ -8,7 +8,7 @@
 // A member is the exact source version given as `title`, never every title of the same name.
 import { Menu } from "@base-ui/react/menu";
 import { Check, Ellipsis, ListFilter, ListPlus, Plus } from "lucide-react";
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   COLLECTION_NAME_MAX,
   isManual,
@@ -19,16 +19,14 @@ import {
 import { failedWith } from "@mrstreamer/core/failure";
 import { t } from "@mrstreamer/core/i18n";
 import { Button } from "../../components/ui/button.tsx";
+import { CheckRow } from "../../components/ui/check-row.tsx";
 import { Input } from "../../components/ui/input.tsx";
-import { menuItem, menuSurface } from "../../components/ui/menu.ts";
+import { keep, menuItem, menuSurface } from "../../components/ui/menu.ts";
 import { cn } from "../../lib/utils.ts";
 import { describeError } from "../../lib/errors.ts";
 
 /** Sends one change; resolves once it is stored, rejects when it was not. */
 export type CommitCollection = (change: CollectionChange) => Promise<void>;
-
-/** Keeps a menu's keys and clicks from the row or page behind its portal. */
-const keep = (event: SyntheticEvent) => event.stopPropagation();
 
 /** What a refused change says, and whether sending it again could store it. */
 export interface CollectionProblem {
@@ -786,22 +784,16 @@ export function CollectionMembership({
               onClick={keep}
             >
               {collections.map((collection) => (
-                <Menu.CheckboxItem
+                <CheckRow
                   key={collection.id}
                   disabled={change.saving}
                   checked={memberOf.has(collection.id)}
                   onCheckedChange={(present) =>
                     void change.run({ kind: "member", id: collection.id, title, present })
                   }
-                  className={cn(menuItem, "group/item flex h-9 items-center gap-2.5 px-2")}
                 >
-                  <span className="grid size-4 flex-none place-items-center rounded-[0.25rem] shadow-[inset_0_0_0_1.5px_rgb(255_255_255/45%)] group-data-checked/item:bg-white group-data-checked/item:shadow-none">
-                    <Menu.CheckboxItemIndicator>
-                      <Check className="size-3 text-black" strokeWidth={3} />
-                    </Menu.CheckboxItemIndicator>
-                  </span>
                   <span className="min-w-0 flex-1 truncate">{collection.name}</span>
-                </Menu.CheckboxItem>
+                </CheckRow>
               ))}
               {collections.length > 0 && <Menu.Separator className="mx-1 my-1 h-px bg-white/12" />}
               <Menu.Item

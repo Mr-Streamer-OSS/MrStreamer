@@ -4,7 +4,7 @@
 // no provider lists any more stays, dimmed, until the viewer removes it.
 //   The grid takes the same keys as a collection's. The cross on the selected tile, reached with
 //   Tab after its poster, takes it off the list; no key of its own does.
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
@@ -32,13 +32,10 @@ const useOrder = create<{ sort: WatchlistSort }>(() => ({ sort: "saved" }));
  * page is being read, for the first time or again after the watchlist changed.
  */
 function useWatchlist(sort: WatchlistSort) {
-  const { pages, load } = usePages(sort);
+  const { loaded, byPage, load } = usePages(sort, (page) =>
+    queries.watchlist(sort, page * PAGE, PAGE),
+  );
 
-  const loaded = useQueries({
-    queries: pages.map((page) => queries.watchlist(sort, page * PAGE, PAGE)),
-  });
-
-  const byPage = new Map(pages.map((page, index) => [page, loaded[index]?.data]));
   const first = byPage.get(0);
 
   return {

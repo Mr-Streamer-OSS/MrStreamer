@@ -9,6 +9,7 @@ import { t } from "@mrstreamer/core/i18n";
 import { openDetails } from "../../app/ui-store.ts";
 import { Artwork } from "../../components/TitleArt.tsx";
 import { Button } from "../../components/ui/button.tsx";
+import { ReadFailure } from "../../components/ui/read-failure.tsx";
 import { appError, describeError } from "../../lib/errors.ts";
 import { useSourceOf } from "../../lib/queries.ts";
 import {
@@ -28,15 +29,9 @@ export function useNewEpisodes(enabled: boolean) {
 /** Why the alerts couldn't be read, with Try again. */
 export function NewEpisodesError({ error, retry }: { error: Error; retry: () => void }) {
   return (
-    <p role="alert" className="flex items-baseline gap-3 text-sm text-destructive">
+    <ReadFailure className="flex items-baseline gap-3 text-sm text-destructive" onRetry={retry}>
       {t("New episodes couldn't be read.")} {describeError(appError(error))}
-      <button
-        onClick={retry}
-        className="text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {t("Try again")}
-      </button>
-    </p>
+    </ReadFailure>
   );
 }
 

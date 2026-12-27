@@ -29,6 +29,7 @@ import { Artwork } from "../../components/TitleArt.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { menuSurface } from "../../components/ui/menu.ts";
 import { WindowBar } from "../../components/WindowBar.tsx";
+import { ReadFailure } from "../../components/ui/read-failure.tsx";
 import { useNow } from "../../lib/clock.ts";
 import { useDownloads, watchOffline } from "../../lib/downloads.ts";
 import { appError, describeError } from "../../lib/errors.ts";
@@ -519,14 +520,11 @@ function DownloadRow({
 /** What couldn't be read, with Try again. */
 function Failure({ text, onRetry }: { text: string; onRetry: () => void }) {
   return (
-    <p role="alert" className="mt-3 flex flex-wrap items-baseline gap-x-3 text-sm text-destructive">
+    <ReadFailure
+      className="mt-3 flex flex-wrap items-baseline gap-x-3 text-sm text-destructive"
+      onRetry={onRetry}
+    >
       {text}
-      <button
-        onClick={onRetry}
-        className="text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {t("Try again")}
-      </button>
-    </p>
+    </ReadFailure>
   );
 }

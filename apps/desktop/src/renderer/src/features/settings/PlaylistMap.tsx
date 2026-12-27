@@ -2,9 +2,10 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import type { PlaylistMode, PlaylistOmissionReason } from "@mrstreamer/contracts/playlist";
+import type { PlaylistMode } from "@mrstreamer/contracts/playlist";
 import type { SubscriptionSummary } from "@mrstreamer/contracts/subscription";
-import { formatNumber, type PlainKey, t } from "@mrstreamer/core/i18n";
+import { formatNumber, t } from "@mrstreamer/core/i18n";
+import { PLAYLIST_MODES, PLAYLIST_OMISSIONS } from "@mrstreamer/core/playlist/groups";
 import { Sheet } from "../../components/Sheet.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { SearchField } from "../../components/ui/search-field.tsx";
@@ -16,23 +17,6 @@ import { cn } from "../../lib/utils.ts";
 import { Row } from "./Rows.tsx";
 
 const PAGE = 50;
-
-const MODES = [
-  { mode: "live", label: "Live TV" },
-  { mode: "movie", label: "Movies" },
-  { mode: "series", label: "Series" },
-  { mode: "skip", label: "Skip" },
-] as const satisfies readonly { mode: PlaylistMode; label: PlainKey }[];
-
-/** Why an entry stays out of the lists. */
-const OMISSIONS = {
-  unmapped: "Group needs mapping",
-  "conflicting-groups": "Groups have different mappings",
-  "unsupported-address": "Unsupported stream address",
-  "missing-name": "No title name",
-  "invalid-episode": "No unambiguous episode number",
-  skip: "Skipped by mapping",
-} as const satisfies Record<PlaylistOmissionReason, PlainKey>;
 
 export function PlaylistMap({
   subscription,
@@ -100,7 +84,9 @@ export function PlaylistMap({
                   <span className="min-w-0 truncate">{group.name}</span>
                   <span className="shrink-0">
                     {formatNumber(group.entries)} ·{" "}
-                    {t(MODES.find((each) => each.mode === group.mode)?.label ?? "Unmapped")}
+                    {t(
+                      PLAYLIST_MODES.find((each) => each.mode === group.mode)?.label ?? "Unmapped",
+                    )}
                   </span>
                 </button>
               ))}
@@ -118,7 +104,7 @@ export function PlaylistMap({
               <h2 className="text-xl font-semibold">{picked.name}</h2>
               <fieldset className="mt-4 flex flex-wrap gap-2" disabled={save.isPending}>
                 <legend className="sr-only">{t("Import this group as")}</legend>
-                {MODES.map(({ mode, label }) => (
+                {PLAYLIST_MODES.map(({ mode, label }) => (
                   <Button
                     key={mode}
                     disabled={save.isPending}
@@ -140,7 +126,9 @@ export function PlaylistMap({
                 {picked.samples.map((sample, index) => (
                   <li key={index} className="border-b border-white/10 py-3 text-sm">
                     <p className="break-words">{sample.name}</p>
-                    {sample.reason && <p className="mt-1">{t(OMISSIONS[sample.reason])}</p>}
+                    {sample.reason && (
+                      <p className="mt-1">{t(PLAYLIST_OMISSIONS[sample.reason])}</p>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -216,7 +204,7 @@ export function PlaylistRows({
                 <p className="break-words">{entry.name}</p>
                 <p>
                   {entry.groups.map((group) => group || t("Ungrouped")).join(" · ")} ·{" "}
-                  {t(OMISSIONS[entry.reason])}
+                  {t(PLAYLIST_OMISSIONS[entry.reason])}
                 </p>
               </li>
             ))}
