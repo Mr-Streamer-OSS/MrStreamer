@@ -69,6 +69,8 @@ interface Entry {
   readonly source: GuideOrigin | undefined;
   part?: Part;
   generation: Generation | null;
+  /** When the provider last answered that it has no guide, fresh for FRESH. */
+  noneAt: number;
   failedAt: number;
   refresh?: Promise<void>;
   refreshAbort?: AbortController;
@@ -175,15 +177,23 @@ export function createGuide(
     now() - g.fetchedAt <= MAX_AGE &&
     g.fetchedAt - now() <= 600_000;
 
+  const freshNone = (at: number) => at !== -Infinity && now() - at < FRESH && at - now() <= 600_000;
+
   const status = (key: string) => state.get().get(key) ?? EMPTY;
 
   const update = (key: string, change: Partial<GuideStatus> = {}) => {
-    const g = entries.get(key)?.generation ?? null;
+    const entry = entries.get(key);
+    const g = entry?.generation ?? null;
+
+    const fresh =
+      (usable(g) && g !== null && now() - g.fetchedAt < FRESH) ||
+      (entry !== undefined && freshNone(entry.noneAt));
+
     state.set(
       new Map(state.get()).set(key, {
         ...status(key),
         fetchedAt: g?.fetchedAt ?? null,
-        stale: !usable(g) || (g !== null && now() - g.fetchedAt >= FRESH),
+        stale: !fresh,
         ...change,
       }),
     );
@@ -382,29 +392,34 @@ export function createGuide(
 
         if (request.kind === "none") {
           // Only an authoritative provider answer clears availability.
-          native.revoke(key);
+          if (entry.generation !== null || entry.noneAt === -Infinity) {
+            native.revoke(key);
 
-          if (!(await native.forget(key))) throw new GuideFault("disk");
+            if (!(await native.forget(key))) throw new GuideFault("disk");
 
-          if (!stands(key, entry)) return;
+            if (!stands(key, entry)) return;
 
-          try {
-            entry.activation = await native.attach(key, source.revision);
-          } catch {
-            if (stands(key, entry)) {
-              cancelEntry(entry);
-              entries.delete(key);
-              attachFailedAt.set(key, now());
-              update(key, { availability: "none", activity: "idle", error: "unavailable" });
+            try {
+              entry.activation = await native.attach(key, source.revision);
+            } catch {
+              if (stands(key, entry)) {
+                cancelEntry(entry);
+                entries.delete(key);
+                attachFailedAt.set(key, now());
+                update(key, { availability: "none", activity: "idle", error: "unavailable" });
+              }
+
+              return;
             }
 
-            return;
+            if (!stands(key, entry)) return;
+            entry.generation = null;
+            invalidate(entry);
           }
 
-          if (!stands(key, entry)) return;
-          entry.generation = null;
-          invalidate(entry);
-          update(key, { availability: "none" });
+          entry.noneAt = now();
+          entry.failedAt = -Infinity;
+          update(key, { availability: "none", error: null });
 
           return;
         }
@@ -425,6 +440,7 @@ export function createGuide(
 
         if (result.kind === "ok") {
           entry.generation = result.value;
+          entry.noneAt = -Infinity;
 
           // An external guide can now answer channels another guide answered before.
           if (externals.has(key)) withdrawAll();
@@ -691,6 +707,7 @@ export function createGuide(
             activation: value.activation,
             source: undefined,
             generation: value.activation.generation,
+            noneAt: -Infinity,
             failedAt: -Infinity,
             jobs: new Set(),
           };
@@ -726,6 +743,7 @@ export function createGuide(
           activating: true,
           source,
           generation: before.generation,
+          noneAt: -Infinity,
           failedAt: -Infinity,
           jobs: new Set(),
           ...defined({ part: before.part }),
@@ -747,6 +765,7 @@ export function createGuide(
           activation,
           source,
           generation: activation.generation,
+          noneAt: -Infinity,
           failedAt: -Infinity,
           jobs: new Set(),
         };

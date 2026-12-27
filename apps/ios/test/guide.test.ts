@@ -1070,6 +1070,104 @@ describe("guide control and publication lifecycle", () => {
     }
   });
 
+  it("stops polling and re-attaching a no-guide provider every foreground minute", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(at);
+    const { native, control } = guideFixture();
+    let requests = 0;
+
+    let reply:
+      { kind: "none" } | { kind: "request"; url: string; headers: Record<string, string> } = {
+      kind: "none",
+    };
+
+    const playlist: Source = {
+      ...source,
+      login: [],
+      provider: {
+        ...source.provider,
+        liveGuideRequest: async () => {
+          requests++;
+
+          return reply;
+        },
+      },
+    };
+
+    const owner = createGuide(
+      () => native,
+      Date.now,
+      (id) => (id === "a" ? playlist : undefined),
+    );
+
+    const forget = vi.spyOn(native, "forget");
+    const attach = vi.spyOn(native, "attach");
+
+    try {
+      await owner.attach("a");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(requests).toBe(1);
+      expect(forget).toHaveBeenCalledTimes(1);
+      expect(attach).toHaveBeenCalledTimes(2);
+      expect(owner.status("a")).toMatchObject({
+        availability: "none",
+        activity: "idle",
+        error: null,
+      });
+
+      let sawLoading = false;
+
+      const stop = owner.subscribe(() => {
+        if (owner.status("a").activity === "loading") sawLoading = true;
+      });
+
+      try {
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        owner.foreground();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(requests).toBe(1);
+        expect(forget).toHaveBeenCalledTimes(1);
+        expect(attach).toHaveBeenCalledTimes(2);
+        expect(sawLoading).toBe(false);
+        expect(owner.status("a")).toMatchObject({
+          availability: "none",
+          activity: "idle",
+          stale: false,
+          error: null,
+        });
+
+        // After the 6-hour freshness window, it checks once without re-erasing the empty guide.
+        await vi.advanceTimersByTimeAsync(6 * 3600_000);
+        expect(requests).toBe(2);
+        expect(forget).toHaveBeenCalledTimes(1);
+        expect(attach).toHaveBeenCalledTimes(2);
+
+        // It does not spin again on the following minute ticks.
+        sawLoading = false;
+        await vi.advanceTimersByTimeAsync(2 * 60_000);
+        expect(requests).toBe(2);
+        expect(sawLoading).toBe(false);
+
+        // An explicit refresh still checks immediately and can adopt a newly added guide.
+        reply = { kind: "request", url: "https://fixture.test/guide", headers: {} };
+        control.prepare = async () => ({ kind: "ok", value: { kind: "candidate", id: "added" } });
+        await owner.refresh("a");
+        expect(requests).toBe(3);
+        expect(owner.status("a")).toMatchObject({
+          availability: "available",
+          activity: "idle",
+          stale: false,
+          error: null,
+        });
+      } finally {
+        stop();
+      }
+    } finally {
+      owner.background();
+      vi.useRealTimers();
+    }
+  });
+
   it("retries a background-cancelled cold refresh on foreground without a failure backoff", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(at);

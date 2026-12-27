@@ -982,6 +982,7 @@ function TvVolume() {
       </View>
       <View
         style={styles.scrub}
+        pointerEvents="box-only"
         onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width || 1)}
         accessible
         accessibilityRole="adjustable"
@@ -994,10 +995,10 @@ function TvVolume() {
         testID="watch-tv-volume"
         {...responder.panHandlers}
       >
-        <View style={styles.rail}>
+        <View pointerEvents="none" style={styles.rail}>
           <View style={[styles.filled, { width: `${level * 100}%` }]} />
         </View>
-        <View style={[styles.knob, { left: level * width - 7 }]} />
+        <View pointerEvents="none" style={[styles.knob, { left: level * width - 7 }]} />
       </View>
     </View>
   );
@@ -1250,6 +1251,7 @@ function Scrubber() {
       </Text>
       <View
         style={styles.scrub}
+        pointerEvents="box-only"
         onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width || 1)}
         accessible
         accessibilityRole="adjustable"
@@ -1264,10 +1266,10 @@ function Scrubber() {
         testID="watch-scrubber"
         {...responder.panHandlers}
       >
-        <View style={styles.rail}>
+        <View pointerEvents="none" style={styles.rail}>
           <View style={[styles.filled, { width: `${fraction * 100}%` }]} />
         </View>
-        <View style={[styles.knob, { left: fraction * width - 7 }]} />
+        <View pointerEvents="none" style={[styles.knob, { left: fraction * width - 7 }]} />
       </View>
       <Text style={styles.time} testID="watch-left">
         {length > 0 ? `-${clockOf(length - at)}` : ""}
