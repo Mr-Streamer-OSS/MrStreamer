@@ -74,6 +74,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { t } from "@mrstreamer/core/i18n";
 import { fileDisk, transfer, type Disk, type TransferOutcome } from "../downloads/transfer.ts";
@@ -100,7 +101,17 @@ const SAVE_MS = 5000;
 
 /** The most a picture kept for a download may be. */
 const ARTWORK_BYTES = 8 * 1024 * 1024;
-const ARTWORK_MS = 20_000;
+
+/** How long a picture may send nothing once its turn has come, and how long it may take in all. */
+const ARTWORK_STALL_MS = 20_000;
+const ARTWORK_MS = 5 * 60_000;
+
+/** How many pictures one host is asked for at a time: a series queued at once has hundreds. */
+const ARTWORK_AT_ONCE = 2;
+
+/** How much of the pictures answered last stays at hand for the next download, and for how long. */
+const ARTWORK_SHARED_BYTES = 2 * ARTWORK_BYTES;
+const ARTWORK_SHARED_MS = 60_000;
 const ID = /^[0-9a-f-]{36}$/;
 
 export interface DownloadsDeps {
@@ -193,6 +204,17 @@ export class Downloads extends Context.Service<
   static readonly layer = (deps: DownloadsDeps) => Layer.effect(Downloads, make(deps));
 }
 
+interface Picture {
+  readonly bytes: Uint8Array;
+  readonly type: string;
+}
+
+/** A picture asked for, and the downloads waiting for it. */
+interface AskedPicture {
+  readonly wanted: Set<string>;
+  readonly answer: Promise<Picture | null>;
+}
+
 /** The transfer under way. */
 interface Active {
   readonly id: string;
@@ -264,7 +286,13 @@ function make(deps: DownloadsDeps) {
     const missing = new Set<string>();
     let active: Active | null = null;
     let ended = 0;
+    /** Pictures being written into a download's folder, which a removal or a move waits for. */
     const artworkWork = new Map<string, Promise<void>>();
+    /** Pictures by address: waiting or on their way, and those answered last, latest used last. */
+    const askedPictures = new Map<string, AskedPicture>();
+    const answeredPictures = new Map<string, Picture>();
+    let forgetting: NodeJS.Timeout | undefined;
+    const artworkLines = new Map<string, Semaphore.Semaphore>();
     let closing = false;
     const removing = new Set<string>();
 
@@ -1448,12 +1476,7 @@ function make(deps: DownloadsDeps) {
             write(record);
           });
           yield* Effect.forkIn(
-            Effect.promise(() => {
-              const work = keepArtwork(record.id, kept.artwork);
-              artworkWork.set(record.id, work);
-
-              return work.finally(() => artworkWork.delete(record.id));
-            }),
+            Effect.promise(() => keepArtwork(record.id, kept.artwork)),
             scope,
           );
           tell();
@@ -1725,66 +1748,155 @@ function make(deps: DownloadsDeps) {
       id: string,
       urls: { readonly poster: string | null; readonly wide: string | null },
     ): Promise<void> {
-      const kept: Partial<Record<DownloadArtwork, string>> = {};
-
       for (const artwork of ["poster", "wide"] as const) {
         const url = urls[artwork];
 
         if (!url || !/^https?:\/\//.test(url)) continue;
-        const picture = await fetchPicture(url).catch(() => null);
+        const picture = await pictureFor(id, url);
 
-        if (!picture || !records.has(id) || removing.has(id)) continue;
+        if (picture) await keepPicture(id, artwork, picture);
+      }
+    }
 
+    async function keepPicture(
+      id: string,
+      artwork: DownloadArtwork,
+      { bytes, type }: Picture,
+    ): Promise<void> {
+      // A move takes what the folder holds as it starts: the picture goes where the copy ends up.
+      for (let move = moving.get(id); move; move = moving.get(id)) {
+        await move.settled.catch(() => {});
+      }
+
+      if (!wantsArtwork(id)) return;
+
+      const work = (async () => {
         try {
           await mkdir(folderOf(id), { recursive: true });
-          await writeFile(join(folderOf(id), artwork), picture.bytes);
-          kept[artwork] = picture.type;
+          await writeFile(join(folderOf(id), artwork), bytes);
+          update(id, (latest) => ({
+            ...latest,
+            about: { ...latest.about, [artwork]: type } satisfies About,
+          }));
         } catch {
-          // Without it, the copy shows its name.
+          // Fetched again by nothing: the copy shows its name.
         }
-      }
+      })();
 
-      if (Object.keys(kept).length === 0) return;
-
-      try {
-        update(id, (latest) => ({
-          ...latest,
-          about: { ...latest.about, ...kept } satisfies About,
-        }));
-      } catch {
-        // Fetched again by nothing: the copy shows its name.
-      }
-
+      artworkWork.set(id, work);
+      await work;
+      artworkWork.delete(id);
       tell();
     }
 
-    async function fetchPicture(
-      url: string,
-    ): Promise<{ readonly bytes: Uint8Array; readonly type: string } | null> {
-      const response = await fetchArtwork(url, {
-        headers: { "User-Agent": deps.userAgent },
-        signal: AbortSignal.timeout(ARTWORK_MS),
+    function wantsArtwork(id: string): boolean {
+      return records.has(id) && !removing.has(id);
+    }
+
+    /** The picture at an address, asked for once for all the downloads that show it. */
+    async function pictureFor(id: string, url: string): Promise<Picture | null> {
+      // A request that failed was its own download's try. Those that waited for it ask again, all
+      // together, a few times at most.
+      for (let tries = 0; tries < 3; tries++) {
+        const answered = answeredPictures.get(url);
+
+        if (answered) {
+          remember(url, answered);
+
+          return answered;
+        }
+
+        const known = askedPictures.get(url);
+        known?.wanted.add(id);
+        const picture = await (known ?? askPicture(id, url)).answer;
+
+        if (picture || !known) return picture;
+      }
+
+      return null;
+    }
+
+    /**
+     * Asks a host for a picture once its turn comes. A line that carries hundreds at once finishes
+     * none in time, and leaves the video next to nothing.
+     */
+    function askPicture(id: string, url: string): AskedPicture {
+      const host = hostOf(url);
+      const line = artworkLines.get(host) ?? Semaphore.makeUnsafe(ARTWORK_AT_ONCE);
+      artworkLines.set(host, line);
+      const wanted = new Set([id]);
+
+      const answer = Effect.runPromise(
+        line.withPermit(
+          Effect.promise(async () =>
+            // Those waiting for it may all have been removed since.
+            closing || ![...wanted].some(wantsArtwork) ? null : fetchPicture(url).catch(() => null),
+          ),
+        ),
+      ).then((picture) => {
+        askedPictures.delete(url);
+
+        if (picture) remember(url, picture);
+
+        return picture;
       });
 
-      const type = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+      const asked = { wanted, answer };
+      askedPictures.set(url, asked);
 
-      if (!response.ok || !type.startsWith("image/") || !response.body) {
-        void response.body?.cancel().catch(() => {});
+      return asked;
+    }
 
-        return null;
+    function remember(url: string, picture: Picture) {
+      answeredPictures.delete(url);
+      answeredPictures.set(url, picture);
+      let held = 0;
+
+      for (const { bytes } of answeredPictures.values()) held += bytes.length;
+
+      for (const [oldest, { bytes }] of answeredPictures) {
+        if (held <= ARTWORK_SHARED_BYTES) break;
+        answeredPictures.delete(oldest);
+        held -= bytes.length;
       }
 
-      const parts: Uint8Array[] = [];
-      let length = 0;
+      clearTimeout(forgetting);
+      forgetting = setTimeout(() => answeredPictures.clear(), ARTWORK_SHARED_MS).unref();
+    }
 
-      for await (const part of response.body) {
-        length += part.length;
+    async function fetchPicture(url: string): Promise<Picture | null> {
+      const silent = new AbortController();
+      const stalled = setTimeout(() => silent.abort(), ARTWORK_STALL_MS);
 
-        if (length > ARTWORK_BYTES) return null;
-        parts.push(part);
+      try {
+        const response = await fetchArtwork(url, {
+          headers: { "User-Agent": deps.userAgent },
+          signal: AbortSignal.any([silent.signal, AbortSignal.timeout(ARTWORK_MS)]),
+        });
+
+        const type = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+
+        if (!response.ok || !type.startsWith("image/") || !response.body) {
+          void response.body?.cancel().catch(() => {});
+
+          return null;
+        }
+
+        const parts: Uint8Array[] = [];
+        let length = 0;
+
+        for await (const part of response.body) {
+          stalled.refresh();
+          length += part.length;
+
+          if (length > ARTWORK_BYTES) return null;
+          parts.push(part);
+        }
+
+        return { bytes: Buffer.concat(parts), type };
+      } finally {
+        clearTimeout(stalled);
       }
-
-      return { bytes: Buffer.concat(parts), type };
     }
   });
 }

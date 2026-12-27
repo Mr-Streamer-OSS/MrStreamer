@@ -81,6 +81,7 @@ async function app(
   disk?: Disk,
   tmdb?: FakeTmdb,
   observeTransfer?: OperationObserver,
+  fetchPicture = pictures,
 ) {
   const runtime = runtimeFor(
     mainLayer({
@@ -89,7 +90,7 @@ async function app(
       ffmpeg: "ffmpeg",
       ffprobe: "ffprobe",
       downloads: {
-        fetch: pictures,
+        fetch: fetchPicture,
         ...defined({ disk, observeTransfer }),
       },
     }),
@@ -117,10 +118,11 @@ async function connected(
   options: FakeProviderOptions = {},
   disk?: Disk,
   observeTransfer?: OperationObserver,
+  fetchPicture?: typeof fetch,
 ) {
   const provider = await fakeProvider({ maxConnections: 1, slotReleaseMs: 50, ...options });
   const dataDir = await tempDir();
-  const started = await app(dataDir, disk, undefined, observeTransfer);
+  const started = await app(dataDir, disk, undefined, observeTransfer, fetchPicture);
   const saved = await started.subscriptions.add(demoLogin(provider));
   await started.onDemand.refresh(saved.id);
 
@@ -246,6 +248,119 @@ async function read(url: string, start: number): Promise<number> {
 function useMovedClock() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   onTestFinished(() => void vi.useRealTimers());
+}
+
+/**
+ * A picture host that answers nothing by itself: a test answers each request in turn, a body bit
+ * by bit when it likes. Its time limits run on the moved clock.
+ */
+function pictureHost() {
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((wait) => {
+    const over = new AbortController();
+    setTimeout(() => over.abort(new DOMException("Timed out", "TimeoutError")), wait);
+
+    return over.signal;
+  });
+  onTestFinished(() => void vi.mocked(AbortSignal.timeout).mockRestore());
+
+  const requests: {
+    readonly url: string;
+    open: boolean;
+    send(text: string): void;
+    end(): void;
+    refuse(): void;
+  }[] = [];
+
+  let most = 0;
+
+  const answer: typeof fetch = (input, init) =>
+    new Promise((resolve, reject) => {
+      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+      const body = writable.getWriter();
+      const response = new Response(readable, { headers: { "Content-Type": "image/png" } });
+
+      const over = (cause: unknown) => {
+        request.open = false;
+        reject(cause);
+        void body.abort(cause).catch(() => {});
+      };
+
+      const request = {
+        url: String(input),
+        open: true,
+        send: (text: string) => {
+          resolve(response);
+          void body.write(Buffer.from(text)).catch(() => {});
+        },
+        end: () => {
+          request.open = false;
+          request.send(`picture of ${request.url}`);
+          void body.close().catch(() => {});
+        },
+        refuse: () => over(new TypeError("fetch failed")),
+      };
+
+      requests.push(request);
+      most = Math.max(most, requests.filter((each) => each.open).length);
+      init?.signal?.addEventListener("abort", () => over(init.signal?.reason), { once: true });
+    });
+
+  return {
+    fetch: answer,
+    asked: () => requests.map((request) => request.url),
+    /** The most requests that were open together. */
+    most: () => most,
+    open: () => requests.filter((request) => request.open),
+    /** Waits for a request of `url` still open, and gives it. */
+    request: (url: string) =>
+      vi.waitFor(() => {
+        const found = requests.find((request) => request.open && request.url === url);
+
+        if (!found) throw new Error(`${url} isn't asked for`);
+
+        return found;
+      }),
+    /** Waits until `count` requests are open, and gives them. */
+    requests: (count: number) =>
+      vi.waitFor(() => {
+        const open = requests.filter((request) => request.open);
+        expect(open).toHaveLength(count);
+
+        return open;
+      }),
+    /** Answers every request, those asked for meanwhile too, until `done`. */
+    answerUntil: async (done: () => Promise<boolean>) => {
+      await vi.waitFor(
+        async () => {
+          for (const request of requests) if (request.open) request.end();
+          expect(await done()).toBe(true);
+        },
+        { timeout: LONG },
+      );
+    },
+  };
+}
+
+/** The first `count` episodes of the long series, whose poster is one address they all share. */
+function longSeason(provider: FakeProvider, subscriptionId: string, count: number) {
+  const series = provider.titles.series.find((each) =>
+    each.name.startsWith("TEST | Long-running"),
+  )!;
+
+  return {
+    poster: `https://image.example/s/${series.id}.jpg`,
+    episodes: series.seasons[0]!.slice(0, count).map((file, index) => ({
+      still: `https://image.example/e/${file.id}.jpg`,
+      ref: {
+        kind: "episode",
+        subscriptionId,
+        id: String(file.id),
+        seriesId: String(series.id),
+        season: 1,
+        episode: index + 1,
+      } satisfies TitleRef,
+    })),
+  };
 }
 
 /** The film's address on the playlist host: a secret in its path, as a provider's login is. */
@@ -1469,6 +1584,182 @@ describe.skipIf(!hasTools)("downloads", () => {
     const artwork = await again.downloads.artwork(saved.id, "poster");
     expect(await readFile(artwork!.path)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     await again.quit();
+  });
+
+  describe("pictures", () => {
+    /** The first episodes of a long series, queued, with a picture host a test answers for. */
+    async function season(count: number) {
+      const host = pictureHost();
+
+      const started = await connected({ longSeries: true }, undefined, undefined, host.fetch);
+
+      const { poster, episodes } = longSeason(started.provider, started.subscriptionId, count);
+      const ids: string[] = [];
+
+      for (const each of episodes) ids.push((await started.downloads.add(each.ref)).id);
+
+      /** Each queued episode's pictures as the list has them, in the order they were queued. */
+      const shown = async () => {
+        const { items } = await started.downloads.list();
+
+        return ids.map((id) => {
+          const item = items.find((each) => each.id === id);
+
+          return item && [item.posterUrl !== null, item.wideUrl !== null];
+        });
+      };
+
+      return { ...started, host, poster, stills: episodes.map((each) => each.still), ids, shown };
+    }
+
+    it("asks for a series' shared poster once and a few pictures at a time, and keeps them all", async () => {
+      const { host, poster, stills, ids, shown, downloads } = await season(12);
+      await host.answerUntil(async () => (await shown()).every((each) => each?.[0] && each[1]));
+      expect(host.asked().toSorted()).toEqual([poster, ...stills].toSorted());
+      expect(host.most()).toBeLessThanOrEqual(4);
+
+      for (const [index, id] of ids.entries()) {
+        for (const [artwork, url] of [
+          ["poster", poster],
+          ["wide", stills[index]],
+        ] as const) {
+          const kept = await downloads.artwork(id, artwork);
+          expect(await readFile(kept!.path, "utf8")).toBe(`picture of ${url}`);
+        }
+      }
+    });
+
+    it("keeps pictures however long they wait or take, but not one that goes silent", async () => {
+      useMovedClock();
+      const { host, poster, stills, shown } = await season(4);
+      (await host.request(poster)).end();
+      const [slow, silent] = await host.requests(2);
+
+      // Slow, not silent: three quarters of a minute in all, while another says nothing.
+      for (let part = 0; part < 3; part++) {
+        slow!.send("part ");
+        await vi.advanceTimersByTimeAsync(15_000);
+      }
+
+      slow!.end();
+      await host.answerUntil(async () => host.asked().length === 5 && host.open().length === 0);
+      await vi.waitFor(async () =>
+        expect(await shown()).toEqual(stills.map((still) => [true, still !== silent!.url])),
+      );
+    });
+
+    it("costs only its own download the poster when a shared request fails", async () => {
+      const { host, poster, shown } = await season(3);
+      (await host.request(poster)).refuse();
+      await host.answerUntil(async () => (await shown()).every((each) => each?.[1]));
+      expect(await shown()).toEqual([
+        [false, true],
+        [true, true],
+        [true, true],
+      ]);
+      expect(host.asked().filter((url) => url === poster)).toHaveLength(2);
+    });
+
+    it("cancels downloads without waiting for their pictures, and asks for none still in line", async () => {
+      const { host, poster, stills, ids, shown, downloads, dataDir } = await season(5);
+      (await host.request(poster)).end();
+      const [held, other] = await host.requests(2);
+      const waiting = stills.findIndex((still) => still !== held!.url && still !== other!.url);
+      const fetching = stills.indexOf(held!.url);
+      await downloads.remove(ids[fetching]!);
+      await downloads.remove(ids[waiting]!);
+      await host.answerUntil(async () => (await shown()).every((each) => !each || each[1]));
+      expect(await shown()).toEqual(
+        ids.map((_, index) => (index === fetching || index === waiting ? undefined : [true, true])),
+      );
+      expect(host.asked()).not.toContain(stills[waiting]);
+      const folders = await readdir(join(dataDir, "downloads"));
+      expect(folders.toSorted()).toEqual(
+        ids.filter((_, index) => index !== fetching && index !== waiting).toSorted(),
+      );
+    });
+
+    it("fetches the pictures of a download cancelled before they came when it is added again", async () => {
+      const { host, poster, ids, downloads, find, provider, subscriptionId } = await season(1);
+      const cancelled = await host.request(poster);
+      await downloads.remove(ids[0]!);
+      cancelled.end();
+      const [first] = longSeason(provider, subscriptionId, 1).episodes;
+      const again = await downloads.add(first!.ref);
+      await host.answerUntil(async () => (await find(again.id))?.wideUrl !== null);
+      expect(await find(again.id)).toMatchObject({
+        posterUrl: expect.any(String),
+        wideUrl: expect.any(String),
+      });
+    });
+
+    it("quits without waiting for pictures, and asks for no more", async () => {
+      const { host, poster, quit } = await season(5);
+      (await host.request(poster)).end();
+      const held = await host.requests(2);
+      const asked = host.asked();
+      await quit();
+
+      for (const request of held) request.end();
+
+      // Time for the next in line to be asked for, were it still to have its turn.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(host.asked()).toEqual(asked);
+    });
+
+    it("puts a picture that comes during a move into the copy's new folder", async () => {
+      const { host, poster, stills, ids, find, shown, downloads } = await season(1);
+      const [id] = ids;
+      await vi.waitFor(async () => expect((await find(id!))?.status.kind).toBe("complete"), {
+        timeout: LONG,
+      });
+      const destination = await tempDir();
+      await downloads.setFolder(destination);
+      const copying = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+
+      const pipeline = vi.spyOn(streams, "pipeline").mockImplementationOnce(async (...args) => {
+        copying.resolve();
+        await release.promise;
+
+        return actualStreams.pipeline(...args);
+      });
+
+      onTestFinished(() => void pipeline.mockRestore());
+      const moving = downloads.bulk([id!], "move");
+      await copying.promise;
+      (await host.request(poster)).end();
+      // Time for it to be written into the folder that is being copied, were it not to wait.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      release.resolve();
+      expect(await moving).toEqual({ succeeded: [id], failed: [] });
+      (await host.request(stills[0]!)).end();
+      await vi.waitFor(async () => expect(await shown()).toEqual([[true, true]]));
+      const kept = await downloads.artwork(id!, "poster");
+      expect(kept!.path.startsWith(destination + sep)).toBe(true);
+      expect(await readFile(kept!.path, "utf8")).toBe(`picture of ${poster}`);
+    });
+
+    it("leaves out a picture the disk has no room for, and keeps the rest", async () => {
+      const writing = vi.spyOn(files, "writeFile").mockImplementation(async (path, ...rest) => {
+        if (String(path).endsWith("poster")) {
+          throw Object.assign(new Error("No space left"), { code: "ENOSPC" });
+        }
+
+        return actualFiles.writeFile(path, ...rest);
+      });
+
+      onTestFinished(() => void writing.mockRestore());
+      const { host, ids, shown, find } = await season(2);
+      await host.answerUntil(async () => (await shown()).every((each) => each?.[1]));
+      expect(await shown()).toEqual([
+        [false, true],
+        [false, true],
+      ]);
+      await vi.waitFor(async () => expect((await find(ids[1]!))?.status.kind).toBe("complete"), {
+        timeout: LONG,
+      });
+    });
   });
 
   it("keeps the selected folder across relaunch and rejects missing folders", async () => {
