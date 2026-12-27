@@ -200,7 +200,6 @@ jobs:
         with:
           part: check
           build: "false"
-          report-name: ${{ needs.plan.outputs.version }}
 
   test:
     name: Release test
@@ -361,16 +360,7 @@ jobs:
       - name: Check bundled media features and decode fixtures
         # Check cached binaries too; a flag in the build script is not proof of decoding.
         run: |
-          if [[ -f scripts/verify-ffmpeg.ts ]]; then
-            node scripts/verify-ffmpeg.ts ${{ matrix.target }} > "$RUNNER_TEMP/ffmpeg-codecs.json"
-          else
-            # An older nightly keeps its original segment check. Modern sources must have the
-            # full decoder proof; promoting an older source as 0.0.16 cannot bypass it.
-            node -e 'if (!/^0[.]0[.]([0-9]|1[0-5])(-|$)/.test(require("./package.json").version)) throw new Error("Missing bundled decoder verification")'
-            muxers=$(vendor/ffmpeg/${{ matrix.target }}/ffmpeg -hide_banner -muxers)
-            grep -qw segment <<<"$muxers"
-            echo '{"target":"${{ matrix.target }}","legacySegmentOnly":true}' > "$RUNNER_TEMP/ffmpeg-codecs.json"
-          fi
+          node scripts/verify-ffmpeg.ts ${{ matrix.target }} > "$RUNNER_TEMP/ffmpeg-codecs.json"
           cat "$RUNNER_TEMP/ffmpeg-codecs.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -464,12 +454,8 @@ jobs:
           ditto "$mount/Mr. Streamer.app" "/Applications/Mr. Streamer.app"
           hdiutil detach "$mount"
           node test/e2e/packaged-app.ts "/Applications/Mr. Streamer.app/Contents/MacOS/Mr. Streamer" -- --use-mock-keychain
-          if [[ -f test/e2e/analytics-options.ts ]]; then
-            MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/mac-arm64/ffmpeg" MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-mac" \
-              node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" "/Applications/Mr. Streamer.app/Contents/MacOS/Mr. Streamer"
-          else
-            node -e 'if (!/^0[.]0[.]([0-9]|1[0-5])(-|$)/.test(require("./package.json").version)) throw new Error("Missing native telemetry verifier"); console.log("Historical source predates native telemetry acceptance")'
-          fi
+          MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/mac-arm64/ffmpeg" MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-mac" \
+            node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" "/Applications/Mr. Streamer.app/Contents/MacOS/Mr. Streamer"
 
       - name: Smoke test the installed app on Linux
         if: runner.os == 'Linux'
@@ -478,14 +464,10 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libfuse2t64 ./dist/*.deb
           xvfb-run -a node test/e2e/packaged-app.ts "/opt/Mr. Streamer/mrstreamer" -- --no-sandbox
           xvfb-run -a node test/e2e/packaged-app.ts dist/*.AppImage -- --no-sandbox
-          if [[ -f test/e2e/analytics-options.ts ]]; then
-            MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-deb" \
-              xvfb-run -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" "/opt/Mr. Streamer/mrstreamer"
-            MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-appimage" \
-              xvfb-run -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" dist/*.AppImage
-          else
-            node -e 'if (!/^0[.]0[.]([0-9]|1[0-5])(-|$)/.test(require("./package.json").version)) throw new Error("Missing native telemetry verifier"); console.log("Historical source predates native telemetry acceptance")'
-          fi
+          MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-deb" \
+            xvfb-run -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" "/opt/Mr. Streamer/mrstreamer"
+          MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-appimage" \
+            xvfb-run -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" dist/*.AppImage
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -580,16 +562,7 @@ jobs:
           cat vendor/ffmpeg/win-x64/README.txt
       - name: Check bundled media features and decode fixtures
         run: |
-          if [[ -f scripts/verify-ffmpeg.ts ]]; then
-            node scripts/verify-ffmpeg.ts win-x64 > "$RUNNER_TEMP/ffmpeg-codecs.json"
-          else
-            # An older nightly keeps its original segment check. Modern sources must have the
-            # full decoder proof; promoting an older source as 0.0.16 cannot bypass it.
-            node -e 'if (!/^0[.]0[.]([0-9]|1[0-5])(-|$)/.test(require("./package.json").version)) throw new Error("Missing bundled decoder verification")'
-            muxers=$(vendor/ffmpeg/win-x64/ffmpeg -hide_banner -muxers)
-            grep -qw segment <<<"$muxers"
-            echo '{"target":"win-x64","legacySegmentOnly":true}' > "$RUNNER_TEMP/ffmpeg-codecs.json"
-          fi
+          node scripts/verify-ffmpeg.ts win-x64 > "$RUNNER_TEMP/ffmpeg-codecs.json"
           cat "$RUNNER_TEMP/ffmpeg-codecs.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -622,18 +595,13 @@ jobs:
           Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
           node test/e2e/packaged-app.ts "$env:LOCALAPPDATA\Programs\mrstreamer\Mr. Streamer.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (Test-Path 'test/e2e/analytics-options.ts') {
-            $env:MR_STREAMER_FFMPEG = "$PWD\vendor\ffmpeg\win-x64\ffmpeg.exe"
-            $env:MR_STREAMER_VERIFICATION_OUTPUT = "$env:RUNNER_TEMP\analytics-nsis"
-            node test/e2e/analytics-app.ts --expected-version="$env:VERSION" --expected-source="$env:SHA" "$env:LOCALAPPDATA\Programs\mrstreamer\Mr. Streamer.exe"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $env:MR_STREAMER_VERIFICATION_OUTPUT = "$env:RUNNER_TEMP\analytics-windows-retry"
-            node test/e2e/analytics-app.ts --native-telemetry --native-case=windows-retry --expected-version="$env:VERSION" --expected-source="$env:SHA" "$env:LOCALAPPDATA\Programs\mrstreamer\Mr. Streamer.exe"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
-            node -e 'if (!/^0[.]0[.]([0-9]|1[0-5])(-|$)/.test(require("./package.json").version)) throw new Error("Missing native telemetry verifier"); console.log("Historical source predates native telemetry acceptance")'
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          $env:MR_STREAMER_FFMPEG = "$PWD\vendor\ffmpeg\win-x64\ffmpeg.exe"
+          $env:MR_STREAMER_VERIFICATION_OUTPUT = "$env:RUNNER_TEMP\analytics-nsis"
+          node test/e2e/analytics-app.ts --expected-version="$env:VERSION" --expected-source="$env:SHA" "$env:LOCALAPPDATA\Programs\mrstreamer\Mr. Streamer.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:MR_STREAMER_VERIFICATION_OUTPUT = "$env:RUNNER_TEMP\analytics-windows-retry"
+          node test/e2e/analytics-app.ts --native-telemetry --native-case=windows-retry --expected-version="$env:VERSION" --expected-source="$env:SHA" "$env:LOCALAPPDATA\Programs\mrstreamer\Mr. Streamer.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -763,15 +731,10 @@ jobs:
           $package = Get-AppxPackage "${{ steps.check.outputs.identity-name }}"
           node test/e2e/packaged-app.ts (Join-Path $package.InstallLocation "app\Mr. Streamer.exe")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (Test-Path 'test/e2e/analytics-options.ts') {
-            $env:MR_STREAMER_FFMPEG = "$PWD\vendor\ffmpeg\win-x64\ffmpeg.exe"
-            $env:MR_STREAMER_VERIFICATION_OUTPUT = "$env:RUNNER_TEMP\analytics-msix"
-            node test/e2e/analytics-app.ts --expected-version="$env:VERSION" --expected-source="$env:SHA" (Join-Path $package.InstallLocation "app\Mr. Streamer.exe")
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else {
-            node -e 'if (!/^0[.]0[.]([0-9]|1[0-5])(-|$)/.test(require("./package.json").version)) throw new Error("Missing native telemetry verifier"); console.log("Historical source predates native telemetry acceptance")'
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          $env:MR_STREAMER_FFMPEG = "$PWD\vendor\ffmpeg\win-x64\ffmpeg.exe"
+          $env:MR_STREAMER_VERIFICATION_OUTPUT = "$env:RUNNER_TEMP\analytics-msix"
+          node test/e2e/analytics-app.ts --expected-version="$env:VERSION" --expected-source="$env:SHA" (Join-Path $package.InstallLocation "app\Mr. Streamer.exe")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
