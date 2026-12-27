@@ -9,6 +9,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { availableParallelism, constants } from "node:os";
 import { delimiter, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type } from "arktype";
 
@@ -156,6 +157,25 @@ function stop(child: ChildProcess, signal: NodeJS.Signals): void {
   }
 }
 
+/**
+ * Kills what an interrupted check left running after its own process ended, and waits until it is
+ * gone. On Windows taskkill already ended the whole tree.
+ */
+async function stopRemaining({ pid }: ChildProcess): Promise<void> {
+  if (pid === undefined || process.platform === "win32") return;
+  const deadline = performance.now() + GRACE_MS;
+
+  try {
+    // Signalling the group throws once nobody is left in it.
+    while (performance.now() < deadline) {
+      process.kill(-pid, "SIGKILL");
+      await sleep(10);
+    }
+  } catch {
+    // The whole group has ended.
+  }
+}
+
 function executeCheck(
   check: Check,
   { root, env, interrupted }: ExecuteOptions,
@@ -194,7 +214,10 @@ function executeCheck(
       // A process that did start still ends with "close".
       if (child.pid === undefined) finish({ exitCode: null, signal: null, error });
     });
-    child.on("close", (exitCode, signal) => finish({ exitCode, signal }));
+    child.on("close", async (exitCode, signal) => {
+      if (interrupted.aborted) await stopRemaining(child);
+      finish({ exitCode, signal });
+    });
     interrupted.addEventListener("abort", onInterrupt, { once: true });
   });
 }
@@ -304,8 +327,21 @@ export async function runCheck({
   return failed.size ? 1 : 0;
 }
 
-// Not import.meta.main, which Node 24.0 and 24.1 don't have. Node resolves links in a module's URL
-// but not in argv.
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = await runCheck();
+/** Whether Node was started with this file, rather than importing it. */
+function isEntrypoint(): boolean {
+  // Not import.meta.main, which Node 24.0 and 24.1 don't have.
+  const started = process.argv[1];
+  const here = fileURLToPath(import.meta.url);
+
+  if (!started) return false;
+
+  try {
+    // Either can be a link, depending on Node's --preserve-symlinks-main.
+    return realpathSync(started) === realpathSync(here);
+  } catch {
+    // With `node -e` the first argument needn't be a file.
+    return resolve(started) === resolve(here);
+  }
 }
+
+if (isEntrypoint()) process.exitCode = await runCheck();

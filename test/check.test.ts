@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import {
   existsSync,
@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { type } from "arktype";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -345,9 +346,6 @@ describe("an interrupted run", () => {
   const started = () =>
     vi.waitFor(() => expect(stubbornPid()).toBeGreaterThan(0), { timeout: 5_000 });
 
-  const stopped = () =>
-    vi.waitFor(() => expect(alive(stubbornPid())).toBe(false), { timeout: 5_000 });
-
   const killStubborn = () => {
     const pid = stubbornPid();
 
@@ -358,10 +356,15 @@ describe("an interrupted run", () => {
     writeFileSync(
       join(root, "stubborn.mjs"),
       `import { renameSync, writeFileSync } from "node:fs";
-      for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {});
+      for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {});
       writeFileSync("stubborn.tmp", String(process.pid));
       renameSync("stubborn.tmp", "stubborn.pid");
       setInterval(() => {}, 60_000);`,
+    );
+    writeFileSync(
+      join(root, "leaves.mjs"),
+      `import { spawn } from "node:child_process";
+      spawn(process.execPath, ["stubborn.mjs"], { stdio: "ignore" });`,
     );
     writeFileSync(join(root, "queued.mjs"), "process.exitCode = 1;");
   });
@@ -369,8 +372,11 @@ describe("an interrupted run", () => {
   it.each([
     ["SIGINT", 130, "node stubborn.mjs"],
     ["SIGTERM", 143, "node stubborn.mjs"],
+    ["SIGHUP", 129, "node stubborn.mjs"],
     // As typecheck's chain runs: the shell, then the compiler it started.
     ["SIGTERM", 143, "node stubborn.mjs && node stubborn.mjs"],
+    // The check ends at once and leaves behind a process that shares none of its pipes.
+    ["SIGTERM", 143, "node leaves.mjs"],
   ] as const)(
     "stops on %s with %i, ending %s",
     { timeout: 15_000 },
@@ -393,7 +399,7 @@ describe("an interrupted run", () => {
         await started();
         signals.emit(signal);
         expect(await awaitWithin(running, "the interrupted run")).toBe(expected);
-        await stopped();
+        expect(alive(stubbornPid())).toBe(false);
         // Neither the check that was stopped nor the one that never ran counts as failed.
         expect(output).toBe(`[check] Interrupted by ${signal}.\n`);
         expect(signals.eventNames()).toEqual([]);
@@ -406,7 +412,7 @@ describe("an interrupted run", () => {
   );
 
   /** A checkout holding only the real script, reached through a link as a linked folder would be. */
-  function command(scripts: Record<string, string>) {
+  function command(scripts: Record<string, string>, flags: string[] = []) {
     writeManifest(scripts);
     mkdirSync(join(root, "scripts"));
     writeFileSync(
@@ -417,7 +423,8 @@ describe("an interrupted run", () => {
     symlinkSync(join(repository, "node_modules"), join(root, "node_modules"), "junction");
     symlinkSync(root, join(root, "linked"), "junction");
 
-    const child = spawn(process.execPath, [join(root, "linked/scripts/check.ts")], {
+    const child = spawn(process.execPath, [...flags, join(root, "linked/scripts/check.ts")], {
+      env: shellEnv,
       stdio: ["ignore", "ignore", "pipe"],
     });
 
@@ -425,38 +432,68 @@ describe("an interrupted run", () => {
 
     child.stderr.setEncoding("utf8").on("data", (text: string) => (output += text));
 
-    return { child, ended: once(child, "close"), output: () => output };
+    const ended = once(child, "close");
+
+    /** Ends the command, so nothing still uses the folder when it is removed. */
+    const end = async () => {
+      child.kill("SIGKILL");
+      killStubborn();
+      await awaitWithin(ended, "cleanup");
+    };
+
+    return { child, ended, end, output: () => output };
   }
 
-  it("runs as a command from a linked folder", { timeout: 15_000 }, async () => {
-    const good = "node --version";
+  it.each([{ flags: [] }, { flags: ["--preserve-symlinks-main"] }])(
+    "runs as a command from a linked folder with $flags",
+    { timeout: 15_000 },
+    async ({ flags }) => {
+      const good = "node --version";
 
-    const { child, ended, output } = command({
-      typecheck: good,
-      "fmt:check": good,
-      lint: "node queued.mjs",
-      knip: good,
-      actionlint: good,
-    });
+      const { ended, end, output } = command(
+        {
+          typecheck: good,
+          "fmt:check": good,
+          lint: "node queued.mjs",
+          knip: good,
+          actionlint: good,
+        },
+        flags,
+      );
 
-    try {
-      expect(await awaitWithin(ended, "the command", 10_000)).toEqual([1, null]);
-      expect(output()).toContain("[check] 1 of 6 checks failed: lint\n");
-    } finally {
-      child.kill("SIGKILL");
-    }
+      try {
+        expect(await awaitWithin(ended, "the command", 10_000)).toEqual([1, null]);
+        expect(output()).toContain("[check] 1 of 6 checks failed: lint\n");
+      } finally {
+        await end();
+      }
+    },
+  );
+
+  it("does nothing when imported, whatever the first argument is", () => {
+    const script = pathToFileURL(join(repository, "scripts/check.ts")).href;
+    const code = `await import(${JSON.stringify(script)}); console.log("imported");`;
+
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e", code, "not-a-file"],
+      { cwd: root, env: shellEnv, encoding: "utf8", timeout: 5_000 },
+    );
+
+    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: "imported\n", stderr: "" });
   });
 
   it.skipIf(process.platform === "win32").each([
     ["SIGINT", 130],
     ["SIGTERM", 143],
+    ["SIGHUP", 129],
   ] as const)(
     "ends the command and its checks on a real %s",
     { timeout: 15_000 },
     async (signal, expected) => {
       const stubborn = "node stubborn.mjs";
 
-      const { child, ended, output } = command({
+      const { child, ended, end, output } = command({
         typecheck: stubborn,
         "fmt:check": "node --version",
         lint: "node --version",
@@ -469,10 +506,9 @@ describe("an interrupted run", () => {
         child.kill(signal);
         expect(await awaitWithin(ended, "the command")).toEqual([expected, null]);
         expect(output()).toContain(`[check] Interrupted by ${signal}.\n`);
-        await stopped();
+        expect(alive(stubbornPid())).toBe(false);
       } finally {
-        child.kill("SIGKILL");
-        killStubborn();
+        await end();
       }
     },
   );
