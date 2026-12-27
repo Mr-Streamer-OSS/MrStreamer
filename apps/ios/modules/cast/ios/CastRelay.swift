@@ -572,15 +572,6 @@ private final class Streaming: NSObject, URLSessionDataDelegate {
     }
     done.signal()
   }
-
-  /// Redirects are followed here, so none reaches the TV.
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-    completionHandler: @escaping (URLRequest?) -> Void
-  ) {
-    completionHandler(request)
-  }
 }
 
 /// A playlist read whole, but never past `limit`: a provider answering with a stream instead is
