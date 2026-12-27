@@ -30,12 +30,9 @@ const RULES = [
 module.exports = (config) =>
   withDangerousMod(
     withAndroidManifest(config, (manifest) => {
-      const application = manifest.modResults.manifest.application?.[0];
-
-      if (application) {
-        application.$["android:dataExtractionRules"] = "@xml/data_extraction_rules";
-        application.$["android:fullBackupContent"] = "false";
-      }
+      const application = manifest.modResults.manifest.application[0];
+      application.$["android:dataExtractionRules"] = "@xml/data_extraction_rules";
+      application.$["android:fullBackupContent"] = "false";
 
       return manifest;
     }),

@@ -13,7 +13,7 @@ const systemTags = () => [
 let saved: string | undefined;
 let unavailable = false;
 const listeners = new Set<() => void>();
-export const languageUnavailable = () => unavailable;
+const languageUnavailable = () => unavailable;
 
 export function retryLanguage() {
   try {

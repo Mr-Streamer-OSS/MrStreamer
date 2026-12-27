@@ -241,4 +241,4 @@ export function startGuide(): Promise<void> {
 
 export const useGuideStatus = () => useSyncExternalStore(guide.subscribe, guide.getSnapshot);
 
-export { guide, guides };
+export { guide };

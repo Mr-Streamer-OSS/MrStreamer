@@ -38,7 +38,7 @@ import {
   retryLanguage,
 } from "./language.ts";
 import licenceSummary from "../../licenses/summary.json";
-import { onStack } from "./paths.ts";
+import { licencesOn } from "./paths.ts";
 import {
   Dialog,
   DialogText,
@@ -65,11 +65,9 @@ type Open =
   | { readonly kind: "form"; readonly id: string | null };
 
 /**
- * Settings, opened over the destination showing: the interface language, each provider's status
- * and its recovery, the statistics choice, the privacy policy and Diagnostics, the version and
- * the licences. Only rows Android has behavior for are here; a feature adds its own section.
- * Diagnostics is its detail pane, kept in the route's `show` param so it survives rotation. A
- * write that doesn't hold keeps what was there and says so in a snackbar with Try again.
+ * Settings, opened over the destination showing. Diagnostics is its detail pane, kept in the
+ * route's `show` param so it survives rotation. A write that doesn't hold keeps what was there
+ * and offers Try again.
  */
 export function SettingsScreen() {
   useInterfaceLanguage();
@@ -364,7 +362,7 @@ export function SettingsScreen() {
             label={t("Licences")}
             value={formatNumber(licenceSummary.count)}
             trailing="next"
-            onPress={() => router.push(onStack(segments, "licences"))}
+            onPress={() => router.push(licencesOn(segments))}
           />
         </Section>
       </ScrollView>
