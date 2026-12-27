@@ -46,6 +46,7 @@ import {
 import { guideIndexerLayer } from "../src/main/platform/guide-indexer.ts";
 import { guideSearcherLayer } from "../src/main/platform/guide-searcher.ts";
 import { guideStoreLayer } from "../src/main/platform/guide-store.ts";
+import { xmltvUtc } from "../test/xmltv-time.ts";
 
 const CHANNELS = 13_000;
 const CHUNK_BYTES = 64 * 1024;
@@ -588,7 +589,7 @@ try {
         const title = `${words[(channel + index) % words.length]} ${channel % 97} ${index}`;
         const description = `Episode ${index}. ${"A description of a length panels often send. ".repeat(5)}`;
         await write(
-          `<programme start="${time(start)}" stop="${time(start + slot)}" channel="c${channel}.test">` +
+          `<programme start="${xmltvUtc(start)}" stop="${xmltvUtc(start + slot)}" channel="c${channel}.test">` +
             `<title lang="en">${title}</title><desc lang="en">${description}</desc></programme>\n`,
         );
       }
@@ -597,10 +598,6 @@ try {
     await flush();
     file.end("</tv>");
     await finished(file);
-  }
-
-  function time(at: number): string {
-    return `${new Date(at).toISOString().slice(0, 19).replace(/[-T:]/g, "")} +0000`;
   }
 } finally {
   stalls.disable();

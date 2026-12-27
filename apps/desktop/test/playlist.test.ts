@@ -20,6 +20,7 @@ import { Subscriptions } from "../src/main/services/subscription.ts";
 import { PLAYLIST_CHANNELS, startFakePlaylist } from "./fake-playlist.ts";
 import { fixture } from "./fake-provider.ts";
 import { promised, runtimeFor, tempDir, testConfig, testSecrets } from "./support.ts";
+import { xmltvUtc } from "./xmltv-time.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 const CLIP = fixture("h264-aac.mpegts");
@@ -147,11 +148,8 @@ const namingNone = (origin: string) =>
 
 /** Alpha's programme on now and the one after, in XMLTV. */
 function guideAround(now: number): string {
-  const time = (at: number) =>
-    `${new Date(at).toISOString().replace(/[-:T]/g, "").slice(0, 14)} +0000`;
-
   const programme = (from: number, to: number, title: string) =>
-    `<programme start="${time(from)}" stop="${time(to)}" channel="Alpha.test@HD"><title>${title}</title></programme>`;
+    `<programme start="${xmltvUtc(from)}" stop="${xmltvUtc(to)}" channel="Alpha.test@HD"><title>${title}</title></programme>`;
 
   const hour = 60 * 60 * 1000;
 

@@ -44,6 +44,7 @@ import { parseArgs } from "node:util";
 import manifest from "../../../docs/assets/marketing-demo-sources.json" with { type: "json" };
 import { startFakeProvider, type FakeProvider } from "../test/fake-provider.ts";
 import { startFakeTmdb } from "../test/fake-tmdb.ts";
+import { xmltvUtc } from "../test/xmltv-time.ts";
 // By path, not package: iOS scripts run this file with no install of their own.
 import { defined } from "../../../packages/core/src/defined.ts";
 
@@ -561,7 +562,7 @@ function guide(started: number): string {
 
     for (const { title, start, stop } of shown) {
       parts.push(
-        `<programme start="${xmltvTime(start)}" stop="${xmltvTime(stop)}" channel="${guideId(channel)}">` +
+        `<programme start="${xmltvUtc(start)}" stop="${xmltvUtc(stop)}" channel="${guideId(channel)}">` +
           `<title lang="en">${title}</title></programme>`,
       );
     }
@@ -569,11 +570,6 @@ function guide(started: number): string {
   parts.push("</tv>");
 
   return parts.join("\n");
-}
-
-/** "20261004183000 +0000" */
-function xmltvTime(time: number): string {
-  return `${new Date(time).toISOString().slice(0, 19).replace(/[-T:]/g, "")} +0000`;
 }
 
 function pad(number: number): string {

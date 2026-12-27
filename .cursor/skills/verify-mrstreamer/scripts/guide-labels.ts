@@ -9,7 +9,8 @@ import {
   type MessageKey,
 } from "../../../../packages/core/src/i18n.ts";
 import { GUIDE_KEY, type GuideHost } from "../../../../apps/desktop/test/fake-guide-host.ts";
-import { byText, expect, size, typeAhead, xmltvTime } from "./helpers.ts";
+import { xmltvUtc } from "../../../../apps/desktop/test/xmltv-time.ts";
+import { byText, expect, size, typeAhead } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 /** The channels the fake provider names by a guide's id, by the name it lists them under. */
@@ -31,7 +32,7 @@ function xmltv(id: string): string {
   const programmes = Array.from({ length: 50 }, (_, slot) => {
     const start = first + slot * SLOT;
 
-    return `<programme start="${xmltvTime(start)}" stop="${xmltvTime(start + SLOT)}" channel="${id}"><title>${id} ${slot}</title></programme>`;
+    return `<programme start="${xmltvUtc(start)}" stop="${xmltvUtc(start + SLOT)}" channel="${id}"><title>${id} ${slot}</title></programme>`;
   });
 
   return `<?xml version="1.0" encoding="utf-8"?><tv><channel id="${id}"><display-name>${id}</display-name></channel>${programmes.join("")}</tv>`;

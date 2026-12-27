@@ -3,6 +3,7 @@ import { type as arkType } from "arktype";
 // Loopback HLS compatibility fixture, shared by public-service and built-app verification.
 import { createServer } from "node:http";
 import { fixture } from "./fake-provider.ts";
+import { xmltvUtc } from "./xmltv-time.ts";
 
 export async function startFakeHls(
   options: {
@@ -123,13 +124,10 @@ export async function startFakeHls(
       );
 
     if (path === "/guide.xml") {
-      const time = (at: number) =>
-        new Date(at).toISOString().replace(/[-:T]/g, "").slice(0, 14) + " +0000";
-
       const start = Math.floor(Date.now() / 60000) * 60000 - 120000;
 
       return response.end(
-        `<tv>${names.map((name) => `<programme channel="${name}.test" start="${time(start)}" stop="${time(start + 60000)}"><title>HLS recording</title></programme><programme channel="${name}.test" start="${time(start + 60000)}" stop="${time(start + 3600000)}"><title>Test card</title></programme>`).join("")}</tv>`,
+        `<tv>${names.map((name) => `<programme channel="${name}.test" start="${xmltvUtc(start)}" stop="${xmltvUtc(start + 60000)}"><title>HLS recording</title></programme><programme channel="${name}.test" start="${xmltvUtc(start + 60000)}" stop="${xmltvUtc(start + 3600000)}"><title>Test card</title></programme>`).join("")}</tv>`,
       );
     }
 
