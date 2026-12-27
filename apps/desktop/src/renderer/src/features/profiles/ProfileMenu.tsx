@@ -6,23 +6,22 @@
 // one PIN below the list, names whose it is, and forgets it once done or closed. A failed switch
 // says why with Retry. Switching, its saves and the window's reload belong to `profiles.ts`.
 import { Popover } from "@base-ui/react/popover";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, House, Lock, Pencil, Users } from "lucide-react";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isMainProfile, type LocalProfile } from "@mrstreamer/contracts/profiles";
 import { t } from "@mrstreamer/core/i18n";
 import { menuItem, menuSurface } from "../../components/ui/menu.ts";
 import { cn } from "../../lib/utils.ts";
+import { ManageProfiles } from "./ManageProfiles.tsx";
 import { Avatar, Failure, nameOf, PinPrompt } from "./ProfileControls.tsx";
-import { ProfileEditor } from "./ProfileEditor.tsx";
-import { ProfileManager } from "./ProfileManager.tsx";
 import {
   describeProfileError,
   pinRefused,
-  profileListQuery,
   profileStatus,
   subscribeProfiles,
   switchProfile,
+  useProfiles,
 } from "./profiles.ts";
 
 /** Which PIN opening `to` from `from` takes, as main decides it: none, theirs, or the household's. */
@@ -65,8 +64,7 @@ export function pinWords(
 export function ProfileMenu() {
   const client = useQueryClient();
   const owner = useSyncExternalStore(subscribeProfiles, profileStatus).owner;
-  const list = useQuery(profileListQuery());
-  const profiles = (list.data ?? []).filter((profile) => !profile.deleting);
+  const { list, profiles } = useProfiles();
   const active = profiles.find((profile) => profile.id === owner?.id);
   const [open, setOpen] = useState(false);
   // Manage opens once the menu has closed, so the menu's focus return can't take the keyboard
@@ -299,12 +297,7 @@ export function ProfileMenu() {
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
-      {managing === true &&
-        (main ? (
-          <ProfileManager overSettings onClose={() => setManaging(false)} />
-        ) : (
-          <ProfileEditor onClose={() => setManaging(false)} />
-        ))}
+      {managing === true && <ManageProfiles main={main} onClose={() => setManaging(false)} />}
     </Popover.Root>
   );
 }
