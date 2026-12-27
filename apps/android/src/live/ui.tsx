@@ -32,7 +32,7 @@ function failure(cause: unknown, name: string) {
 }
 
 /** The provider's name for a saved channel's source, while one source has that id. */
-export function providerOf(sourceId: string, state: Sources): string | undefined {
+function providerOf(sourceId: string, state: Sources): string | undefined {
   if (state.kind !== "ready") return undefined;
   const owners = state.sources.filter((source) => source.id === sourceId);
 
@@ -50,7 +50,7 @@ function whyNot(resolution: Exclude<Resolution["kind"], "listed">, provider?: st
 }
 
 /** The short reason after a provider's name, as Favourites' footer says it. */
-export const reason = (resolution: "loading" | "failed" | "missing") =>
+const reason = (resolution: "loading" | "failed" | "missing") =>
   t(
     resolution === "loading"
       ? "channels still loading"
@@ -58,6 +58,25 @@ export const reason = (resolution: "loading" | "failed" | "missing") =>
         ? "channels didn't load"
         : "no longer listed",
   );
+
+/** Favourites' footer: the channels it can't show yet, counted by provider and reason. */
+export function heldBack(entries: readonly Entry[], state: Sources) {
+  const groups = new Map<string, { provider: string; why: string; count: number }>();
+
+  for (const entry of entries) {
+    const found = resolve(entry, state).kind;
+
+    if (found !== "loading" && found !== "failed") continue;
+    const provider = providerOf(entry.sourceId, state) ?? "";
+    const key = JSON.stringify([provider, found]);
+    const group = groups.get(key);
+
+    if (group) group.count += 1;
+    else groups.set(key, { provider, why: reason(found), count: 1 });
+  }
+
+  return [...groups.values()].map((group) => t("{count} saved from {provider}: {why}", group));
+}
 
 /** Up to two initials for a channel's badge: "Harbour HD" is "HH", a one-word "Nova" is "NO". */
 function monogram(title: string): string {

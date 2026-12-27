@@ -141,13 +141,14 @@ vi.mock("../src/live/ui.tsx", async (importOriginal) => ({
     h("div", {}, title, body, action),
   NavRow: ({ label, onPress }: { label: string; onPress: () => void }) =>
     h("button", { onClick: onPress }, label),
+  heldBack: (await importOriginal<typeof import("../src/live/ui.tsx")>()).heldBack,
   Channel: (await importOriginal<typeof import("../src/live/ui.tsx")>()).Channel,
   ListsSheet: (await importOriginal<typeof import("../src/live/ui.tsx")>()).ListsSheet,
   StillRows: () => null,
   Badge: () => null,
   Lines: () => null,
   NameDialog: () => null,
-  Note: () => null,
+  Note: ({ children }: { children: ReactNode }) => h("p", {}, children),
   GapRows: () => null,
 }));
 
@@ -256,6 +257,61 @@ it("keeps an unavailable favourite and its reason in For you with a country sele
   expect(container.textContent).toContain("Saved News");
   expect(container.textContent).toContain("Its provider was removed.");
 });
+
+it.each([
+  [
+    "en-US",
+    [
+      "2 saved from Kade TV: channels still loading",
+      "1 saved from Estuary: channels didn't load",
+      "1 saved from Kade TV: channels didn't load",
+    ],
+  ],
+  [
+    "nl-NL",
+    [
+      "2 bewaard van Kade TV: zenders worden nog geladen",
+      "1 bewaard van Estuary: zenders zijn niet geladen",
+      "1 bewaard van Kade TV: zenders zijn niet geladen",
+    ],
+  ],
+] as const)(
+  "counts the favourites it can't show yet by provider and reason in %s",
+  async (locale, notes) => {
+    const { setLanguage } = await import("@mrstreamer/core/i18n");
+    const failed = { kind: "failed", error: { kind: "unexpected", detail: "" } } as const;
+    sources.state.set({
+      kind: "ready",
+      sources: [
+        { id: "kade", label: "Kade TV", kind: "m3u", channels: { kind: "loading" } },
+        { id: "estuary", label: "Estuary", kind: "m3u", channels: failed },
+        { id: "kade-2", label: "Kade TV", kind: "m3u", channels: failed },
+        { id: "listed", label: "Listed", kind: "m3u", channels: { kind: "ready", rows: [] } },
+      ],
+    });
+    lists.state.set({
+      kind: "ready",
+      lists: [
+        {
+          id: FAVOURITES,
+          name: "Favourites",
+          // One provider no longer lists its channel and one was removed: both keep their rows.
+          entries: ["kade", "estuary", "listed", "kade", "removed", "kade-2"].map(
+            (sourceId, index) => ({ sourceId, channelId: `${index}`, title: `Saved ${index}` }),
+          ),
+        },
+      ],
+    });
+    setLanguage({ locale, formats: locale });
+
+    try {
+      await act(async () => root.render(h(ListScreen, { favourites: true })));
+      expect([...container.querySelectorAll("p")].map((note) => note.textContent)).toEqual(notes);
+    } finally {
+      setLanguage({ locale: "en-US", formats: "en-US" });
+    }
+  },
+);
 
 it("opens Settings from the Providers shortcut", async () => {
   const { router } = await import("expo-router");

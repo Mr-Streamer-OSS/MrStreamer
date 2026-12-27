@@ -1,6 +1,6 @@
 import { providerRequired } from "../../preview/session.ts";
 import { downloads } from "../../downloads/runtime.ts";
-import { t } from "../../downloads/copy.ts";
+import { refusalText, t } from "../../downloads/copy.ts";
 import { router, useIsFocused } from "expo-router";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Alert } from "react-native";
@@ -53,14 +53,7 @@ export default function OfflinePlay() {
         const refusal = await owner.command(row, "remove");
 
         if (refusal)
-          Alert.alert(
-            t("Couldn't remove {name}", { name: row.title }),
-            t(
-              refusal === "playing"
-                ? "Stop playing this copy first."
-                : "The old copy is still closing. Try again.",
-            ),
-          );
+          Alert.alert(t("Couldn't remove {name}", { name: row.title }), refusalText(refusal));
       }
     }
   }

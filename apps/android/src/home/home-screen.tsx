@@ -7,7 +7,7 @@ import type { Title } from "@mrstreamer/contracts/ondemand";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { formatDate, formatList } from "@mrstreamer/core/i18n";
 import { sources } from "../bootstrap/sources.ts";
-import type { ChannelRow, Sources } from "../connect/sources.ts";
+import type { ChannelRow } from "../connect/sources.ts";
 import { libraryIntents } from "../library/intents.ts";
 import { Poster, TextButton, typeScale } from "../library/parts.tsx";
 import { library } from "../library/runtime.ts";
@@ -17,7 +17,7 @@ import { t as live } from "../live/copy.ts";
 import { identity, playIntent, resolve, type Entry } from "../live/model.ts";
 import { lists } from "../live/runtime.ts";
 import { FAVOURITES } from "../live/store.ts";
-import { Empty, ListsSheet, providerOf, reason } from "../live/ui.tsx";
+import { Empty, heldBack, ListsSheet } from "../live/ui.tsx";
 import { layoutFor } from "../navigation/destinations.ts";
 import { Screen } from "../navigation/screen.tsx";
 import * as storage from "../platform/storage.ts";
@@ -121,25 +121,6 @@ function retryProviders() {
   void active.refresh();
 
   if (active.metadata?.lookupState?.() === "failed") active.metadata.retry?.();
-}
-
-/** Favourites' footer, as Live's: the channels it can't show yet, by provider and reason. */
-function heldBack(entries: readonly Entry[], state: Sources) {
-  const groups = new Map<string, { provider: string; why: string; count: number }>();
-
-  for (const entry of entries) {
-    const found = resolve(entry, state).kind;
-
-    if (found !== "loading" && found !== "failed") continue;
-    const provider = providerOf(entry.sourceId, state) ?? "";
-    const key = JSON.stringify([provider, found]);
-    const group = groups.get(key);
-
-    if (group) group.count += 1;
-    else groups.set(key, { provider, why: reason(found), count: 1 });
-  }
-
-  return [...groups.values()].map((group) => live("{count} saved from {provider}: {why}", group));
 }
 
 /** A star that adds a channel to Favourites or takes it out, as Live's rows do. */

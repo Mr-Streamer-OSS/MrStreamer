@@ -3,7 +3,7 @@ import { Text, View } from "react-native";
 import { Dialog, RED, TextButton } from "../live/chrome.tsx";
 import { useStore } from "../platform/store.ts";
 import { colors } from "../ui/theme.ts";
-import { t } from "./copy.ts";
+import { refusalText, t } from "./copy.ts";
 import { named, replaceNow, type ReplaceOwner } from "./replace.ts";
 
 /** The body text of Paper A's sheets and dialogs, a step under white. */
@@ -61,13 +61,7 @@ export function ReplaceDialog({ owner }: { owner: ReplaceOwner }) {
           onClose={close}
           actions={<TextButton label={t("OK")} strong onPress={close} />}
         >
-          <Body>
-            {t(
-              prompt.reason === "playing"
-                ? "Stop playing this copy first."
-                : "The old copy is still closing. Try again.",
-            )}
-          </Body>
+          <Body>{refusalText(prompt.reason)}</Body>
         </Dialog>
       );
     case "failed":
