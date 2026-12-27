@@ -24,6 +24,7 @@
 import { readFile } from "node:fs/promises";
 import { type, type Type } from "arktype";
 import { lazy } from "@mrstreamer/contracts/lazy";
+import { owned } from "@mrstreamer/contracts/preferences";
 import {
   DEFAULT_KEEP_FREE,
   RecordingPlanSchema,
@@ -53,8 +54,6 @@ export type StoredRecording = Omit<Recording, "status" | "unsaved"> & {
   readonly status: Exclude<Recording["status"], { readonly kind: "missing" | "paused" }>;
 };
 
-const Channel = lazy(() => type({ subscriptionId: "string > 0", id: "string" }));
-
 const Entry = lazy(() =>
   type({
     id: "string > 0",
@@ -62,7 +61,7 @@ const Entry = lazy(() =>
     // Presence protects, even when an older or damaged ledger kept a non-boolean value.
     "protected?": "unknown",
     "retentionDeleting?": "true",
-    channel: Channel(),
+    channel: owned(),
     channelName: "string",
     title: "string",
     start: "number",

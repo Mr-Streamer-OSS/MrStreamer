@@ -3,7 +3,8 @@
 // seek or another track.
 import { Gauge } from "lucide-react";
 import { formatNumber, t } from "@mrstreamer/core/i18n";
-import { SPEEDS, titlePlayer, type Speed } from "../../player/title-player.ts";
+import { SPEEDS, type Speed } from "@mrstreamer/core/playback";
+import { titlePlayer } from "../../player/title-player.ts";
 import { flash } from "./flash-state.ts";
 import { Choice, Menu, MenuNote } from "./TrackMenus.tsx";
 

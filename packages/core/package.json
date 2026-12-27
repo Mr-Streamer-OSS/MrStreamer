@@ -43,6 +43,7 @@
     "./ondemand/tracks": "./src/ondemand/tracks.ts",
     "./ondemand/version-options": "./src/ondemand/version-options.ts",
     "./ondemand/watchlist": "./src/ondemand/watchlist.ts",
+    "./playback": "./src/playback.ts",
     "./playlist/catalogue": "./src/playlist/catalogue.ts",
     "./playlist/catchup": "./src/playlist/catchup.ts",
     "./playlist/groups": "./src/playlist/groups.ts",

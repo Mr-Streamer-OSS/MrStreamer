@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { isAdultCategory } from "../src/adult.ts";
 import { normalizeCatalogue } from "../src/catalogue/normalize.ts";
 import {
+  channelStreamIds,
   liveChannels,
   qualityOf,
   streamsToPlay,
@@ -654,4 +655,14 @@ describe("categories for adults", () => {
       expect(isAdultCategory(name)).toBe(false);
     },
   );
+});
+
+describe("a channel's stream ids", () => {
+  const variant = (id: string): ChannelVariant => ({ id, name: id, tags: [], quality: null });
+
+  it("are its own first, then each other stream's in order, each once", () => {
+    const variants = ["12", "11", "13", "12"].map(variant);
+
+    expect(channelStreamIds({ id: "11", variants })).toEqual(["11", "12", "13"]);
+  });
 });

@@ -14,18 +14,13 @@ import type { StreamFormat } from "@mrstreamer/contracts/playback";
 import { t } from "@mrstreamer/core/i18n";
 import type { EngineTracks, SoundChoice } from "./hls-tracks.ts";
 import { defined } from "@mrstreamer/core/defined";
+import { STALL_TIMEOUT_MS, START_TIMEOUT_MS } from "@mrstreamer/core/playback";
 
 /** The picture may run this far behind the newest data before it jumps forward. */
 const LIVE_MAX_LATENCY_S = 8;
 
 /** How much buffer a jump forward keeps, against the next network hiccup. */
 const LIVE_KEEP_BUFFER_S = 3;
-
-/** No picture or sound within this long counts as a failed start. */
-const START_TIMEOUT_MS = 20_000;
-
-/** A clock that stands still this long after playback started counts as a broken stream. */
-const STALL_TIMEOUT_MS = 15_000;
 
 /** A clock that stands still this long while it should move is worth a word to the viewer. */
 const WAITING_MS = 3000;

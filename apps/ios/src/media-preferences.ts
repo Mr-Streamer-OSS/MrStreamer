@@ -2,7 +2,9 @@ import { type as arkType } from "arktype";
 import { isJsonObject, type Json, type JsonObject } from "@mrstreamer/contracts/json";
 import { QUALITIES, type LiveChannel, type Quality } from "@mrstreamer/contracts/library";
 import { DEFAULT_LIVE_QUALITY } from "@mrstreamer/contracts/preferences";
+import { channelStreamIds } from "@mrstreamer/core/catalogue/variants";
 import { knownLanguage, type TitleLanguage } from "@mrstreamer/core/ondemand/languages";
+import { SPEEDS, type Speed } from "@mrstreamer/core/playback";
 import { File, Paths } from "expo-file-system";
 import { writeJson } from "./files.ts";
 import { store, useStore, type Store } from "./store.ts";
@@ -21,11 +23,6 @@ type Subtitles =
 export const SUBTITLE_SIZES = ["small", "medium", "large"] as const;
 
 export type SubtitleSize = (typeof SUBTITLE_SIZES)[number];
-
-/** The speeds a movie or an episode plays at, slowest first; 1 is its own. As the desktop's. */
-export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
-
-export type Speed = (typeof SPEEDS)[number];
 
 /** Global media policies. */
 interface MediaPreferences {
@@ -266,7 +263,7 @@ export function updateChannelPick(
   const picks = changeablePicks();
 
   if (!picks) return false;
-  const aliases = new Set([channel.id, ...channel.variants.map(({ id }) => id)]);
+  const aliases = new Set(channelStreamIds(channel));
   const before = picks[channel.subscriptionId] ?? {};
   const others = Object.fromEntries(Object.entries(before).filter(([id]) => !aliases.has(id)));
   const after = streamId === null ? others : { ...others, [channel.id]: streamId };

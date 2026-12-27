@@ -1,6 +1,7 @@
 import { AppFailure } from "@mrstreamer/contracts/errors";
 import { CUSTOM_LIST_NAME_MAX } from "@mrstreamer/contracts/custom-lists";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
+import { channelStreamIds } from "@mrstreamer/core/catalogue/variants";
 import { normalize } from "@mrstreamer/core/text";
 import { useMemo, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
@@ -72,17 +73,12 @@ export interface ChannelList {
   readonly away: number;
 }
 
-/** Every stream id of a channel, its own first. */
-const streamsOf = (channel: Channel) => [
-  ...new Set([channel.id, ...channel.variants.map((variant) => variant.id)]),
-];
-
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
 const memberOf = (channel: Channel): StoredMember => ({
   member: newId(),
   subscriptionId: channel.subscriptionId,
-  streams: streamsOf(channel),
+  streams: channelStreamIds(channel),
   name: channel.title,
 });
 
@@ -444,7 +440,10 @@ function align(catalogue: Catalogue, roster: Roster) {
       const found = resolve(catalogue, stored);
 
       if (!found) return [stored];
-      const streams = [...new Set([found.via, ...streamsOf(found.channel), ...stored.streams])];
+
+      const streams = [
+        ...new Set([found.via, ...channelStreamIds(found.channel), ...stored.streams]),
+      ];
 
       if (streams.join("\n") === stored.streams.join("\n") && found.channel.title === stored.name) {
         return [stored];

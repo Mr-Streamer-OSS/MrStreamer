@@ -100,7 +100,6 @@ import {
 import { titleDecoders } from "./decoders.ts";
 import { isEngineError, type EngineError } from "./engine.ts";
 import { mediaClaim, video } from "./shared-media.ts";
-import { RECONNECT_DELAYS_MS, STABLE_PLAYBACK_MS } from "./recovery-policy.ts";
 import { rememberSubtitles } from "./subtitle-preferences.ts";
 import {
   clearSubtitles,
@@ -116,17 +115,18 @@ import {
   type TitleError,
 } from "./title-engine.ts";
 import { defined } from "@mrstreamer/core/defined";
+import {
+  RECONNECT_DELAYS_MS,
+  SPEEDS,
+  STABLE_PLAYBACK_MS,
+  type Speed,
+} from "@mrstreamer/core/playback";
 
 /** How often progress is saved while a title plays. */
 const CHECKPOINT_MS = 60_000;
 
 /** A pause this long ends the run, so the provider's connection isn't held for nothing. */
 const RELEASE_AFTER_PAUSE_MS = 5 * 60_000;
-
-/** The speeds a title plays at, slowest first; 1 is its own. */
-export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
-
-export type Speed = (typeof SPEEDS)[number];
 
 /** A sleep timer to set: after so many minutes, or at the end of what plays. */
 export type SleepChoice =

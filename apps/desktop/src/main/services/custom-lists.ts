@@ -28,6 +28,7 @@ import type { CustomList, CustomListMember } from "@mrstreamer/contracts/custom-
 import { CUSTOM_LIST_NAME_MAX } from "@mrstreamer/contracts/custom-lists";
 import type { CatalogueStatus, LiveChannel } from "@mrstreamer/contracts/library";
 import { ownedKey, type OwnedId } from "@mrstreamer/contracts/subscription";
+import { channelStreamIds } from "@mrstreamer/core/catalogue/variants";
 import { Failed } from "@mrstreamer/core/failure";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -108,11 +109,6 @@ interface Catalogued {
   readonly channelOf: (id: string) => LiveChannel | undefined;
   /** When its catalogue was fetched, or null without one at hand. */
   readonly fetchedAt: number | null;
-}
-
-/** Every stream id of a channel, its own first. */
-function streamsOf(channel: LiveChannel): string[] {
-  return [...new Set([channel.id, ...channel.variants.map((variant) => variant.id)])];
 }
 
 /** The channel a stored one is now, by the first of its streams the catalogue knows, and that stream. */
@@ -233,7 +229,7 @@ function make() {
           const { channel, via } = resolved;
 
           return {
-            streams: [...new Set([via, ...streamsOf(channel), ...stored.streams])],
+            streams: [...new Set([via, ...channelStreamIds(channel), ...stored.streams])],
             name: channel.title,
             adult: channel.adult === true,
           };
@@ -326,7 +322,7 @@ function make() {
 
         const listed: ListedChannel = {
           account: subscription.key,
-          streams: streamsOf(channel),
+          streams: channelStreamIds(channel),
           name: channel.title,
           adult: channel.adult === true,
           stands: () =>

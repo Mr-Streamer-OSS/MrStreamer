@@ -5,6 +5,7 @@ import type { AppError } from "@mrstreamer/contracts/errors";
 import type { Quality } from "@mrstreamer/contracts/library";
 import { DEFAULT_NEXT_EPISODE_DELAY } from "@mrstreamer/contracts/preferences";
 import { languageCode } from "@mrstreamer/core/ondemand/tracks";
+import { STALL_TIMEOUT_MS, START_TIMEOUT_MS, type Speed } from "@mrstreamer/core/playback";
 import {
   createVideoPlayer,
   type ObservedItemIdentity,
@@ -39,8 +40,6 @@ import {
   observedFileTracks,
   rematch,
   remembered,
-  START_TIMEOUT_MS,
-  STALL_TIMEOUT_MS,
   type MediaPolicy,
   type ObservedFileTracks,
   type PlaybackFailure,
@@ -51,7 +50,6 @@ import {
   effectiveTitleLanguage,
   getMediaPreferences,
   updateMediaPreferences,
-  type Speed,
 } from "./media-preferences.ts";
 import {
   endSubtitleWork,

@@ -4,6 +4,7 @@
 import type { ActiveProfile } from "./profiles.ts";
 import { type } from "arktype";
 import { lazy, type Infer } from "./lazy.ts";
+import { owned, ownedChannel } from "./preferences.ts";
 import type { OwnedId } from "./subscription.ts";
 
 /** Why a recording ended before its stop time. */
@@ -237,7 +238,7 @@ const paddingSchema = lazy(() =>
  */
 export const RecordingPlanSchema = lazy(() => {
   const common = {
-    channel: { subscriptionId: "string > 0", id: "string" },
+    channel: owned(),
     title: "string",
     padding: paddingSchema(),
   } as const;
@@ -326,10 +327,7 @@ export const RECORDING_PRIORITY_MAX = 100;
 export const RecordingRulePlanSchema = lazy(() =>
   type({
     title: "0 < string <= 512",
-    channels: type({ subscriptionId: "string > 0", id: "string > 0" })
-      .array()
-      .atLeastLength(1)
-      .atMostLength(100),
+    channels: ownedChannel().array().atLeastLength(1).atMostLength(100),
     "mode?": "'every' | 'new-only'",
     "priority?": `0 <= number.integer <= ${RECORDING_PRIORITY_MAX}`,
     padding: paddingSchema(),
