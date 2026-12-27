@@ -204,10 +204,9 @@ const login = [USERNAME, PASSWORD];
 
 describe("the installation default and saved choices", () => {
   it("reports new-install activity without a prompt or settings interaction", async () => {
-    const app = await launch();
+    await launch();
     await until(() => captured.length === 2);
     expect(stored()).toMatchObject({ choice: "on" });
-    expect(app.statisticsChoice()).toBe("on");
     expect(names()).toEqual(["installation_observed", "app_active_day"]);
     const [first, second] = captured;
     expect(first?.["distinct_id"]).toBe(second?.["distinct_id"]);
@@ -235,11 +234,11 @@ describe("the installation default and saved choices", () => {
         unfinished: null,
       }),
     );
-    const app = await launch();
-    expect(app.statisticsChoice()).toBe(choice);
+    await launch();
 
     if (choice === "on") await until(() => captured.length === 2);
     await quiet();
+    expect(stored()).toMatchObject({ choice });
     expect(captured).toHaveLength(choice === "on" ? 2 : 0);
   });
 
@@ -295,15 +294,15 @@ describe("the installation default and saved choices", () => {
     storageFails = true;
     const app = await launch();
     expect(app.setStatistics(true)).toEqual({ enabled: false, transport: "unavailable" });
-    expect(app.statisticsChoice()).toBeNull();
+    expect(stored()).toBeNull();
     app.onTelemetryScreen("/live");
     await quiet();
     expect(captured).toEqual([]);
     storageFails = false;
     app.setStatistics(false);
     appState("background");
-    const next = await launch();
-    expect(next.statisticsChoice()).toBe("off");
+    await launch();
+    expect(stored()).toMatchObject({ choice: "off" });
     await quiet();
     expect(captured).toEqual([]);
   });

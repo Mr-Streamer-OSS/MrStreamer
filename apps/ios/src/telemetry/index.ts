@@ -72,11 +72,6 @@ export function setStatistics(enabled: boolean): AnalyticsSettings {
   return analytics().configure(enabled);
 }
 
-/** The saved setting or new-install default; null for undecided or unavailable storage. */
-export function statisticsChoice(): "on" | "off" | null {
-  return analytics().choice;
-}
-
 export function noteAction(action: IosAction): void {
   analytics().noteAction(action);
 }

@@ -91,7 +91,6 @@ vi.mock("../src/reminders.ts", () => ({ startReminders: () => {} }));
 vi.mock("../src/telemetry/index.ts", () => ({
   onTelemetryScreen: () => {},
   startTelemetry: () => {},
-  statisticsChoice: () => null,
 }));
 
 vi.mock("../src/startup-screen.tsx", async () => {

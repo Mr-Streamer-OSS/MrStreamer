@@ -137,7 +137,6 @@ vi.mock("../src/telemetry/index.ts", () => ({
   noteAction: () => undefined,
   onTelemetryScreen: () => undefined,
   startTelemetry: () => undefined,
-  statisticsChoice: () => null,
 }));
 
 vi.mock("../src/language.ts", () => ({}));

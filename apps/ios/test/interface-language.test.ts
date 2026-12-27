@@ -114,7 +114,6 @@ vi.mock("../src/titles.ts", () => ({
 }));
 
 vi.mock("../src/telemetry/index.ts", () => ({
-  statisticsChoice: () => null,
   useStatistics: () => ({ enabled: false, transport: "production" }),
   setStatistics: async () => undefined,
 }));

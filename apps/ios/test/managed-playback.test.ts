@@ -170,9 +170,10 @@ describe("managed playback ownership", () => {
     const a = await start();
     const ack = deferred<ObservedDetachResult>();
     port.detachObservedAsync.mockReturnValueOnce(ack.promise);
-    const reader = owner.playbackReader(owner.playingItem(owner.playbackState.get().phase)!)!;
+    const readers = owner.playbackReaders("a");
+    expect(readers).toHaveLength(1);
     let closed = false;
-    void reader.closed.then(() => {
+    void readers[0]!.then(() => {
       closed = true;
     });
     void owner.stop();
@@ -244,14 +245,14 @@ describe("managed playback ownership", () => {
 
   it("binds a local copy reader to the resource captured before Stop and a new play", async () => {
     const a = await start("copy:1", null);
-    const playing = owner.playingItem(owner.playbackState.get().phase)!;
-    const reader = owner.playbackReader(playing)!;
-    expect(owner.playbackReader({ ...playing })).toBeNull();
+    const readers = owner.playbackReaders("copy:1");
+    expect(readers).toHaveLength(1);
+    expect(owner.playbackReaders("copy:2")).toEqual([]);
     const ack = deferred<ObservedDetachResult>();
     port.detachObservedAsync.mockReturnValueOnce(ack.promise);
     void owner.stop();
     let closed = false;
-    void reader.closed.then(() => {
+    void readers[0]!.then(() => {
       closed = true;
     });
 
@@ -267,7 +268,7 @@ describe("managed playback ownership", () => {
     ack.resolve(receipt(a.attemptId, a.itemId));
     await next;
     expect(closed).toBe(true);
-    expect(owner.playbackReader(playing)).toBeNull();
+    expect(owner.playbackReaders("copy:1")).toEqual([]);
   });
 
   it("rapid A-B-C and a late source cannot attach or acknowledge early drain", async () => {
