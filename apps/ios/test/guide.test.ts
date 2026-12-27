@@ -876,8 +876,8 @@ describe("guide control and publication lifecycle", () => {
     const result = await owner.listings(["a:1", "b:1"]);
     expect(result.get("a:1")).toEqual({ now: null, next: null });
     expect(result.get("b:1")?.now).toEqual(programme);
-    expect(await owner.schedule("a:1", day)).toEqual(empty);
-    expect(await owner.programme(detail)).toBeNull();
+    await expect(owner.schedule("a:1", day)).rejects.toMatchObject({ problem: "busy" });
+    await expect(owner.programme(detail)).rejects.toMatchObject({ problem: "busy" });
     native.begin = begin;
     expect((await owner.listings(["a:1"])).get("a:1")?.now).toEqual(programme);
   });
@@ -1836,4 +1836,101 @@ describe("programme search", () => {
         ]);
     },
   );
+});
+
+describe("native guide read failures", () => {
+  const from = new Date(at);
+  from.setHours(0, 0, 0, 0);
+  const until = new Date(from);
+  until.setDate(until.getDate() + 1);
+  const day = { from: from.getTime(), until: until.getTime() };
+
+  it("propagates disk errors, 2-second timeouts, job refusals, and rejections from schedule, preview, and programme", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(at);
+
+    try {
+      const { owner, native, control } = setup();
+      await owner.restore(["a"]);
+      owner.setPart(part());
+      control.query = async () => ({
+        kind: "ok",
+        value: { guideId: "trusted.tv", rows: [programme], more: true },
+      });
+      const initial = await owner.schedule("a:1", day);
+      const detail = initial.programmes[0]!.detail;
+      const cursor = initial.cursor!;
+      expect(cursor).toBeTruthy();
+
+      // 1. Disk error returned by native reader.
+      control.query = async () => ({ kind: "failed", error: "disk" });
+      await expect(owner.schedule("a:1", day)).rejects.toMatchObject({ problem: "disk" });
+      await expect(owner.schedule("a:1", day, cursor)).rejects.toMatchObject({ problem: "disk" });
+      await expect(owner.preview("a:1", "trusted.tv")).rejects.toMatchObject({ problem: "disk" });
+      await expect(owner.programme(detail)).rejects.toMatchObject({ problem: "disk" });
+
+      // 2. 2-second budget exceeded while waiting on the native read queue.
+      const runTimeout = async <T>(work: () => Promise<T>) => {
+        const stuck = deferred<Awaited<ReturnType<GuideNative["query"]>>>();
+        control.query = () => stuck.promise;
+        const pending = work();
+
+        const settled = (async () => {
+          try {
+            await pending;
+
+            return null;
+          } catch (error) {
+            return error;
+          }
+        })();
+
+        await vi.advanceTimersByTimeAsync(2001);
+        stuck.resolve({ kind: "cancelled" });
+
+        return settled;
+      };
+
+      expect(await runTimeout(() => owner.schedule("a:1", day))).toMatchObject({ problem: "time" });
+      expect(await runTimeout(() => owner.schedule("a:1", day, cursor))).toMatchObject({
+        problem: "time",
+      });
+      expect(await runTimeout(() => owner.preview("a:1", "trusted.tv"))).toMatchObject({
+        problem: "time",
+      });
+      expect(await runTimeout(() => owner.programme(detail))).toMatchObject({ problem: "time" });
+
+      // 3. Job refused by native.begin.
+      const baseBegin = native.begin;
+      native.begin = () => false;
+      await expect(owner.schedule("a:1", day)).rejects.toMatchObject({ problem: "busy" });
+      await expect(owner.schedule("a:1", day, cursor)).rejects.toMatchObject({ problem: "busy" });
+      await expect(owner.preview("a:1", "trusted.tv")).rejects.toMatchObject({ problem: "busy" });
+      await expect(owner.programme(detail)).rejects.toMatchObject({ problem: "busy" });
+      native.begin = baseBegin;
+
+      // 4. Unexpected native rejection does not leak private messages.
+      control.query = async () => {
+        throw new Error("private native sqlite path");
+      };
+
+      await expect(owner.schedule("a:1", day)).rejects.toMatchObject({ problem: "reply" });
+      await expect(owner.preview("a:1", "trusted.tv")).rejects.toMatchObject({ problem: "reply" });
+      await expect(owner.programme(detail)).rejects.toMatchObject({ problem: "reply" });
+
+      // 5. Recovery succeeds once native reads answer again.
+      control.query = async () => ({
+        kind: "ok",
+        value: { guideId: "trusted.tv", rows: [programme], more: false },
+      });
+      expect((await owner.schedule("a:1", day)).programmes).toHaveLength(1);
+      expect(await owner.preview("a:1", "trusted.tv")).toMatchObject({
+        guide: "a",
+        listing: { now: programme, next: null },
+      });
+      expect(await owner.programme(detail)).toEqual(programme);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

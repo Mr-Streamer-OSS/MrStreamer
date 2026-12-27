@@ -508,8 +508,10 @@ export function GuideMapScreen() {
 
 /** Which guide answered guide id `id` for a channel, and its now and next; null for none. */
 interface Preview {
+  readonly channel: string;
   readonly id: string;
   readonly read: { readonly guide: string; readonly listing: Listing } | null;
+  readonly failed: boolean;
 }
 
 /**
@@ -529,23 +531,33 @@ export function GuideMapEditor({ channelKey }: { channelKey: string }) {
   const own = guide.guideIdsOf(channelKey);
   const [id, setId] = useState(saved ?? "");
   const [answered, setAnswered] = useState<Preview | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [refusal, setRefusal] = useState<GuideRefusal | null>(null);
   const wanted = id.trim();
   // The last answer stays while the same id is read again, and shows only for that id.
-  const preview = answered?.id === wanted ? answered : null;
+  const preview = answered?.channel === channelKey && answered.id === wanted ? answered : null;
   const read = preview?.read ?? null;
   useEffect(() => {
     if (!wanted) return;
     const controller = new AbortController();
-    guide
-      .preview(channelKey, wanted, { signal: controller.signal })
-      .catch(() => null)
-      .then((read) => {
-        if (!controller.signal.aborted) setAnswered({ id: wanted, read });
-      });
+    guide.preview(channelKey, wanted, { signal: controller.signal }).then(
+      (next) => {
+        if (!controller.signal.aborted)
+          setAnswered({ channel: channelKey, id: wanted, read: next, failed: false });
+      },
+      () => {
+        if (!controller.signal.aborted)
+          setAnswered((before) => ({
+            channel: channelKey,
+            id: wanted,
+            read: before?.channel === channelKey && before.id === wanted ? before.read : null,
+            failed: true,
+          }));
+      },
+    );
 
     return () => controller.abort();
-  }, [channelKey, wanted, snapshot]);
+  }, [channelKey, wanted, snapshot, attempt]);
   // Done and Save can both land before the first change answers: it alone goes back.
   const pending = useRef(false);
 
@@ -619,9 +631,19 @@ export function GuideMapEditor({ channelKey }: { channelKey: string }) {
                   <Text style={styles.text}>{t("Nothing now or next")}</Text>
                 )}
               </>
-            ) : (
+            ) : preview.failed ? null : (
               <Text style={styles.text}>{t("No guide has programmes for this id now")}</Text>
             )}
+            {preview.failed ? (
+              <>
+                <Text style={styles.refusal}>{t("The guide couldn't be read")}</Text>
+                <TextButton
+                  label={t("Try again")}
+                  onPress={() => setAttempt((count) => count + 1)}
+                  testID="guide-map-preview-retry"
+                />
+              </>
+            ) : null}
           </View>
         ) : null}
         {refusal ? (

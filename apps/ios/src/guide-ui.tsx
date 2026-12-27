@@ -115,10 +115,13 @@ export function useGuideRead<T>(
 ) {
   const { snapshot, focused, now, identity, valid } = useGuideOwner(subscriptionIds);
   const request = useMemo(() => ({ load, identity }), [load, identity]);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((count) => count + 1), []);
 
   const [result, setResult] = useState<{
     request: typeof request;
     snapshot: typeof snapshot;
+    attempt: number;
     value: T | undefined;
     failed: boolean;
   } | null>(null);
@@ -129,13 +132,14 @@ export function useGuideRead<T>(
     void load(controller.signal).then(
       (value) => {
         if (!controller.signal.aborted && valid())
-          setResult({ request, snapshot, value, failed: false });
+          setResult({ request, snapshot, attempt, value, failed: false });
       },
       () => {
         if (!controller.signal.aborted && valid())
           setResult((before) => ({
             request,
             snapshot,
+            attempt,
             value: before?.request === request ? before.value : undefined,
             failed: true,
           }));
@@ -143,13 +147,14 @@ export function useGuideRead<T>(
     );
 
     return () => controller.abort();
-  }, [request, load, snapshot, focused, valid]);
+  }, [request, load, snapshot, attempt, focused, valid]);
   const current = result?.request === request ? result : null;
 
   return {
     value: current?.value,
     failed: current?.failed ?? false,
-    pending: focused && (!current || current.snapshot !== snapshot),
+    pending: focused && (!current || current.snapshot !== snapshot || current.attempt !== attempt),
+    retry,
     request,
     snapshot,
     now,
@@ -241,14 +246,14 @@ function lanes(width: number) {
   };
 }
 
-/** Reads `key`'s day, up to GRID_PAGES pages; undefined when aborted or thrown. */
+/** Reads `key`'s day, up to GRID_PAGES pages; undefined when aborted or first page failed. */
 async function readRow(key: string, day: Day, signal: AbortSignal) {
   const programmes: ScheduleItem[] = [];
   let cursor: string | undefined;
   let refused = false;
 
-  try {
-    for (let page = 0; page < GRID_PAGES && !signal.aborted; page++) {
+  for (let page = 0; page < GRID_PAGES && !signal.aborted; page++) {
+    try {
       const got = await guide.schedule(key, day, cursor, { signal });
       programmes.push(...got.programmes);
       // A page after a cursor has programmes, so an empty one was refused.
@@ -256,10 +261,12 @@ async function readRow(key: string, day: Day, signal: AbortSignal) {
       cursor = got.cursor ?? undefined;
 
       if (!cursor) break;
+    } catch {
+      // Left out when the first page failed; keep earlier pages and retry the rest next minute.
+      if (page === 0) return undefined;
+      refused = true;
+      break;
     }
-  } catch {
-    // Left out, so it is read again in the next minute, and the other rows still land.
-    return undefined;
   }
 
   return signal.aborted
@@ -534,6 +541,7 @@ export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
     failed: current?.failed ?? false,
     loading,
     stale,
+    retry: () => read(false),
     more: () => read(true),
     canLoadMore: focused && !loading && !stale,
     snapshot,
