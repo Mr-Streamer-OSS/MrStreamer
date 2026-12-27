@@ -10,9 +10,6 @@ const params = (values: Record<string, string>) => new URLSearchParams(values).t
 export const guidesHref = (destination: DestinationRoute) => on(destination, "guides");
 export const mapHref = (destination: DestinationRoute) => on(destination, "map");
 
-/** From 840dp (Screen's expanded window class) a detail opens in the pane beside its list. */
-export const BESIDE = 840;
-
 /** A route param as one string, "" when missing or repeated. */
 export const param = (value: string | string[] | undefined) =>
   Array.isArray(value) ? "" : (value ?? "");

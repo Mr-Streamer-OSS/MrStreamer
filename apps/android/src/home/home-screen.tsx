@@ -12,7 +12,7 @@ import { libraryIntents } from "../library/intents.ts";
 import { Poster, TextButton, typeScale } from "../library/parts.tsx";
 import { library } from "../library/runtime.ts";
 import { readableFallbackVersion, versionMemory } from "../library/versions.ts";
-import { FitSheet, Snackbar, useGaps, useLargeText } from "../live/chrome.tsx";
+import { FitSheet, RED, SheetRow, Snackbar, useGaps, useLargeText } from "../live/chrome.tsx";
 import { t as live } from "../live/copy.ts";
 import { identity, playIntent, resolve, type Entry } from "../live/model.ts";
 import { lists } from "../live/runtime.ts";
@@ -37,7 +37,6 @@ import {
   ChannelTile,
   DockedLine,
   Notice,
-  SheetAction,
   SheetHeader,
   Shelf,
   ShelfHeading,
@@ -757,7 +756,7 @@ export function HomeScreen() {
             />
             <View style={{ paddingTop: 8 }}>
               {play ? (
-                <SheetAction
+                <SheetRow
                   icon="play-arrow"
                   label={t("Resume")}
                   onPress={() => {
@@ -766,7 +765,7 @@ export function HomeScreen() {
                   }}
                 />
               ) : null}
-              <SheetAction
+              <SheetRow
                 icon="info-outline"
                 label={t("Details")}
                 onPress={() => {
@@ -774,10 +773,10 @@ export function HomeScreen() {
                   openDetails(held.title, held.version);
                 }}
               />
-              <SheetAction
+              <SheetRow
                 icon="remove-circle-outline"
                 label={t("Remove from Continue watching")}
-                danger
+                color={RED}
                 onPress={() => remove(held)}
               />
             </View>

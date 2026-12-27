@@ -29,5 +29,8 @@ export const colors = {
 /** Font scale from which Android screens switch to stacked, multi-line large-text layouts. */
 export const LARGE_TEXT_SCALE = 1.5;
 
+/** From 840dp wide (Material's expanded window class) a detail shows beside its list. */
+export const BESIDE = 840;
+
 /** Paper's 200% text. From 1.5x rows and bars switch to stacked or wrapped layouts. */
 export const useLargeText = () => useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;

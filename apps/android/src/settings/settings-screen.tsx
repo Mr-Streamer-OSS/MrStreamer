@@ -20,13 +20,14 @@ import { ConnectScreen } from "../connect/connect-screen.tsx";
 import { describeFailure } from "../connect/failure.ts";
 import type { ConnectedSource } from "../connect/sources.ts";
 import { guidesHref } from "../guide/routes.ts";
+import { SheetRow, SheetTitle } from "../live/chrome.tsx";
 import { destinationIn } from "../navigation/open.ts";
 import { layoutFor } from "../navigation/destinations.ts";
 import { Screen } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
 import { statistics } from "../telemetry/index.ts";
 import { Sheet } from "../ui/sheet.tsx";
-import { colors } from "../ui/theme.ts";
+import { BESIDE, colors } from "../ui/theme.ts";
 import { build } from "./build.ts";
 import { t } from "./copy.ts";
 import { DiagnosticsPane } from "./diagnostics-pane.tsx";
@@ -46,7 +47,6 @@ import {
   Pressed,
   Row,
   Section,
-  SheetAction,
   SwitchRow,
   useSnackbar,
 } from "./parts.tsx";
@@ -54,9 +54,6 @@ import { recovery } from "./recovery-owner.ts";
 import { needsLogin } from "./recovery.ts";
 
 const PRIVACY_POLICY = "https://mrstreamer.app/privacy";
-
-/** From 840dp Diagnostics shows beside the list, as `Screen` places a detail pane. */
-const BESIDE = 840;
 
 type Open =
   | { readonly kind: "language" }
@@ -550,18 +547,18 @@ function ProviderActions({
         <Status source={source} />
       </View>
       {needsLogin(source) ? (
-        <SheetAction
+        <SheetRow
           icon={source.kind === "m3u" ? "link" : "vpn-key"}
           label={source.kind === "m3u" ? t("Enter playlist link") : t("Enter password")}
           onPress={onLogin}
-          primary
+          selected
         />
       ) : failed ? (
-        <SheetAction icon="refresh" label={t("Retry")} onPress={onRetry} primary />
+        <SheetRow icon="refresh" label={t("Retry")} onPress={onRetry} selected />
       ) : (
-        <SheetAction icon="live-tv" label={t("Reload channels")} onPress={onRetry} />
+        <SheetRow icon="live-tv" label={t("Reload channels")} onPress={onRetry} />
       )}
-      <SheetAction icon="delete" label={t("Remove")} onPress={onRemove} />
+      <SheetRow icon="delete" label={t("Remove")} onPress={onRemove} />
     </View>
   );
 }
@@ -579,22 +576,15 @@ function LanguagePicker({
 
   return (
     <View style={{ paddingBottom: insets.bottom + 24 }}>
-      <View style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 24 }}>
-        <Text
-          accessibilityRole="header"
-          style={{ color: colors.text, fontSize: 16, lineHeight: 20, fontWeight: "700" }}
-        >
-          {t("Interface language")}
-        </Text>
-      </View>
+      <SheetTitle>{t("Interface language")}</SheetTitle>
       {choices.map((each) => (
-        <SheetAction
+        <SheetRow
           key={each}
-          icon={each === choice ? "check" : null}
+          icon={each === choice ? "check" : undefined}
           label={languageName(each)}
           onPress={() => onChoose(each)}
-          primary={each === choice}
           selected={each === choice}
+          state={{ selected: each === choice }}
         />
       ))}
     </View>

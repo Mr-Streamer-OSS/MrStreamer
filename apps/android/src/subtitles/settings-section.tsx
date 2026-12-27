@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocale } from "../platform/locale.ts";
-import { SheetTitle } from "../live/chrome.tsx";
+import { SheetRow, SheetTitle } from "../live/chrome.tsx";
 import { useStore } from "../platform/store.ts";
-import { Note, Row, Section, SheetAction, type SnackbarMessage } from "../settings/parts.tsx";
+import { Note, Row, Section, type SnackbarMessage } from "../settings/parts.tsx";
 import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
@@ -124,12 +124,12 @@ export function SubtitleSettingsSection({
             <>
               <SheetTitle>{t("Text size")}</SheetTitle>
               {SIZES.map((each) => (
-                <SheetAction
+                <SheetRow
                   key={each.name}
-                  icon={!sizeError && each.name === sizeName ? "check" : null}
+                  icon={!sizeError && each.name === sizeName ? "check" : undefined}
                   label={t(each.name)}
-                  primary={!sizeError && each.name === sizeName}
                   selected={!sizeError && each.name === sizeName}
+                  state={{ selected: !sizeError && each.name === sizeName }}
                   onPress={() => chooseSize(each.scale)}
                 />
               ))}
@@ -137,8 +137,8 @@ export function SubtitleSettingsSection({
           ) : (
             <>
               <SheetTitle>{t("SubDL API key")}</SheetTitle>
-              <SheetAction icon="edit" label={t("Replace")} onPress={() => setOpen("key")} />
-              <SheetAction icon="delete" label={t("Remove")} onPress={() => void removeKey()} />
+              <SheetRow icon="edit" label={t("Replace")} onPress={() => setOpen("key")} />
+              <SheetRow icon="delete" label={t("Remove")} onPress={() => void removeKey()} />
               <Text
                 style={{
                   paddingTop: 8,

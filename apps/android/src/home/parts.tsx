@@ -9,7 +9,7 @@ import { colors } from "../ui/theme.ts";
 
 // Home's pieces of Paper A's "Android Home and viewing" page, built on the library's and Live's
 // parts: shelf headings, channel and title tiles, the rows shelves become at 200% text, the still
-// loading shapes, the failed-provider notice and the hold sheet's header and rows.
+// loading shapes, the failed-provider notice and the hold sheet's header.
 
 /** The empty track under a progress fill, a step above a poster's placeholder. */
 const TRACK = "#3A3A3A";
@@ -511,14 +511,18 @@ export function DockedLine({ icon, message }: { icon: IconName; message: string 
   );
 }
 
-/** The hold sheet's header: the title's poster, its name, and up to two grey lines. */
+/** The hold sheet's header: the title's artwork (a poster by default), its name and grey lines. */
 export function SheetHeader({
   name,
   url,
+  width = 48,
+  height = 72,
   lines,
 }: {
   name: string;
   url: string | null;
+  width?: number;
+  height?: number;
   lines: readonly string[];
 }) {
   return (
@@ -533,7 +537,7 @@ export function SheetHeader({
         borderColor: PROGRAMME_TRACK,
       }}
     >
-      <Artwork url={url} width={48} height={72} radius={6} />
+      <Artwork url={url} width={width} height={height} radius={6} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text
           accessibilityRole="header"
@@ -548,37 +552,5 @@ export function SheetHeader({
         ))}
       </View>
     </View>
-  );
-}
-
-/** A hold sheet's 56dp action; `danger` sets a removal in red. */
-export function SheetAction({
-  icon,
-  label,
-  danger = false,
-  onPress,
-}: {
-  icon: IconName;
-  label: string;
-  danger?: boolean;
-  onPress: () => void;
-}) {
-  const color = danger ? RED : colors.text;
-
-  return (
-    <Tappable
-      label={label}
-      onPress={onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 16,
-        minHeight: 56,
-        paddingHorizontal: 24,
-      }}
-    >
-      <Icon name={icon} color={color} />
-      <Text style={{ ...typeScale.body, color, flex: 1, lineHeight: 20 }}>{label}</Text>
-    </Tappable>
   );
 }
