@@ -22,7 +22,12 @@ it("reports lost Xtream logins, excludes M3U and refreshes only for changed logi
     sources: [
       { id: "lost", label: "Lost login", kind: "xtream", channels: { kind: "loading" } },
       { id: "playlist", label: "Playlist", kind: "m3u", channels: { kind: "loading" } },
-      { id: "working", label: "Working", kind: "xtream", channels: { kind: "loading" } },
+      {
+        id: "working",
+        label: "Working",
+        kind: "xtream",
+        channels: { kind: "ready", rows: [] },
+      },
     ],
   });
 
