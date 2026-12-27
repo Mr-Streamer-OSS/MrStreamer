@@ -8,9 +8,9 @@ import type { Playing } from "../src/playback.ts";
 import { store } from "../src/store.ts";
 import { keychain } from "./keychain.ts";
 
-// Dragging Watch's playback scrubber and TV volume slider from their knobs: models iOS UIKit
-// hit-testing (pointerEvents="box-only" / "none") and computes locationX relative to whichever
-// view actually received the touch, re-evaluating on every move as the knob repositions.
+// Dragging Watch's playback scrubber and TV volume slider from their knobs (including the 7 pt
+// overhang at 0% and 100%): models iOS UIKit hit-testing (track bounds + hitSlop, pointerEvents)
+// and computes locationX relative to whichever view received the touch.
 
 type TouchEvent = { nativeEvent: { locationX: number } };
 
@@ -19,6 +19,8 @@ type GestureState = { dx: number; dy: number; vx: number; vy: number };
 type BoxStyle = { readonly left?: number; readonly width?: number | string };
 
 type StyleInput = BoxStyle | false | null | undefined | readonly StyleInput[];
+
+type HitSlop = number | { readonly left?: number; readonly right?: number };
 
 interface ResponderHandlers {
   onResponderGrant?: (event: TouchEvent, state: GestureState) => void;
@@ -29,6 +31,7 @@ interface ResponderHandlers {
 
 interface ViewMeta {
   pointerEvents: "auto" | "none" | "box-none" | "box-only";
+  hitSlop: { readonly left: number; readonly right: number };
   left?: number;
   width?: number;
   onLayout?: (event: { nativeEvent: { layout: { width: number; height: number } } }) => void;
@@ -43,6 +46,16 @@ interface DomNode {
 }
 
 const metaByElement = new WeakMap<object, ViewMeta>();
+
+const slopOf = (slop: HitSlop | undefined) =>
+  slop === undefined
+    ? { left: 0, right: 0 }
+    : Number.isFinite(slop)
+      ? { left: Number(slop), right: Number(slop) }
+      : {
+          left: (slop as { readonly left?: number }).left ?? 0,
+          right: (slop as { readonly right?: number }).right ?? 0,
+        };
 
 const boxOf = (style: StyleInput): { left?: number; width?: number } => {
   const result: { left?: number; width?: number } = {};
@@ -127,6 +140,7 @@ vi.mock("react-native", async () => {
     accessibilityLabel?: string;
     accessibilityValue?: { min?: number; max?: number; now?: number; text?: string };
     pointerEvents?: "auto" | "none" | "box-none" | "box-only";
+    hitSlop?: HitSlop;
     style?: StyleInput;
     onLayout?: ViewMeta["onLayout"];
     onResponderGrant?: ResponderHandlers["onResponderGrant"];
@@ -138,6 +152,7 @@ vi.mock("react-native", async () => {
 
     const meta: ViewMeta = {
       pointerEvents: props.pointerEvents ?? "auto",
+      hitSlop: slopOf(props.hitSlop),
       ...defined({
         left: box.left,
         width: box.width,
@@ -251,18 +266,19 @@ const find = (testID: string) =>
   container.querySelector(`[data-testid="${testID}"]`) as DomNode | null;
 
 /**
- * UIKit hit-test within a horizontal track: a child view that accepts touches (neither
- * pointerEvents="none" nor shielded by a parent's pointerEvents="box-only") becomes the touch's
- * target, so locationX is measured from that target's live `left` edge throughout the gesture.
+ * UIKit hit-test within a horizontal track: checks the track frame expanded by `hitSlop`, then
+ * (unless `box-only`) checks topmost touchable children so `locationX` is measured from whichever
+ * view actually received the touch.
  */
-function hitTestTrack(track: DomNode, x: number): DomNode {
+function hitTestTrack(track: DomNode, width: number, x: number): DomNode | null {
   const trackMeta = metaByElement.get(track);
 
-  if (!trackMeta || trackMeta.pointerEvents === "box-only") return track;
+  if (!trackMeta) return null;
+  const inTrack = x >= -trackMeta.hitSlop.left && x <= width + trackMeta.hitSlop.right;
 
-  const children = [...track.children].reverse();
+  if (trackMeta.pointerEvents === "box-only") return inTrack ? track : null;
 
-  for (const child of children) {
+  for (const child of [...track.children].reverse()) {
     const meta = metaByElement.get(child);
 
     if (!meta || meta.pointerEvents === "none") continue;
@@ -277,7 +293,7 @@ function hitTestTrack(track: DomNode, x: number): DomNode {
     }
   }
 
-  return track;
+  return inTrack ? track : null;
 }
 
 function dragTrack(testID: string, width: number) {
@@ -287,51 +303,52 @@ function dragTrack(testID: string, width: number) {
     metaByElement.get(track)?.onLayout?.({ nativeEvent: { layout: { width, height: 32 } } });
   });
 
-  let target: DomNode = track;
+  let target: DomNode | null = null;
   let startX = 0;
 
   const locationIn = (x: number) => {
-    const targetMeta = metaByElement.get(target);
-    const offsetX = target === track ? 0 : (targetMeta?.left ?? 0);
+    if (!target || target === track) return x;
 
-    return x - offsetX;
+    return x - (metaByElement.get(target)?.left ?? 0);
   };
 
   return {
     grant(x: number) {
-      target = hitTestTrack(track, x);
+      target = hitTestTrack(track, width, x);
+
+      if (!target) return;
       startX = x;
-      const locationX = locationIn(x);
       act(() => {
         metaByElement
           .get(track)
           ?.handlers.onResponderGrant?.(
-            { nativeEvent: { locationX } },
+            { nativeEvent: { locationX: locationIn(x) } },
             { dx: 0, dy: 0, vx: 0, vy: 0 },
           );
       });
     },
     move(x: number) {
-      const locationX = locationIn(x);
+      if (!target) return;
       act(() => {
         metaByElement
           .get(track)
           ?.handlers.onResponderMove?.(
-            { nativeEvent: { locationX } },
+            { nativeEvent: { locationX: locationIn(x) } },
             { dx: x - startX, dy: 0, vx: 0, vy: 0 },
           );
       });
     },
     release(x: number) {
-      const locationX = locationIn(x);
+      if (!target) return;
       act(() => {
         metaByElement
           .get(track)
           ?.handlers.onResponderRelease?.(
-            { nativeEvent: { locationX } },
+            { nativeEvent: { locationX: locationIn(x) } },
             { dx: x - startX, dy: 0, vx: 0, vy: 0 },
           );
       });
+      target = null;
     },
   };
 }
@@ -359,7 +376,6 @@ beforeEach(async () => {
   act(() => {
     port.ready();
     port.state(true);
-    port.emit("timeUpdate", { currentTime: 300 });
   });
 });
 
@@ -382,12 +398,32 @@ describe("Watch scrubber and TV volume knob gestures", () => {
     expect(port.currentTime).toBe(360);
   });
 
-  it("seeks cleanly when tapping the scrubber track away from the knob", () => {
+  it("drags the scrubber from the overhanging outer half of the knob at 0% and 100%", () => {
     const scrub = dragTrack("watch-scrubber", 300);
-    scrub.grant(75);
-    expect(find("watch-time")?.textContent).toBe("2:30");
-    scrub.release(75);
-    expect(port.currentTime).toBe(150);
+
+    // At 0%, the 14 pt knob hangs 7 pt past the left edge (-7..7).
+    act(() => {
+      port.currentTime = 0;
+      port.state(true);
+    });
+    expect(find("watch-time")?.textContent).toBe("0:00");
+    scrub.grant(-4);
+    scrub.move(150);
+    expect(find("watch-time")?.textContent).toBe("5:00");
+    scrub.release(150);
+    expect(port.currentTime).toBe(300);
+
+    // At 100%, the 14 pt knob hangs 7 pt past the right edge (293..307).
+    act(() => {
+      port.currentTime = 600;
+      port.state(true);
+    });
+    expect(find("watch-time")?.textContent).toBe("10:00");
+    scrub.grant(304);
+    scrub.move(150);
+    expect(find("watch-time")?.textContent).toBe("5:00");
+    scrub.release(150);
+    expect(port.currentTime).toBe(300);
   });
 
   it("keeps TV volume under the finger when touching and dragging the TV volume knob", async () => {
@@ -411,16 +447,28 @@ describe("Watch scrubber and TV volume knob gestures", () => {
     expect(native.volumes).toEqual([0.75]);
   });
 
-  it("sets TV volume cleanly when tapping the volume track away from the knob", async () => {
+  it("drags TV volume from the overhanging outer half of the knob at 0% and 100%", async () => {
     await act(async () => {
       await playOnTv(livingRoom);
     });
     act(() => find("watch-tv")?.click());
 
     const volume = dragTrack("watch-tv-volume", 200);
-    volume.grant(50);
-    expect(find("watch-tv-volume")?.getAttribute("aria-valuenow")).toBe("25");
-    volume.release(50);
-    expect(native.volumes).toEqual([0.25]);
+
+    // At 0%, the 14 pt knob hangs 7 pt past the left edge (-7..7).
+    act(() => native.tvVolume?.set({ level: 0, muted: false }));
+    volume.grant(-4);
+    volume.move(100);
+    expect(find("watch-tv-volume")?.getAttribute("aria-valuenow")).toBe("50");
+    volume.release(100);
+    expect(native.volumes).toEqual([0.5]);
+
+    // At 100%, the 14 pt knob hangs 7 pt past the right edge (193..207).
+    act(() => native.tvVolume?.set({ level: 1, muted: false }));
+    volume.grant(204);
+    volume.move(100);
+    expect(find("watch-tv-volume")?.getAttribute("aria-valuenow")).toBe("50");
+    volume.release(100);
+    expect(native.volumes).toEqual([0.5, 0.5]);
   });
 });

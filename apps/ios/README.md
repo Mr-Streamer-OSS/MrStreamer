@@ -131,8 +131,9 @@ Actual background and physical-device acceptance remain separate from source and
 
 ## Where it stands
 
-- **iOS 0.1.0**, build 17, went to Apple App Review on 27 October 2026 with manual release. It
-  remains `WAITING_FOR_REVIEW` as of 4 November 2026. None of the work below changes that build or its review
+- **iOS 0.1.0**, build 21 (archived from `release/ios-0.1` at `93e256dd`), replaced build 17 on
+  Apple App Review on 6 November 2026 with manual release, where Apple readback confirmed
+  `WAITING_FOR_REVIEW`. None of the work below changes that build or its review
   ([release card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288153777)).
 - **iOS 0.2.0** is the parity wave on `main`: M3U playlists, XMLTV guides and channel mapping, the
   guide grid, programme Search, catch-up, custom lists, reminders, Live audio and subtitle tracks,
@@ -1071,10 +1072,11 @@ families 1 and 2. Previous builds, testers and group settings were preserved. Th
 not submit 0.2.0 to App Review or release it publicly. Build 19 was archived from `a80a34e2`, uploaded once and added to the
 internal TestFlight group on 3 November 2026, where App Store Connect shows it VALID and in beta
 testing; it has Play on TV and the Downloads header ring. Build 18, archived from `7229b687`,
-predates both and stays in that group. Build 17 of 0.1.0 went to App Review on 27 October 2026
-with manual release and remains `WAITING_FOR_REVIEW`; leave that build and its review as they are.
+predates both and stays in that group. Build 21 of 0.1.0 (archived from `release/ios-0.1` at `93e256dd`) replaced build 17 on App Review on
+6 November 2026 with manual release, where Apple readback confirmed `WAITING_FOR_REVIEW`; leave that
+build and its review as they are.
 Before each archive, read the current App Store Connect build and upload inventory again, confirm
-the candidate number is unused or allocate the next unused number; build 20 is now used. Record the dated
+the candidate number is unused or allocate the next unused number; builds 20 and 21 are now used. Record the dated
 readback and allocation on the candidate's project card.
 The submitted 0.1.0 candidate used `supportsTablet: false`, requesting iPhone device family 1
 without a native iPad target; Apple's iPhone compatibility mode on iPad is separate. The

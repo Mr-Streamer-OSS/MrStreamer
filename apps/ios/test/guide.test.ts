@@ -1168,6 +1168,111 @@ describe("guide control and publication lifecycle", () => {
     }
   });
 
+  it("retries after backoff when a no-guide provider later names a guide whose download fails", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(at);
+    const { native, control } = guideFixture();
+    let requests = 0;
+
+    let reply:
+      { kind: "none" } | { kind: "request"; url: string; headers: Record<string, string> } = {
+      kind: "none",
+    };
+
+    const playlist: Source = {
+      ...source,
+      login: [],
+      provider: {
+        ...source.provider,
+        liveGuideRequest: async () => {
+          requests++;
+
+          return reply;
+        },
+      },
+    };
+
+    const owner = createGuide(
+      () => native,
+      Date.now,
+      (id) => (id === "a" ? playlist : undefined),
+    );
+
+    try {
+      await owner.attach("a");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.status("a")).toMatchObject({ availability: "none", stale: false, error: null });
+
+      // The provider now names a guide address, but the first download fails.
+      reply = { kind: "request", url: "https://fixture.test/guide", headers: {} };
+      control.prepare = async () => ({ kind: "failed", error: "network" });
+      await owner.refresh("a");
+      expect(requests).toBe(2);
+      expect(owner.status("a")).toMatchObject({ stale: true, error: "network" });
+
+      const stop = owner.subscribe(() => {});
+
+      try {
+        // Stays quiet during the 15-minute backoff, then retries automatically without waiting 6h.
+        await vi.advanceTimersByTimeAsync(14 * 60_000);
+        expect(requests).toBe(2);
+
+        control.prepare = async () => ({ kind: "ok", value: { kind: "candidate", id: "retry" } });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(requests).toBe(3);
+        expect(owner.status("a")).toMatchObject({
+          availability: "available",
+          activity: "idle",
+          stale: false,
+          error: null,
+        });
+      } finally {
+        stop();
+      }
+    } finally {
+      owner.background();
+      vi.useRealTimers();
+    }
+  });
+
+  it("recovers after a no-guide forget failure instead of reusing a revoked lease", async () => {
+    const { owner, control, sources } = setup();
+    await owner.restore(["a"]);
+    owner.setPart(part());
+    sources.set("a", source);
+    await owner.attach("a");
+
+    const request = vi
+      .spyOn(source.provider, "liveGuideRequest")
+      .mockResolvedValue({ kind: "none" });
+
+    let failForget = true;
+    control.forget = async () => !failForget;
+
+    try {
+      await owner.refresh("a");
+      expect(owner.status("a")).toMatchObject({
+        availability: "unknown",
+        activity: "idle",
+      });
+      expect(owner.status("a").error).not.toBeNull();
+
+      // Once disk erasure works again, the next refresh recovers cleanly instead of failing begin.
+      failForget = false;
+      await owner.refresh("a");
+      expect(owner.status("a")).toMatchObject({
+        availability: "none",
+        activity: "idle",
+        stale: false,
+        error: null,
+      });
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      request.mockRestore();
+      owner.background();
+    }
+  });
+
   it("retries a background-cancelled cold refresh on foreground without a failure backoff", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(at);
