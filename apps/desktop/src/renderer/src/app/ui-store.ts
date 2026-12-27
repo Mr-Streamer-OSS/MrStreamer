@@ -1,5 +1,6 @@
 import type { SettingsSection, SettingsControl } from "../features/settings/catalogue.ts";
 import { create } from "zustand";
+import type { AppError } from "@mrstreamer/contracts/errors";
 import type { LiveDiscovery, LiveFilters } from "@mrstreamer/contracts/live-browse";
 import type {
   CollectionId,
@@ -10,6 +11,7 @@ import type {
 import type { TitleFilters } from "@mrstreamer/contracts/title-filters";
 import { ownedId, sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
 import type { WatchlistEntry } from "@mrstreamer/contracts/watchlist";
+import { appError } from "../lib/errors.ts";
 import { call } from "../lib/ipc.ts";
 import { currentPreferences, readPreferences } from "../lib/preferences.ts";
 import { titlePlayer } from "../player/title-player.ts";
@@ -263,6 +265,8 @@ interface UiState {
   readonly place: DetailsPlace | null;
   /** A person's or franchise's titles, in place of the details on screen; Back leaves it first. */
   readonly linked: LinkedView | null;
+  /** Why Back over details failed to check the earlier title; cleared on retry or navigation. */
+  readonly backError: AppError | null;
   /**
    * The season picked in the details Settings closed, by their `visit`, for them to show again as
    * Settings closes, as after a change of interface language.
@@ -304,6 +308,7 @@ export const useUi = create<UiState>(() => ({
   trail: [],
   place: null,
   linked: null,
+  backError: null,
   heldSeason: null,
   visit: 0,
   savedEntry: null,
@@ -359,6 +364,7 @@ const NO_DETAILS = {
   trail: [],
   place: null,
   linked: null,
+  backError: null,
   heldSeason: null,
 } as const;
 
@@ -441,6 +447,7 @@ export function openDetails(target: DetailsTarget): void {
     trail: [],
     place: null,
     linked: null,
+    backError: null,
     visit: visit + 1,
     savedEntry: null,
     searchOpen: false,
@@ -462,13 +469,14 @@ export function openRelated(target: DetailsTarget, here: DetailsPlace): void {
     trail: [...trail, { target: details, place: here }].slice(-DETAILS_TRAIL),
     place: null,
     linked: null,
+    backError: null,
     visit: visit + 1,
   });
 }
 
 /** Shows a person's or franchise's titles in place of the details on screen, which Back returns to. */
 export function openLinked(view: LinkedView): void {
-  if (useUi.getState().details) useUi.setState({ linked: view });
+  if (useUi.getState().details) useUi.setState({ linked: view, backError: null });
 }
 
 /**
@@ -476,57 +484,78 @@ export function openLinked(view: LinkedView): void {
  * else to the details the ones on screen were opened from as a related title, as they stood, with
  * the list they were opened from, or to the page once there are none. The lists are asked first, as they stand now:
  * details of a title they keep from the viewer, as one they have since marked for adults while
- * Settings hides those, are passed over and forgotten, and never show. Going anywhere meanwhile
- * wins over the answer (`navigation`): another Back, Close, other details, Settings, a playing
- * title or search, also left again before the lists answer, and the way back stays as it was.
+ * Settings hides those, are passed over and forgotten, and never show. When reading the lists or
+ * preferences fails, the way back stays intact and the failure is recorded so Back or Try again can
+ * retry cleanly. Going anywhere meanwhile wins over the answer (`navigation`): another Back, Close,
+ * other details, Settings, a playing title or search, also left again before the lists answer, and
+ * the way back stays as it was.
  */
 export async function backDetails(): Promise<void> {
-  if (useUi.getState().linked) return useUi.setState({ linked: null });
+  if (useUi.getState().linked) return useUi.setState({ linked: null, backError: null });
 
-  for (;;) {
-    const mine = ++navigation;
-    const { details, trail } = useUi.getState();
-    const step = trail.at(-1);
+  if (useUi.getState().backError !== null) useUi.setState({ backError: null });
 
-    if (!details || !step) return closeDetails();
-    const shown = await stillShown(step.target);
+  const mine = ++navigation;
+  const { details, trail } = useUi.getState();
+
+  if (!details || trail.length === 0) return closeDetails();
+
+  const remaining = [...trail];
+
+  while (remaining.length > 0) {
+    const step = remaining.pop()!;
+    const check = await stillShown(step.target);
 
     if (mine !== navigation) return;
 
-    if (!shown) {
-      useUi.setState({ trail: trail.slice(0, -1) });
-      continue;
+    if (check.kind === "failed") {
+      useUi.setState({ backError: check.error });
+
+      return;
     }
+
+    if (check.kind === "hide") continue;
 
     useUi.setState(({ visit }) => ({
       details: step.target,
-      trail: trail.slice(0, -1),
+      trail: remaining,
       place: step.place,
       linked: step.place.linked ?? null,
+      backError: null,
       visit: visit + 1,
     }));
 
     return;
   }
+
+  closeDetails();
 }
+
+type StepCheck =
+  | { readonly kind: "show" }
+  | { readonly kind: "hide" }
+  | { readonly kind: "failed"; readonly error: AppError };
 
 /**
  * Whether the lists, as they stand now, let `target`'s title show: not when they mark it for
  * adults while Settings hides those. A title they no longer list shows what its details have of
- * it, as before. When the lists or the preferences can't be read, it doesn't show.
+ * it, as before. When reading the lists or preferences fails, the failure is returned distinctly so
+ * Back does not drop the trail as hidden.
  */
-async function stillShown(target: DetailsTarget): Promise<boolean> {
+async function stillShown(target: DetailsTarget): Promise<StepCheck> {
   try {
     const [title] = await call("ondemand.titles", {
       kind: target.kind,
       versions: [ownedId(target)],
     });
 
-    if (!title?.adult) return true;
+    if (!title?.adult) return { kind: "show" };
 
-    return (currentPreferences() ?? (await readPreferences())).adultTitles === true;
-  } catch {
-    return false;
+    return (currentPreferences() ?? (await readPreferences())).adultTitles === true
+      ? { kind: "show" }
+      : { kind: "hide" };
+  } catch (cause) {
+    return { kind: "failed", error: appError(cause) };
   }
 }
 
@@ -542,22 +571,29 @@ export function closeDetails(): void {
  * when they were on one of its channels.
  */
 export function leaveSubscription(id: string): void {
-  useUi.setState(({ details, trail, savedEntry, browsing }) => ({
-    ...(details?.subscriptionId === id
-      ? NO_DETAILS
-      : { trail: trail.filter((step) => step.target.subscriptionId !== id) }),
-    savedEntry: savedEntry?.sources.includes(id) ? null : savedEntry,
-    browsing: {
-      ...browsing,
-      movie: withoutSource(browsing.movie, id),
-      series: withoutSource(browsing.series, id),
-      live: {
-        ...browsing.live,
-        selected: ofSubscription(browsing.live.selected, id) ? null : browsing.live.selected,
-        guide: ofSubscription(browsing.live.guide, id) ? null : browsing.live.guide,
+  useUi.setState(({ details, trail, backError, savedEntry, browsing }) => {
+    const remaining = trail.filter((step) => step.target.subscriptionId !== id);
+
+    return {
+      ...(details?.subscriptionId === id
+        ? NO_DETAILS
+        : {
+            trail: remaining,
+            backError: remaining.length === trail.length ? backError : null,
+          }),
+      savedEntry: savedEntry?.sources.includes(id) ? null : savedEntry,
+      browsing: {
+        ...browsing,
+        movie: withoutSource(browsing.movie, id),
+        series: withoutSource(browsing.series, id),
+        live: {
+          ...browsing.live,
+          selected: ofSubscription(browsing.live.selected, id) ? null : browsing.live.selected,
+          guide: ofSubscription(browsing.live.guide, id) ? null : browsing.live.guide,
+        },
       },
-    },
-  }));
+    };
+  });
 }
 
 /** A place's filters without one subscription; a filter left with no subscription goes. */

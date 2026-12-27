@@ -39,6 +39,7 @@ import { standingFilmMark } from "@mrstreamer/core/viewing/marks";
 import { continuation, episodeStates } from "@mrstreamer/core/viewing/episodes";
 import { formatDate, formatDecimal, t } from "@mrstreamer/core/i18n";
 import {
+  backDetails,
   closeDetails,
   openLinked,
   openSubscription,
@@ -238,6 +239,7 @@ export function DetailsView({
   const scroller = useRef<HTMLDivElement>(null);
   // A person's or franchise's titles in place of these details, as Back may also restore them.
   const linked = useUi((state) => state.linked);
+  const backError = useUi((state) => state.backError);
   // What Back restores is restored once, by the list or the related row that shows first.
   const [returnTo, setReturnTo] = useState(returned?.related ?? null);
 
@@ -298,6 +300,20 @@ export function DetailsView({
   return (
     <Sheet onClose={closeDetails} bar={bar} scroller={scroller}>
       {/* Inside the content's side padding and clear of Close, above whatever the sheet shows. */}
+      {backError && (
+        <p
+          role="alert"
+          className="sticky top-0 z-10 border-b border-white/10 bg-black py-4 pr-16 pl-10 text-sm text-destructive"
+        >
+          {t("Couldn't go back.")} {describeError(backError)}{" "}
+          <button
+            onClick={() => void backDetails()}
+            className="text-white underline underline-offset-4"
+          >
+            {t("Try again")}
+          </button>
+        </p>
+      )}
       {listed.error && (
         <p role="alert" className="py-6 pr-16 pl-10 text-sm text-destructive">
           {describeError(appError(listed.error))}{" "}

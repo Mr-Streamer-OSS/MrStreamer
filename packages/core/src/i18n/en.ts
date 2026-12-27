@@ -2121,4 +2121,13 @@ export const en = {
   "You're {name} · Default is Main": "You're {name} · Default is Main",
   "settings.search.profiles":
     "people person viewer viewers kids children pin picture avatar main household",
+  "Couldn't go back.": "Couldn't go back.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "Removed {count} of {total}. Couldn't remove the rest.",
+    other: "Removed {count} of {total}. Couldn't remove the rest.",
+  },
+  "Watchlist couldn't be read.": "Watchlist couldn't be read.",
+  "Later programmes couldn't be read.": "Later programmes couldn't be read.",
+  "Couldn't reload your favourites.": "Couldn't reload your favourites.",
+  "Couldn't reload this list.": "Couldn't reload this list.",
 } as const satisfies Readonly<Record<string, string | Plural>>;

@@ -48,7 +48,7 @@ import {
   currentProfile,
   currentProfileReply,
 } from "./ipc.ts";
-import { preferenceQuery } from "./preferences.ts";
+import { bumpTitlePrivacy, preferenceQuery } from "./preferences.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 /** Listings move on as programmes end; asking again each minute is enough for progress. */
@@ -70,6 +70,19 @@ export const savedAs = (subscriptions: readonly { readonly id: string }[] | unde
 /** The saved sources known to this renderer, empty until the subscription query has data. */
 export const rosterOf = (client: QueryClient) =>
   savedAs(client.getQueryData(queries.subscriptions().queryKey));
+
+/**
+ * Gives a subscription's channels, which come in a row, one string for its id. Parsed from text
+ * each has a copy, and Live TV reads every one for its rows' keys each time it opens.
+ */
+function shareSubscriptionIds(channels: readonly { subscriptionId: string }[]): void {
+  let shared = "";
+
+  for (const channel of channels) {
+    if (channel.subscriptionId === shared) channel.subscriptionId = shared;
+    else shared = channel.subscriptionId;
+  }
+}
 
 export const queries = {
   /** Every saved subscription, in the order added. Changed only by what Settings does to them. */
@@ -188,6 +201,7 @@ export const queries = {
       queryFn: async ({ signal }) => {
         const result = await call("library.browse", request);
         signal.throwIfAborted();
+        shareSubscriptionIds(result.channels);
 
         return result;
       },
@@ -910,6 +924,7 @@ export function syncOnDemand(client: QueryClient): () => void {
 
     // Privacy follows the query client even while collections and follow surfaces are closed.
     if (marked) {
+      bumpTitlePrivacy();
       forget(client, { queryKey: ["collections"] });
       forget(client, { queryKey: ["follows"] });
     } else {

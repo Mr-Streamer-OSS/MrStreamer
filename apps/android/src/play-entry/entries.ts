@@ -81,7 +81,10 @@ export function startEntries(options: {
         if (!title || !version || !reader) throw new Error("Version unavailable");
         authority = () => options.library().reader(intent.sourceId) === reader;
         failure = "details";
-        const details = await model.details({ ...title, ...version });
+
+        const details = await model.details({ ...title, ...version }, undefined, {
+          metadata: false,
+        });
 
         if (!stands()) return;
 

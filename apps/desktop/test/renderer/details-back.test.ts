@@ -523,6 +523,91 @@ describe("Back after the lists or the sheet changed", () => {
     await showing("Canyon Hours");
   });
 
+  it("keeps the back stack and offers Try again when reading the earlier title fails", async () => {
+    await threeDeep();
+
+    const failed = ipc.hold("ondemand.titles", ({ versions }) =>
+      versions.some((version) => version.id === "b"),
+    );
+
+    await press(back());
+    await act(async () => failed.reject({ kind: "unexpected", detail: "catalogue worker failed" }));
+    await settle();
+
+    expect(shown()).toBe("Meridian Dawn");
+    expect(useUi.getState().trail.map((step) => step.target.id)).toEqual(["a", "b"]);
+    expect(sheet()?.querySelector('[role="alert"]')?.textContent).toContain("Couldn't go back.");
+    expect(sheet()?.querySelector('[role="alert"]')?.textContent).toContain(
+      "catalogue worker failed",
+    );
+    expect(inSheet("Try again")).toBeDefined();
+
+    await press(inSheet("Try again"));
+    await showing("Canyon Hours");
+    expect(sheet()?.querySelector('[role="alert"]')).toBeNull();
+    expect(inSheet("Season 2")?.getAttribute("aria-pressed")).toBe("true");
+    expect(scroller()?.scrollTop).toBe(240);
+
+    await press(back());
+    await showing("Night Harbour");
+  });
+
+  it("keeps the back stack and offers Try again when preferences fail to read for an adult earlier title", async () => {
+    const client = await window_();
+    await press(await onPage("Details"));
+    await showing("Night Harbour");
+    await press(relatedTile("Canyon Hours"));
+    await showing("Canyon Hours");
+    await press(relatedTile("Meridian Dawn"));
+    await showing("Meridian Dawn");
+
+    forAdults.add("b");
+    client.removeQueries({ queryKey: ["preferences"] });
+    const failedPrefs = ipc.hold("preferences.get");
+    await press(back());
+    await act(async () =>
+      failedPrefs.reject({ kind: "unexpected", detail: "preferences unreadable" }),
+    );
+    await settle();
+
+    expect(shown()).toBe("Meridian Dawn");
+    expect(useUi.getState().trail.map((step) => step.target.id)).toEqual(["a", "b"]);
+    expect(sheet()?.querySelector('[role="alert"]')?.textContent).toContain("Couldn't go back.");
+    expect(sheet()?.querySelector('[role="alert"]')?.textContent).toContain(
+      "preferences unreadable",
+    );
+    expect(inSheet("Try again")).toBeDefined();
+
+    ipc.prefer({ adultTitles: true });
+    await press(back());
+    await showing("Canyon Hours");
+    expect(sheet()?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("keeps the full back stack intact when an earlier step fails after a hidden step", async () => {
+    await threeDeep();
+    forAdults.add("b");
+
+    const failedHarbour = ipc.hold("ondemand.titles", ({ versions }) =>
+      versions.some((version) => version.id === "a"),
+    );
+
+    await press(back());
+    await act(async () =>
+      failedHarbour.reject({ kind: "unexpected", detail: "catalogue worker failed" }),
+    );
+    await settle();
+
+    // Neither step is dropped before Back succeeds.
+    expect(shown()).toBe("Meridian Dawn");
+    expect(useUi.getState().trail.map((step) => step.target.id)).toEqual(["a", "b"]);
+    expect(sheet()?.querySelector('[role="alert"]')?.textContent).toContain("Couldn't go back.");
+
+    await press(inSheet("Try again"));
+    await showing("Night Harbour");
+    expect(useUi.getState().trail).toEqual([]);
+  });
+
   it("restores an earlier visit of the same title at once, and nothing restores it again later", async () => {
     related = { ...related, c: [field, canyon] };
     const client = await window_();

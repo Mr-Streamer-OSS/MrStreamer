@@ -115,7 +115,8 @@ export function useListChannels(list: ChannelList, visibility: "viewer" | "ordin
         ? customLists
         : null;
 
-  const unknown = holder && !holder.isSuccess ? holder : null;
+  // A failed refresh keeps cached membership data instead of blanking out the list.
+  const unknown = holder && holder.data === undefined ? holder : null;
   const request = browseQuery(list, viewing.data, visibility, preferences.data, customLists.data);
   const empty = request.scope.kind === "channels" && request.scope.channels.length === 0;
 
@@ -129,7 +130,7 @@ export function useListChannels(list: ChannelList, visibility: "viewer" | "ordin
   return {
     channels: unknown ? undefined : data?.channels,
     data,
-    error: unknown ? unknown.error : result.error,
+    error: holder?.error ?? result.error,
   };
 }
 

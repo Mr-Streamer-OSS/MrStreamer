@@ -2,23 +2,50 @@ import { preview } from "../preview/session.ts";
 import { exampleLibrary } from "../preview/library.ts";
 import { useSyncExternalStore } from "react";
 import { store } from "../platform/store.ts";
-import { currentLanguage } from "@mrstreamer/core/i18n";
+import { currentLanguage, onLanguageChange } from "@mrstreamer/core/i18n";
 import { sources } from "../bootstrap/sources.ts";
+import { createAndroidMetadata } from "./metadata.ts";
 import { libraryModel, type MetadataPort, type LibrarySource } from "./model.ts";
 
 const revision = store(0);
 
-let metadata: MetadataPort | undefined;
+/** Undefined means use default env-backed TMDB metadata; null means explicitly disabled. */
+let metadataOverride: MetadataPort | null | undefined;
+let ownedMetadata: MetadataPort | undefined;
 let model: ReturnType<typeof libraryModel> | undefined;
 let stop: (() => void) | undefined;
 
-/** Settings owns consent/key changes. Replacing the port also replaces all in-memory metadata. */
-export function setLibraryMetadata(port: MetadataPort | undefined) {
-  metadata = port;
+function teardown() {
+  model?.dispose();
   model = undefined;
   stop?.();
   stop = undefined;
+
+  if (ownedMetadata) {
+    const closing = ownedMetadata;
+    ownedMetadata = undefined;
+    void closing.close?.().catch(() => undefined);
+  }
+}
+
+/** Settings owns consent/key changes. Replacing the port also replaces all in-memory metadata. */
+export function setLibraryMetadata(port: MetadataPort | undefined) {
+  metadataOverride = port ?? null;
+  teardown();
   revision.set((n) => n + 1);
+}
+
+/** Restores the default built-in TMDB metadata port (used by tests after overriding). */
+export function resetLibraryMetadata() {
+  metadataOverride = undefined;
+  teardown();
+  revision.set((n) => n + 1);
+}
+
+function resolveMetadata(): MetadataPort | undefined {
+  if (metadataOverride !== undefined) return metadataOverride ?? undefined;
+
+  return (ownedMetadata ??= createAndroidMetadata());
 }
 
 /** Starts on first library screen; source replacement/removal immediately rebuilds its lists. */
@@ -27,7 +54,7 @@ export function library() {
 
   const made = libraryModel({
     language: () => currentLanguage().locale.split("-")[0]!,
-    metadata,
+    metadata: resolveMetadata(),
     sources: () => {
       const state = sources.state.get();
 
@@ -80,7 +107,8 @@ export function library() {
   };
 
   let previous = identities();
-  stop = sources.state.subscribe(() => {
+
+  const stopSources = sources.state.subscribe(() => {
     const next = identities();
 
     if (
@@ -91,6 +119,16 @@ export function library() {
     previous = next;
     void made.refresh();
   });
+
+  const stopLanguage = onLanguageChange(() => {
+    made.syncMetadata();
+  });
+
+  stop = () => {
+    stopSources();
+    stopLanguage();
+  };
+
   void made.refresh();
 
   return made;

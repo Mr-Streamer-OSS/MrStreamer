@@ -9,9 +9,10 @@ import { openHlsTsInput } from "../src/main/playback/hls-ts-input.ts";
 import { createInspector, createTableInspector } from "../src/main/playback/inspect.ts";
 import { inspectStart } from "../src/main/playback/live-start.ts";
 import { createTimestampShift } from "../src/main/playback/ts-shift.ts";
+import { readMp4Start } from "../src/renderer/src/player/mp4.ts";
+import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { spawnSync } from "node:child_process";
 import {
   appendFile,
   rename,
@@ -2826,6 +2827,132 @@ describe("growing copy readers", () => {
     },
   );
 
+  it.skipIf(!hasFfmpeg).each([
+    {
+      label: "mid-GOP cut at 15%",
+      fraction: 0.15,
+      expectedSkewS: 2.4 - 1.741333,
+      expectedXStartS: 2.4 - 1.741333,
+      seek: 1.7,
+    },
+    {
+      label: "mid-GOP cut at 40%",
+      fraction: 0.4,
+      expectedSkewS: 3.4 - 2.829333,
+      // A subtitle packet at 2.4 s sets format.start_time (probe.origin), so x-start is 3.4 - 2.4.
+      expectedXStartS: 1,
+      seek: null,
+    },
+  ])(
+    "aligns video and audio tfdt timelines on a $label recording",
+    async ({ fraction, expectedSkewS, expectedXStartS, seek }) => {
+      const full = fixture("h264-subtitles.mpegts");
+      const packets = Math.floor(full.length / 188);
+      const cut = full.subarray(Math.floor(packets * fraction) * 188);
+      const file = await growing(cut);
+      file.update({ final: true, status: { kind: "complete" } });
+      const runtime = copyRuntime(file.root);
+      const local = await promised(runtime, Playback);
+
+      try {
+        const copy = await local.openCopy(
+          {
+            id: `aligned-${Math.round(fraction * 100)}`,
+            kind: "recording",
+            path: file.path,
+            container: "ts",
+            title: { kind: "movie", id: "aligned-recording" },
+            progress: null,
+            recording: indexRecording(file.path, recordingFile(file.path, file.source)),
+          },
+          LINUX,
+        );
+
+        const atZero = await fetch(copy.url, { signal: AbortSignal.timeout(4000) });
+        expect(atZero.status).toBe(200);
+        const body0 = Buffer.from(await atZero.arrayBuffer());
+        const moofs0 = mp4FragmentDecodeTimes(body0);
+        expect(moofs0.length).toBeGreaterThanOrEqual(2);
+        // Chromium MSE ignores leading empty edits in moov/elst (what ffmpeg emitted without
+        // frag_discont), so moof[0] tfdt must preserve the real track-start skew (first video IDR
+        // minus first audio packet) rather than resetting both tracks to 0, and subsequent
+        // fragments must share one timeline.
+        expect(moofs0[0]!.vide! - moofs0[0]!.soun!).toBeCloseTo(expectedSkewS, 1);
+        expect(Math.abs(moofs0[1]!.soun! - moofs0[1]!.vide!)).toBeLessThan(0.1);
+        expect(readMp4Start(body0).firstFragment).toBeCloseTo(moofs0[0]!.vide!, 3);
+        expect(Number(atZero.headers.get("x-start"))).toBeCloseTo(expectedXStartS, 2);
+
+        if (seek !== null) {
+          const sought = await fetch(`${copy.url}?start=${seek}`, {
+            signal: AbortSignal.timeout(4000),
+          });
+
+          expect(sought.status).toBe(200);
+          const bodySeek = Buffer.from(await sought.arrayBuffer());
+          const moofsSeek = mp4FragmentDecodeTimes(bodySeek);
+          expect(moofsSeek.length).toBeGreaterThanOrEqual(2);
+          expect(Math.abs(moofsSeek[1]!.soun! - moofsSeek[1]!.vide!)).toBeLessThan(0.1);
+          expect(readMp4Start(bodySeek).firstFragment).toBeCloseTo(moofsSeek[0]!.vide!, 3);
+        }
+      } finally {
+        await runtime.dispose();
+        await file.clean();
+      }
+    },
+  );
+
+  it.skipIf(!hasFfmpeg)(
+    "keeps negative-DTS titles non-negative and anchors B-frame seeks on presentation time",
+    async () => {
+      const root = await tempDir();
+      const mp4Path = join(root, "primed.mp4");
+      await writeFile(mp4Path, fixture("title-h264-aac.mp4"));
+      const runtime = copyRuntime(root);
+      const local = await promised(runtime, Playback);
+
+      try {
+        const primed = await local.openCopy(
+          {
+            id: "primed-mp4",
+            kind: "download",
+            path: mp4Path,
+            container: "mp4",
+            title: { kind: "movie", id: "primed-mp4" },
+            progress: null,
+          },
+          LINUX,
+        );
+
+        // Starting at 0 with negative AAC priming DTS must stay bounded and non-negative in tfdt
+        // (no uint64 underflow under frag_discont).
+        const atZero = await fetch(primed.url, { signal: AbortSignal.timeout(4000) });
+        expect(atZero.status).toBe(200);
+        const moofs0 = mp4FragmentDecodeTimes(Buffer.from(await atZero.arrayBuffer()));
+        expect(moofs0.length).toBeGreaterThanOrEqual(2);
+        expect(moofs0[0]!.vide!).toBeGreaterThanOrEqual(0);
+        expect(moofs0[0]!.vide!).toBeLessThan(1);
+        expect(moofs0[0]!.soun!).toBeGreaterThanOrEqual(0);
+        expect(moofs0[0]!.soun!).toBeLessThan(1);
+        expect(Math.abs(moofs0[1]!.soun! - moofs0[1]!.vide!)).toBeLessThan(0.1);
+
+        // Seeking a copied B-frame title (keyframe DTS 5.920 s, PTS 6.000 s) emits a single
+        // positive media-time edit that Chromium applies, so x-start must report the keyframe's
+        // presentation time (6.000 s) to keep subtitles and saved positions on the title clock.
+        const sought = await fetch(`${primed.url}?start=7`, { signal: AbortSignal.timeout(4000) });
+        expect(sought.status).toBe(200);
+        const bodySeek = Buffer.from(await sought.arrayBuffer());
+        const moofsSeek = mp4FragmentDecodeTimes(bodySeek);
+        expect(moofsSeek.length).toBeGreaterThanOrEqual(2);
+        expect(Number(sought.headers.get("x-start"))).toBeCloseTo(6, 3);
+        expect(readMp4Start(bodySeek).firstFragment).toBeCloseTo(moofsSeek[0]!.vide!, 3);
+        expect(Math.abs(moofsSeek[1]!.soun! - moofsSeek[1]!.vide!)).toBeLessThan(0.1);
+      } finally {
+        await runtime.dispose();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.skipIf(!hasFfmpeg)(
     "binds state to the exact session owner and recording identity, retaining unknown media facts",
     async () => {
@@ -4352,3 +4479,89 @@ describe("MPEG-TS video timestamp shift for earlier sound", () => {
     20_000,
   );
 });
+
+/** Reads each `moof` fragment's video and audio `tfdt` decode times in seconds (ignoring `elst`). */
+function mp4FragmentDecodeTimes(bytes: Uint8Array): { vide?: number; soun?: number }[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  const fourCC = (at: number) =>
+    String.fromCharCode(
+      view.getUint8(at),
+      view.getUint8(at + 1),
+      view.getUint8(at + 2),
+      view.getUint8(at + 3),
+    );
+
+  function* boxes(start: number, end: number) {
+    let at = start;
+
+    while (at + 8 <= end) {
+      let size = view.getUint32(at);
+      let header = 8;
+
+      if (size === 1) {
+        if (at + 16 > end) return;
+        size = Number(view.getBigUint64(at + 8));
+        header = 16;
+      }
+
+      if (size < header || at + size > end) return;
+      yield { type: fourCC(at + 4), start: at + header, end: at + size };
+      at += size;
+    }
+  }
+
+  const child = (parent: { start: number; end: number }, name: string) => {
+    for (const box of boxes(parent.start, parent.end)) if (box.type === name) return box;
+
+    return undefined;
+  };
+
+  const tracks = new Map<number, { handler: string; timescale: number }>();
+  const fragments: { vide?: number; soun?: number }[] = [];
+
+  for (const box of boxes(0, bytes.byteLength)) {
+    if (box.type === "moov") {
+      for (const trak of boxes(box.start, box.end)) {
+        if (trak.type !== "trak") continue;
+        const tkhd = child(trak, "tkhd");
+        const mdia = child(trak, "mdia");
+        const mdhd = mdia && child(mdia, "mdhd");
+        const hdlr = mdia && child(mdia, "hdlr");
+
+        if (!tkhd || !mdhd || !hdlr) continue;
+        const id = view.getUint32(tkhd.start + (view.getUint8(tkhd.start) === 1 ? 20 : 12));
+        const timescale = view.getUint32(mdhd.start + (view.getUint8(mdhd.start) === 1 ? 20 : 12));
+        const handler = fourCC(hdlr.start + 8);
+
+        if (handler === "vide" || handler === "soun") tracks.set(id, { handler, timescale });
+      }
+    } else if (box.type === "moof") {
+      const entry: { vide?: number; soun?: number } = {};
+
+      for (const traf of boxes(box.start, box.end)) {
+        if (traf.type !== "traf") continue;
+        const tfhd = child(traf, "tfhd");
+        const tfdt = child(traf, "tfdt");
+
+        if (!tfhd || !tfdt) continue;
+        const track = tracks.get(view.getUint32(tfhd.start + 4));
+
+        if (!track) continue;
+        const version = view.getUint8(tfdt.start);
+
+        const ticks =
+          version === 1
+            ? Number(view.getBigUint64(tfdt.start + 4))
+            : view.getUint32(tfdt.start + 4);
+
+        if (track.handler === "vide") entry.vide = ticks / track.timescale;
+        else if (track.handler === "soun") entry.soun = ticks / track.timescale;
+      }
+
+      fragments.push(entry);
+    }
+  }
+
+  return fragments;
+}

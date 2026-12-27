@@ -43,7 +43,7 @@ import { reminderHandlers } from "../src/main/handlers/reminders.ts";
 import { Guide } from "@mrstreamer/core/guide/service";
 import { DatabaseSync } from "node:sqlite";
 import { registerIpc, type IpcHandlers } from "../src/main/ipc.ts";
-import type { IpcInput, IpcMethod } from "@mrstreamer/contracts/ipc";
+import type { IpcInput, IpcMethod, IpcReply } from "@mrstreamer/contracts/ipc";
 import type {
   ActiveProfile,
   KidsApproval,
@@ -136,7 +136,7 @@ const boundary = vi.hoisted(
       (
         event: IpcMainInvokeEvent,
         raw: Json | ProfileRequest<IpcInput<IpcMethod>> | undefined,
-      ) => Promise<Result<unknown>>
+      ) => Promise<IpcReply<unknown>>
     >(),
 );
 
@@ -147,7 +147,7 @@ vi.mock("electron", () => ({
       handler: (
         event: IpcMainInvokeEvent,
         raw: Json | ProfileRequest<IpcInput<IpcMethod>> | undefined,
-      ) => Promise<Result<unknown>>,
+      ) => Promise<IpcReply<unknown>>,
     ) => boundary.set(method, handler),
   },
 }));
@@ -349,8 +349,13 @@ async function fixture(
   const frame = { processId: 1, routingId: 1 };
   const event = { sender: { mainFrame: frame }, senderFrame: frame } as IpcMainInvokeEvent;
 
-  const call = <M extends IpcMethod>(owner: ActiveProfile, method: M, input: IpcInput<M>) =>
-    boundary.get(method)!(event, { __profile: owner, input });
+  const call = async <M extends IpcMethod>(owner: ActiveProfile, method: M, input: IpcInput<M>) => {
+    const reply = await boundary.get(method)!(event, { __profile: owner, input });
+
+    return "json" in reply
+      ? { ok: true as const, value: JSON.parse(reply.json) as unknown }
+      : reply;
+  };
 
   return {
     app,
