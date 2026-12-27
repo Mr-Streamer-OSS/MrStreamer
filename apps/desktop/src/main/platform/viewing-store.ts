@@ -594,9 +594,10 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     ),
     film: db.prepare("select mark from marked_movies where account = ? and movie = ?"),
     films: db.prepare("select mark from marked_movies where account = ?"),
-    // Every movie's row, and the latest of each series version's episodes.
+    // Every movie's row, and the latest of each series version's episodes, in the order of the
+    // index by series: History lists what played at the same moment in it.
     played: db.prepare(
-      "select * from titles where account = ? and (series_id is null or at = (select max(at) from titles as latest where latest.account = titles.account and latest.series_id = titles.series_id))",
+      "select * from titles where account = ?1 and (series_id is null or (series_id, at) in (select series_id, max(at) from titles where account = ?1 group by series_id)) order by series_id, rowid",
     ),
   };
 

@@ -1773,4 +1773,45 @@ describe("marking a film, a season or a series at once", () => {
       progress: { position: 120 },
     });
   });
+
+  it("lists each series once by the episode its own account played last, and what played at once in one order", async () => {
+    later();
+    const app = await viewingApp();
+    await app.connect(0);
+    const viewing = await app.start();
+
+    const history = async () =>
+      (await viewing.record.history()).map((entry) => [
+        entry.kind === "movie" ? entry.movie.id : entry.series.id,
+        entry.progress?.title.id,
+      ]);
+
+    await viewing.played(episode("a1", "s1", 1, 1), 100, 2700);
+    later();
+    await viewing.played(episode("a3", "s1", 1, 3), 100, 2700);
+    await viewing.played(episode("b1", "s2", 1, 1), 100, 2700);
+    later();
+    await viewing.played(episode("a2", "s1", 1, 2), 100, 2700);
+    await viewing.played(movie("m2"), 100, 6000);
+    await viewing.played(episode("c1", "s0", 1, 1), 100, 2700);
+    await viewing.played(movie("m1"), 100, 6000);
+
+    const own = [
+      ["m2", "m2"],
+      ["m1", "m1"],
+      ["s0", "c1"],
+      ["s1", "a2"],
+      ["s2", "b1"],
+    ];
+
+    expect(await history()).toEqual(own);
+
+    // Another account plays another episode of the same series later.
+    later();
+    await app.connect(1);
+    await viewing.played(episode("a1", "s1", 1, 1), 100, 2700);
+    expect(await history()).toEqual([["s1", "a1"]]);
+    await app.connect(0);
+    expect(await history()).toEqual(own);
+  });
 });
