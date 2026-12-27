@@ -57,6 +57,7 @@
     "./subtitles/feed": "./src/subtitles/feed.ts",
     "./subtitles/pgs": "./src/subtitles/pgs.ts",
     "./subtitles/screen": "./src/subtitles/screen.ts",
+    "./subtitles/subdl": "./src/subtitles/subdl.ts",
     "./subtitles/teletext": "./src/subtitles/teletext.ts",
     "./subtitles/text-file": "./src/subtitles/text-file.ts",
     "./subtitles/transport": "./src/subtitles/transport.ts",
