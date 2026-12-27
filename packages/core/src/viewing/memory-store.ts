@@ -118,12 +118,7 @@ export function memoryViewingStore(deps: {
   const load = (from: ViewingSnapshot) => {
     accounts = new Map(Object.entries(from.accounts).map(([key, each]) => [key, accountOf(each)]));
     receipts = new Set(from.receipts);
-    receiptEvents = Object.fromEntries(
-      Object.entries(from.receiptEvents ?? {}).map(([id, events]) => [
-        id,
-        events.filter(({ event }) => isMarkReceiptEvent(event)),
-      ]),
-    );
+    receiptEvents = from.receiptEvents ?? {};
     sequence = from.sequence;
     imported = from.imported;
   };
