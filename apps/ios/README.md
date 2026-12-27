@@ -133,7 +133,7 @@ Actual background and physical-device acceptance remain separate from source and
 
 - **iOS 0.1.0**, build 17, went to Apple App Review on 27 October 2026 with manual release. It
   remains `WAITING_FOR_REVIEW` as of 4 November 2026. None of the work below changes that build or its review
-  ([iOS app card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288133475)).
+  ([release card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288153777)).
 - **iOS 0.2.0** is the parity wave on `main`: M3U playlists, XMLTV guides and channel mapping, the
   guide grid, programme Search, catch-up, custom lists, reminders, Live audio and subtitle tracks,
   embedded and online subtitles, the next-episode countdown, speed and Now Playing, the download
@@ -1018,7 +1018,7 @@ skill, then launch it with the bound AgentDevice command. Do not run the `expo r
 `simctl launch` lines below in T3: both launch outside its managed device session. Those two
 lines are for sessions without T3's device tools. A simulator run proves what that exact build did on that
 simulator. Physical iPhones, iPads and Duos, background transfers iOS defers, notifications iOS
-delivers and receivers are separate results: what runs goes on the [native acceptance card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288197148), and the [owner's card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288197485) the checks only the owner's hardware can make.
+delivers and receivers are separate results: what runs goes on the [native acceptance card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288197148), and the [release card](https://github.com/orgs/Mr-Streamer-OSS/projects/1?pane=issue&itemId=288153777) the checks only the owner's hardware can make.
 
 ```sh
 node scripts/fixture-server.ts 8791 8792
