@@ -9,6 +9,14 @@ import { crc32 } from "./program-table.ts";
 
 const PACKET = 188;
 const SYNC = 0x47;
+const PTS_WRAP = 2 ** 33;
+
+/**
+ * Largest 90 kHz PTS steps still treated as continuous playback (B-frame reordering backwards,
+ * brief frame loss forwards). Larger jumps flush held captions and start a new timeline.
+ */
+const MAX_BACKWARD_TICKS = 2 * 90_000;
+const MAX_FORWARD_TICKS = 10 * 90_000;
 
 /** Where the copied captions go: a PID broadcasts leave for private use. */
 export const CAPTION_PID = 0x1ff0;
@@ -28,10 +36,14 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
   let carry = new Uint8Array(0);
   let programPid: number | null = null;
   let video: { pid: number; codec: "h264" | "hevc" } | null = null;
-  /** The picture being gathered: its time and payload so far. */
+  let pcrPid: number | null = null;
+  let lastPcr: number | null = null;
+  /** The picture being gathered: its raw 33-bit time and payload so far. */
   let picture: { pts: number; parts: Uint8Array[] } | null = null;
-  /** Caption packets held for display order, with how many pictures had passed when each came. */
-  const waiting: { pts: number; pairs: Uint8Array; seen: number }[] = [];
+  /** Last finalized picture's continuous unwrapped 90 kHz PTS, or null before the first picture. */
+  let lastPts: number | null = null;
+  /** Caption packets held for display order, sorted by continuous unwrapped PTS. */
+  const waiting: { pts: number; unwrapped: number; pairs: Uint8Array; seen: number }[] = [];
   let pictures = 0;
   let counter = 0;
   /** Whether the pictures carry captions, even if only padding so far. */
@@ -46,6 +58,24 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
     if (!video) return [];
     pictures++;
     const out: Uint8Array[] = [];
+
+    let unwrapped: number;
+
+    if (lastPts === null) {
+      unwrapped = pts;
+    } else {
+      const delta = signedDifference(pts, lastPts);
+
+      if (delta < -MAX_BACKWARD_TICKS || delta > MAX_FORWARD_TICKS) {
+        // Timeline discontinuity: emit the old timeline's held captions first, in order.
+        while (waiting.length > 0) out.push(...pesPackets(waiting.shift()!));
+        unwrapped = pts;
+      } else {
+        unwrapped = lastPts + delta;
+      }
+    }
+
+    lastPts = unwrapped;
 
     // Pictures this far behind can't come before any still to arrive.
     while (waiting[0] && pictures - waiting[0].seen >= REORDER) {
@@ -69,8 +99,38 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
       }
     }
 
-    waiting.push({ pts, pairs, seen: pictures });
-    waiting.sort((a, b) => a.pts - b.pts);
+    waiting.push({ pts, unwrapped, pairs, seen: pictures });
+    waiting.sort((a, b) => a.unwrapped - b.unwrapped);
+
+    return out;
+  }
+
+  /**
+   * When PCR wraps across `2^33 -> 0`, flushes any held pre-wrap captions before the wrapped PCR
+   * packet so downstream demuxers (mpegts.js) parse them while still in the pre-wrap PCR epoch.
+   */
+  function pcrWrapCaptions(data: Uint8Array, offset: number, pid: number): Uint8Array[] {
+    const pcr = pcrOf(data, offset);
+
+    if (pcr === null) return [];
+
+    if (pcrPid === null) pcrPid = pid;
+
+    if (pid !== pcrPid) return [];
+    const previous = lastPcr;
+    lastPcr = pcr;
+
+    if (previous === null || pcr >= previous) return [];
+    const step = signedDifference(pcr, previous);
+
+    if (step <= 0 || step > MAX_FORWARD_TICKS) return [];
+    const out: Uint8Array[] = [];
+
+    if (picture && isPreWrap(picture.pts, pcr)) out.push(...captionPackets());
+
+    while (waiting[0] && isPreWrap(waiting[0].pts, pcr)) {
+      out.push(...pesPackets(waiting.shift()!));
+    }
 
     return out;
   }
@@ -132,7 +192,16 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
           programPid = patProgram(data.subarray(offset, offset + PACKET)) ?? programPid;
         } else if (pid === programPid && start) {
           const packet = data.subarray(offset, offset + PACKET);
-          video = tableVideo(packet) ?? video;
+          const program = tableProgram(packet);
+
+          if (program) {
+            video = program.video ?? video;
+
+            if (program.pcrPid !== null && program.pcrPid !== pcrPid) {
+              pcrPid = program.pcrPid;
+              lastPcr = null;
+            }
+          }
 
           if (present) {
             // The program table goes out as a copy of our own with the caption stream listed.
@@ -142,24 +211,33 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
             out.push(patched);
             run = offset + PACKET;
           }
-        } else if (video && pid === video.pid) {
-          const payload = payloadOf(data, offset);
+        } else {
+          if (video && pid === video.pid) {
+            const payload = payloadOf(data, offset);
 
-          if (start) {
-            const captions = captionPackets();
+            if (start) {
+              const captions = captionPackets();
 
-            if (captions.length > 0) {
-              flush(offset);
-              out.push(...captions);
+              if (captions.length > 0) {
+                flush(offset);
+                out.push(...captions);
+              }
+
+              const pts = payload ? pesTime(payload) : null;
+              picture =
+                pts === null || !payload
+                  ? null
+                  : { pts, parts: [payload.subarray(pesHeader(payload))] };
+            } else if (picture && payload) {
+              picture.parts.push(payload);
             }
+          }
 
-            const pts = payload ? pesTime(payload) : null;
-            picture =
-              pts === null || !payload
-                ? null
-                : { pts, parts: [payload.subarray(pesHeader(payload))] };
-          } else if (picture && payload) {
-            picture.parts.push(payload);
+          const pcrCaptions = pcrWrapCaptions(data, offset, pid);
+
+          if (pcrCaptions.length > 0) {
+            flush(offset);
+            out.push(...pcrCaptions);
           }
         }
       }
@@ -200,24 +278,31 @@ function patProgram(packet: Uint8Array): number | null {
   return null;
 }
 
-/** The program's H.264 or HEVC picture, from a PMT packet. */
-function tableVideo(packet: Uint8Array): { pid: number; codec: "h264" | "hevc" } | null {
+/** The program's H.264 or HEVC picture and PCR PID, from a PMT packet. */
+function tableProgram(packet: Uint8Array): {
+  readonly video: { pid: number; codec: "h264" | "hevc" } | null;
+  readonly pcrPid: number | null;
+} | null {
   const section = tableSection(packet);
 
-  if (!section) return null;
+  if (!section || section.length < 12) return null;
+  const rawPcrPid = ((section[8]! & 0x1f) << 8) | section[9]!;
+  const pcrPid = rawPcrPid === 0x1fff ? null : rawPcrPid;
+  let video: { pid: number; codec: "h264" | "hevc" } | null = null;
 
   for (const entry of entries(section)) {
     const type = section[entry]!;
 
     if (type === 0x1b || type === 0x24) {
-      return {
+      video = {
         pid: ((section[entry + 1]! & 0x1f) << 8) | section[entry + 2]!,
         codec: type === 0x1b ? "h264" : "hevc",
       };
+      break;
     }
   }
 
-  return null;
+  return { video, pcrPid };
 }
 
 /** The program table section in a PMT packet, without its CRC, when it fits the packet. */
@@ -290,9 +375,42 @@ function pesHeader(payload: Uint8Array): number {
   return 9 + (payload[8] ?? 0);
 }
 
+/** Signed modular distance `a - b` on the 33-bit 90 kHz clock, in `[-2^32, 2^32 - 1]`. */
+function signedDifference(a: number, b: number): number {
+  const difference = (((a - b) % PTS_WRAP) + PTS_WRAP) % PTS_WRAP;
+
+  return difference >= PTS_WRAP / 2 ? difference - PTS_WRAP : difference;
+}
+
+/** Whether raw 33-bit `pts` lies in the pre-wrap epoch immediately before wrapped `pcr`. */
+function isPreWrap(pts: number, pcr: number): boolean {
+  return pts > pcr && signedDifference(pcr, pts) > 0;
+}
+
+/** The 90 kHz base of the PCR in the packet at `offset`, or null when it carries none. */
+function pcrOf(data: Uint8Array, offset: number): number | null {
+  const adaptation = (data[offset + 3]! >> 4) & 0x02;
+
+  if (!adaptation || data[offset + 4]! < 7 || (data[offset + 5]! & 0x10) === 0) return null;
+
+  return (
+    data[offset + 6]! * 2 ** 25 +
+    (data[offset + 7]! << 17) +
+    (data[offset + 8]! << 9) +
+    (data[offset + 9]! << 1) +
+    (data[offset + 10]! >> 7)
+  );
+}
+
 /** A PES packet's presentation time, in 90 kHz units, or null. */
 function pesTime(payload: Uint8Array): number | null {
-  if (payload[0] !== 0 || payload[1] !== 0 || payload[2] !== 1 || !(payload[7]! & 0x80)) {
+  if (
+    payload.length < 14 ||
+    payload[0] !== 0 ||
+    payload[1] !== 0 ||
+    payload[2] !== 1 ||
+    !(payload[7]! & 0x80)
+  ) {
     return null;
   }
 
@@ -306,8 +424,9 @@ function pesTime(payload: Uint8Array): number | null {
 }
 
 function ptsBytes(pts: number): number[] {
-  const high = Math.floor(pts / 2 ** 30) & 0x07;
-  const low = pts % 2 ** 30;
+  const wrapped = ((pts % PTS_WRAP) + PTS_WRAP) % PTS_WRAP;
+  const high = Math.floor(wrapped / 2 ** 30) & 0x07;
+  const low = wrapped % 2 ** 30;
 
   return [
     0x21 | (high << 1),
