@@ -4,10 +4,14 @@ import { seriesEpisodeOrder } from "@mrstreamer/core/ondemand/details";
 
 export type EpisodeRef = Extract<TitleRef, { kind: "episode" }>;
 
+/** A season of the series, or the whole of it. */
 export type Scope =
   { readonly kind: "season"; readonly season: number } | { readonly kind: "series" };
 
-/** iOS series admission order: exact files once each, Specials and provider order included. */
+/**
+ * The episodes `scope` of `details`, the details of series version `version`, covers: only that
+ * version's own, by their exact files, once each, in the series' order.
+ */
 export function episodesIn(details: SeriesDetails, version: OwnedId, scope: Scope): EpisodeRef[] {
   const seen = new Set<string>();
   const episodes: EpisodeRef[] = [];

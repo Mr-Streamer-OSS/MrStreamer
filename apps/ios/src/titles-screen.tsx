@@ -1,8 +1,8 @@
 import type { CollectionId, CollectionRow, Title, TitleKind } from "@mrstreamer/contracts/ondemand";
 import { ownedId } from "@mrstreamer/contracts/subscription";
-import { seriesOf } from "@mrstreamer/contracts/ondemand";
+import { isCollectionId, seriesOf } from "@mrstreamer/contracts/ondemand";
 import { collectionRows, rowIds, type Collections } from "@mrstreamer/core/ondemand/collections";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { reloadTitles, retryTitles, useRoster } from "./account.ts";
@@ -365,6 +365,17 @@ function Featured({ title }: { title: Title }) {
       </Text>
       {line ? <Text style={styles.featuredLine}>{line}</Text> : null}
     </Pressable>
+  );
+}
+
+export function CollectionRoute({ kind }: { kind: TitleKind }) {
+  useLocale();
+  const { id } = useLocalSearchParams<{ id: string }>();
+
+  return isCollectionId(id) ? (
+    <CollectionScreen kind={kind} id={id} />
+  ) : (
+    <Message text={t("Nothing here.")} />
   );
 }
 
