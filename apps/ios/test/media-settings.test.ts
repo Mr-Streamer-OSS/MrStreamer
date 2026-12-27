@@ -108,8 +108,6 @@ vi.mock("expo-secure-store", () =>
   }),
 );
 
-// The actual Settings route imports the real preferences owner. Native views and OS sheets
-// are the only UI doubles. The base-revision control must render before a missing row fails.
 let Settings: typeof import("../src/app/(tabs)/(home)/settings.tsx").default;
 const { native } = await import("./native-files.ts");
 

@@ -61,11 +61,6 @@ export function useMotionAllowed(): boolean {
   return motionRead && !reduceMotion;
 }
 
-/** Whether the app's controls are glass now. */
-export function useGlass(): boolean {
-  return supported && !useAccessibility().reduceTransparency;
-}
-
 /** The solid fill in glass's place, lighter with Increase Contrast, which also adds an edge. */
 const SOLID = DynamicColorIOS({
   dark: "#1C1C1E",

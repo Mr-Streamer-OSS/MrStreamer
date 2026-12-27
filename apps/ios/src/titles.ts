@@ -76,9 +76,9 @@ import { defined } from "@mrstreamer/core/defined";
 // by TMDB id across subscriptions and never by name, the version that suits the viewer's language
 // first), the collections Movies and Series show, search, and details with seasons and episodes,
 // each read from the subscription that lists the version. TMDB's metadata comes from core's
-// store, with the key built into the app (EXPO_PUBLIC_TMDB_KEY); without one, collections that
-// need it are empty and details show the provider's facts. account.ts gives a subscription's
-// lists saved on the phone at launch as it gives its provider's (catalogue-cache.ts).
+// store; with no key at all, collections that need it are empty and details show the provider's
+// facts. account.ts gives a subscription's lists saved on the phone at launch as it gives its
+// provider's (catalogue-cache.ts).
 //
 // Details opened are saved on the phone too (details-cache.ts) and show again after a restart:
 // a provider's facts of a title without asking while they are fresher than a day and the lists
@@ -355,8 +355,8 @@ function metadataOf() {
 
 let metadata = metadataOf();
 
-/** Asks TMDB again for what the lists that show want, as when the key or the network came back. */
-function wantMetadata() {
+/** Asks TMDB again for the titles it hasn't answered, as when the key or network came back. */
+export function retryMetadata() {
   const now = shown.get();
 
   if (now.lists.kind === "ready") metadata.want(wantedOf(now.lists.index), language);
@@ -418,7 +418,7 @@ function askWith(yours: string) {
         metadataVersion.set((version) => version + 1);
       }
 
-      wantMetadata();
+      retryMetadata();
     });
 
   return keying;
@@ -481,9 +481,6 @@ export async function removeTmdbKey() {
   keyRead = askWith("");
   await keyRead;
 }
-
-/** Asks TMDB again for the titles it hasn't answered, after it stopped answering. */
-export const retryMetadata = wantMetadata;
 
 /** The lists the index was made of, or is being made of. */
 let indexed: readonly Listed[] = [];
@@ -634,10 +631,8 @@ function relist() {
 }
 
 async function index(listed: readonly Listed[], signal: AbortSignal, reading: ReadingLanguage) {
-  // Indexing 25,000 movies held the JS thread for a third of a second or more in a Release build
-  // on the iOS simulator, so both kinds are worked out a few slices per task, starting after the
-  // answer that brought the lists, and only a finished index shows, with its collections: what
-  // showed before stays meanwhile, and screens never index a kind while they draw.
+  // Both kinds are indexed a few slices per task after the lists arrive; what showed before stays
+  // until the new index and its collections finish, and screens never index while drawing.
   const wanted = () => !signal.aborted && currentLanguage(reading);
   const started = Date.now();
 
@@ -818,9 +813,7 @@ async function make(
   wanted: () => boolean,
   reading: ReadingLanguage,
 ): Promise<Made | null> {
-  // Ranking 25,000 movies and their series with TMDB's metadata, then sorting their lists, held
-  // the JS thread for 60 to 95 ms at once in a Release build on the iOS simulator, each time the
-  // metadata changed while Movies drew. So collections are made a few slices per task.
+  // Collections are ranked and sorted a few slices per task so metadata updates don't block UI.
   const tk = tmdbKind(kind);
 
   const collections = await inTasks(
@@ -1105,7 +1098,7 @@ async function underLogin<A>(id: string, read: (source: Source) => Promise<A>): 
 
 /**
  * A title's details under `source`: the provider's facts of the version `title` names, with
- * TMDB's overview, cast and artwork when the build has a key and TMDB knows the title. Saved facts
+ * TMDB's overview, cast and artwork when there is a key and TMDB knows the title. Saved facts
  * show at once through `show`, while `source` stands: this run's answer, or the saved one while it
  * is fresher than a day and its lists haven't come again since; else the provider is asked, the
  * saved facts showing meanwhile and staying when it fails. TMDB's answer is waited for only by

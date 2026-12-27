@@ -18,11 +18,6 @@ export const t = catalogue(
     "Your login goes only to your provider.": "Your login goes only to your provider.",
     "Your playlist link goes only to your provider.":
       "Your playlist link goes only to your provider.",
-    "Share usage statistics?": "Share usage statistics?",
-    "Help improve Mr. Streamer by sharing app activity, playback duration and error types with a random app identifier.\n\nNo titles, channel names, search text or provider details.\n\nYou can change this in Settings.":
-      "Help improve Mr. Streamer by sharing app activity, playback duration and error types with a random app identifier.\n\nNo titles, channel names, search text or provider details.\n\nYou can change this in Settings.",
-    "Don't share": "Don't share",
-    Share: "Share",
     Login: "Login",
     "Playlist link": "Playlist link",
     "New playlist link": "New playlist link",
@@ -61,11 +56,6 @@ export const t = catalogue(
       "Your login goes only to your provider.": "Je login gaat alleen naar je provider.",
       "Your playlist link goes only to your provider.":
         "Je afspeellijstlink gaat alleen naar je provider.",
-      "Share usage statistics?": "Gebruiksstatistieken delen?",
-      "Help improve Mr. Streamer by sharing app activity, playback duration and error types with a random app identifier.\n\nNo titles, channel names, search text or provider details.\n\nYou can change this in Settings.":
-        "Help Mr. Streamer te verbeteren door app-activiteit, afspeelduur en soorten fouten te delen met een willekeurige app-ID.\n\nGeen titels, zendernamen, zoektekst of providergegevens.\n\nJe kunt dit wijzigen in Instellingen.",
-      "Don't share": "Niet delen",
-      Share: "Delen",
       Login: "Login",
       "Playlist link": "Afspeellijstlink",
       "New playlist link": "Nieuwe afspeellijstlink",
@@ -104,11 +94,6 @@ export const t = catalogue(
         "Vos identifiants ne sont envoyés qu’à votre fournisseur.",
       "Your playlist link goes only to your provider.":
         "Votre lien de playlist n’est envoyé qu’à votre fournisseur.",
-      "Share usage statistics?": "Partager les statistiques d’utilisation ?",
-      "Help improve Mr. Streamer by sharing app activity, playback duration and error types with a random app identifier.\n\nNo titles, channel names, search text or provider details.\n\nYou can change this in Settings.":
-        "Aidez à améliorer Mr. Streamer en partageant l’activité de l’app, la durée de lecture et les types d’erreurs avec un identifiant d’app aléatoire.\n\nAucun titre, nom de chaîne, texte recherché ni détail du fournisseur.\n\nVous pouvez modifier ce choix dans Réglages.",
-      "Don't share": "Ne pas partager",
-      Share: "Partager",
       Login: "Identifiants",
       "Playlist link": "Lien de playlist",
       "New playlist link": "Nouveau lien de playlist",
@@ -146,11 +131,6 @@ export const t = catalogue(
       "Your login goes only to your provider.": "Deine Anmeldung geht nur an deinen Anbieter.",
       "Your playlist link goes only to your provider.":
         "Dein Playlist-Link geht nur an deinen Anbieter.",
-      "Share usage statistics?": "Nutzungsstatistiken teilen?",
-      "Help improve Mr. Streamer by sharing app activity, playback duration and error types with a random app identifier.\n\nNo titles, channel names, search text or provider details.\n\nYou can change this in Settings.":
-        "Hilf, Mr. Streamer zu verbessern, indem du App-Aktivität, Wiedergabedauer und Fehlerarten mit einer zufälligen App-Kennung teilst.\n\nKeine Titel, Sendernamen, Suchtexte oder Anbieterdaten.\n\nDu kannst das in den Einstellungen ändern.",
-      "Don't share": "Nicht teilen",
-      Share: "Teilen",
       Login: "Anmeldung",
       "Playlist link": "Playlist-Link",
       "New playlist link": "Neuer Playlist-Link",
@@ -189,11 +169,6 @@ export const t = catalogue(
       "Your login goes only to your provider.": "Tu acceso solo se envía a tu proveedor.",
       "Your playlist link goes only to your provider.":
         "Tu enlace de lista solo se envía a tu proveedor.",
-      "Share usage statistics?": "¿Compartir estadísticas de uso?",
-      "Help improve Mr. Streamer by sharing app activity, playback duration and error types with a random app identifier.\n\nNo titles, channel names, search text or provider details.\n\nYou can change this in Settings.":
-        "Ayuda a mejorar Mr. Streamer compartiendo la actividad de la app, la duración de la reproducción y los tipos de error con un identificador de app aleatorio.\n\nNi títulos, ni nombres de canales, ni texto de búsqueda, ni datos del proveedor.\n\nPuedes cambiarlo en Ajustes.",
-      "Don't share": "No compartir",
-      Share: "Compartir",
       Login: "Acceso",
       "Playlist link": "Enlace de lista",
       "New playlist link": "Nuevo enlace de lista",

@@ -494,9 +494,6 @@ static int sample_frame(const AVCodecParameters *par, const AVPacket *sample) {
   return par->sample_rate >= 32000 ? 1152 : 576;
 }
 
-/** The sound codecs AVPlayer plays from fragmented MP4, copied as they are. */
-static int sound_copyable(enum AVCodecID codec) { return frame_samples(codec) > 0; }
-
 /** The time base a sound track is written in: its samples on a frame grid, else its own. */
 static AVRational sound_base(const Sound *sound) {
   return sound->frame ? (AVRational){1, sound->rate} : sound->base;
@@ -609,7 +606,7 @@ static unsigned aac_type(const AVCodecParameters *par) {
 static int sound_playable(const AVStream *stream) {
   const AVCodecParameters *par = stream->codecpar;
   if (par->codec_id == AV_CODEC_ID_FLAC) return !flac_unplayable(stream);
-  if (!sound_copyable(par->codec_id)) return 0;
+  if (!frame_samples(par->codec_id)) return 0;
   if (par->codec_id != AV_CODEC_ID_AAC) return 1;
   unsigned type = aac_type(par);
   return type == 0 || type == 2 || type == 5 || type == 29;
@@ -2221,8 +2218,6 @@ static TitleHlsResult make(TitleHls *title, int index, Made **out, char *detail,
   later = (Packets){0};
   title->next = last ? -1 : index + 1;
 end:
-  for (int i = at; i < ahead.count; i++) av_packet_free(&ahead.items[i]);
-  ahead.count = 0;
   release(&ahead);
   release(&pictures);
   release(&later);
@@ -2237,8 +2232,6 @@ end:
  * it. A track with no packet there isn't offered.
  */
 static int sample(TitleHls *title, int index) {
-  title->flac_rejected = 0;
-  title->flac_bytes = 0;
   int error = reach(title, index, &title->ahead);
   if (error < 0) return error;
   for (int i = 0;; i++) {
@@ -2789,8 +2782,6 @@ static const char *format_name(enum AVCodecID codec) {
       return "HDMV text";
     case AV_CODEC_ID_ARIB_CAPTION:
       return "ARIB";
-    case AV_CODEC_ID_NONE:
-      return NULL;
     default: {
       const AVCodecDescriptor *descriptor = avcodec_descriptor_get(codec);
       return descriptor ? descriptor->name : NULL;

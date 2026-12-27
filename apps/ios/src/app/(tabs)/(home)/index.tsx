@@ -64,15 +64,10 @@ const ON_NOW = 12;
 const MOVIES = 20;
 
 /**
- * Home: the Stage, a muted preview of what plays or of the channel to play, then On now,
- * Favourites, Continue watching, the watchlist and Movies for you. The headings of Favourites
- * and the watchlist are always there, with nothing saved too, and open all of it. On now lists
- * the channels watched lately, or the first of the country last chosen in Live until there are
- * any; their programmes use the guide owner, with category fallback. Favourites lists those that open now
- * (favourites.ts), in their order; a tile previews its channel on the Stage, as On now's do.
- * Downloads join Home as they come to iOS.
- * Until channels and movies first come, still shapes hold On now and Movies for you; what loads
- * or failed by provider is the status line at the bottom.
+ * Home: the Stage preview and home shelves. The Favourites and watchlist headings always show,
+ * even when empty, to open all of each. On now lists channels watched lately, or the first of the
+ * country last chosen in Live until there are any; their programmes use the guide owner, with
+ * category fallback.
  */
 export default function Home() {
   // The status line's words are made here, so a new language makes them again; Home's own words
