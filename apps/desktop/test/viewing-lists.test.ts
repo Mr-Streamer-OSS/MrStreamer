@@ -303,6 +303,21 @@ describe("the lists between writes", () => {
     expect(await read()).toEqual(before);
   });
 
+  it("lists a title kept with more nested in it than calls can go deep", async () => {
+    clock();
+    const { viewing } = await open(await tempDir());
+    const nested: unknown = JSON.parse("[".repeat(4_000) + "]".repeat(4_000));
+    const title = Object.assign(movie("a", "m1"), { nested });
+    await viewing.recordProgress(randomUUID(), title, 900, 6000, Date.now());
+
+    const { continueWatching } = await viewing.recordWatch(randomUUID(), {
+      subscriptionId: "a",
+      id: "c1",
+    });
+
+    expect(continueWatching.map(({ title: { id } }) => id)).toEqual(["m1"]);
+  });
+
   it("leaves out a title and a mark whose row is damaged, and lists the others", async () => {
     clock();
     const dataDir = await tempDir();

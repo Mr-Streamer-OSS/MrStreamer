@@ -134,9 +134,17 @@ function parsed(text: string): Json | undefined {
 
 /** `value`, which nothing can change from here on, nor anything in it. */
 function frozen<Value>(value: Value): Value {
-  if (type.keywords.object.root.allows(value)) Object.values(value).forEach(frozen);
+  const found: unknown[] = [value];
 
-  return Object.freeze(value);
+  // A loop, as a stored title may nest deeper than calls can.
+  for (const each of found) {
+    if (!type.keywords.object.root.allows(each)) continue;
+
+    for (const inner of Object.values(each)) found.push(inner);
+    Object.freeze(each);
+  }
+
+  return value;
 }
 
 const SCHEMA = `
