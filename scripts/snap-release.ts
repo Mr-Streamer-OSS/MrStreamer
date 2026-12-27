@@ -2,9 +2,10 @@
 // job without Store credentials. A retry resolves the Store's current revision before any write.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { compareVersions, formatVersion, parseVersion } from "../packages/contracts/src/version.ts";
+import { output, summary } from "./actions-output.ts";
 
 const app = "mr-streamer";
 const stage = process.argv[2];
@@ -190,10 +191,6 @@ const receipt = `mr-streamer ${version}, revision ${edge.revision}, expected SHA
 
 console.log(receipt);
 
-const output = process.env["GITHUB_OUTPUT"];
+output({ revision: edge.revision }, { log: false });
 
-if (output) appendFileSync(output, `revision=${edge.revision}\n`);
-
-const summary = process.env["GITHUB_STEP_SUMMARY"];
-
-if (summary) appendFileSync(summary, `Snap Store (${stage}) · ${receipt}\n`);
+summary(`Snap Store (${stage}) · ${receipt}`);

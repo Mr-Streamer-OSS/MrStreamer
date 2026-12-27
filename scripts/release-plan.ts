@@ -25,8 +25,10 @@ import type { Json } from "../packages/contracts/src/json.ts";
 // a release is refused. Release jobs run it with plain node before installing packages, so it
 // imports only node: modules and dependency-free files, by relative path rather than package name.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+
+import { output, summary } from "./actions-output.ts";
 
 import {
   channelOf,
@@ -587,20 +589,6 @@ function githubRepository(): Repository {
       });
     },
   };
-}
-
-function output(values: Record<string, string>): void {
-  const lines = Object.entries(values).map(([key, value]) => `${key}=${value}`);
-  console.log(lines.join("\n"));
-  const file = process.env["GITHUB_OUTPUT"];
-
-  if (file) appendFileSync(file, `${lines.join("\n")}\n`);
-}
-
-function summary(markdown: string): void {
-  const file = process.env["GITHUB_STEP_SUMMARY"];
-
-  if (file) appendFileSync(file, `${markdown}\n`);
 }
 
 /**
