@@ -180,7 +180,12 @@ vi.mock("../src/playback.ts", () => ({
   openWatch: () => state.did.push("watch"),
 }));
 
-vi.mock("../src/storage.ts", () => ({ useSavedState: () => ({}), writeState: () => {} }));
+vi.mock("../src/storage.ts", () => ({
+  useSavedState: () => ({}),
+  useStateStatus: () => ({ kind: "ready" }),
+  retryState: () => true,
+  writeState: () => {},
+}));
 
 vi.mock("../src/resume.ts", () => ({
   useContinueWatching: () => [],
@@ -188,9 +193,18 @@ vi.mock("../src/resume.ts", () => ({
   resume: () => {},
 }));
 
-vi.mock("../src/viewing.ts", () => ({ removeFromContinue: () => {} }));
+vi.mock("../src/viewing.ts", () => ({
+  removeFromContinue: () => {},
+  useViewingStatus: () => ({ kind: "ready" }),
+  retryViewing: async () => true,
+}));
 
-vi.mock("../src/watchlist.ts", () => ({ useWatchlist: () => [], watchlistRows: () => [] }));
+vi.mock("../src/watchlist.ts", () => ({
+  useWatchlist: () => [],
+  useWatchlistStatus: () => ({ kind: "ready" }),
+  retryWatchlist: () => true,
+  watchlistRows: () => [],
+}));
 
 vi.mock("../src/titles.ts", () => ({
   useCollections: () => null,

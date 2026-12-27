@@ -18,6 +18,7 @@ import { SymbolView, type SFSymbol } from "expo-symbols";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActionSheetIOS,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -36,7 +37,7 @@ import {
 import { useDownloadOf } from "./downloads.ts";
 import { Glass } from "./glass.tsx";
 import { useLocale } from "./i18n/catalogue.ts";
-import { t } from "./i18n/library.ts";
+import { inLanguage, t } from "./i18n/library.ts";
 import {
   failureOf,
   resumeEpisode,
@@ -50,7 +51,7 @@ import { useRead, type Loaded } from "./read.ts";
 import { tabSides, useContentWidth } from "./content-width.ts";
 import { useStore } from "./store.ts";
 import { members, retryTitles, useRoster } from "./account.ts";
-import { describeError } from "./errors.ts";
+import { appError, describeError } from "./errors.ts";
 import { Docked, loadingStatus, Placeholder, PlaceholderLines, Placeholders } from "./loading.tsx";
 import { openDetails, versionOf } from "./resume.ts";
 import { SeriesDownloadRow } from "./series-download-row.tsx";
@@ -67,7 +68,15 @@ import {
 } from "./titles.ts";
 import { Artwork, ProgressLine, Shelf, TextTabs } from "./titles-ui.tsx";
 import { colors, Message, TextButton } from "./ui.tsx";
-import { markEpisode, progressOf, relist, seriesViewing, undoMark, useViewing } from "./viewing.ts";
+import {
+  markEpisode,
+  progressOf,
+  relist,
+  seriesViewing,
+  undoMark,
+  useViewing,
+  useViewingStatus,
+} from "./viewing.ts";
 import { removeTitle, saveTitle, savedEntry, useWatchlist } from "./watchlist.ts";
 
 // A movie's or series' details, pushed on the Movies or Series tab: the backdrop with one glass
@@ -209,7 +218,7 @@ function Details({
       listedNow.current = null;
     };
   }, [title]);
-  const sequence = viewing?.sequence ?? 0;
+  const sequence = viewing?.sequence ?? -1;
   const versions = useMemo(() => title.versions.map(ownedId), [title]);
 
   // How far every version got: a movie's own, a series' episodes in the version shown.
@@ -414,7 +423,19 @@ function Details({
             symbol={saved ? "bookmark.fill" : "bookmark"}
             label={saved ? t("Saved") : t("Save")}
             compact
-            onPress={() => (saved ? removeTitle(title) : saveTitle(title))}
+            onPress={() => {
+              try {
+                if (saved) removeTitle(title);
+                else saveTitle(title);
+              } catch (cause) {
+                Alert.alert(
+                  saved
+                    ? t("Couldn't remove {name}", { name: title.title })
+                    : t("Couldn't save {name}", { name: title.title }),
+                  describeError(inLanguage(appError(cause))),
+                );
+              }
+            }}
             testID="details-save"
           />
           {title.kind === "movie" ? (
@@ -616,17 +637,25 @@ function SeriesPlay({
   onVersions: () => void;
 }) {
   const viewing = useViewing();
+  const viewingStatus = useViewingStatus();
   const pressed = usePressed(ownedKey(version));
 
   const standing = useRead(
     ownedKey(version),
     useCallback(() => seriesViewing(version), [version]),
-    viewing?.sequence ?? 0,
+    viewing?.sequence ?? -1,
   );
 
+  // When viewing.json couldn't be read, fall back to the first episode so playback still works
+  // while writes remain refused and the storage error stays visible.
   const goesOn =
-    details && standing.kind === "ready"
-      ? continuation(details, standing.value.progress, standing.value.marks)
+    details &&
+    (standing.kind === "ready" || (standing.kind === "failed" && viewingStatus.kind === "failed"))
+      ? continuation(
+          details,
+          standing.kind === "ready" ? standing.value.progress : [],
+          standing.kind === "ready" ? standing.value.marks : [],
+        )
       : null;
 
   const label = !goesOn

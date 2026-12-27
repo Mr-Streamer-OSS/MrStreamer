@@ -14,7 +14,7 @@ import {
 import { members, useRoster } from "./account.ts";
 import { appError, describeError } from "./errors.ts";
 import { useLocale } from "./i18n/catalogue.ts";
-import { t } from "./i18n/library.ts";
+import { inLanguage, t } from "./i18n/library.ts";
 import { openDetails } from "./resume.ts";
 import { named, titleLists, titlesWorkedOut, useMetadataVersion, useTitleLists } from "./titles.ts";
 import { Artwork } from "./titles-ui.tsx";
@@ -22,7 +22,9 @@ import { colors, Notice } from "./ui.tsx";
 import {
   currentWatchlist,
   removeEntry,
+  retryWatchlist,
   useWatchlist,
+  useWatchlistStatus,
   watchlistRows,
   type Unlisted,
   type WatchlistOrder,
@@ -61,6 +63,7 @@ export function WatchlistScreen() {
   // A new language redraws the rows where they stand, in the order chosen.
   const locale = useLocale();
   const list = useWatchlist();
+  const status = useWatchlistStatus();
   const lists = useTitleLists();
   const roster = useRoster();
   const metadata = useMetadataVersion();
@@ -75,6 +78,26 @@ export function WatchlistScreen() {
     // A new metadata version renames titles.
     [list, index, complete, members, order, metadata],
   );
+
+  if (status.kind === "failed") {
+    return (
+      <View style={styles.screen} testID="watchlist-storage-error">
+        <Notice
+          failure={{
+            headline:
+              status.reason === "newer"
+                ? t("Your watchlist was saved by a newer version of Mr. Streamer.")
+                : t("Couldn't read your watchlist."),
+            advice:
+              status.reason === "newer"
+                ? t("Update Mr. Streamer to open it. Nothing was changed.")
+                : t("Nothing was changed. Try again."),
+          }}
+          actions={[{ label: t("Try again"), onPress: () => void retryWatchlist() }]}
+        />
+      </View>
+    );
+  }
 
   const choose = () =>
     ActionSheetIOS.showActionSheetWithOptions(
@@ -238,10 +261,14 @@ function remove(row: WatchlistRow) {
   try {
     removeEntry(row.entry);
   } catch (cause) {
-    Alert.alert(t("Couldn't remove {name}", { name: row.name }), describeError(appError(cause)), [
-      { text: t("Cancel"), style: "cancel" },
-      { text: t("Try again"), onPress: () => remove(row) },
-    ]);
+    Alert.alert(
+      t("Couldn't remove {name}", { name: row.name }),
+      describeError(inLanguage(appError(cause))),
+      [
+        { text: t("Cancel"), style: "cancel" },
+        { text: t("Try again"), onPress: () => remove(row) },
+      ],
+    );
   }
 }
 

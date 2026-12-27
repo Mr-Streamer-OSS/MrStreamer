@@ -566,13 +566,41 @@ export function titlesWorkedOut(): boolean {
 function relist() {
   const all = members();
   const listed = listedOf(all);
-  // Retain recognised saved references as soon as raw lists arrive, even if indexing is replaced.
-  alignWatchlist(null, listed);
   const now = shown.get();
 
   const gone =
     now.made !== null &&
     now.listed.some((each) => !listed.some((that) => that.subscriptionId === each.subscriptionId));
+
+  const restricted =
+    now.made !== null &&
+    listed.some((next) => {
+      const before = now.listed.find((each) => each.subscriptionId === next.subscriptionId);
+
+      if (!before || before.catalogue === next.catalogue) return false;
+
+      return (["movie", "series"] as const).some((kind) =>
+        [...titlePolicy(next.catalogue)[kind]].some(
+          (id) =>
+            titlePolicy(before.catalogue).known[kind].has(id) &&
+            !titlePolicy(before.catalogue)[kind].has(id),
+        ),
+      );
+    });
+
+  // Retain recognised saved references as soon as raw lists arrive, even if indexing is replaced,
+  // while keeping the finished index when unchanged lists return early below.
+  const currentIndex =
+    !gone &&
+    !restricted &&
+    now.lists.kind === "ready" &&
+    now.made !== null &&
+    now.made.movie.epoch === languageEpoch &&
+    sameLists(now.listed, listed)
+      ? now.lists.index
+      : null;
+
+  alignWatchlist(currentIndex, listed);
 
   if (listed.length === 0) {
     if (indexed.length > 0) {
@@ -592,22 +620,6 @@ function relist() {
 
     return;
   }
-
-  const restricted =
-    now.made !== null &&
-    listed.some((next) => {
-      const before = now.listed.find((each) => each.subscriptionId === next.subscriptionId);
-
-      if (!before || before.catalogue === next.catalogue) return false;
-
-      return (["movie", "series"] as const).some((kind) =>
-        [...titlePolicy(next.catalogue)[kind]].some(
-          (id) =>
-            titlePolicy(before.catalogue).known[kind].has(id) &&
-            !titlePolicy(before.catalogue)[kind].has(id),
-        ),
-      );
-    });
 
   if (gone || restricted) shown.set({ lists: { kind: "loading" }, made: null });
   else if (indexedEpoch === languageEpoch && sameLists(listed, indexed)) return;
