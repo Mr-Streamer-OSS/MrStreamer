@@ -1969,11 +1969,44 @@ export function startDownloads(): void {
   void prepareThenGo();
 }
 
-/** The download of exactly this movie or episode of this subscription, if there is one. */
-export function downloadOf(ref: TitleRef): Download | undefined {
-  const record = doc.items.find((each) => sameTitle(each, ref));
+/**
+ * Finds a list's rows by id, in the list's order. A list is walked once, however many ids are
+ * asked of it, and the next list is walked anew, so no answer is an earlier list's.
+ */
+function rowsById<Row>(idOf: (row: Row) => string) {
+  let last: { readonly rows: readonly Row[]; readonly byId: Map<string, Row[]> } | undefined;
 
-  return record && list.get().items.find((item) => item.id === record.id);
+  return (rows: readonly Row[], id: string): readonly Row[] | undefined => {
+    if (last?.rows !== rows) {
+      const byId = new Map<string, Row[]>();
+
+      for (const row of rows) {
+        const own = idOf(row);
+        const same = byId.get(own);
+
+        if (same) same.push(row);
+        else byId.set(own, [row]);
+      }
+
+      last = { rows, byId };
+    }
+
+    return last.byId.get(id);
+  };
+}
+
+/** The records of a provider's title id, whichever its subscription and kind. */
+const recordsOf = rowsById((record: Stored) => record.title.id);
+const shownOf = rowsById((item: Download) => item.id);
+
+/**
+ * The download of exactly this movie or episode of this subscription, if there is one. A series'
+ * details ask it for each episode, several times over, whenever the list changes.
+ */
+export function downloadOf(ref: TitleRef): Download | undefined {
+  const record = recordsOf(doc.items, ref.id)?.find((each) => sameTitle(each, ref));
+
+  return record && shownOf(list.get().items, record.id)?.[0];
 }
 
 /** The same, rendering again as it changes. */
