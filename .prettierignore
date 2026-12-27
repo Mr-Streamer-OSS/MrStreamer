@@ -10,6 +10,8 @@ apps/ios/src/licences.json
 apps/ios/ios/
 apps/ios/.expo/
 apps/ios/build/
+apps/android/licenses/manifest.json
+apps/android/licenses/bundle-sources.json
 apps/android/android/
 apps/android/.expo/
 tools/oxlint/anti-slop/
