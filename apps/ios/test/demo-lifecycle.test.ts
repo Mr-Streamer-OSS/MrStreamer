@@ -238,7 +238,7 @@ const marker = () => registry()["demo"];
 
 async function withDemo() {
   const app = await launch();
-  expect(await app.startDemo()).toEqual({ kind: "started" });
+  expect(await app.resetDemo()).toEqual({ kind: "started" });
   await until(() => app.titleLists().kind === "ready");
 
   return app;
@@ -624,7 +624,7 @@ describe("Demo through the production lifecycle", () => {
     off();
   });
 
-  it("starts once on a clean install without waiting for native readiness or touching secrets", async () => {
+  it("starts on a clean install without waiting for native readiness or touching secrets", async () => {
     const ready = held();
 
     const actual = port.reconcile;
@@ -634,15 +634,11 @@ describe("Demo through the production lifecycle", () => {
       return actual(...args);
     });
     const app = await launch();
-    const starts = await Promise.all([app.startDemo(), app.startDemo()]);
-    expect(starts).toEqual([{ kind: "started" }, { kind: "started" }]);
+    expect(await app.resetDemo()).toEqual({ kind: "started" });
     expect(app.members().map((member) => [member.entry.kind, member.label])).toEqual([
       ["demo", "Demo"],
     ]);
-    const source = app.currentSource("demo");
-    expect(source?.login).toEqual([]);
-    expect(await app.startDemo()).toEqual({ kind: "started" });
-    expect(app.currentSource("demo")).toBe(source);
+    expect(app.currentSource("demo")?.login).toEqual([]);
     expect(memory.secretCalls).toEqual([]);
     expect(memory.requests).toBe(0);
     expect(memory.actions).toEqual([]);
@@ -651,11 +647,11 @@ describe("Demo through the production lifecycle", () => {
 
   it("refuses to trust empty downloads while the owner has not loaded", async () => {
     const app = await launch(false);
-    expect(await app.startDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
+    expect(await app.resetDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
     expect(demoListed(app)).toBe(false);
     expect(marker()).toEqual({ version: 1, state: "erasing" });
     app.startDownloads();
-    expect(await app.startDemo()).toEqual({ kind: "started" });
+    expect(await app.resetDemo()).toEqual({ kind: "started" });
   });
 
   it.each([
@@ -664,7 +660,7 @@ describe("Demo through the production lifecycle", () => {
   ])("keeps unreadable %s inert and removal incomplete", async (name, body) => {
     disk(name).writeSync(body);
     const app = await launch();
-    expect(await app.startDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
+    expect(await app.resetDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
     expect(marker()).toEqual({ version: 1, state: "erasing" });
     expect(disk(name).textSync()).toBe(body);
     expect(demoListed(app)).toBe(false);
@@ -677,7 +673,7 @@ describe("Demo through the production lifecycle", () => {
       forgetting: [],
     });
     const app = await launch();
-    expect(await app.startDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
+    expect(await app.resetDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
     expect(demoListed(app)).toBe(false);
     expect(disk("downloads.json.next").textSync()).toContain("d-unknown");
   });
@@ -686,12 +682,12 @@ describe("Demo through the production lifecycle", () => {
     disk("downloads.json").writeSync("{broken");
     save("downloads.json.next", { version: 1, items: [], forgetting: [] });
     const blocked = await launch();
-    expect(await blocked.startDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
+    expect(await blocked.resetDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
     expect(disk("downloads.json").textSync()).toBe("{broken");
 
     disk("downloads.json").delete();
     const recovered = await launch();
-    expect(await recovered.startDemo()).toEqual({ kind: "started" });
+    expect(await recovered.resetDemo()).toEqual({ kind: "started" });
   });
 
   it("does not infer missing documents when storage existence itself fails", async () => {
@@ -706,7 +702,7 @@ describe("Demo through the production lifecycle", () => {
       return get.call(this) as boolean;
     });
     app.startDownloads();
-    expect(await app.startDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
+    expect(await app.resetDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
   });
 
   it.each([{ version: 2, state: "active" }, null])(
@@ -723,7 +719,7 @@ describe("Demo through the production lifecycle", () => {
       expect(app.members().map((member) => member.entry.id)).toEqual(["one", "two"]);
       expect(app.currentSource("one")).toBeDefined();
       expect(app.currentSource("two")).toBeDefined();
-      expect(await app.startDemo()).toEqual({ kind: "refused", reason: "unreadable-demo" });
+      expect(await app.resetDemo()).toEqual({ kind: "refused", reason: "unreadable-demo" });
       expect(await app.endDemo()).toEqual({ kind: "refused", reason: "unreadable-demo" });
       await app.update("one", { name: "Renamed" });
       expect(registry()["demo"]).toEqual(demo);
@@ -752,7 +748,7 @@ describe("Demo through the production lifecycle", () => {
         expect(app.currentSource("demo")?.login).toEqual(["viewer", "fixture-personal"]);
       }
 
-      for (const action of [app.startDemo, app.endDemo, app.resetDemo])
+      for (const action of [app.endDemo, app.resetDemo])
         expect(await action()).toEqual({ kind: "refused", reason: "reserved-id" });
       expect(marker()).toEqual({ version: 1, state: "active" });
     },
@@ -767,7 +763,7 @@ describe("Demo through the production lifecycle", () => {
 
     save("subscriptions.json", before);
     const app = await launch();
-    expect(await app.startDemo()).toEqual({ kind: "started" });
+    expect(await app.resetDemo()).toEqual({ kind: "started" });
     expect(registry()).toEqual({ ...before, demo: { version: 1, state: "active" } });
     expect(await app.endDemo()).toMatchObject({ kind: "erased" });
     expect(registry()).toEqual(before);
@@ -832,7 +828,7 @@ describe("Demo through the production lifecycle", () => {
 
     const app = await launch();
     await until(() => entered);
-    const trying = app.startDemo();
+    const trying = app.resetDemo();
     expect(demoListed(app)).toBe(false);
 
     // Step B releases account.serially for unrelated personal changes.
@@ -873,7 +869,7 @@ describe("Demo through the production lifecycle", () => {
       },
       ready: ready.promise,
     });
-    expect(await app.startDemo()).toEqual({ kind: "started" });
+    expect(await app.resetDemo()).toEqual({ kind: "started" });
     expect(erases).toBe(1);
     ready.resolve();
     await wait(30);
@@ -926,7 +922,7 @@ describe("Demo through the production lifecycle", () => {
     const exiting = app.endDemo();
     await vi.advanceTimersByTimeAsync(10_001);
     expect(await exiting).toEqual({ kind: "incomplete", pending: ["history"] });
-    const trying = app.startDemo();
+    const trying = app.resetDemo();
     await vi.advanceTimersByTimeAsync(1);
     expect(demoListed(app)).toBe(false);
     gate.resolve();
@@ -961,7 +957,7 @@ describe("Demo through the production lifecycle", () => {
     player().failure();
     await until(() => app.playback.playbackState.get().phase.kind === "failed");
     const exiting = app.endDemo();
-    const trying = app.startDemo();
+    const trying = app.resetDemo();
     expect(await exiting).toEqual({ kind: "erased", files: "deferred" });
     expect(await trying).toEqual({ kind: "started" });
     expect(app.playback.playbackState.get().phase.kind).toBe("idle");
@@ -1151,11 +1147,11 @@ describe("Demo through the production lifecycle", () => {
         };
       },
     });
-    expect(await app.startDemo()).toEqual({ kind: "started" });
+    expect(await app.resetDemo()).toEqual({ kind: "started" });
     hold = true;
     const exit = app.endDemo();
     await until(() => erases === 2);
-    const trying = app.startDemo();
+    const trying = app.resetDemo();
     await wait(30);
     expect(erases).toBe(2);
     expect(demoListed(app)).toBe(false);

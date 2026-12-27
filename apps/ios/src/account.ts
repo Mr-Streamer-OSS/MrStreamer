@@ -1089,14 +1089,6 @@ function demoOperation<A>(run: () => Promise<A>): Promise<A> {
   return next;
 }
 
-export const startDemo = (): Promise<DemoStart> =>
-  demoOperation(async () => {
-    if (!demoReserved() && file.demo.kind === "active") return { kind: "started" };
-    const erased = await eraseDemo();
-
-    return erased.kind === "erased" ? activateDemo() : erased;
-  });
-
 /** Exit removes demo data. Deferred file cleanup remains owned by Downloads. */
 export const endDemo = (): Promise<DemoErase> => demoOperation(eraseDemo);
 
