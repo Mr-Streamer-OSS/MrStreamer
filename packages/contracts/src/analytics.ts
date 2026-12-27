@@ -215,6 +215,29 @@ export function appFailure(error: AppError): AnalyticsFailure {
   }
 }
 
+/**
+ * The endpoint of a verification capture: literal loopback over plain HTTP with an explicit port
+ * and PostHog's capture path, nothing else. Null for any other address.
+ */
+export function loopbackEndpoint(endpoint: string | undefined): URL | null {
+  const url = endpoint ? URL.parse(endpoint) : null;
+
+  if (
+    !url ||
+    url.protocol !== "http:" ||
+    !["127.0.0.1", "[::1]"].includes(url.hostname) ||
+    !url.port ||
+    url.pathname !== "/i/v0/e/" ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    return null;
+
+  return url;
+}
+
 /** Ephemeral gameplay correlation only. Main mints runs, owns clocks and events. */
 export const PlaybackControl = lazy(() =>
   type({
