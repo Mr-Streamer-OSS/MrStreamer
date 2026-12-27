@@ -22,6 +22,13 @@ export const followQueries = {
     queryOptions({ queryKey: ["follows", "alerts"], queryFn: () => call("follows.alerts") }),
 };
 
+async function reread(client: QueryClient, owner: ReturnType<typeof profileOwner>): Promise<void> {
+  if (!currentProfile(owner)) return;
+  await client.cancelQueries({ queryKey: ["follows"] });
+
+  if (currentProfile(owner)) await client.invalidateQueries({ queryKey: ["follows"] });
+}
+
 /**
  * Follows or stops following, and marks news seen, as the viewer these controls were drawn for.
  * Each reads the follows again once stored, so the controls show it from their next props.
@@ -29,13 +36,7 @@ export const followQueries = {
 export function useFollowCommands() {
   const client = useQueryClient();
   const [owner] = useState(profileOwner);
-
-  const settle = async () => {
-    if (!currentProfile(owner)) return;
-    await client.cancelQueries({ queryKey: ["follows"] });
-
-    if (currentProfile(owner)) await client.invalidateQueries({ queryKey: ["follows"] });
-  };
+  const settle = () => reread(client, owner);
 
   const set = useMutation({
     mutationFn: ({ series, following }: { series: OwnedId; following: boolean }) =>
@@ -51,20 +52,16 @@ export function useFollowCommands() {
   return { set, seen };
 }
 
-/** Reads follows again when this viewer's records change. Catalogue privacy lives in syncOnDemand. */
-function syncFollows(client: QueryClient): () => void {
-  return listen("follows.changed", ({ owner }) => {
-    if (!currentProfile(owner)) return;
-    void client.cancelQueries({ queryKey: ["follows"] }).then(() => {
-      if (currentProfile(owner)) void client.invalidateQueries({ queryKey: ["follows"] });
-    });
-  });
-}
-
-/** Keeps a view's follow reads current while it is mounted. */
+/** Keeps a view's follow reads current while it is mounted. Catalogue privacy lives in syncOnDemand. */
 export function useFollowUpdates(): void {
   const client = useQueryClient();
-  useEffect(() => syncFollows(client), [client]);
+  useEffect(
+    () =>
+      listen("follows.changed", ({ owner }) => {
+        void reread(client, owner);
+      }),
+    [client],
+  );
 }
 
 /** "S2 E5, S2 E6": the new episodes by their numbers. */
