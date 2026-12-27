@@ -63,7 +63,6 @@ import {
   Press,
   RadioRow,
   Recovery,
-  RowAction,
   SheetHeading,
   sheetLine,
   StatusLine,
@@ -1036,7 +1035,14 @@ function EpisodeRow({
           </Text>
         ) : null}
       </View>
-      {playing ? <RowAction icon="play-arrow" label={t("Play")} onPress={playing} /> : null}
+      {playing ? (
+        <IconButton
+          icon="play-arrow"
+          label={t("Play")}
+          color={colors.secondary}
+          onPress={playing}
+        />
+      ) : null}
       {saved ? (
         <Press
           label={`${saved.label}, S${episode.season} E${episode.number}, ${episode.title}`}
@@ -1074,9 +1080,10 @@ function EpisodeRow({
           )}
         </Press>
       ) : download ? (
-        <RowAction
+        <IconButton
           icon="radio-button-unchecked"
           label={t("Download")}
+          color={colors.secondary}
           onPress={() => download({ action: "download", media: media() })}
         />
       ) : null}

@@ -64,6 +64,12 @@ type Open =
   /** The provider form: a new source, or `id`'s login again. */
   | { readonly kind: "form"; readonly id: string | null };
 
+/** What a removed provider left behind, one sentence for each cleanup that failed. */
+const cleanupMessages = (history: boolean, usage: boolean) => [
+  ...(history ? [t("The provider was removed, but its history could not be deleted.")] : []),
+  ...(usage ? [t("The provider was removed, but its statistics could not be cleared.")] : []),
+];
+
 /**
  * Settings, opened over the destination showing. Diagnostics is its detail pane, kept in the
  * route's `show` param so it survives rotation. A write that doesn't hold keeps what was there
@@ -114,6 +120,8 @@ export function SettingsScreen() {
     removingIds.current.delete(source.id);
     setBusy(new Set(removingIds.current));
 
+    const historyLeft = !!result.historyNotCleared || result.erase === "history-not-cleared";
+    const usageLeft = result.erase === "statistics-not-cleared";
     const messages: string[] = [];
 
     if (result.release.some(({ outcome }) => outcome === "unconfirmed"))
@@ -123,8 +131,7 @@ export function SettingsScreen() {
         ),
       );
 
-    if (result.historyNotCleared || result.erase === "history-not-cleared")
-      messages.push(t("The provider was removed, but its history could not be deleted."));
+    messages.push(...cleanupMessages(historyLeft, false));
 
     if (result.erase === "refused")
       messages.push(t("Couldn't remove {name}. Its login is still saved.", { name: source.label }));
@@ -134,22 +141,14 @@ export function SettingsScreen() {
       if (messages.length)
         messages.push(t("{name}'s login and saved entry are erased.", { name: source.label }));
 
-      if (result.erase === "statistics-not-cleared")
-        messages.push(t("The provider was removed, but its statistics could not be cleared."));
+      messages.push(...cleanupMessages(false, usageLeft));
     }
 
     if (messages.length) {
       const text = messages.join(" ");
 
       if (!mounted.current) {
-        const cleanups = [
-          ...(result.historyNotCleared || result.erase === "history-not-cleared"
-            ? [t("The provider was removed, but its history could not be deleted.")]
-            : []),
-          ...(result.erase === "statistics-not-cleared"
-            ? [t("The provider was removed, but its statistics could not be cleared.")]
-            : []),
-        ];
+        const cleanups = cleanupMessages(historyLeft, usageLeft);
 
         const important = cleanups.length
           ? cleanups.join(" ")
@@ -172,15 +171,8 @@ export function SettingsScreen() {
             label: t("Try again"),
             // The provider is gone: retry only the cleanups that failed.
             run:
-              result.erase === "history-not-cleared" ||
-              result.historyNotCleared ||
-              result.erase === "statistics-not-cleared"
-                ? () =>
-                    void retryCleanup(
-                      source,
-                      result.erase === "history-not-cleared" || !!result.historyNotCleared,
-                      result.erase === "statistics-not-cleared",
-                    )
+              historyLeft || usageLeft
+                ? () => void retryCleanup(source, historyLeft, usageLeft)
                 : () => void remove(source, withHistory),
           },
         });
@@ -200,10 +192,7 @@ export function SettingsScreen() {
 
     if (usage) usage = !statistics.discard();
 
-    const messages = [
-      ...(history ? [t("The provider was removed, but its history could not be deleted.")] : []),
-      ...(usage ? [t("The provider was removed, but its statistics could not be cleared.")] : []),
-    ];
+    const messages = cleanupMessages(history, usage);
 
     if (messages.length && !mounted.current)
       ToastAndroid.show(messages.join(" "), ToastAndroid.LONG);

@@ -4,7 +4,7 @@ import { ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { formatNumber } from "@mrstreamer/core/i18n";
 import { sources } from "../bootstrap/sources.ts";
-import { Artwork, Icon, RowAction, TextButton, typeScale } from "../library/parts.tsx";
+import { Artwork, Icon, TextButton, typeScale } from "../library/parts.tsx";
 import { useLibraryModel } from "../library/runtime.ts";
 import {
   closeSheetLabel,
@@ -17,6 +17,7 @@ import { Empty } from "../live/ui.tsx";
 import { layoutFor } from "../navigation/destinations.ts";
 import { Screen } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
+import { IconButton } from "../ui/icon-button.tsx";
 import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
@@ -212,9 +213,10 @@ export function WatchlistScreen() {
                     </Text>
                   </View>
                 </Tappable>
-                <RowAction
+                <IconButton
                   icon="more-vert"
                   label={t("More options for {name}", { name })}
+                  color={colors.secondary}
                   onPress={() => setMenu(row)}
                 />
               </View>
