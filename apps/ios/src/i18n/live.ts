@@ -1,3 +1,4 @@
+import type { AppError } from "@mrstreamer/contracts/errors";
 import { catalogue } from "./catalogue.ts";
 
 /**
@@ -100,6 +101,10 @@ export const t = catalogue(
     "Couldn't read your viewing history.": "Couldn't read your viewing history.",
     "Your viewing history was saved by a newer version of Mr. Streamer.":
       "Your viewing history was saved by a newer version of Mr. Streamer.",
+    "Your viewing history couldn't be read. Nothing was changed.":
+      "Your viewing history couldn't be read. Nothing was changed.",
+    "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.":
+      "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.",
     "Nothing was changed. Try again.": "Nothing was changed. Try again.",
     "Update Mr. Streamer to open it. Nothing was changed.":
       "Update Mr. Streamer to open it. Nothing was changed.",
@@ -292,6 +297,10 @@ export const t = catalogue(
       "Couldn't read your viewing history.": "Je kijkgeschiedenis kon niet worden gelezen.",
       "Your viewing history was saved by a newer version of Mr. Streamer.":
         "Je kijkgeschiedenis is bewaard door een nieuwere versie van Mr. Streamer.",
+      "Your viewing history couldn't be read. Nothing was changed.":
+        "Je kijkgeschiedenis kon niet worden gelezen. Er is niets gewijzigd.",
+      "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Je kijkgeschiedenis is bewaard door een nieuwere versie van Mr. Streamer. Er is niets gewijzigd.",
       "Nothing was changed. Try again.": "Er is niets gewijzigd. Probeer het opnieuw.",
       "Update Mr. Streamer to open it. Nothing was changed.":
         "Werk Mr. Streamer bij om dit te openen. Er is niets gewijzigd.",
@@ -489,6 +498,10 @@ export const t = catalogue(
       "Couldn't read your viewing history.": "Impossible de lire votre historique de visionnage.",
       "Your viewing history was saved by a newer version of Mr. Streamer.":
         "Votre historique de visionnage a été enregistré par une version plus récente de Mr. Streamer.",
+      "Your viewing history couldn't be read. Nothing was changed.":
+        "Impossible de lire votre historique de visionnage. Rien n’a été modifié.",
+      "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Votre historique de visionnage a été enregistré par une version plus récente de Mr. Streamer. Rien n’a été modifié.",
       "Nothing was changed. Try again.": "Rien n’a été modifié. Réessayez.",
       "Update Mr. Streamer to open it. Nothing was changed.":
         "Mettez à jour Mr. Streamer pour l’ouvrir. Rien n’a été modifié.",
@@ -681,6 +694,10 @@ export const t = catalogue(
       "Couldn't read your viewing history.": "Dein Wiedergabeverlauf konnte nicht gelesen werden.",
       "Your viewing history was saved by a newer version of Mr. Streamer.":
         "Dein Wiedergabeverlauf wurde von einer neueren Version von Mr. Streamer gespeichert.",
+      "Your viewing history couldn't be read. Nothing was changed.":
+        "Dein Wiedergabeverlauf konnte nicht gelesen werden. Es wurde nichts geändert.",
+      "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Dein Wiedergabeverlauf wurde von einer neueren Version von Mr. Streamer gespeichert. Es wurde nichts geändert.",
       "Nothing was changed. Try again.": "Es wurde nichts geändert. Versuch es erneut.",
       "Update Mr. Streamer to open it. Nothing was changed.":
         "Aktualisiere Mr. Streamer, um ihn zu öffnen. Es wurde nichts geändert.",
@@ -872,6 +889,10 @@ export const t = catalogue(
       "Couldn't read your viewing history.": "No se pudo leer tu historial de reproducción.",
       "Your viewing history was saved by a newer version of Mr. Streamer.":
         "Tu historial de reproducción lo guardó una versión más reciente de Mr. Streamer.",
+      "Your viewing history couldn't be read. Nothing was changed.":
+        "No se pudo leer tu historial de reproducción. No se ha cambiado nada.",
+      "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Tu historial de reproducción lo guardó una versión más reciente de Mr. Streamer. No se ha cambiado nada.",
       "Nothing was changed. Try again.": "No se ha cambiado nada. Vuelve a intentarlo.",
       "Update Mr. Streamer to open it. Nothing was changed.":
         "Actualiza Mr. Streamer para abrirlo. No se ha cambiado nada.",
@@ -973,3 +994,16 @@ export const t = catalogue(
     },
   },
 );
+
+const KEPT = [
+  "Your viewing history couldn't be read. Nothing was changed.",
+  "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.",
+] as const satisfies readonly Parameters<typeof t>[0][];
+
+/** `error` with viewing.ts's English storage failure translated into the interface language. */
+export function inLanguage(error: AppError): AppError {
+  if (error.kind !== "unexpected") return error;
+  const kept = KEPT.find((each) => each === error.detail);
+
+  return kept ? { ...error, detail: t(kept) } : error;
+}

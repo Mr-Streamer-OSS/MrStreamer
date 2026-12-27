@@ -11,6 +11,7 @@ import {
   type Member,
 } from "./account.ts";
 import { appError, describeError } from "./errors.ts";
+import { inLanguage } from "./i18n/live.ts";
 import type { Channel } from "./library.ts";
 import { currentViewing, setFavourite, useViewing } from "./viewing.ts";
 
@@ -243,7 +244,7 @@ export function starChannel(channel: Channel, favourite: boolean) {
 
   if (now.kind !== "listed") return Alert.alert(title, UNLISTED[now.kind]);
   setFavourite(now.channel, favourite).catch((cause: unknown) =>
-    Alert.alert(title, describeError(appError(cause)), [
+    Alert.alert(title, describeError(inLanguage(appError(cause))), [
       { text: "Cancel", style: "cancel" },
       { text: "Try again", onPress: () => starChannel(channel, favourite) },
     ]),

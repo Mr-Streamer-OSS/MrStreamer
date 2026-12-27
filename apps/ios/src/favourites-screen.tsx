@@ -24,7 +24,7 @@ import {
   type Hidden,
 } from "./favourites.ts";
 import { useLocale } from "./i18n/catalogue.ts";
-import { t } from "./i18n/live.ts";
+import { inLanguage, t } from "./i18n/live.ts";
 import type { Channel } from "./library.ts";
 import { useDockInset } from "./loading.tsx";
 import { channelStatus, usePlayback } from "./playback.ts";
@@ -188,7 +188,7 @@ export function FavouritesScreen() {
         const kept = { ...from, saving: false };
         setDraft(kept);
         open.current = kept;
-        Alert.alert(t("Couldn't save the order"), describeError(error), [
+        Alert.alert(t("Couldn't save the order"), describeError(inLanguage(error)), [
           { text: t("Cancel"), style: "cancel" },
           { text: t("Try again"), onPress: () => save(kept) },
         ]);

@@ -1,4 +1,3 @@
-import { JsonValue } from "@mrstreamer/contracts/json-value";
 import type { Json, JsonObject } from "@mrstreamer/contracts/json";
 import { type, type Type } from "arktype";
 import type { Download, DownloadList } from "@mrstreamer/contracts/downloads";
@@ -116,8 +115,6 @@ import { defined } from "@mrstreamer/core/defined";
 // server announced. A file left beside an unfinished record is deleted before it is authorized
 // again. Resume data an earlier build kept in `download:<id>` is handed to the native side at
 // launch, then removed.
-
-const DownloadEntry = lazy(() => JsonValue.and("object"));
 
 const FILE = "downloads.json";
 
@@ -1350,9 +1347,15 @@ async function finishRemovals() {
 
 // Launch and the first foreground.
 
+interface DecodedDoc {
+  readonly doc: Doc;
+  /** Every entry names its folder id safely: only then may `sweep()` delete unnamed folders. */
+  readonly sweepable: boolean;
+}
+
 function decodeDocument(
   raw: Json,
-): Exclude<FileRead<Doc, StorageFailure>, { readonly kind: "missing" }> {
+): Exclude<FileRead<DecodedDoc, StorageFailure>, { readonly kind: "missing" }> {
   if (!isJsonObject(raw)) return { kind: "unreadable", error: "unreadable" };
 
   if (isNewerVersion(raw)) return { kind: "newer", error: "newer" };
@@ -1361,17 +1364,40 @@ function decodeDocument(
   if (parsed instanceof type.errors) return { kind: "unreadable", error: "unreadable" };
   const items: Stored[] = [];
   const unreadable: (JsonObject | readonly Json[])[] = [];
+  let hasUnidentified = false;
   const entries = Array.isArray(raw["items"]) ? raw["items"] : [];
 
   for (const item of entries) {
-    if (!DownloadEntry().allows(item)) continue;
+    if (!isJsonObject(item)) {
+      return { kind: "unreadable", error: "unreadable" };
+    }
+
     const record = Stored()(item);
 
-    if (record instanceof type.errors) unreadable.push(item);
-    else items.push({ ...item, ...record });
+    if (record instanceof type.errors) {
+      if (!type.keywords.string.root.allows(item["id"]) || !ID.test(item["id"])) {
+        hasUnidentified = true;
+      }
+
+      unreadable.push(item);
+    } else {
+      items.push({ ...item, ...record });
+    }
   }
 
-  return { kind: "read", value: { items, forgetting: [...parsed.forgetting], unreadable } };
+  // If the file holds unidentified malformed entries and no valid records (e.g. `items: [{}]`),
+  // refuse the read so writes and folder cleanup cannot wipe existing downloads.
+  if (hasUnidentified && items.length === 0) {
+    return { kind: "unreadable", error: "unreadable" };
+  }
+
+  return {
+    kind: "read",
+    value: {
+      doc: { items, forgetting: [...parsed.forgetting], unreadable },
+      sweepable: !hasUnidentified,
+    },
+  };
 }
 
 /** Reads downloads.json strictly; keeps existing data and folders untouched on read failure. */
@@ -1393,8 +1419,8 @@ function load(): StorageStatus {
     trusted = false;
     complete = true;
   } else {
-    doc = result.value;
-    trusted = true;
+    doc = result.value.doc;
+    trusted = result.value.sweepable;
     complete = true;
   }
 
@@ -1984,7 +2010,14 @@ export function startDownloads(): void {
     foreground = now;
 
     // A transfer under way goes on in the background, and the native side starts the next.
-    if (!foreground || storageStatus.get().kind !== "ready") return;
+    if (!foreground) return;
+
+    if (storageStatus.get().kind !== "ready") {
+      retryDownloads();
+
+      return;
+    }
+
     look();
     tell();
 

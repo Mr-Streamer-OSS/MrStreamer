@@ -32,9 +32,12 @@ export const isNewerVersion = (value: JsonObject): boolean =>
 
 /**
  * Reads `name` from Documents with explicit `read`, `missing`, `unreadable` and `newer` outcomes.
- * Lists Documents so an inaccessible folder or non-file/hidden entry never reads as absent.
- * Never falls back to `${name}.next` while `name` exists; reads `${name}.next` only when `name`
- * is confirmed absent (as when Expo's delete-then-rename `moveSync` was interrupted).
+ * Checks the primary file first, then lists Documents when absent so an inaccessible folder or
+ * hidden/non-file entry never reads as absent. Never falls back to `${name}.next` while `name`
+ * exists; reads `${name}.next` only when `name` is confirmed absent (as when Expo's delete-then-
+ * rename `moveSync` was interrupted). A `${name}.next` that fails `JSON.parse` with a `SyntaxError`
+ * while `name` is absent is treated as a cut-short first save (`missing`), whereas I/O read errors,
+ * wrong shapes and newer versions still fail closed.
  */
 export function readJsonResult<A, E>(
   name: string,
@@ -61,7 +64,15 @@ export function readJsonResult<A, E>(
     const pending = pendingOf(name);
 
     if (names.has(`${name}.next`) || pending.exists) {
-      const value: Json = JSON.parse(pending.textSync());
+      const text = pending.textSync();
+      let value: Json;
+
+      try {
+        value = JSON.parse(text);
+      } catch (cause) {
+        if (cause instanceof SyntaxError) return { kind: "missing" };
+        throw cause;
+      }
 
       return decode(value);
     }
@@ -109,11 +120,60 @@ function read(name: string, strict: boolean): Json {
 
 /** Replaces the file with `value`, whole. Throws when the folder won't take it. */
 export function writeJson(name: string, value: Json): void {
+  const file = fileOf(name);
+  const existingPending = pendingOf(name);
+
+  // If the primary is absent and a valid `.next` is the sole surviving copy (e.g. an earlier
+  // `moveSync` failed after deleting `file`), promote it to `file` before overwriting `.next`.
+  if (!file.exists && existingPending.exists) {
+    let validPending = false;
+
+    try {
+      JSON.parse(existingPending.textSync());
+      validPending = true;
+    } catch {
+      // Partial or unreadable `.next`: not a valid surviving copy to promote.
+    }
+
+    if (validPending) {
+      existingPending.moveSync(file, { overwrite: false });
+    }
+  }
+
+  const hadPrimary = file.exists;
   const pending = pendingOf(name);
 
-  if (!pending.exists) pending.create();
-  pending.writeSync(JSON.stringify(value));
-  pending.moveSync(fileOf(name), { overwrite: true });
+  try {
+    if (!pending.exists) pending.create();
+    pending.writeSync(JSON.stringify(value));
+  } catch (cause) {
+    try {
+      if (pending.exists) pending.delete();
+    } catch {
+      // Leave whatever the disk kept.
+    }
+
+    throw cause;
+  }
+
+  try {
+    pending.moveSync(file, { overwrite: true });
+  } catch (cause) {
+    // Keep `.next` only when `moveSync` deleted a previously existing `file`. If `file` still
+    // exists, or never existed before this write, remove `.next` so a failed save never leaves an
+    // uncommitted temp file behind.
+    if (file.exists || !hadPrimary) {
+      try {
+        const leftover = pendingOf(name);
+
+        if (leftover.exists) leftover.delete();
+      } catch {
+        // Leave whatever the disk kept.
+      }
+    }
+
+    throw cause;
+  }
 }
 
 /** Removes the file, and any write of it left halfway. */

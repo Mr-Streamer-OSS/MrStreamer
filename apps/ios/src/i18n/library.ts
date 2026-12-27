@@ -1,3 +1,4 @@
+import type { AppError } from "@mrstreamer/contracts/errors";
 import { catalogue } from "./catalogue.ts";
 
 /**
@@ -122,6 +123,10 @@ export const t = catalogue(
     "Couldn't read your watchlist.": "Couldn't read your watchlist.",
     "Your watchlist was saved by a newer version of Mr. Streamer.":
       "Your watchlist was saved by a newer version of Mr. Streamer.",
+    "Your watchlist couldn't be read. Nothing was changed.":
+      "Your watchlist couldn't be read. Nothing was changed.",
+    "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.":
+      "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.",
     "Couldn't read your saved state.": "Couldn't read your saved state.",
     "Your app state was saved by a newer version of Mr. Streamer.":
       "Your app state was saved by a newer version of Mr. Streamer.",
@@ -300,6 +305,10 @@ export const t = catalogue(
       "Couldn't read your watchlist.": "Je kijklijst kon niet worden gelezen.",
       "Your watchlist was saved by a newer version of Mr. Streamer.":
         "Je kijklijst is bewaard door een nieuwere versie van Mr. Streamer.",
+      "Your watchlist couldn't be read. Nothing was changed.":
+        "Je kijklijst kon niet worden gelezen. Er is niets gewijzigd.",
+      "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Je kijklijst is bewaard door een nieuwere versie van Mr. Streamer. Er is niets gewijzigd.",
       "Couldn't read your saved state.": "Je bewaarde status kon niet worden gelezen.",
       "Your app state was saved by a newer version of Mr. Streamer.":
         "Je appstatus is bewaard door een nieuwere versie van Mr. Streamer.",
@@ -479,6 +488,10 @@ export const t = catalogue(
       "Couldn't read your watchlist.": "Impossible de lire votre liste À voir.",
       "Your watchlist was saved by a newer version of Mr. Streamer.":
         "Votre liste À voir a été enregistrée par une version plus récente de Mr. Streamer.",
+      "Your watchlist couldn't be read. Nothing was changed.":
+        "Impossible de lire votre liste À voir. Rien n’a été modifié.",
+      "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Votre liste À voir a été enregistrée par une version plus récente de Mr. Streamer. Rien n’a été modifié.",
       "Couldn't read your saved state.": "Impossible de lire votre état enregistré.",
       "Your app state was saved by a newer version of Mr. Streamer.":
         "L’état de votre app a été enregistré par une version plus récente de Mr. Streamer.",
@@ -659,6 +672,10 @@ export const t = catalogue(
       "Couldn't read your watchlist.": "Deine Merkliste konnte nicht gelesen werden.",
       "Your watchlist was saved by a newer version of Mr. Streamer.":
         "Deine Merkliste wurde von einer neueren Version von Mr. Streamer gespeichert.",
+      "Your watchlist couldn't be read. Nothing was changed.":
+        "Deine Merkliste konnte nicht gelesen werden. Es wurde nichts geändert.",
+      "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Deine Merkliste wurde von einer neueren Version von Mr. Streamer gespeichert. Es wurde nichts geändert.",
       "Couldn't read your saved state.": "Dein gespeicherter Stand konnte nicht gelesen werden.",
       "Your app state was saved by a newer version of Mr. Streamer.":
         "Dein App-Stand wurde von einer neueren Version von Mr. Streamer gespeichert.",
@@ -840,6 +857,10 @@ export const t = catalogue(
       "Couldn't read your watchlist.": "No se pudo leer tu lista.",
       "Your watchlist was saved by a newer version of Mr. Streamer.":
         "Tu lista la guardó una versión más reciente de Mr. Streamer.",
+      "Your watchlist couldn't be read. Nothing was changed.":
+        "No se pudo leer tu lista. No se ha cambiado nada.",
+      "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Tu lista la guardó una versión más reciente de Mr. Streamer. No se ha cambiado nada.",
       "Couldn't read your saved state.": "No se pudo leer tu estado guardado.",
       "Your app state was saved by a newer version of Mr. Streamer.":
         "El estado de tu app lo guardó una versión más reciente de Mr. Streamer.",
@@ -905,3 +926,16 @@ export const t = catalogue(
     },
   },
 );
+
+const KEPT = [
+  "Your watchlist couldn't be read. Nothing was changed.",
+  "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed.",
+] as const satisfies readonly Parameters<typeof t>[0][];
+
+/** `error` with watchlist.ts's English storage failure translated into the interface language. */
+export function inLanguage(error: AppError): AppError {
+  if (error.kind !== "unexpected") return error;
+  const kept = KEPT.find((each) => each === error.detail);
+
+  return kept ? { ...error, detail: t(kept) } : error;
+}

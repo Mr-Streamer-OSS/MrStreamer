@@ -14,7 +14,7 @@ import {
 import { members, useRoster } from "./account.ts";
 import { appError, describeError } from "./errors.ts";
 import { useLocale } from "./i18n/catalogue.ts";
-import { t } from "./i18n/library.ts";
+import { inLanguage, t } from "./i18n/library.ts";
 import { openDetails } from "./resume.ts";
 import { named, titleLists, titlesWorkedOut, useMetadataVersion, useTitleLists } from "./titles.ts";
 import { Artwork } from "./titles-ui.tsx";
@@ -261,10 +261,14 @@ function remove(row: WatchlistRow) {
   try {
     removeEntry(row.entry);
   } catch (cause) {
-    Alert.alert(t("Couldn't remove {name}", { name: row.name }), describeError(appError(cause)), [
-      { text: t("Cancel"), style: "cancel" },
-      { text: t("Try again"), onPress: () => remove(row) },
-    ]);
+    Alert.alert(
+      t("Couldn't remove {name}", { name: row.name }),
+      describeError(inLanguage(appError(cause))),
+      [
+        { text: t("Cancel"), style: "cancel" },
+        { text: t("Try again"), onPress: () => remove(row) },
+      ],
+    );
   }
 }
 

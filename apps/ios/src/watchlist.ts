@@ -94,6 +94,15 @@ const status = store<StorageStatus>({ kind: "ready" });
 const owners = store<readonly string[]>([]);
 let loaded = false;
 let alignmentPending = false;
+
+let lastAlignment: {
+  readonly index: IndexedCatalogue | null;
+  readonly listed: readonly {
+    readonly subscriptionId: string;
+    readonly catalogue: OnDemandCatalogue;
+  }[];
+} | null = null;
+
 let members: () => readonly Member[] = () => [];
 
 /** The catalogue owner supplies current raw memberships without a dependency on account.ts. */
@@ -234,7 +243,11 @@ export function watchlistStatus(): StorageStatus {
 export function retryWatchlist(): boolean {
   if (loaded && status.get().kind === "ready") return true;
 
-  return readFromDisk().kind === "ready";
+  if (readFromDisk().kind !== "ready") return false;
+
+  if (lastAlignment) alignWatchlist(lastAlignment.index, lastAlignment.listed);
+
+  return true;
 }
 
 function write(accounts: Accounts["accounts"]) {
@@ -257,14 +270,19 @@ export function setWatchlistOwners(ids: readonly string[]) {
 /** Deletes what a removed subscription saved, when its history goes with it. */
 export function eraseWatchlist(subscriptionId: string) {
   ensureReady();
+  const legacy = readJsonResult(LEGACY, decodeLegacy, () => "unreadable" as const);
+
+  if (legacy.kind === "unreadable" || legacy.kind === "newer") {
+    throw watchlistUnavailable(legacy.kind);
+  }
+
   write(
     Object.fromEntries(
       Object.entries(saved.get().accounts).filter(([owner]) => owner !== subscriptionId),
     ),
   );
-  // The old file must not bring it back to an older build either.
-  const legacy = readJsonResult(LEGACY, decodeLegacy, () => "unreadable" as const);
 
+  // The old file must not bring it back to an older build either.
   if (legacy.kind === "read" && legacy.value.subscriptionId === subscriptionId) {
     removeJson(LEGACY);
   }
@@ -530,6 +548,7 @@ export function alignWatchlist(
     readonly catalogue: OnDemandCatalogue;
   }[] = [],
 ) {
+  lastAlignment = { index, listed };
   load();
 
   if (status.get().kind !== "ready") return;

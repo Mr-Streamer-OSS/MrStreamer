@@ -68,7 +68,21 @@ type Loaded =
 /** The file's state, read once on first look, then kept as written or retried after a failure. */
 const cached = store<Loaded | null>(null);
 
+/** Set when launch's beta 2 migration couldn't run yet due to a read or write failure. */
+let pendingRecentMigration = false;
+
 const READY: StorageStatus = { kind: "ready" };
+
+function migratedRecent(state: SavedState): SavedState {
+  if (state.recentChannels) return state;
+
+  return {
+    ...state,
+    recentChannels: state.subscription
+      ? state.recent.map((id) => `${state.subscription!.id}:${id}`)
+      : [],
+  };
+}
 
 function decodeState(
   raw: Json,
@@ -130,8 +144,19 @@ export function retryState(): boolean {
   const known = cached.get();
 
   if (known?.kind === "ready") return true;
+  const next = loadFromDisk();
 
-  return loadFromDisk().kind === "ready";
+  if (next.kind !== "ready") return false;
+
+  if (!next.state.recentChannels) {
+    try {
+      migrateRecentChannels();
+    } catch {
+      pendingRecentMigration = true;
+    }
+  }
+
+  return true;
 }
 
 /** The saved state, once launch read it (see account.ts `restore`). */
@@ -150,12 +175,16 @@ export function useStateStatus(): StorageStatus {
 
 export function writeState(change: (state: SavedState) => SavedState): SavedState {
   let known = ensureLoaded();
+  const recovered = known.kind !== "ready";
 
-  if (known.kind !== "ready") known = loadFromDisk();
+  if (recovered) known = loadFromDisk();
 
   if (known.kind !== "ready") throw stateUnavailable(known.reason);
-  const next = change(known.state);
+  const base = recovered || pendingRecentMigration ? migratedRecent(known.state) : known.state;
+  const next = change(base);
   writeJson(FILE, next);
+
+  if (next.recentChannels !== undefined) pendingRecentMigration = false;
   cached.set({ kind: "ready", state: next });
 
   return next;
@@ -184,14 +213,19 @@ export function rememberChannel(key: string): void {
 export function migrateRecentChannels(): void {
   const known = ensureLoaded();
 
-  if (known.kind !== "ready") return;
-  const { subscription, recent, recentChannels } = known.state;
+  if (known.kind !== "ready") {
+    pendingRecentMigration = true;
 
-  if (recentChannels) return;
-  writeState((state) => ({
-    ...state,
-    recentChannels: subscription ? recent.map((id) => `${subscription.id}:${id}`) : [],
-  }));
+    return;
+  }
+
+  if (known.state.recentChannels) {
+    pendingRecentMigration = false;
+
+    return;
+  }
+
+  writeState(migratedRecent);
 }
 
 /** The picks as saved, or none when they don't check out. */

@@ -37,7 +37,7 @@ import {
 import { useDownloadOf } from "./downloads.ts";
 import { Glass } from "./glass.tsx";
 import { useLocale } from "./i18n/catalogue.ts";
-import { t } from "./i18n/library.ts";
+import { inLanguage, t } from "./i18n/library.ts";
 import {
   failureOf,
   resumeEpisode,
@@ -210,7 +210,7 @@ function Details({
       listedNow.current = null;
     };
   }, [title]);
-  const sequence = viewing?.sequence ?? 0;
+  const sequence = viewing?.sequence ?? -1;
   const versions = useMemo(() => title.versions.map(ownedId), [title]);
 
   // How far every version got: a movie's own, a series' episodes in the version shown.
@@ -424,7 +424,7 @@ function Details({
                   saved
                     ? t("Couldn't remove {name}", { name: title.title })
                     : t("Couldn't save {name}", { name: title.title }),
-                  describeError(appError(cause)),
+                  describeError(inLanguage(appError(cause))),
                 );
               }
             }}
@@ -634,12 +634,18 @@ function SeriesPlay({
   const standing = useRead(
     ownedKey(version),
     useCallback(() => seriesViewing(version), [version]),
-    viewing?.sequence ?? 0,
+    viewing?.sequence ?? -1,
   );
 
+  // When viewing.json couldn't be read, fall back to the first episode so playback still works
+  // while writes remain refused and the storage error stays visible.
   const goesOn =
-    details && standing.kind === "ready"
-      ? continuation(details, standing.value.progress, standing.value.marks)
+    details && standing.kind !== "loading"
+      ? continuation(
+          details,
+          standing.kind === "ready" ? standing.value.progress : [],
+          standing.kind === "ready" ? standing.value.marks : [],
+        )
       : null;
 
   const label = !goesOn

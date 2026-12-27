@@ -35,6 +35,7 @@ const scenario = vi.hoisted(() => ({
     progress: null as Promise<readonly TitleProgress[]> | null,
     standing: null as Promise<SeriesViewing> | null,
   },
+  failStanding: false,
   details: (_version: OwnedId): ReturnType<typeof import("../src/titles.ts").detailsOf> =>
     new Promise(() => undefined),
   download: undefined,
@@ -151,6 +152,8 @@ vi.mock("../src/viewing.ts", () => ({
   seriesViewing: async () => {
     const held = scenario.next.standing;
     scenario.next.standing = null;
+
+    if (scenario.failStanding) throw new Error("viewing.json unreadable");
 
     return held ?? { progress: [], marks: [], undoable: null };
   },
@@ -493,5 +496,19 @@ describe("a series' Play or an episode, then another version", () => {
     answer();
     await settled();
     expect(scenario.opened).toEqual(["episode a:e1"]);
+  });
+
+  it("keeps series Play enabled from the first episode when viewing history cannot be read", async () => {
+    scenario.failStanding = true;
+
+    try {
+      const page = await mount("series");
+      await settled();
+      page.press("details-play");
+      await settled();
+      expect(scenario.opened).toEqual(["episode a:e1"]);
+    } finally {
+      scenario.failStanding = false;
+    }
   });
 });

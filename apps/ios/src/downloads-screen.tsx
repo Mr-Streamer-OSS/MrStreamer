@@ -344,7 +344,10 @@ function Bar({ done, style }: { done: number; style?: StyleProp<ViewStyle> }) {
 export function DownloadsLink({ onPress }: { onPress: () => void }) {
   useLocale();
   const { bytes } = useDownloads();
-  const used = bytes > 0 ? formatBytes(bytes) : t("None");
+  const storageStatus = useDownloadsStorageStatus();
+
+  const used =
+    storageStatus.kind === "failed" ? t("Unavailable") : bytes > 0 ? formatBytes(bytes) : t("None");
 
   return (
     <Pressable

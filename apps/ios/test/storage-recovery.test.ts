@@ -3,6 +3,9 @@ import { createRoot, document, Event, type Root } from "./dom.ts";
 import { background } from "./native-downloads.ts";
 import { native } from "./native-files.ts";
 import { nativePlayer } from "./native-player.ts";
+import { setLanguage } from "@mrstreamer/core/i18n";
+import { indexCatalogue } from "@mrstreamer/core/ondemand/catalogue";
+import type { OnDemandCatalogue } from "@mrstreamer/core/provider";
 import type { Title, TitleDetails } from "@mrstreamer/contracts/ondemand";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -26,6 +29,7 @@ const scenario = vi.hoisted(() => ({
   refuseList: false,
   alerts: [] as { title: string; message?: string }[],
   appState: "active" as string,
+  appListeners: [] as ((state: string) => void)[],
   sourceRev: 1,
 }));
 
@@ -48,7 +52,11 @@ vi.mock("expo-file-system", async () => {
         throw new Error("Documents inaccessible");
       }
 
-      return super.list();
+      return super
+        .list()
+        .map((entry) =>
+          entry instanceof actual.Directory ? new Directory(entry.path) : new File(entry.path),
+        );
     }
   }
 
@@ -121,7 +129,15 @@ vi.mock("react-native", async () => {
       get currentState() {
         return scenario.appState;
       },
-      addEventListener: () => ({ remove: () => undefined }),
+      addEventListener: (_event: string, listener: (state: string) => void) => {
+        scenario.appListeners.push(listener);
+
+        return {
+          remove: () => {
+            scenario.appListeners = scenario.appListeners.filter((each) => each !== listener);
+          },
+        };
+      },
     },
   };
 });
@@ -393,10 +409,13 @@ function clickButton(container: ReturnType<typeof document.createElement>, label
 
 beforeEach(() => {
   clearDocs();
+  native.sync = null;
+  setLanguage({ locale: "en-US", formats: "en-US" });
   scenario.refuseRead = null;
   scenario.refuseList = false;
   scenario.alerts = [];
   scenario.appState = "active";
+  scenario.appListeners = [];
   scenario.members = [
     {
       entry: {
@@ -420,6 +439,8 @@ beforeEach(() => {
 afterEach(() => {
   for (const root of mountedRoots) React.act(() => root.unmount());
   mountedRoots = [];
+  native.sync = null;
+  setLanguage({ locale: "en-US", formats: "en-US" });
   scenario.refuseRead = null;
   scenario.refuseList = false;
   clearDocs();
@@ -493,7 +514,7 @@ describe("B021: state.json strict read and recovery", () => {
     },
   );
 
-  it("refuses orphaned corrupt state.json.next and never falls back past corrupt state.json", async () => {
+  it("never falls back past corrupt state.json and treats cut-short first-save .next as missing while refusing wrong-shape .next", async () => {
     writeFileSync(docPath("state.json"), "{corrupt primary");
     writeFileSync(docPath("state.json.next"), JSON.stringify(validState));
 
@@ -504,15 +525,57 @@ describe("B021: state.json strict read and recovery", () => {
     expect(() => storage.writeState((state) => ({ ...state, region: "DE" }))).toThrow();
     expect(readFileSync(docPath("state.json"), "utf8")).toBe("{corrupt primary");
 
-    // Orphaned corrupt .next without primary is also refused, not treated as empty.
+    // Wrong-shape .next without primary is refused, not treated as empty.
     rmSync(docPath("state.json"));
-    writeFileSync(docPath("state.json.next"), "{corrupt next");
+    writeFileSync(docPath("state.json.next"), JSON.stringify({ region: 123 }));
     vi.resetModules();
     const storage2 = await import("../src/storage.ts");
     storage2.migrateRecentChannels();
     expect(existsSync(docPath("state.json"))).toBe(false);
-    expect(readFileSync(docPath("state.json.next"), "utf8")).toBe("{corrupt next");
     expect(() => storage2.writeState((state) => ({ ...state, region: "DE" }))).toThrow();
+
+    // Truncated SyntaxError .next without primary is a cut-short first save and recovers cleanly.
+    writeFileSync(docPath("state.json.next"), "{truncated");
+    vi.resetModules();
+    const storage3 = await import("../src/storage.ts");
+    storage3.writeState((state) => ({ ...state, region: "FR" }));
+    expect(JSON.parse(readFileSync(docPath("state.json"), "utf8"))).toMatchObject({ region: "FR" });
+  });
+
+  it("preserves beta 2 recent channels when recovering via retryState or writeState", async () => {
+    const beta2 = {
+      subscription: { id: "sub-a", server: "https://provider.example", username: "viewer" },
+      recent: ["10", "11"],
+      region: "Netherlands",
+    };
+
+    // Case 1: recover via retryState after launch migration was blocked.
+    writeFileSync(docPath("state.json"), JSON.stringify(beta2));
+    scenario.refuseRead = (path) => path.endsWith("/state.json");
+    vi.resetModules();
+    const storage1 = await import("../src/storage.ts");
+    storage1.migrateRecentChannels();
+    scenario.refuseRead = null;
+    expect(storage1.retryState()).toBe(true);
+    expect(storage1.readState().recentChannels).toEqual(["sub-a:10", "sub-a:11"]);
+    expect(JSON.parse(readFileSync(docPath("state.json"), "utf8")).recentChannels).toEqual([
+      "sub-a:10",
+      "sub-a:11",
+    ]);
+
+    // Case 2: recover directly via rememberChannel/writeState without losing beta 2 recent.
+    writeFileSync(docPath("state.json"), JSON.stringify(beta2));
+    scenario.refuseRead = (path) => path.endsWith("/state.json");
+    vi.resetModules();
+    const storage2 = await import("../src/storage.ts");
+    storage2.migrateRecentChannels();
+    scenario.refuseRead = null;
+    storage2.rememberChannel("sub-a:20");
+    expect(JSON.parse(readFileSync(docPath("state.json"), "utf8")).recentChannels).toEqual([
+      "sub-a:20",
+      "sub-a:10",
+      "sub-a:11",
+    ]);
   });
 });
 
@@ -533,6 +596,7 @@ describe("B055: viewing.json strict read and recovery", () => {
             position: 420,
             duration: 5400,
             at: 1_700_000_000_000,
+            since: 1_700_000_000_000,
             finished: false,
             hidden: false,
             removedAt: null,
@@ -610,6 +674,76 @@ describe("B055: viewing.json strict read and recovery", () => {
       expect(written.accounts["sub-a"].rows).toHaveLength(1);
     },
   );
+
+  it("rejects malformed nested viewing rows and series without crashing core", async () => {
+    const malformed = JSON.stringify({
+      ...validViewing,
+      accounts: {
+        "sub-a": {
+          ...validViewing.accounts["sub-a"],
+          rows: [{}],
+        },
+      },
+    });
+
+    writeFileSync(docPath("viewing.json"), malformed);
+    vi.resetModules();
+    const viewing = await import("../src/viewing.ts");
+
+    expect(viewing.viewingStatus()).toEqual({ kind: "failed", reason: "unreadable" });
+    await expect(
+      viewing.setFavourite({ subscriptionId: "sub-a", id: "20" }, true),
+    ).rejects.toThrow();
+    expect(readFileSync(docPath("viewing.json"), "utf8")).toBe(malformed);
+  });
+
+  it("refreshes screens immediately when auto-recovering through progressOf", async () => {
+    writeFileSync(docPath("viewing.json"), JSON.stringify(validViewing));
+    scenario.refuseRead = (path) => path.endsWith("/viewing.json");
+
+    vi.resetModules();
+    const viewing = await import("../src/viewing.ts");
+    viewing.setViewingOwners(["sub-a"]);
+    expect(viewing.viewingStatus()).toEqual({ kind: "failed", reason: "unreadable" });
+    expect(viewing.currentViewing()).toBeNull();
+
+    // Storage becomes readable; a read-only progressOf call triggers shared recovery + refresh.
+    scenario.refuseRead = null;
+    await viewing.progressOf({ movies: [{ subscriptionId: "sub-a", id: "m1" }] });
+    await vi.waitFor(() => {
+      expect(viewing.currentViewing()?.favourites).toEqual([{ subscriptionId: "sub-a", id: "10" }]);
+    });
+  });
+
+  it("translates viewing storage refusal alerts in non-English locales", async () => {
+    writeFileSync(docPath("viewing.json"), "{broken");
+
+    vi.resetModules();
+    const { setLanguage: setLang } = await import("@mrstreamer/core/i18n");
+    setLang({ locale: "nl-NL", formats: "nl-NL" });
+    const { starChannel } = await import("../src/favourites.ts");
+    const channel = { ...sampleChannel, key: "sub-a:10" };
+
+    scenario.catalogue = {
+      kind: "ready",
+      failing: [],
+      library: {
+        byKey: new Map([["sub-a:10", channel]]),
+        labels: new Map([["sub-a", "Home"]]),
+        placeOf: new Map([["sub-a:10", "NL"]]),
+        channels: [channel],
+        regions: [],
+      },
+    };
+
+    starChannel(channel, true);
+    await vi.waitFor(() => {
+      expect(scenario.alerts).toHaveLength(1);
+    });
+    expect(scenario.alerts[0]?.message).toBe(
+      "Je kijkgeschiedenis kon niet worden gelezen. Er is niets gewijzigd.",
+    );
+  });
 });
 
 describe("B084: watchlists.json strict read and recovery", () => {
@@ -728,6 +862,76 @@ describe("B084: watchlists.json strict read and recovery", () => {
         .map((entry) => entry.name),
     ).toEqual(["Stale Legacy Movie"]);
   });
+
+  it("fails eraseWatchlist when legacy watchlist.json is unreadable or newer", async () => {
+    writeFileSync(docPath("watchlists.json"), JSON.stringify(validWatchlists));
+    writeFileSync(docPath("watchlist.json"), JSON.stringify({ version: 2, entries: [] }));
+
+    vi.resetModules();
+    const watchlist = await import("../src/watchlist.ts");
+    watchlist.setWatchlistOwners(["sub-a"]);
+    expect(() => watchlist.eraseWatchlist("sub-a")).toThrow();
+    expect(readFileSync(docPath("watchlists.json"), "utf8")).toBe(JSON.stringify(validWatchlists));
+    expect(readFileSync(docPath("watchlist.json"), "utf8")).toBe(
+      JSON.stringify({ version: 2, entries: [] }),
+    );
+  });
+
+  it("replays catalogue alignment when retryWatchlist recovers and translates refusal messages", async () => {
+    writeFileSync(docPath("watchlists.json"), JSON.stringify(validWatchlists));
+    scenario.refuseRead = (path) => path.endsWith("/watchlists.json");
+
+    vi.resetModules();
+    const watchlist = await import("../src/watchlist.ts");
+    const { inLanguage } = await import("../src/i18n/library.ts");
+    const { appError, describeError } = await import("../src/errors.ts");
+
+    watchlist.setWatchlistOwners(["sub-a"]);
+
+    const catalogue: OnDemandCatalogue = {
+      movieCategories: [],
+      movies: [
+        {
+          id: "m1",
+          name: "Paper Harbor (Director's Cut)",
+          posterUrl: null,
+          backdropUrl: null,
+          rating: null,
+          addedAt: 1_700_000_000_000,
+          releaseDate: "2024-01-01",
+          categoryIds: [],
+          adult: false,
+          container: "mp4",
+          tmdbId: "101",
+        },
+      ],
+      seriesCategories: [],
+      series: [],
+    };
+
+    const index = indexCatalogue([{ subscriptionId: "sub-a", catalogue }], "en");
+    watchlist.alignWatchlist(index, [{ subscriptionId: "sub-a", catalogue }]);
+
+    // Verify localized refusal in non-English locale before recovery.
+    const { setLanguage: setLang } = await import("@mrstreamer/core/i18n");
+    setLang({ locale: "nl-NL", formats: "nl-NL" });
+    let caught: unknown;
+
+    try {
+      watchlist.saveTitle(secondTitle);
+    } catch (cause) {
+      caught = cause;
+    }
+
+    expect(describeError(inLanguage(appError(caught)))).toBe(
+      "Je kijklijst kon niet worden gelezen. Er is niets gewijzigd.",
+    );
+
+    // Recovering replays alignment against the cached catalogue index.
+    scenario.refuseRead = null;
+    expect(watchlist.retryWatchlist()).toBe(true);
+    expect(watchlist.currentWatchlist().flat()[0]?.name).toBe("Paper Harbor (Director's Cut)");
+  });
 });
 
 describe("B007: downloads.json strict read and recovery", () => {
@@ -837,9 +1041,63 @@ describe("B007: downloads.json strict read and recovery", () => {
       expect(existsSync(join(copyFolder, "media.mp4"))).toBe(true);
     },
   );
+
+  it("refuses malformed download items without folder ids, skips sweep when unreadable, and sweeps orphans when healthy", async () => {
+    const copyFolder = seedExistingCopyFolder();
+    const orphanFolder = join(docsDir(), "downloads", "d-orphan-1");
+    mkdirSync(orphanFolder, { recursive: true });
+    writeFileSync(join(orphanFolder, "media.mp4"), "orphan");
+
+    // Malformed entry with no valid folder id must fail read and keep all folders intact.
+    const malformed = JSON.stringify({ version: 1, items: [{}], forgetting: [] });
+    writeFileSync(docPath("downloads.json"), malformed);
+
+    vi.resetModules();
+    const blocked = await import("../src/downloads.ts");
+    blocked.startDownloads();
+    await new Promise((done) => setTimeout(done, 30));
+    expect(blocked.downloadsStorageStatus()).toEqual({ kind: "failed", reason: "unreadable" });
+    expect(existsSync(copyFolder)).toBe(true);
+    expect(existsSync(orphanFolder)).toBe(true);
+
+    // When downloads.json is healthy, sweep deletes only the orphan folder while keeping named copies.
+    writeFileSync(docPath("downloads.json"), JSON.stringify(validDownloads));
+    vi.resetModules();
+    const healthy = await import("../src/downloads.ts");
+    healthy.startDownloads();
+    await vi.waitFor(() => {
+      expect(existsSync(orphanFolder)).toBe(false);
+    });
+    expect(existsSync(join(copyFolder, "media.mp4"))).toBe(true);
+  });
+
+  it("retries downloads on foreground return and shows Unavailable in DownloadsLink while failed", async () => {
+    writeFileSync(docPath("downloads.json"), JSON.stringify(validDownloads));
+    scenario.refuseRead = (path) => path.endsWith("/downloads.json");
+
+    vi.resetModules();
+    const downloads = await import("../src/downloads.ts");
+    const { DownloadsLink } = await import("../src/downloads-screen.tsx");
+
+    downloads.startDownloads();
+    const link = render(React.createElement(DownloadsLink, { onPress: () => undefined }));
+    expect(link.textContent).toContain("Unavailable");
+    expect(link.textContent).not.toContain("None");
+
+    // Return to foreground once storage is readable again.
+    scenario.refuseRead = null;
+    React.act(() => {
+      for (const listener of scenario.appListeners) listener("background");
+
+      for (const listener of scenario.appListeners) listener("active");
+    });
+
+    expect(downloads.downloadsStorageStatus()).toEqual({ kind: "ready" });
+    expect(downloads.downloadList().items.map((item) => item.id)).toEqual([savedDownloadId]);
+  });
 });
 
-describe("files.ts readJsonResult", () => {
+describe("files.ts readJsonResult and writeJson safety", () => {
   it("distinguishes missing, read, unreadable directory/list errors, staged .next, and newer versions", async () => {
     vi.resetModules();
     const { isJsonObject, isNewerVersion, readJsonResult } = await import("../src/files.ts");
@@ -883,7 +1141,21 @@ describe("files.ts readJsonResult", () => {
       value: { version: 1, ok: true },
     });
 
+    // Truncated SyntaxError .next with primary absent reads as missing (cut-short first save).
+    writeFileSync(docPath("sample.json.next"), "{half");
+    expect(readJsonResult("sample.json", decode, () => "unreadable" as const)).toEqual({
+      kind: "missing",
+    });
+
+    // Wrong-shape or newer .next with primary absent still fails closed.
+    writeFileSync(docPath("sample.json.next"), JSON.stringify({ version: 2 }));
+    expect(readJsonResult("sample.json", decode, () => "unreadable" as const)).toEqual({
+      kind: "newer",
+      error: "newer",
+    });
+
     // Corrupt primary never falls back to valid .next.
+    writeFileSync(docPath("sample.json.next"), JSON.stringify({ version: 1, ok: true }));
     writeFileSync(docPath("sample.json"), "{broken");
     expect(readJsonResult("sample.json", decode, () => "unreadable" as const)).toEqual({
       kind: "unreadable",
@@ -895,6 +1167,59 @@ describe("files.ts readJsonResult", () => {
     expect(readJsonResult("sample.json", decode, () => "unreadable" as const)).toEqual({
       kind: "newer",
       error: "newer",
+    });
+  });
+
+  it("cleans up partial .next on failed first saves and promotes a sole valid .next before overwriting", async () => {
+    vi.resetModules();
+    const { isJsonObject, readJsonResult, writeJson } = await import("../src/files.ts");
+
+    const decode = (raw: import("@mrstreamer/contracts/json").Json) =>
+      isJsonObject(raw) && raw["version"] === 1
+        ? { kind: "read" as const, value: raw }
+        : { kind: "unreadable" as const, error: "unreadable" as const };
+
+    // Failed first writeSync cleans up partial .next so retry succeeds cleanly.
+    native.sync = (op, path) => {
+      if (op === "write" && path.endsWith("/first.json.next")) throw new Error("Disk full");
+    };
+
+    expect(() => writeJson("first.json", { version: 1, step: 1 })).toThrow("Disk full");
+    expect(existsSync(docPath("first.json.next"))).toBe(false);
+    native.sync = null;
+    expect(readJsonResult("first.json", decode, () => "unreadable" as const)).toEqual({
+      kind: "missing",
+    });
+
+    // Failed first moveSync cleans up .next so retry succeeds cleanly.
+    native.sync = (op, path) => {
+      if (op === "move" && path.endsWith("/first.json.next")) throw new Error("Move failed");
+    };
+
+    expect(() => writeJson("first.json", { version: 1, step: 2 })).toThrow("Move failed");
+    expect(existsSync(docPath("first.json.next"))).toBe(false);
+    native.sync = null;
+    writeJson("first.json", { version: 1, step: 2 });
+    expect(readJsonResult("first.json", decode, () => "unreadable" as const)).toEqual({
+      kind: "read",
+      value: { version: 1, step: 2 },
+    });
+
+    // When a sole valid .next exists without a primary (after an interrupted move-after-delete),
+    // a subsequent failed save promotes the sole valid .next to primary first so it survives!
+    rmSync(docPath("first.json"));
+    writeFileSync(docPath("first.json.next"), JSON.stringify({ version: 1, step: "sole" }));
+    native.sync = (op, path) => {
+      if (op === "write" && path.endsWith("/first.json.next")) throw new Error("Disk full");
+    };
+
+    expect(() => writeJson("first.json", { version: 1, step: "lost" })).toThrow("Disk full");
+    native.sync = null;
+
+    expect(existsSync(docPath("first.json"))).toBe(true);
+    expect(readJsonResult("first.json", decode, () => "unreadable" as const)).toEqual({
+      kind: "read",
+      value: { version: 1, step: "sole" },
     });
   });
 });

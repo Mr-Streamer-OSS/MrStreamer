@@ -2,7 +2,12 @@ import { AppFailure } from "@mrstreamer/contracts/errors";
 import type { Json } from "@mrstreamer/contracts/json";
 import { lazy } from "@mrstreamer/contracts/lazy";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
-import type { Title, TitleDetails, TitleRef } from "@mrstreamer/contracts/ondemand";
+import {
+  RawTitleRef,
+  type Title,
+  type TitleDetails,
+  type TitleRef,
+} from "@mrstreamer/contracts/ondemand";
 import type { FileRead } from "@mrstreamer/contracts/persisted-file";
 import { ownedKey, type OwnedId } from "@mrstreamer/contracts/subscription";
 import type {
@@ -76,6 +81,93 @@ import {
 
 const FILE = "viewing.json";
 
+const TitleRowSchema = lazy(() =>
+  arkType({
+    title: RawTitleRef(),
+    position: "number",
+    duration: "number",
+    finished: "boolean",
+    at: "number",
+    since: "number",
+    hidden: "boolean",
+    removedAt: "number | null",
+  }),
+);
+
+const EpisodeTitleSchema = lazy(() =>
+  arkType({
+    kind: "'episode'",
+    id: "string",
+    seriesId: "string",
+    season: "number",
+    episode: "number",
+  }),
+);
+
+const StoredMarkSchema = lazy(() =>
+  arkType({
+    series: "string",
+    title: EpisodeTitleSchema(),
+    season: "number",
+    episode: "number",
+    watched: "boolean",
+    at: "number",
+    revision: "number",
+  }),
+);
+
+const SeriesListingSchema = lazy(() =>
+  arkType({
+    number: "number",
+    episodes: "number[]",
+    "files?": "string[]",
+  }).array(),
+);
+
+const MarkUndoSchema = lazy(() =>
+  arkType({
+    revision: "number",
+    prior: StoredMarkSchema().or("null"),
+    "priors?": StoredMarkSchema().array(),
+    hidden: "boolean",
+  }),
+);
+
+const SeriesMarksSchema = lazy(() =>
+  arkType({
+    marks: StoredMarkSchema().array(),
+    versions: "string[]",
+    listing: SeriesListingSchema(),
+    hidden: "boolean",
+    leftAt: "number | null",
+    undo: MarkUndoSchema().or("null"),
+    changed: "number",
+  }),
+);
+
+const FilmMarkBaseSchema = lazy(() =>
+  arkType({
+    title: { kind: "'movie'", id: "string" },
+    watched: "boolean",
+    at: "number",
+    revision: "number",
+  }),
+);
+
+const StoredFilmMarkSchema = lazy(() =>
+  FilmMarkBaseSchema().and({
+    undo: arkType({ prior: FilmMarkBaseSchema().or("null") }).or("null"),
+  }),
+);
+
+const ReceiptEventSchema = lazy(() =>
+  arkType({
+    account: "string",
+    sequence: "number",
+    event: { type: "string" },
+  }),
+);
+
 const AccountEnvelope = lazy(() =>
   arkType({
     state: { favourites: "string[]", recent: "string[]" },
@@ -84,10 +176,10 @@ const AccountEnvelope = lazy(() =>
       favourites: arkType.Record("string", "number"),
       recent: arkType.Record("string", "number"),
     },
-    rows: "object[]",
+    rows: TitleRowSchema().array(),
     removals: arkType.Record("string", "number"),
-    series: arkType.Record("string", "object"),
-    "films?": arkType.Record("string", "object"),
+    series: arkType.Record("string", SeriesMarksSchema()),
+    "films?": arkType.Record("string", StoredFilmMarkSchema()),
   }),
 );
 
@@ -96,7 +188,7 @@ const ViewingEnvelope = lazy(() =>
     version: "1",
     sequence: "number",
     receipts: "string[]",
-    "receiptEvents?": arkType.Record("string", "object[]"),
+    "receiptEvents?": arkType.Record("string", ReceiptEventSchema().array()),
     imported: "boolean",
     accounts: arkType.Record("string", AccountEnvelope()),
   }),
@@ -107,6 +199,33 @@ interface DecodedViewing {
   readonly kept: ReadMembership;
 }
 
+function validRecordMaps(raw: Record<string, Json | undefined>): boolean {
+  const accounts = raw["accounts"];
+
+  if (!accounts || !isJsonObject(accounts)) return false;
+
+  if (raw["receiptEvents"] !== undefined && !isJsonObject(raw["receiptEvents"])) return false;
+
+  for (const account of Object.values(accounts)) {
+    if (!account || !isJsonObject(account)) return false;
+    const placed = account["placed"];
+
+    if (!placed || !isJsonObject(placed)) return false;
+
+    if (!placed["favourites"] || !isJsonObject(placed["favourites"])) return false;
+
+    if (!placed["recent"] || !isJsonObject(placed["recent"])) return false;
+
+    if (!account["removals"] || !isJsonObject(account["removals"])) return false;
+
+    if (!account["series"] || !isJsonObject(account["series"])) return false;
+
+    if (account["films"] !== undefined && !isJsonObject(account["films"])) return false;
+  }
+
+  return true;
+}
+
 function decodeViewing(
   raw: Json,
 ): Exclude<FileRead<DecodedViewing, StorageFailure>, { readonly kind: "missing" }> {
@@ -114,7 +233,7 @@ function decodeViewing(
 
   if (isNewerVersion(raw)) return { kind: "newer", error: "newer" };
 
-  if (!isJsonObject(raw["accounts"] ?? null)) return { kind: "unreadable", error: "unreadable" };
+  if (!validRecordMaps(raw)) return { kind: "unreadable", error: "unreadable" };
   const parsed = ViewingEnvelope()(raw);
 
   if (parsed instanceof arkType.errors) return { kind: "unreadable", error: "unreadable" };
@@ -306,42 +425,50 @@ function buildRuntime(snapshot: ViewingSnapshot | null, hasMemory: boolean) {
 
   const built = ManagedRuntime.make(layer);
   // Built now, in one go, so a favourite's change, which runs in one go, never finds it half built.
-  built.runSyncExit(Effect.void);
+  const initExit = built.runSyncExit(Effect.void);
+
+  if (Exit.isFailure(initExit)) throw Cause.squash(initExit.cause);
 
   return built;
 }
 
 let runtime: ReturnType<typeof buildRuntime> | null = null;
 
+function failViewing(reason: StorageFailure): StorageStatus {
+  remembers = true;
+  carried = undefined;
+  base = null;
+  membership = {};
+  runtime = null;
+  const failed: StorageStatus = { kind: "failed", reason };
+  status.set(failed);
+  viewing.set(null);
+
+  return failed;
+}
+
 function loadViewing(): StorageStatus {
   const result = readJsonResult(FILE, decodeViewing, () => "unreadable" as const);
 
-  if (result.kind === "unreadable" || result.kind === "newer") {
-    remembers = true;
-    carried = undefined;
-    base = null;
-    membership = {};
-    runtime = null;
-    const failed: StorageStatus = { kind: "failed", reason: result.kind };
-    status.set(failed);
-    viewing.set(null);
+  if (result.kind === "unreadable" || result.kind === "newer") return failViewing(result.kind);
 
-    return failed;
-  }
-
-  if (result.kind === "missing") {
-    remembers = true;
-    carried = undefined;
-    base = null;
-    membership = {};
-    runtime = buildRuntime(null, true);
-  } else {
-    const { snapshot, kept } = result.value;
-    remembers = kept.kind !== "kept";
-    carried = kept.kind === "kept" ? kept.value : undefined;
-    base = snapshot;
-    membership = kept.kind === "read" ? kept.membership : {};
-    runtime = buildRuntime(snapshot, remembers);
+  try {
+    if (result.kind === "missing") {
+      remembers = true;
+      carried = undefined;
+      base = null;
+      membership = {};
+      runtime = buildRuntime(null, true);
+    } else {
+      const { snapshot, kept } = result.value;
+      remembers = kept.kind !== "kept";
+      carried = kept.kind === "kept" ? kept.value : undefined;
+      base = snapshot;
+      membership = kept.kind === "read" ? kept.membership : {};
+      runtime = buildRuntime(snapshot, remembers);
+    }
+  } catch {
+    return failViewing("unreadable");
   }
 
   const ready: StorageStatus = { kind: "ready" };
@@ -352,17 +479,27 @@ function loadViewing(): StorageStatus {
 
 loadViewing();
 
-function ensureReady(): ReturnType<typeof buildRuntime> {
-  if (runtime) return runtime;
+function recoverViewing(): { readonly recovered: boolean; readonly refreshed: Promise<void> } {
+  if (runtime) return { recovered: true, refreshed: Promise.resolve() };
   const next = loadViewing();
 
-  if (next.kind === "ready" && runtime) {
-    observe();
-
-    return runtime;
+  if (next.kind !== "ready" || !runtime) {
+    return { recovered: false, refreshed: Promise.resolve() };
   }
 
-  throw viewingUnavailable(next.kind === "failed" ? next.reason : "unreadable");
+  observe();
+  generation++;
+
+  return { recovered: true, refreshed: refresh().catch(() => undefined) };
+}
+
+function ensureReady(): ReturnType<typeof buildRuntime> {
+  if (runtime) return runtime;
+  const { recovered } = recoverViewing();
+
+  if (recovered && runtime) return runtime;
+  const current = status.get();
+  throw viewingUnavailable(current.kind === "failed" ? current.reason : "unreadable");
 }
 
 type Call<A> = (record: ViewingRecord["Service"]) => Effect.Effect<A, Failed>;
@@ -403,12 +540,10 @@ async function refresh() {
 /** Retries reading viewing.json after a read failure; loads and publishes saved data once readable. */
 export async function retryViewing(): Promise<boolean> {
   if (status.get().kind === "ready") return true;
-  const next = loadViewing();
+  const { recovered, refreshed } = recoverViewing();
 
-  if (next.kind !== "ready") return false;
-  observe();
-  generation++;
-  await refresh();
+  if (!recovered) return false;
+  await refreshed;
 
   return true;
 }
