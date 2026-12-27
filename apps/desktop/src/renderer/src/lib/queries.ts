@@ -1,5 +1,4 @@
 import type { ActiveProfile } from "@mrstreamer/contracts/profiles";
-import { isCallable } from "../../../../../../packages/contracts/src/callable.ts";
 import { type } from "arktype";
 // React Query bindings for the IPC contract. Components read data through these hooks only.
 // Whatever a provider lists is asked for with the subscription it belongs to, and cached under
@@ -130,7 +129,7 @@ export const queries = {
         )
           return previous;
 
-        if (type.keywords.object.root.allows(next) && !isCallable(next)) {
+        if (type.keywords.object.root.allows(next)) {
           const read = viewingReads.get(next);
 
           if (read) {
@@ -796,16 +795,12 @@ export function useFavouriteKeys(): ReadonlySet<string> {
   return useMemo(() => new Set(data?.map(ownedKey)), [data]);
 }
 
-function useCategories() {
-  return useQuery(queries.categories());
-}
-
 /**
  * Categories by the `ownedKey` of each provider category they show, for labelling channels and
  * finding a list by any of them.
  */
 export function useCategoryMap(): ReadonlyMap<string, Category> {
-  const { data } = useCategories();
+  const { data } = useQuery(queries.categories());
 
   return useMemo(
     () =>

@@ -92,13 +92,7 @@ function PreferenceRow<K extends keyof Preferences>({
     read.data?.analyticsEnabled === update.variables;
 
   const change = (value: Preferences[K]) => {
-    if (
-      !read.data ||
-      writing.current ||
-      fieldBusy ||
-      update.isPending ||
-      client.isMutating({ mutationKey: ["settings", field] })
-    )
+    if (!read.data || writing.current || client.isMutating({ mutationKey: ["settings", field] }))
       return;
     writing.current = true;
     update.mutate(value);
@@ -173,7 +167,7 @@ export function GeneralSection() {
       <SaveFeedback
         pending={update.isPending}
         error={update.error ?? language.error}
-        retry={() => (update.isError ? choose(update.variables!) : void language.refetch())}
+        retry={() => (update.isError ? choose(update.variables) : void language.refetch())}
       />
       <ProfilesRow />
     </Section>

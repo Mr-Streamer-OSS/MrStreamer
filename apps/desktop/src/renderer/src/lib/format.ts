@@ -147,5 +147,3 @@ export function progressOf(programme: Pick<Programme, "start" | "stop">, now: nu
 
   return length > 0 ? Math.min(1, Math.max(0, (now - programme.start) / length)) : 0;
 }
-
-export { minutesLeft };
