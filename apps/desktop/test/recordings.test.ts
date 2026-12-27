@@ -6685,20 +6685,26 @@ describe.skipIf(!hasTools)("recording schedules", () => {
     const entered = Promise.withResolvers<number>();
     const release = Promise.withResolvers<void>();
     const make = fs.mkdir;
+    const prefix = join(dataDir, "recordings") + sep;
+    const inventory = join(dataDir, "recordings", "recordings.json");
     let held = false;
 
     const opening = vi.spyOn(fs, "mkdir").mockImplementation(async (path, options) => {
       const target = String(path);
 
-      if (
-        !held &&
-        target.startsWith(join(dataDir, "recordings") + sep) &&
-        !target.includes("Sibling") &&
-        !target.includes("Third")
-      ) {
-        held = true;
-        entered.resolve(Date.now());
-        await release.promise;
+      if (!held && target.startsWith(prefix)) {
+        const id = target.slice(prefix.length).split(sep)[0];
+        const saved = await readRecordings(inventory);
+
+        if (
+          !held &&
+          saved.kind === "read" &&
+          saved.items.some((each) => each.id === id && each.scheduled?.schedule === first.id)
+        ) {
+          held = true;
+          entered.resolve(Date.now());
+          await release.promise;
+        }
       }
 
       return make(path, options);

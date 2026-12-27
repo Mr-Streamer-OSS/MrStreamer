@@ -715,7 +715,7 @@ describe("profile access", { timeout: 60_000 }, () => {
       expect(replies).not.toContain(String(row["pin_salt"]));
     }
 
-    for (const pin of ["1111", "5678", "9999", "2468"]) expect(replies).not.toContain(pin);
+    for (const pin of ["1234", "1111", "5678", "9999"]) expect(replies).not.toContain(pin);
   });
 
   it("refuses every lifecycle command from an earlier visit", async () => {

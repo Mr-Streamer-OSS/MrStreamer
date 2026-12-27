@@ -592,6 +592,14 @@ try {
     }
 
     // The guide of each shows on its own channel: both name the programme that is on.
+    const guides = await invoke<{ availability: string }[]>(page, "guide.status");
+
+    const guidesAvailable = guides.filter((each) => each.availability === "available").length === 2;
+
+    if (!guidesAvailable) {
+      problems.push(`the guides stand at ${guides.map((each) => each.availability).join()}`);
+    }
+
     const listings = await invoke<Record<string, { now: { title: string } | null }>>(
       page,
       "guide.listings",
@@ -599,16 +607,17 @@ try {
     );
 
     const guided = Object.values(listings).filter((each) => each.now !== null).length;
-    const guides = await invoke<{ availability: string }[]>(page, "guide.status");
-
-    if (guides.filter((each) => each.availability === "available").length !== 2) {
-      problems.push(`the guides stand at ${guides.map((each) => each.availability).join()}`);
-    }
 
     // A row's programme shows a moment after the row.
     const guidedRows = async () => (await rows()).slice(0, 2);
 
-    if (guided === 2) {
+    if (guided !== 2) {
+      if (guidesAvailable) {
+        problems.push(
+          `guide.listings returned ${guided} of 2 current programmes: ${JSON.stringify(listings)}`,
+        );
+      }
+    } else {
       await waitFor(
         async () => (await guidedRows()).every((row) => /News \d+/.test(row)),
         10_000,

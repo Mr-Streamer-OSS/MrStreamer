@@ -153,10 +153,12 @@ describe("fixed topics and Provider lists", () => {
     expect(p.rows().map((row) => row.title)).toEqual(["Sport · Main", "Nieuws", "Sport · Backup"]);
     expect(document.activeElement).toBe(p.rows()[0]);
     await p.key("ArrowLeft");
+    expect(document.activeElement).toBe(p.rows()[0]);
     expect(document.activeElement?.textContent).toContain("Belgium");
     await p.key("ArrowRight");
     expect(p.onChannels).toHaveBeenCalledOnce();
-    expect(document.activeElement).not.toBe(p.rows()[3]);
+    expect(document.activeElement).not.toBe(p.rows()[0]);
+    expect(p.container.contains(document.activeElement)).toBe(false);
     await p.click("Ungrouped");
     expect(p.onPick).toHaveBeenLastCalledWith({
       kind: "category",
