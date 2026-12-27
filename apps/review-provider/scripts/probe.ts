@@ -52,7 +52,6 @@ export function readProbe(json: string) {
       pts: ticks(row.pts_time),
       duration: ticks(row.duration_time),
       hash: text(row.data_hash),
-      flags: text(row.flags),
     };
   });
 
