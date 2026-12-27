@@ -39,12 +39,35 @@ export function discover(sources: Sources) {
   return view;
 }
 
+/** The country a category's name starts with, as a flag, a name or a code; a broad region is none. */
+function countryOf(category: string) {
+  const prefix = category.split(/[|:]/)[0]!.trim();
+
+  const region =
+    leadingFlag(category)?.region ??
+    regionForName(prefix) ??
+    regionForCode(prefix) ??
+    regionForCode(category.match(/^[[(]?([A-Z]{2,3})\s*[-|:]/)?.[1] ?? "");
+
+  return region && !isBroadRegion(region) ? region : null;
+}
+
 function collect(sources: Sources) {
   const rows: ChannelRow[] = [];
   const loading: string[] = [];
   const failed: string[] = [];
   const countries = new Map<string, ChannelRow[]>();
   const categories = new Map<string, ChannelRow[]>();
+  /** The lists a category's channels join: its own, and its country's when its name tells one. */
+  const joined = new Map<string, readonly ChannelRow[][]>();
+
+  function listOf(map: Map<string, ChannelRow[]>, name: string) {
+    let list = map.get(name);
+
+    if (!list) map.set(name, (list = []));
+
+    return list;
+  }
 
   if (sources.kind === "ready")
     for (const source of sources.sources) {
@@ -54,27 +77,20 @@ function collect(sources: Sources) {
         for (const row of source.channels.rows) {
           rows.push(row);
 
-          if (row.category) {
-            const category = row.category;
-            const categoryRows = categories.get(category);
+          if (!row.category) continue;
+          let lists = joined.get(row.category);
 
-            if (categoryRows) categoryRows.push(row);
-            else categories.set(category, [row]);
-            const prefix = category.split(/[|:]/)[0]!.trim();
-
-            const country =
-              leadingFlag(category)?.region ??
-              regionForName(prefix) ??
-              regionForCode(prefix) ??
-              regionForCode(category.match(/^[[(]?([A-Z]{2,3})\s*[-|:]/)?.[1] ?? "");
-
-            if (country && !isBroadRegion(country)) {
-              const countryRows = countries.get(country);
-
-              if (countryRows) countryRows.push(row);
-              else countries.set(country, [row]);
-            }
+          if (!lists) {
+            // Read once from the name, which thousands of channels can share.
+            const country = countryOf(row.category);
+            lists = [
+              listOf(categories, row.category),
+              ...(country ? [listOf(countries, country)] : []),
+            ];
+            joined.set(row.category, lists);
           }
+
+          for (const list of lists) list.push(row);
         }
     }
 
