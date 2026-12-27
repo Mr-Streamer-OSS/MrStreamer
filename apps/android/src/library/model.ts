@@ -126,6 +126,7 @@ function* restrictsSteps(
   lasts: ReadonlySet<OnDemandCatalogue>,
   next: OnDemandCatalogue,
 ): Steps<boolean> {
+  if (lasts.size === 0) return false;
   const due = pacer();
 
   for (const [rows, categories] of [
