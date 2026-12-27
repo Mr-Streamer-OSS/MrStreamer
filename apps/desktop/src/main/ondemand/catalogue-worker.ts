@@ -440,20 +440,37 @@ function current(owner: CatalogueOwner): Promise<Loaded | null> {
   return done;
 }
 
+/** Where a list first holds each id, and every place of the few ids it repeats. */
+interface Positions {
+  readonly first: ReadonlyMap<string, number>;
+  readonly repeated: ReadonlyMap<string, readonly number[]>;
+}
+
 /** What `positionsOf` found, by the list it is about: another list, or none, starts without it. */
-const positions = new WeakMap<readonly ProviderTitle[], ReadonlyMap<string, readonly number[]>>();
+const positions = new WeakMap<readonly ProviderTitle[], Positions>();
 
 /**
  * Where a provider's list holds each id, for reads of a few titles out of many: every position,
  * as a list can repeat an id. Adult marks and approvals aren't in it; each read checks those.
  */
-function positionsOf(rows: readonly ProviderTitle[]): ReadonlyMap<string, readonly number[]> {
-  let found = positions.get(rows);
+function positionsOf(rows: readonly ProviderTitle[]): Positions {
+  const known = positions.get(rows);
 
-  if (!found) {
-    found = Map.groupBy(rows.keys(), (at) => rows[at]?.id ?? "");
-    positions.set(rows, found);
+  if (known) return known;
+  const first = new Map<string, number>();
+  const repeated = new Map<string, number[]>();
+
+  for (const [at, { id }] of rows.entries()) {
+    const before = first.get(id);
+    const places = repeated.get(id);
+
+    if (before === undefined) first.set(id, at);
+    else if (places) places.push(at);
+    else repeated.set(id, [before, at]);
   }
+
+  const found = { first, repeated };
+  positions.set(rows, found);
 
   return found;
 }
@@ -465,11 +482,11 @@ function approvedRows(
   approved: readonly string[] = [],
 ): readonly ProviderTitle[] {
   if (approved.length === 0) return [];
-  const byId = positionsOf(rows);
+  const { first, repeated } = positionsOf(rows);
   const isAdult = adultIn(categories);
 
   return [...new Set(approved)]
-    .flatMap((id) => byId.get(id) ?? [])
+    .flatMap((id) => repeated.get(id) ?? first.get(id) ?? [])
     .sort((a, b) => a - b)
     .flatMap((at) => rows[at] ?? [])
     .filter((row) => !isAdult(row));
@@ -576,7 +593,7 @@ function aloneByIds(
   return versions.flatMap(({ subscriptionId, id }) => {
     const source = sources.get(subscriptionId);
     // Of rows repeating an id the first shows, as in the whole catalogue.
-    const row = source?.rows[source.positions.get(id)?.[0] ?? -1];
+    const row = source?.rows[source.positions.first.get(id) ?? -1];
 
     if (!source || !row) return [];
     const catalogue = { ...NO_TITLES, [list]: [{ ...row, adult: source.isAdult(row) }] };
