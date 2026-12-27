@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
 
 import { createGuide, localDay, type GuideOrigin } from "../src/guide/guide.ts";
-import { ingest } from "../src/guide/guide-native.ts";
+import { ingest } from "@mrstreamer/mobile/guide/native";
 import { guideFixture } from "./guide-fixture.ts";
 import { scheduleHref, programmeHref } from "../src/guide/routes.ts";
 

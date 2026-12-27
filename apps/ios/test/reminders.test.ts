@@ -7,7 +7,7 @@ import type { Programme } from "@mrstreamer/contracts/guide";
 import { finish } from "@mrstreamer/core/steps";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Catalogue, Member, playChannel } from "../src/account.ts";
-import type { Query, Result } from "../src/guide-native.ts";
+import type { Query, Result } from "@mrstreamer/mobile/guide/native";
 import type { createGuide } from "../src/guide.ts";
 import { dayLabel, localDay, programmeRange } from "../src/guide-ui.tsx";
 import { combine, partSteps, type Channel } from "../src/library.ts";

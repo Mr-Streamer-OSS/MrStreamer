@@ -19,7 +19,7 @@ import type { Steps } from "@mrstreamer/core/steps";
 import { playlistReader } from "../connect/playlist.ts";
 import type { CatalogueReader } from "../connect/sources.ts";
 import { guide, origins, type GuideChannel, type Part } from "./guide.ts";
-import { GuideFault } from "./guide-native.ts";
+import { GuideFault } from "@mrstreamer/mobile/guide/native";
 import { guides } from "./guide-sources.ts";
 import { playlistSecrets, playlistUncertain } from "./secrets.ts";
 

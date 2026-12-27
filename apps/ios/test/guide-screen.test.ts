@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Programme } from "@mrstreamer/contracts/guide";
 import type { Catalogue } from "../src/account.ts";
 import type { Channel } from "../src/library.ts";
-import type { Query, Result } from "../src/guide-native.ts";
+import type { Query, Result } from "@mrstreamer/mobile/guide/native";
 import type { createGuide } from "../src/guide.ts";
 import { currentSource, dropSource, setSource } from "../src/sources.ts";
 import { xtreamProvider } from "@mrstreamer/core/xtream";

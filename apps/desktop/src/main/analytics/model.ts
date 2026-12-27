@@ -4,6 +4,7 @@ import {
   analyticsFailures,
   analyticsFeatures,
   analyticsSettings,
+  captureEvent,
   PlaybackDiagnostic,
 } from "@mrstreamer/contracts/analytics";
 import { BuildProperties } from "./properties.ts";
@@ -41,24 +42,10 @@ const Outcome = lazy(() =>
     .or(Common().merge({ outcome: "'failed'", error_type: ErrorType() }).onUndeclaredKey("delete")),
 );
 
-/** Every capture: one fixed name with its own fixed property set. Unknown keys are deleted. */
-function event<const Name extends string, Properties extends object>(
-  name: type.Any<Name>,
-  properties: type.Any<Properties>,
-) {
-  return type({
-    uuid: "string.uuid",
-    distinct_id: "string.uuid",
-    timestamp: "string.date.iso",
-    event: name,
-    properties,
-  }).onUndeclaredKey("delete");
-}
-
 const QueuedLegacyEvent = lazy(() =>
-  event(type.unit("installation_observed"), Common())
+  captureEvent(type.unit("installation_observed"), Common())
     .or(
-      event(
+      captureEvent(
         type.unit("app_active_day"),
         Common()
           .merge({ activity_date: /^\d{4}-\d{2}-\d{2}$/ })
@@ -66,13 +53,13 @@ const QueuedLegacyEvent = lazy(() =>
       ),
     )
     .or(
-      event(
+      captureEvent(
         type.unit("stream_started"),
         Common().merge({ stream_type: StreamType() }).onUndeclaredKey("delete"),
       ),
     )
     .or(
-      event(
+      captureEvent(
         type.unit("stream_stopped"),
         Common()
           .merge({
@@ -86,7 +73,7 @@ const QueuedLegacyEvent = lazy(() =>
       ),
     )
     .or(
-      event(
+      captureEvent(
         type.unit("stream_error"),
         Common()
           .merge({ stream_type: StreamType(), error_type: ErrorType() })
@@ -94,9 +81,9 @@ const QueuedLegacyEvent = lazy(() =>
           .onUndeclaredKey("delete"),
       ),
     )
-    .or(event(type.enumerated(...analyticsActions), Common()))
+    .or(captureEvent(type.enumerated(...analyticsActions), Common()))
     .or(
-      event(
+      captureEvent(
         type.unit("settings_changed"),
         Common()
           .merge({ setting_key: type.enumerated(...analyticsSettings) })
@@ -104,16 +91,16 @@ const QueuedLegacyEvent = lazy(() =>
       ),
     )
     .or(
-      event(
+      captureEvent(
         type.unit("feature_opened"),
         Common()
           .merge({ feature: type.enumerated(...analyticsFeatures) })
           .onUndeclaredKey("delete"),
       ),
     )
-    .or(event(type.enumerated("download_ended", "update_check_ended"), Outcome()))
+    .or(captureEvent(type.enumerated("download_ended", "update_check_ended"), Outcome()))
     .or(
-      event(
+      captureEvent(
         type.unit("renderer_exited"),
         Common().merge({ reason: "'crashed' | 'killed' | 'other'" }).onUndeclaredKey("delete"),
       ),
@@ -146,7 +133,7 @@ const Counters = lazy(() =>
 );
 
 const UsageEvent = lazy(() =>
-  event(
+  captureEvent(
     type.unit("usage_window"),
     Common()
       .merge({
@@ -159,7 +146,7 @@ const UsageEvent = lazy(() =>
 );
 
 const StreamSummary = lazy(() =>
-  event(
+  captureEvent(
     type.unit("stream_summary"),
     Common()
       .merge({
@@ -208,7 +195,7 @@ export type SummaryBlock = Infer<typeof SummaryBlock>;
 const VersionIdentity = lazy(() => BuildProperties().pick("app_version", "build_channel"));
 
 const VersionObservation = lazy(() =>
-  event(
+  captureEvent(
     type.unit("app_version_observed"),
     Common()
       .merge({ observation_kind: "'new_profile' | 'unknown_history'" })

@@ -1,5 +1,6 @@
 import type { Listing } from "@mrstreamer/contracts/guide";
 import { formatDate } from "@mrstreamer/core/i18n";
+import type { GuideProblem } from "@mrstreamer/mobile/guide/native";
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -18,7 +19,6 @@ import {
 } from "react-native";
 import { retryChannels, useCatalogue, useRoster } from "./account.ts";
 import { hostOf } from "./errors.ts";
-import type { GuideProblem } from "./guide-native.ts";
 import {
   GUIDE_LIMIT,
   MAPPING_MAX,

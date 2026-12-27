@@ -1,5 +1,5 @@
 import { formatDate, t as sharedT } from "@mrstreamer/core/i18n";
-import type { GuideProblem } from "./guide-native.ts";
+import type { GuideProblem } from "@mrstreamer/mobile/guide/native";
 import type { GuideStatus } from "./guide.ts";
 import { t } from "./strings.ts";
 
