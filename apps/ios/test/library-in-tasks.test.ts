@@ -1,5 +1,5 @@
 import type { LiveCatalogue } from "@mrstreamer/core/provider";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildLibrary, combineSteps, inTasks, partSteps, type LiveSource } from "../src/library.ts";
 
 // Large channel lists worked out a few slices per task, as the account owner does on iOS: other
@@ -132,5 +132,71 @@ describe("a library worked out in tasks", () => {
     const working = inTasks(partSteps(home), () => wanted);
     setTimeout(() => (wanted = false), 0);
     expect(await working).toBeNull();
+  });
+
+  describe("steps that go last", () => {
+    const worked: string[] = [];
+
+    /** `count` steps of `name`; the clock fills each task with one. */
+    function* steps(name: string, count: number, begun?: () => void, fails = false) {
+      for (let step = 0; step < count; step++) {
+        worked.push(name);
+        begun?.();
+        yield;
+      }
+
+      if (fails) throw new Error("Failed");
+
+      return name;
+    }
+
+    beforeEach(() => {
+      worked.length = 0;
+      let now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10));
+
+      return () => clock.mockRestore();
+    });
+
+    it("wait for others, also for those that start meanwhile, however they end", async () => {
+      const begun = Promise.withResolvers<void>();
+      const saving = inTasks(steps("save", 4, begun.resolve), () => true, true);
+      const showing = inTasks(steps("show", 3), () => true);
+      expect(await showing).toBe("show");
+      expect(worked).toEqual(["show", "show", "show"]);
+
+      await begun.promise;
+      const saved = () => worked.filter((name) => name === "save").length;
+      const before = saved();
+      const failing = inTasks(steps("fail", 3, undefined, true), () => true);
+      const stopping = inTasks(steps("stop", 100), () => worked.length < 12);
+      await expect(failing).rejects.toThrow("Failed");
+      expect(await stopping).toBeNull();
+      expect(saved()).toBe(before);
+      expect(before).toBeLessThan(4);
+      const over = Date.now();
+      expect(await saving).toBe("save");
+      // As soon as the others are over, not only once it need not wait any longer.
+      expect(Date.now() - over).toBeLessThan(1000);
+    });
+
+    it("stop while they wait, once they are no longer wanted", async () => {
+      let showing = true;
+      const shown = inTasks(steps("show", 10_000), () => showing);
+      expect(await inTasks(steps("save", 4), () => worked.length < 3, true)).toBeNull();
+      expect(worked).not.toContain("save");
+      // At once, not only when it would go on: its account's files wait for it to be removed.
+      expect(worked.length).toBeLessThan(10);
+      showing = false;
+      expect(await shown).toBeNull();
+    });
+
+    it("go on after a while beside work that never ends", async () => {
+      let showing = true;
+      const shown = inTasks(steps("show", 1_000_000), () => showing);
+      expect(await inTasks(steps("save", 4), () => true, true)).toBe("save");
+      showing = false;
+      expect(await shown).toBeNull();
+    });
   });
 });

@@ -34,6 +34,8 @@ import { defined } from "@mrstreamer/core/defined";
 // A read checks the rows, and a write copies them, a few slices per task (library.ts `inTasks`),
 // so taps go through meanwhile; one whose login is replaced or removed in between stops there,
 // shows and writes nothing, and leaves the file to the deletion that follows it in the queue.
+// Copying goes last, pausing while any list is read or worked out to show; a list that is still on
+// its way, or never comes, holds no copy back.
 // A write goes to a file beside the copy, then takes its place; on iOS that move deletes the copy
 // first, so an app stopped in between leaves only the new file, which a read takes once it checks.
 // A playlist's lists depend on its mapping of groups: each copy names the mapping it was made
@@ -308,8 +310,9 @@ export function writeList(
 
   return queued(nameOf(id, kind), undefined, async () => {
     if (!stands()) return;
-    // Stopped once `stands` fails, or not kept when the password is in the provider's text.
-    const text = await inTasks(textOf(id, saved, login, mapping), stands);
+    // Stopped once `stands` fails, or not kept when the password is in the provider's text. It goes
+    // last, so channels and titles show before their copies are made.
+    const text = await inTasks(textOf(id, saved, login, mapping), stands, true);
 
     if (text === null || text === false) return;
     folder().create({ intermediates: true, idempotent: true });
