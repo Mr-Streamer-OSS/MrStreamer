@@ -557,7 +557,7 @@ function Rows({
       )}
       {featured && <Featured title={featured} resume={resume ?? null} />}
       <div className="space-y-9">
-        {tab === "for-you" && mine.length > 0 && (
+        {tab === "for-you" && (mine.length > 0 || continuing.error) && (
           <div>
             <Section title={t("Continue watching")} columns={stills}>
               {mine.slice(0, stills).map((entry) => (
@@ -575,6 +575,17 @@ function Rows({
             {removal.error && (
               <p className="mt-3 text-sm text-destructive">
                 {describeError(appError(removal.error))}
+              </p>
+            )}
+            {continuing.error && (
+              <p role="alert" className="mt-3 flex items-baseline gap-3 text-sm text-destructive">
+                {t("Couldn't read what you watched.")} {describeError(appError(continuing.error))}
+                <button
+                  onClick={continuing.retry}
+                  className="text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {t("Try again")}
+                </button>
               </p>
             )}
           </div>

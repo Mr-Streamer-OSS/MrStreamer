@@ -2191,4 +2191,13 @@ export const de: Translation = {
   },
   "You're {name} · Default is Main": "Du bist {name} · Standard ist das Hauptprofil",
   "settings.search.profiles": "Personen Person Zuschauer Kinder PIN Bild Avatar Haupt Haushalt",
+  "Couldn't go back.": "Zurückgehen fehlgeschlagen.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "{count} von {total} entfernt. Der Rest konnte nicht entfernt werden.",
+    other: "{count} von {total} entfernt. Der Rest konnte nicht entfernt werden.",
+  },
+  "Watchlist couldn't be read.": "Die Merkliste konnte nicht gelesen werden.",
+  "Later programmes couldn't be read.": "Spätere Sendungen konnten nicht gelesen werden.",
+  "Couldn't reload your favourites.": "Deine Favoriten konnten nicht neu geladen werden.",
+  "Couldn't reload this list.": "Diese Liste konnte nicht neu geladen werden.",
 };

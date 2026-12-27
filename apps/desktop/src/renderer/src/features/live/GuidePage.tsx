@@ -761,8 +761,11 @@ export function GuidePage({ active }: { active: boolean }) {
   const notice = catalogueState({ data: categories.data, error: categories.error ?? error });
   const title = listTitle(list, categoryMap, customLists.data);
   const waiting = waits(draft);
+
   /** The order was refused: its list changed, and is read again when the viewer says so. */
-  const changed = draft?.status === "changed" || draft?.status === "reading";
+  const changed =
+    draft?.status === "changed" || draft?.status === "reading" || draft?.status === "reload-failed";
+
   const subscriptionNames = new Map(subscriptions.map((each) => [each.id, subscriptionName(each)]));
   const filters = list.filters ?? EMPTY_LIVE_FILTERS;
 
@@ -873,6 +876,11 @@ export function GuidePage({ active }: { active: boolean }) {
                   {draft ? (
                     <>
                       <span
+                        role={
+                          draft.status === "failed" || draft.status === "reload-failed"
+                            ? "alert"
+                            : undefined
+                        }
                         className={cn(
                           "min-w-0 truncate text-[0.8125rem]",
                           draft.status === "failed" || changed
@@ -882,13 +890,17 @@ export function GuidePage({ active }: { active: boolean }) {
                       >
                         {draft.status === "failed"
                           ? t("Couldn't save the order.")
-                          : changed
+                          : draft.status === "reload-failed"
                             ? list.kind === "custom"
-                              ? t("This list changed.")
-                              : t("Your favourites changed.")
-                            : isMac
-                              ? t("Option with Up or Down moves the selected row")
-                              : t("Alt with Up or Down moves the selected row")}
+                              ? t("Couldn't reload this list.")
+                              : t("Couldn't reload your favourites.")
+                            : changed
+                              ? list.kind === "custom"
+                                ? t("This list changed.")
+                                : t("Your favourites changed.")
+                              : isMac
+                                ? t("Option with Up or Down moves the selected row")
+                                : t("Alt with Up or Down moves the selected row")}
                       </span>
                       <div className="ml-auto flex flex-none items-center gap-2">
                         <Button onClick={order.cancel} disabled={waiting}>
