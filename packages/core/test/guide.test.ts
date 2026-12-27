@@ -6,7 +6,12 @@ import { DatabaseSync } from "node:sqlite";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { AppFailure } from "@mrstreamer/contracts/errors";
-import { GUIDE_RANGE, GUIDE_SCHEDULE } from "@mrstreamer/contracts/guide";
+import {
+  GUIDE_RANGE,
+  GUIDE_SCHEDULE,
+  type GuideSearchPage,
+  type GuideSearchPageInput,
+} from "@mrstreamer/contracts/guide";
 import { ipcInputs } from "@mrstreamer/contracts/ipc";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { guideAddress } from "../src/guide/address.ts";
@@ -1463,6 +1468,123 @@ describe("available-horizon guide reads", () => {
         (m) => m.programme.title,
       ),
     ).toEqual(["Wrong source news"]);
+  });
+
+  it("answers for a few of many channels what a search of them all finds on those", async () => {
+    // Sixty channels by two hours, two days back and four on, every title its own. Each starts
+    // with a thirty-hour event, so some are on for long, and channels start programmes together.
+    const count = 60;
+
+    const { guide, target } = await index(
+      tv(
+        ...Array.from({ length: count }, (_, channel) => {
+          const first = NOON - 2 * DAY + (channel % 5) * 12 * HOUR;
+
+          return [
+            programme(
+              `c${channel}`,
+              stamp(first),
+              stamp(first + 30 * HOUR),
+              `News marathon ${channel}`,
+            ),
+            ...Array.from({ length: 30 }, (_, n) =>
+              programme(
+                `c${channel}`,
+                stamp(first + (30 + n * 2) * HOUR),
+                stamp(first + (32 + n * 2) * HOUR),
+                `${["Évening news", "Film", "Sport"][(channel + n) % 3]} ${channel} ${n}`,
+              ),
+            ),
+          ].join("");
+        }),
+      ),
+      { archive: 7 * DAY },
+    );
+
+    const guides = ownGuide(guide, target);
+
+    // The catalogue's order, by channel id, is the opposite of the file's.
+    const channels = catalogueOf(
+      Object.fromEntries(
+        Array.from({ length: count }, (_, channel) => [`${90 - channel}`, [`c${channel}`]]),
+      ),
+    );
+
+    const pages = async (
+      limit: number,
+      input: Omit<GuideSearchPageInput, "subscriptionId" | "limit" | "after">,
+    ) => {
+      const found: string[] = [];
+      let after: GuideSearchPageInput["after"] | null = null;
+
+      do {
+        const page: GuideSearchPage = await searchPageAt(
+          guides,
+          channels,
+          { subscriptionId: "s", limit, ...input, ...(after && { after }) },
+          NOON,
+          inProcess,
+          stopNever,
+        );
+
+        expect(page.matches.length).toBeLessThanOrEqual(limit);
+        found.push(
+          ...page.matches.map(
+            ({ channel, programme }) =>
+              `${programme.start} ${channel.id} ${programme.stop} ${programme.title}`,
+          ),
+        );
+        after = page.next ?? null;
+      } while (after);
+
+      return found;
+    };
+
+    const few = ["85", "90", "31"];
+
+    const onFew = (found: readonly string[]) =>
+      found.filter((each) => few.includes(each.split(" ")[1] ?? ""));
+
+    for (const days of [
+      {},
+      { from: NOON },
+      { until: NOON },
+      { from: NOON - 5 * HOUR, until: NOON + 9 * HOUR },
+    ]) {
+      for (const query of ["", "news", "evening news 5", "marathon", "weather"]) {
+        const expected = onFew(await pages(100, { query, ...days }));
+
+        for (const limit of [1, 7, 100])
+          expect(await pages(limit, { query, ...days, channels: few })).toEqual(expected);
+      }
+    }
+
+    expect(await pages(7, { query: "marathon", channels: few })).toHaveLength(3);
+
+    // Of two that start together, the one the guide keys first, whichever is asked for first.
+    const keys = ["c7", "c2"].map((id) => guide.channels.get(id)?.key ?? 0);
+
+    expect(
+      searchFirst({ path: target, words: ["marathon"], at: NOON, channels: keys, limit: 1 }).map(
+        (found) => found.programme.title,
+      ),
+    ).toEqual(["News marathon 2"]);
+
+    // And each channel's own first later match, for a list of them.
+    const each = (ids: readonly string[], query: string, until: number) =>
+      searchChannelsAt(guides, channels, ids, query, NOON, until, inProcess, stopNever);
+
+    const all = channels.all.map((channel) => channel.id);
+
+    for (const query of ["news", "marathon", "weather"]) {
+      for (const until of [NOON + HOUR, NOON + 6 * HOUR, NOON + 9 * DAY]) {
+        const found = await each(all, query, until);
+
+        expect(await each(few, query, until)).toEqual(
+          Object.fromEntries(few.flatMap((id) => (found[id] ? [[id, found[id]]] : []))),
+        );
+      }
+    }
   });
 
   it("does not lose same-time channels or exclude a selected alias", async () => {
