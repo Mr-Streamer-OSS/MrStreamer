@@ -193,12 +193,15 @@ function Members({
   const byPage = new Map(pages.map((page, index) => [page, loaded[index]?.data]));
   const total = byPage.get(0)?.total ?? null;
   const error = loaded.find((each) => each.error)?.error ?? null;
-  const [picked, setPicked] = useState<ReadonlyMap<string, CollectionMember>>(new Map());
+
+  const [picked, setPicked] = useState<
+    ReadonlyMap<string, { readonly member: CollectionMember; readonly privacy: number }>
+  >(new Map());
+
   // Increments only on explicit user pick/unpick so partial removals keep the failure bar mounted.
   const [selectionRevision, setSelectionRevision] = useState(0);
   const [savingPicked, setSavingPicked] = useState(false);
   const privacy = titlePrivacyGeneration();
-  const [pickedPrivacy, setPickedPrivacy] = useState(privacy);
 
   const completePages = !!collection && loaded.every((each) => each.isSuccess && !each.isFetching);
 
@@ -221,59 +224,68 @@ function Members({
 
   // When a manual collection has unloaded pages, verify any picked member missing from loaded pages
   // authoritatively via `collections.memberships` before pruning so items shifted onto an unloaded
-  // page stay retryable. Smart collections are skipped by `collections.memberships`, so keep their
-  // unloaded picks unless an adult-visibility reset invalidated prior selections.
+  // page stay retryable. Smart collections are skipped by `collections.memberships`, so keep each
+  // unloaded pick only while its own privacy generation matches the current one.
   const missing =
     completePages && !allPagesLoaded && manual
-      ? [...picked.entries()].flatMap(([key, member]) =>
-          admitted.has(key) ? [] : [[key, member] as const],
+      ? [...picked.entries()].flatMap(([key, entry]) =>
+          admitted.has(key) ? [] : [[key, entry] as const],
         )
       : [];
 
   const verified = useQueries({
-    queries: missing.map(([, member]) => collectionQueries.memberships(member)),
+    queries: missing.map(([, entry]) => collectionQueries.memberships(entry.member)),
   });
 
-  // Retain unloaded picks when confirmed by `memberships`, when `memberships` fails (a failed read
-  // is not proof of absence, keeping the bar and Retry visible), or on unloaded smart-collection
-  // pages while adult-visibility policy has not reset.
-  const retainedUnloaded = new Map<string, CollectionMember>(
+  // Retain unloaded picks when confirmed by `memberships` (authoritative under current privacy),
+  // when `memberships` fails without a privacy reset since that item was picked, or on unloaded
+  // smart-collection pages whose own pick generation matches current privacy.
+  const retainedUnloaded = new Map<
+    string,
+    { readonly member: CollectionMember; readonly privacy: number }
+  >(
     completePages && !allPagesLoaded && !manual
-      ? privacy === pickedPrivacy
-        ? [...picked.entries()].filter(([key]) => !admitted.has(key))
-        : []
-      : missing.flatMap(([key, member], index) => {
+      ? [...picked.entries()].filter(
+          ([key, entry]) => !admitted.has(key) && entry.privacy === privacy,
+        )
+      : missing.flatMap(([key, entry], index) => {
           const query = verified[index];
 
-          return (query?.isSuccess && query.data.includes(id)) || query?.isError
-            ? [[key, member] as const]
-            : [];
+          if (query?.isSuccess && query.data.includes(id))
+            return [[key, { member: entry.member, privacy }] as const];
+
+          if (query?.isError && entry.privacy === privacy) return [[key, entry] as const];
+
+          return [];
         }),
   );
 
   const complete =
     completePages && verified.every((each) => (each.isSuccess || each.isError) && !each.isFetching);
 
-  const selected = [...picked.keys()].flatMap((key) => {
-    const member = admitted.get(key) ?? retainedUnloaded.get(key);
+  const selectedEntries = [...picked.keys()].flatMap((key) => {
+    const fresh = admitted.get(key);
 
-    return member ? [member] : [];
+    if (fresh) return [[key, { member: fresh, privacy }] as const];
+    const retained = retainedUnloaded.get(key);
+
+    return retained ? [[key, retained] as const] : [];
   });
 
+  const selected = selectedEntries.map(([, entry]) => entry.member);
+
   useEffect(() => {
-    if (complete && selected.length !== picked.size)
-      setPicked(new Map(selected.map((member) => [collectionKey(member), member])));
+    if (complete && selectedEntries.length !== picked.size) setPicked(new Map(selectedEntries));
   });
 
   const pick = (member: CollectionMember) => {
     if (savingPicked) return;
-    setPickedPrivacy(privacy);
     setSelectionRevision((current) => current + 1);
     setPicked((now) => {
       const next = new Map(now);
       const key = collectionKey(member);
 
-      if (!next.delete(key)) next.set(key, member);
+      if (!next.delete(key)) next.set(key, { member, privacy });
 
       return next;
     });

@@ -1653,6 +1653,140 @@ it("does not prune unloaded picks in a smart collection via manual-only membersh
   expect(document.querySelector("[role=group][aria-label='1 selected']")).not.toBeNull();
 });
 
+it("drops older unloaded picks on a privacy reset even if membership verification fails or a new item is picked", async () => {
+  const measuredWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1280);
+
+  // Case 1: manual collection with unloaded pages — failed memberships after privacy reset drops old pick.
+  ipc.reset();
+  ipc.always("subscription.list", [SAVED]);
+
+  let items = Array.from({ length: 276 }, (_, index) =>
+    listedTitle("movie", `pm${index}`, `Manual ${index}`, 2020),
+  );
+
+  ipc.answer("collections.list", () => [{ id: "c0", name: "Big manual", total: items.length }]);
+  ipc.answer("collections.page", ({ offset, limit }) => ({
+    total: items.length,
+    members: items.slice(offset, offset + limit).map((each) => member(each)),
+  }));
+  ipc.refuse("collections.memberships", { kind: "unexpected", detail: "membership read failed" });
+
+  await mountTab();
+
+  const stopManual = unmount;
+  unmount = () => {
+    stopManual();
+    measuredWidth.mockRestore();
+  };
+
+  await poster("Manual 0, Movie, 2020");
+
+  let scroller = document.querySelector<HTMLElement>(".overflow-y-auto.overscroll-contain")!;
+  await act(async () => {
+    scroller.scrollTop = 100_000;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await poster("Manual 275, Movie, 2020");
+
+  const manualPicked = [
+    ...document.querySelectorAll<HTMLElement>("[data-index] button[aria-label]"),
+  ]
+    .flatMap((button) => {
+      const index = Number(button.getAttribute("aria-label")?.match(/^Manual (\d+),/)?.[1]);
+
+      return Number.isFinite(index) && index >= 240 ? [index] : [];
+    })
+    .sort((a, b) => a - b)[0]!;
+
+  await pick(`Manual ${manualPicked}`);
+  expect(document.querySelector("[role=group][aria-label='1 selected']")).not.toBeNull();
+
+  // Privacy reset drops earlier items so `manualPicked` moves off loaded page 2 and memberships fails.
+  items = items.filter((each) => each.id !== `pm${manualPicked}`);
+  await act(async () =>
+    ipc.emit("ondemand.updated", { lists: [], metadata: null, markedForAdults: true }),
+  );
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=group][aria-label='1 selected']")).toBeNull(),
+  );
+  stopManual();
+
+  // Case 2: smart collection with unloaded pages — picking a new item during/after a privacy reset
+  // does not refresh the older unloaded pick's privacy generation.
+  ipc.reset();
+  ipc.always("subscription.list", [SAVED]);
+
+  let smartItems = Array.from({ length: 276 }, (_, index) =>
+    listedTitle("movie", `ps${index}`, `SmartPriv ${index}`, 2020),
+  );
+
+  ipc.answer("collections.list", () => [
+    {
+      id: "s0",
+      name: "Smart privacy",
+      total: smartItems.length,
+      rules: { kind: "movie", filters: { rating: { min: 7 } } },
+    },
+  ]);
+  ipc.answer("collections.page", ({ offset, limit }) => ({
+    total: smartItems.length,
+    members: smartItems.slice(offset, offset + limit).map((each) => member(each)),
+  }));
+
+  await mountTab();
+
+  const stopSmart = unmount;
+  unmount = () => {
+    stopSmart();
+    measuredWidth.mockRestore();
+  };
+
+  await poster("SmartPriv 0, Movie, 2020");
+  scroller = document.querySelector<HTMLElement>(".overflow-y-auto.overscroll-contain")!;
+  await act(async () => {
+    scroller.scrollTop = 100_000;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await poster("SmartPriv 275, Movie, 2020");
+
+  const smartPicked = [...document.querySelectorAll<HTMLElement>("[data-index] button[aria-label]")]
+    .flatMap((button) => {
+      const index = Number(button.getAttribute("aria-label")?.match(/^SmartPriv (\d+),/)?.[1]);
+
+      return Number.isFinite(index) && index >= 240 ? [index] : [];
+    })
+    .sort((a, b) => a - b)[0]!;
+
+  await pick(`SmartPriv ${smartPicked}`);
+  expect(document.querySelector("[role=group][aria-label='1 selected']")).not.toBeNull();
+
+  // Hold page 2 during privacy refresh while page 0 resolves and user picks a new item on page 0.
+  smartItems = smartItems.filter((each) => each.id !== `ps${smartPicked}`);
+  const heldPage2 = ipc.hold("collections.page", ({ offset }) => offset === 240);
+  await act(async () =>
+    ipc.emit("ondemand.updated", { lists: [], metadata: null, markedForAdults: true }),
+  );
+  await act(async () => {
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await poster("SmartPriv 0, Movie, 2020");
+  await pick("SmartPriv 0");
+
+  await act(async () =>
+    heldPage2.resolve({
+      total: smartItems.length,
+      members: smartItems.slice(240, 360).map((each) => member(each)),
+    }),
+  );
+
+  // Only the newly picked item survives; the older unloaded pick is pruned.
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=group][aria-label='1 selected']")).not.toBeNull(),
+  );
+  expect(document.querySelector("[role=group][aria-label='2 selected']")).toBeNull();
+});
+
 it.each([false, true])(
   "retains an allowed removal refusal across privacy loading: %s",
   async (marked) => {
