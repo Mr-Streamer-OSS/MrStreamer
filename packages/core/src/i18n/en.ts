@@ -1914,6 +1914,9 @@ export const en = {
   "Add rule": "Add rule",
   Rule: "Rule",
   "Verified sound or subtitles": "Verified sound or subtitles",
+  "Verified tracks couldn't be read.": "Verified tracks couldn't be read.",
+  "The programme guide couldn't be saved. Check available disk space and try again.":
+    "The programme guide couldn't be saved. Check available disk space and try again.",
   "A title matches when one of its versions meets every rule.":
     "A title matches when one of its versions meets every rule.",
   "{count} titles have no runtime yet and are left out.": {

@@ -858,41 +858,61 @@ it("returns to Add rule after cancelling its last offered rule", async () => {
   });
 });
 
-it("shows an error with Try again when collection or search filtering fails instead of claiming zero verified files", async () => {
+it("keeps healthy options usable on a verifiedError, disables only Verified with Try again, and shows Try again on collection/search errors", async () => {
   const page = await mount();
 
-  // Fail filterOptions: RuleOptionsFailure renders error + Try again, and retrying recovers.
-  ipc.refuse("ondemand.filterOptions", {
-    kind: "unexpected",
-    detail: "The file track record can't be opened.",
+  // Partial failure: healthy quality/language options stay usable while Verified reports verifiedError + Try again.
+  ipc.always("ondemand.filterOptions", {
+    ...options,
+    verified: [],
+    files: 0,
+    verifiedError: {
+      kind: "unexpected",
+      detail: "Verified tracks couldn't be read.",
+    },
   });
   await act(async () => {
     await page.client.invalidateQueries({ queryKey: queries.titleFilterOptions("movie").queryKey });
     await vi.advanceTimersByTimeAsync(20);
   });
   await page.until(() => {
-    expect(page.container.textContent).toContain("The file track record can't be opened.");
+    expect(page.container.textContent).toContain("Verified tracks couldn't be read.");
     expect(page.container.textContent).toContain("Try again");
+    expect(page.group("Quality").querySelector<HTMLButtonElement>("button")?.disabled).toBe(false);
+    expect(page.group("Language").querySelector<HTMLButtonElement>("button")?.disabled).toBe(false);
+    expect(page.group("Verified").querySelector<HTMLButtonElement>("button")?.disabled).toBe(true);
   });
 
+  // Healthy Quality filter still works while verified_files is failing.
+  ipc.always("ondemand.collection", {
+    name: "All",
+    titles: [film],
+    total: 1,
+    unfiltered: 10,
+  });
+  await page.click("4K", "Quality");
+  await page.until(() => expect(page.container.textContent).toContain("1 of 10"));
+
+  // Retrying filterOptions recovers Verified.
   ipc.always("ondemand.filterOptions", {
     ...options,
     verified: [{ kind: "audio", language: "en" }],
     files: 1,
   });
   await page.click("Try again");
-  await page.until(() =>
-    expect(page.container.textContent).not.toContain("The file track record can't be opened."),
-  );
+  await page.until(() => {
+    expect(page.container.textContent).not.toContain("Verified tracks couldn't be read.");
+    expect(page.group("Verified").querySelector<HTMLButtonElement>("button")?.disabled).toBe(false);
+  });
 
   // Fail collection under a Verified filter: shows error + Try again, not empty verified message.
   ipc.refuse("ondemand.collection", {
     kind: "unexpected",
-    detail: "The file track record can't be opened.",
+    detail: "Verified tracks couldn't be read.",
   });
   await page.click("English sound", "Verified");
   await page.until(() => {
-    expect(page.container.textContent).toContain("The file track record can't be opened.");
+    expect(page.container.textContent).toContain("Verified tracks couldn't be read.");
     expect(page.container.textContent).toContain("Try again");
     expect(page.container.textContent).not.toContain("No titles match these filters.");
   });
@@ -909,7 +929,7 @@ it("shows an error with Try again when collection or search filtering fails inst
   // Fail searchKind under a Verified filter: shows error + Try again, not empty verified message.
   ipc.refuse("ondemand.searchKind", {
     kind: "unexpected",
-    detail: "The file track record can't be opened.",
+    detail: "Verified tracks couldn't be read.",
   });
   await act(async () => {
     useUi.setState((state) => ({
@@ -918,7 +938,7 @@ it("shows an error with Try again when collection or search filtering fails inst
     await vi.advanceTimersByTimeAsync(200);
   });
   await page.until(() => {
-    expect(page.container.textContent).toContain("The file track record can't be opened.");
+    expect(page.container.textContent).toContain("Verified tracks couldn't be read.");
     expect(page.container.textContent).toContain("Try again");
     expect(page.container.textContent).not.toContain("No titles match these filters.");
   });

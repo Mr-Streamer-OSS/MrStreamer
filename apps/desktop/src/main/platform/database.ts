@@ -10,10 +10,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+export type DatabaseOpen = { readonly db: DatabaseSync } | { readonly failure: string };
+
 /** The open database, or why it can't open. */
 export class Database extends Context.Service<
   Database,
-  { readonly db: DatabaseSync } | { readonly failure: string }
+  DatabaseOpen & { readonly reopen?: () => DatabaseOpen }
 >()("mrstreamer/Database") {}
 
 /** mrstreamer.db in `dataDir`, open until the runtime closes. */
@@ -21,15 +23,47 @@ export function databaseLayer(dataDir: string): Layer.Layer<Database> {
   return Layer.effect(
     Database,
     Effect.acquireRelease(
-      Effect.try(() => open(join(dataDir, "mrstreamer.db"))),
-      (db) => Effect.sync(() => db.close()),
+      Effect.sync(() => {
+        const path = join(dataDir, "mrstreamer.db");
+
+        const tryOpen = (): DatabaseOpen => {
+          try {
+            return { db: open(path) };
+          } catch (cause) {
+            return { failure: String(cause) };
+          }
+        };
+
+        let current = tryOpen();
+
+        const reopen = (): DatabaseOpen => {
+          if ("db" in current) return current;
+          current = tryOpen();
+
+          return current;
+        };
+
+        const service: Database["Service"] =
+          "db" in current ? { db: current.db } : { failure: current.failure, reopen };
+
+        return {
+          get current() {
+            return current;
+          },
+          service,
+        };
+      }),
+      (state) =>
+        Effect.sync(() => {
+          if ("db" in state.current) state.current.db.close();
+        }),
     ).pipe(
-      Effect.map((db) => ({ db })),
-      Effect.catchTag("UnknownError", (failure) =>
-        Effect.logWarning("[storage] the database can't open", failure.cause).pipe(
-          Effect.as({ failure: String(failure.cause) }),
-        ),
+      Effect.tap((state) =>
+        "failure" in state.current
+          ? Effect.logWarning("[storage] the database can't open", state.current.failure)
+          : Effect.void,
       ),
+      Effect.map((state) => state.service),
     ),
   );
 }

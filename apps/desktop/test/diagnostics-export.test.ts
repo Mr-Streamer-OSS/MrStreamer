@@ -1,14 +1,19 @@
 // Export is a public privacy contract: foreign fields and records must never leave the profile,
 // and saving an inspected preview must not reread a later log.
-import { chmod, mkdir, mkdtemp, rm, writeFile, appendFile } from "node:fs/promises";
+import * as fsPromises from "node:fs/promises";
+import { mkdtemp, rm, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JsonObject } from "@mrstreamer/contracts/json";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   diagnosticsExporter,
   type DiagnosticsContext,
 } from "../src/main/platform/diagnostics-export.ts";
+
+vi.mock("node:fs/promises", { spy: true });
+
+const actualFs = await vi.importActual<typeof fsPromises>("node:fs/promises");
 
 const folders: string[] = [];
 
@@ -181,20 +186,100 @@ it("includes catch-up and reminder call failures in preview, counts and export w
 });
 
 it("surfaces read failures when diagnostics.log or diagnostics.1.log exists but cannot be opened or read", async () => {
-  // Unreadable rotated log (EACCES on open)
+  // Unreadable rotated log (EACCES on open — injected at fs boundary so it works on all OSes/UIDs).
   const first = await setup();
   const rotated = join(first.folder, "diagnostics.1.log");
   await writeFile(rotated, entry({ outcome: "unexpected" }));
-  await chmod(rotated, 0o000);
+
+  const denied = vi.spyOn(fsPromises, "open").mockImplementation(async (path, flags) => {
+    if (String(path) === rotated) {
+      throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+    }
+
+    return actualFs.open(path, flags);
+  });
 
   try {
-    await expect(first.exporter.preview()).rejects.toThrow();
+    await expect(first.exporter.preview()).rejects.toMatchObject({ code: "EACCES" });
   } finally {
-    await chmod(rotated, 0o600);
+    denied.mockRestore();
   }
 
-  // Unreadable current log (EISDIR on read after open)
+  // Unreadable current log (EIO on read after open) closes its handle and rejects.
   const second = await setup();
-  await mkdir(join(second.folder, "diagnostics.log"));
-  await expect(second.exporter.preview()).rejects.toThrow();
+  const current = join(second.folder, "diagnostics.log");
+  await writeFile(current, entry({ outcome: "unexpected" }));
+  let closed = false;
+
+  const readFailed = vi.spyOn(fsPromises, "open").mockImplementation(async (path, flags) => {
+    const handle = await actualFs.open(path, flags);
+
+    if (String(path) === current) {
+      const realClose = handle.close.bind(handle);
+
+      vi.spyOn(handle, "read").mockRejectedValueOnce(
+        Object.assign(new Error("I/O error"), { code: "EIO" }),
+      );
+      vi.spyOn(handle, "close").mockImplementation(async () => {
+        closed = true;
+
+        return realClose();
+      });
+    }
+
+    return handle;
+  });
+
+  try {
+    await expect(second.exporter.preview()).rejects.toMatchObject({ code: "EIO" });
+    expect(closed).toBe(true);
+  } finally {
+    readFailed.mockRestore();
+  }
+});
+
+it("loops short FileHandle.read calls until the full bounded diagnostics tail is read", async () => {
+  const { folder, exporter } = await setup();
+  const current = join(folder, "diagnostics.log");
+  await writeFile(
+    current,
+    entry({ ms: 11, outcome: "ok" }) +
+      entry({ op: "call", method: "reminders.set", outcome: "reminder" }) +
+      entry({ op: "call", method: "playback.open", outcome: "catch-up" }),
+  );
+
+  let readCalls = 0;
+
+  const shortReads = vi.spyOn(fsPromises, "open").mockImplementation(async (path, flags) => {
+    const handle = await actualFs.open(path, flags);
+
+    if (String(path) === current) {
+      const realRead = handle.read.bind(handle);
+
+      vi.spyOn(handle, "read").mockImplementation((async (
+        buffer: Buffer,
+        offset: number,
+        length: number,
+        position: number | null,
+      ) => {
+        readCalls++;
+
+        return realRead(buffer, offset, Math.min(length, 16), position);
+      }) as typeof handle.read);
+    }
+
+    return handle;
+  });
+
+  try {
+    const report = await exporter.preview();
+    expect(readCalls).toBeGreaterThan(3);
+    expect(report.entries).toBe(3);
+    expect(report.failures).toBe(2);
+    expect(report.text).toContain('"ms":11');
+    expect(report.text).toContain('"outcome":"reminder"');
+    expect(report.text).toContain('"outcome":"catch-up"');
+  } finally {
+    shortReads.mockRestore();
+  }
 });

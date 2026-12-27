@@ -106,11 +106,15 @@ export type TransferOutcome =
 export async function transfer(asked: TransferRequest): Promise<TransferOutcome> {
   const disk = asked.disk ?? fileDisk;
   const { signal } = asked;
+
+  if (signal.aborted) return { kind: "stopped" };
   let had: number;
 
   try {
     had = await disk.size(asked.part);
   } catch (cause) {
+    if (signal.aborted) return { kind: "stopped" };
+
     return (
       writeFailure(cause) ?? {
         kind: "failed",
@@ -413,9 +417,7 @@ function ifRangeOf(mark: string): string | null {
 }
 
 function errorCode(cause: unknown): string | null {
-  return cause instanceof Error && "code" in cause && typeof cause.code === "string"
-    ? cause.code
-    : null;
+  return cause instanceof Error && "code" in cause && cause.code ? String(cause.code) : null;
 }
 
 /** What a failed write says of the disk or the folder, or null when it was something else. */

@@ -1979,6 +1979,9 @@ export const de: Translation = {
   "Add rule": "Regel hinzufügen",
   Rule: "Regel",
   "Verified sound or subtitles": "Geprüfter Ton oder Untertitel",
+  "Verified tracks couldn't be read.": "Geprüfte Spuren konnten nicht gelesen werden.",
+  "The programme guide couldn't be saved. Check available disk space and try again.":
+    "Der Programmführer konnte nicht gespeichert werden. Prüfe den freien Speicherplatz und versuch es erneut.",
   "A title matches when one of its versions meets every rule.":
     "Ein Titel passt, wenn eine seiner Versionen jede Regel erfüllt.",
   "{count} titles have no runtime yet and are left out.": {

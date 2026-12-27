@@ -89,7 +89,7 @@ import type {
   WorkerStatus,
 } from "../ondemand/protocol.ts";
 import { DetailCache, type ProviderDetailKey, type DetailKey } from "../platform/detail-cache.ts";
-import { VerifiedFiles } from "../platform/verified-files.ts";
+import { VerifiedFiles, type VerifiedFile } from "../platform/verified-files.ts";
 import {
   Settings,
   viewingPreferences,
@@ -1411,29 +1411,42 @@ function make(deps: OnDemandDeps) {
       });
 
     /** No provider reads: cached episode listings must still belong to the saved source and lists. */
-    const knownFiles = (
+    const knownFilesWithStatus = (
       kind: TitleKind,
       options: {
         readonly onlyRead?: boolean;
-        readonly verified?: "required" | "optional" | "skip";
+        readonly verified?: "required" | "report" | "optional" | "skip";
       } = {},
     ) =>
       Effect.gen(function* () {
         const { onlyRead = false, verified = "required" } = options;
         const files: KnownFile[] = [];
+        let verifiedError: AppError | undefined;
         const now = yield* Clock.currentTimeMillis;
         const viewer = yield* language;
         const found = details.size > 0 ? yield* held : [];
 
         for (const source of yield* listed) {
-          const known =
-            verified === "skip"
-              ? []
-              : verified === "optional"
-                ? yield* verifiedFiles
-                    .read(source.key, source.fileRevision)
-                    .pipe(Effect.orElseSucceed(() => []))
-                : yield* verifiedFiles.read(source.key, source.fileRevision);
+          let known: readonly VerifiedFile[];
+
+          if (verified === "skip") {
+            known = [];
+          } else if (verified === "optional") {
+            known = yield* verifiedFiles
+              .read(source.key, source.fileRevision)
+              .pipe(Effect.orElseSucceed(() => []));
+          } else if (verified === "report") {
+            const read = yield* Effect.result(verifiedFiles.read(source.key, source.fileRevision));
+
+            if (read._tag === "Failure") {
+              verifiedError ??= read.failure.error;
+              known = [];
+            } else {
+              known = read.success;
+            }
+          } else {
+            known = yield* verifiedFiles.read(source.key, source.fileRevision);
+          }
 
           if (kind === "movie") {
             const loaded = [...details.values()].filter(
@@ -1568,8 +1581,16 @@ function make(deps: OnDemandDeps) {
           }
         }
 
-        return files;
+        return { files, ...defined({ verifiedError }) };
       });
+
+    const knownFiles = (
+      kind: TitleKind,
+      options: {
+        readonly onlyRead?: boolean;
+        readonly verified?: "required" | "optional" | "skip";
+      } = {},
+    ) => Effect.map(knownFilesWithStatus(kind, options), ({ files }) => files);
 
     const watchedFiles = (
       kind: TitleKind,
@@ -1987,13 +2008,19 @@ function make(deps: OnDemandDeps) {
         Effect.gen(function* () {
           const saved = yield* listed;
 
-          return yield* call("filterOptions", {
+          const { files, verifiedError } = yield* knownFilesWithStatus(kind, {
+            verified: "report",
+          });
+
+          const options = yield* call("filterOptions", {
             owners: saved.map(ownerOf),
             language: yield* language,
             kind,
-            files: yield* knownFiles(kind),
+            files,
             adults: (yield* preferences).adultTitles ?? false,
           });
+
+          return { ...options, ...defined({ verifiedError }) };
         }),
 
       details: (kind: TitleKind, version: OwnedId) =>

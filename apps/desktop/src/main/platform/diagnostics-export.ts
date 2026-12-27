@@ -185,9 +185,18 @@ async function lines(path: string): Promise<readonly string[]> {
   try {
     const size = (await file.stat()).size;
     const start = Math.max(0, size - LOG_BYTES);
-    const buffer = Buffer.alloc(Math.min(size, LOG_BYTES));
-    const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
-    const text = buffer.subarray(0, bytesRead).toString("utf8");
+    const wanted = Math.min(size, LOG_BYTES);
+    const buffer = Buffer.alloc(wanted);
+    let filled = 0;
+
+    while (filled < wanted) {
+      const { bytesRead } = await file.read(buffer, filled, wanted - filled, start + filled);
+
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+
+    const text = buffer.subarray(0, filled).toString("utf8");
     const complete = start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
 
     return complete

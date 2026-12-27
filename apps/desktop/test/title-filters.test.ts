@@ -1,6 +1,8 @@
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as Effect from "effect/Effect";
+import { setLanguage } from "@mrstreamer/core/i18n";
 import { CollectionCurrent } from "../src/main/services/collections.ts";
 import { CollectionsStore } from "../src/main/platform/collections-store.ts";
 import { Failed } from "@mrstreamer/core/failure";
@@ -995,7 +997,7 @@ it("shares standing film state within a subscription while keeping quality/langu
   ).toBe(0);
 });
 
-it("fails filterOptions and verified filters when reading verified_files fails, while keeping non-verified filters working", async () => {
+it("keeps healthy filterOptions usable on a cold verified_files failure, reports localized verified errors, and recovers in the same run", async () => {
   const provider = await fakeProvider({ titles: 1 });
   const seed = provider.titles.movies[0]!;
   provider.serveTitles((all) => ({
@@ -1004,25 +1006,35 @@ it("fails filterOptions and verified filters when reading verified_files fails, 
     series: [],
   }));
   const dir = await tempDir();
+
+  // Seed an incompatible verified_files schema BEFORE launch so VerifiedFiles fails to prepare at startup.
+  const brokenDb = new DatabaseSync(join(dir, "mrstreamer.db"));
+
+  try {
+    brokenDb.exec("create table verified_files (bad integer)");
+  } finally {
+    brokenDb.close();
+  }
+
   const app = await started(dir);
+  onTestFinished(() => setLanguage({ locale: "en-US", formats: "en-US" }));
 
   try {
     const saved = await app.subscriptions.add(demoLogin(provider));
     await app.titles.refresh(saved.id);
 
-    // Drop verified_files so VerifiedFiles.read fails with a SQLite error.
-    const db = new DatabaseSync(join(dir, "mrstreamer.db"));
-
-    try {
-      db.exec("drop table verified_files");
-    } finally {
-      db.close();
-    }
-
-    await expect(app.titles.filterOptions("movie")).rejects.toMatchObject({
-      error: { kind: "unexpected" },
+    // filterOptions keeps healthy quality/language options while flagging only verifiedError with a localized message.
+    expect(await app.titles.filterOptions("movie")).toEqual({
+      genres: [],
+      unknownRuntime: 1,
+      qualities: ["hd"],
+      languages: ["en"],
+      verified: [],
+      files: 0,
+      verifiedError: { kind: "unexpected", detail: "Verified tracks couldn't be read." },
     });
 
+    // Verified filters fail with the localized message (no raw SQLite text).
     await expect(
       app.titles.collection({
         kind: "movie",
@@ -1032,7 +1044,7 @@ it("fails filterOptions and verified filters when reading verified_files fails, 
         filters: { verified: { kind: "audio", language: "en" } },
       }),
     ).rejects.toMatchObject({
-      error: { kind: "unexpected" },
+      error: { kind: "unexpected", detail: "Verified tracks couldn't be read." },
     });
 
     await expect(
@@ -1040,10 +1052,10 @@ it("fails filterOptions and verified filters when reading verified_files fails, 
         verified: { kind: "audio", language: "en" },
       }),
     ).rejects.toMatchObject({
-      error: { kind: "unexpected" },
+      error: { kind: "unexpected", detail: "Verified tracks couldn't be read." },
     });
 
-    // Non-verified filters do not depend on verified_files.
+    // Non-verified filters remain fully functional.
     expect(
       await app.titles.collection({
         kind: "movie",
@@ -1053,6 +1065,78 @@ it("fails filterOptions and verified filters when reading verified_files fails, 
         filters: { quality: "hd" },
       }),
     ).toMatchObject({ total: 1 });
+
+    // Repairing the table allows retrying in the SAME run without restarting.
+    const repairDb = new DatabaseSync(join(dir, "mrstreamer.db"));
+
+    try {
+      repairDb.exec("drop table verified_files");
+    } finally {
+      repairDb.close();
+    }
+
+    const recovered = await app.titles.filterOptions("movie");
+    expect(recovered.verifiedError).toBeUndefined();
+    expect(recovered.qualities).toEqual(["hd"]);
+
+    const [source] = await app.subscriptions.saved();
+    const file = await app.titles.file({ kind: "movie", subscriptionId: saved.id, id: "70001" });
+    await app.files.remember(source!.key, source!.fileRevision, {
+      kind: "movie",
+      id: "70001",
+      fileKey: "probe-1",
+      listingKey: file.listingKey,
+      audio: ["en"],
+      subtitles: [],
+    });
+
+    expect(await app.titles.filterOptions("movie")).toMatchObject({
+      verified: [{ kind: "audio", language: "en" }],
+      files: 1,
+    });
+    expect(
+      await app.titles.collection({
+        kind: "movie",
+        id: "all",
+        offset: 0,
+        limit: 20,
+        filters: { verified: { kind: "audio", language: "en" } },
+      }),
+    ).toMatchObject({ total: 1 });
+
+    // Dropping verified_files after healthy startup is not silently recreated on read, and localizes in the active language.
+    const dropDb = new DatabaseSync(join(dir, "mrstreamer.db"));
+
+    try {
+      dropDb.exec("drop table verified_files");
+    } finally {
+      dropDb.close();
+    }
+
+    setLanguage({ locale: "fr-FR", formats: "fr-FR" });
+    expect((await app.titles.filterOptions("movie")).verifiedError).toEqual({
+      kind: "unexpected",
+      detail: "Impossible de lire les pistes vérifiées.",
+    });
+  } finally {
+    await app.runtime.dispose();
+  }
+});
+
+it("reopens mrstreamer.db in the same run when a cold launch database open failed", async () => {
+  const dir = await tempDir();
+  // Block mrstreamer.db with a directory so Database fails to open at launch.
+  const dbPath = join(dir, "mrstreamer.db");
+  await mkdir(dbPath, { recursive: true });
+  const app = await started(dir);
+
+  try {
+    await expect(app.files.read("account", "stamp")).rejects.toMatchObject({
+      error: { kind: "unexpected", detail: "Verified tracks couldn't be read." },
+    });
+
+    await rm(dbPath, { recursive: true, force: true });
+    expect(await app.files.read("account", "stamp")).toEqual([]);
   } finally {
     await app.runtime.dispose();
   }

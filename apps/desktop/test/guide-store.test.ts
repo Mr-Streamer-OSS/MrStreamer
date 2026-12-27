@@ -2,7 +2,8 @@ import * as fsPromises from "node:fs/promises";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GuideStore } from "@mrstreamer/core/guide/service";
-import { describe, expect, it, vi } from "vitest";
+import { setLanguage } from "@mrstreamer/core/i18n";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { guideStoreLayer } from "../src/main/platform/guide-store.ts";
 import { runtimeFor, tempDir } from "./support.ts";
 
@@ -85,7 +86,14 @@ describe("guide store download writes", () => {
       const download = await runtime.runPromise(store.download({ store: storeDir }, name));
 
       try {
-        await expect(download.write(Buffer.from("<tv></tv>", "utf8"))).rejects.toThrow();
+        await expect(download.write(Buffer.from("<tv></tv>", "utf8"))).rejects.toThrow(
+          "The programme guide couldn't be saved. Check available disk space and try again.",
+        );
+        setLanguage({ locale: "de-DE", formats: "de-DE" });
+        onTestFinished(() => setLanguage({ locale: "en-US", formats: "en-US" }));
+        await expect(download.write(Buffer.from("<tv></tv>", "utf8"))).rejects.toThrow(
+          "Der Programmführer konnte nicht gespeichert werden. Prüfe den freien Speicherplatz und versuch es erneut.",
+        );
       } finally {
         await download.discard();
       }
