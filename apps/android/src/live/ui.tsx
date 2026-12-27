@@ -13,9 +13,10 @@ import { watchHref } from "../player/intent.ts";
 import { useStore } from "../platform/store.ts";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import { IconButton, type IconName } from "../ui/icon-button.tsx";
+import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
 import { useLocale } from "./catalogue.ts";
-import { Dialog, FitSheet, RAISED_RULE, RED, SheetRow, TextButton, useGaps } from "./chrome.tsx";
+import { Dialog, RAISED_RULE, RED, SheetRow, TextButton, useGaps } from "./chrome.tsx";
 import { t } from "./copy.ts";
 import { playIntent, resolve, same, type Entry, type Resolution } from "./model.ts";
 import { lists } from "./runtime.ts";
@@ -591,7 +592,14 @@ export function ListsSheet({ entry, onClose }: { entry: Entry | null; onClose: (
   const starred = !!favourites?.entries.some((each) => same(each, shown));
 
   return (
-    <FitSheet visible={entry !== null} label={t("Lists")} onClose={onClose}>
+    <Sheet
+      visible={entry !== null}
+      label={t("Lists")}
+      closeLabel={`${t("Close")} ${t("Lists")}`}
+      onClose={onClose}
+      fit
+      padded
+    >
       <View
         accessible
         style={{
@@ -682,6 +690,6 @@ export function ListsSheet({ entry, onClose }: { entry: Entry | null; onClose: (
           }}
         />
       ) : null}
-    </FitSheet>
+    </Sheet>
   );
 }

@@ -1,39 +1,34 @@
-import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { t as sharedT } from "@mrstreamer/core/i18n";
 import { useState, type ReactNode } from "react";
 import {
-  Modal,
-  ScrollView,
   Pressable,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
   type PressableProps,
   type StyleProp,
   type TextInputProps,
   type ViewStyle,
 } from "react-native";
-import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import { Icon } from "../library/parts.tsx";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import type { IconName } from "../ui/icon-button.tsx";
-import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
+import { colors, useLargeText } from "../ui/theme.ts";
 
 // The guide screens' pieces, as Paper A's guide page draws them: rows and fields on one lane (a
-// 24dp icon at 16dp, text at 56dp), a content-high action sheet, Material's confirm dialog, A's
-// 12dp buttons and still text for loading and empty states. Nothing here animates in a loop.
+// 24dp icon at 16dp, text at 56dp), A's 12dp buttons and still text for loading and empty states.
+// Nothing here animates in a loop.
+
+export { Icon };
 
 export const guideColors = {
   ...colors,
-  /** A failure, and Remove. */
-  failure: "#FF5A4E",
   /** A field's trailing hint. */
   hint: "#8A8A8A",
   /** The programme on now. */
   current: "#1F1F1F",
   track: "#262626",
   outline: "#3A3A3A",
-  description: "#D0D0D0",
+  description: colors.dim,
 } as const;
 
 export const text = {
@@ -71,25 +66,6 @@ export function Press({
     >
       {children}
     </Pressable>
-  );
-}
-
-export function Icon({
-  name,
-  color = colors.text,
-  size = 24,
-}: {
-  name: IconName;
-  color?: string;
-  size?: number;
-}) {
-  return (
-    <MaterialIcons
-      importantForAccessibility="no-hide-descendants"
-      name={name}
-      size={size}
-      color={color}
-    />
   );
 }
 
@@ -255,7 +231,7 @@ export function Labelled({
   top?: boolean;
   inset: number;
 }) {
-  const stacked = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
+  const stacked = useLargeText();
 
   return (
     <View
@@ -274,242 +250,6 @@ export function Labelled({
       <Text style={[text.secondary, stacked ? undefined : { width: 104 }]}>{label}</Text>
       <View style={{ ...(stacked ? null : { flex: 1 }), minWidth: 0 }}>{children}</View>
     </View>
-  );
-}
-
-/** One action of an `ActionSheet`. */
-export interface Action {
-  readonly label: string;
-  readonly icon: IconName;
-  readonly run: () => void;
-  readonly destructive?: true;
-}
-
-/**
- * A modal bottom sheet of actions under its title, as high as they are (the shared `Sheet` fills
- * 88%). Back, Escape and the scrim close it; an action closes it before it runs.
- */
-export function ActionSheet({
-  title,
-  actions,
-  onClose,
-}: {
-  /** Null hides it. */
-  title: string | null;
-  actions: readonly Action[];
-  onClose: () => void;
-}) {
-  return (
-    <Modal
-      visible={title !== null}
-      transparent
-      animationType="slide"
-      statusBarTranslucent
-      navigationBarTranslucent
-      onRequestClose={onClose}
-    >
-      <SafeAreaProvider style={{ flex: 1, justifyContent: "flex-end" }}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={sharedT("Close")}
-          onPress={onClose}
-          focusable={false}
-          style={{ position: "absolute", inset: 0, backgroundColor: colors.scrim }}
-        />
-        <SheetBody title={title ?? ""} actions={actions} onClose={onClose} />
-      </SafeAreaProvider>
-    </Modal>
-  );
-}
-
-function SheetBody({
-  title,
-  actions,
-  onClose,
-}: {
-  title: string;
-  actions: readonly Action[];
-  onClose: () => void;
-}) {
-  const insets = useSafeAreaInsets();
-
-  return (
-    <View
-      accessibilityViewIsModal
-      style={{
-        width: "100%",
-        maxWidth: 560,
-        maxHeight: "88%",
-        alignSelf: "center",
-        paddingBottom: insets.bottom + 8,
-        borderTopLeftRadius: 28,
-        borderTopRightRadius: 28,
-        backgroundColor: colors.surface,
-        overflow: "hidden",
-      }}
-    >
-      <View
-        importantForAccessibility="no-hide-descendants"
-        style={{ height: 36, alignItems: "center", justifyContent: "center" }}
-      >
-        <View style={{ width: 32, height: 4, borderRadius: 2, backgroundColor: colors.handle }} />
-      </View>
-      <ScrollView>
-        <Text
-          numberOfLines={3}
-          accessibilityRole="header"
-          style={[text.heading, { paddingHorizontal: 24, paddingBottom: 12 }]}
-        >
-          {title}
-        </Text>
-        {actions.map((action) => {
-          const color = action.destructive ? guideColors.failure : colors.text;
-
-          return (
-            <Press
-              key={action.label}
-              accessibilityLabel={action.label}
-              onPress={() => {
-                onClose();
-                action.run();
-              }}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 16,
-                minHeight: 56,
-                paddingHorizontal: 24,
-              }}
-            >
-              <Icon name={action.icon} color={color} />
-              <Text style={[text.title, { color, flexShrink: 1 }]}>{action.label}</Text>
-            </Press>
-          );
-        })}
-      </ScrollView>
-    </View>
-  );
-}
-
-/**
- * Material's confirm dialog: a title, its consequence, Cancel and the confirming action, which
- * `destructive` colours as a failure. Back, Escape and Cancel close it; TalkBack stays inside.
- */
-export function ConfirmDialog({
-  title,
-  body,
-  confirm,
-  onConfirm,
-  onClose,
-}: {
-  /** Null hides it. */
-  title: string | null;
-  body: string;
-  confirm: string;
-  onConfirm: () => void;
-  onClose: () => void;
-}) {
-  return (
-    <Modal
-      visible={title !== null}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      navigationBarTranslucent
-      onRequestClose={onClose}
-    >
-      <View
-        style={{
-          flex: 1,
-          alignItems: "center",
-          justifyContent: "center",
-          paddingHorizontal: 48,
-          backgroundColor: colors.scrim,
-        }}
-      >
-        <View
-          accessibilityViewIsModal
-          style={{
-            width: "100%",
-            maxWidth: 560,
-            gap: 16,
-            paddingTop: 24,
-            paddingHorizontal: 24,
-            paddingBottom: 16,
-            borderRadius: 28,
-            backgroundColor: colors.surface,
-          }}
-        >
-          <Text
-            accessibilityRole="header"
-            style={{
-              color: colors.text,
-              fontSize: 22,
-              lineHeight: 28,
-              fontWeight: "700",
-              letterSpacing: -0.22,
-            }}
-          >
-            {title}
-          </Text>
-          <Text style={text.note}>{body}</Text>
-          <View
-            style={{
-              flexDirection: "row",
-              flexWrap: "wrap",
-              justifyContent: "flex-end",
-              gap: 8,
-              paddingTop: 8,
-            }}
-          >
-            <DialogButton label={sharedT("Cancel")} onPress={onClose} />
-            <DialogButton
-              label={confirm}
-              onPress={() => {
-                onClose();
-                onConfirm();
-              }}
-              destructive
-            />
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
-function DialogButton({
-  label,
-  onPress,
-  destructive = false,
-}: {
-  label: string;
-  onPress: () => void;
-  destructive?: boolean;
-}) {
-  return (
-    <Press
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={{
-        minHeight: 48,
-        justifyContent: "center",
-        paddingHorizontal: 12,
-        borderRadius: 24,
-        overflow: "hidden",
-      }}
-    >
-      <Text
-        style={{
-          color: destructive ? guideColors.failure : colors.text,
-          fontSize: 15,
-          lineHeight: 18,
-          fontWeight: destructive ? "700" : "500",
-        }}
-      >
-        {label}
-      </Text>
-    </Press>
   );
 }
 

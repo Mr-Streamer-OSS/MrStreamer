@@ -5,11 +5,12 @@ import { router, useLocalSearchParams, useSegments } from "expo-router";
 import { FlatList, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sources } from "../bootstrap/sources.ts";
+import { TextButton } from "../live/chrome.tsx";
 import { destinationIn, useOpenShared } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
 import { IconButton } from "../ui/icon-button.tsx";
-import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
+import { colors, useLargeText } from "../ui/theme.ts";
 import { useLocale } from "./catalogue.ts";
 import { guides } from "./guide-sources.ts";
 import { localDay, type GuideStatus, type ScheduleItem } from "./guide.ts";
@@ -127,7 +128,7 @@ function Schedule({
   const key = channelKey(identity);
   const now = Date.now();
   const { fontScale } = useWindowDimensions();
-  const large = fontScale >= LARGE_TEXT_SCALE;
+  const large = useLargeText();
   const insets = useSafeAreaInsets();
   const openShared = useOpenShared();
   const links = guides.useLinks();
@@ -210,23 +211,12 @@ function Schedule({
             </View>
             {large ? null : <View style={{ flexGrow: 1 }} />}
             {day.from === today ? null : (
-              <Press
+              <TextButton
+                label={t("Today")}
                 accessibilityLabel={t("Today")}
+                clipRipple
                 onPress={() => setDay(null)}
-                style={{
-                  minHeight: 48,
-                  justifyContent: "center",
-                  paddingHorizontal: 12,
-                  borderRadius: 24,
-                  overflow: "hidden",
-                }}
-              >
-                <Text
-                  style={{ color: colors.text, fontSize: 14, lineHeight: 18, fontWeight: "500" }}
-                >
-                  {t("Today")}
-                </Text>
-              </Press>
+              />
             )}
           </View>
           {schedule.status && outOfDate(schedule.status) ? (
@@ -320,7 +310,7 @@ function ProgrammeRow({
   onPress: () => void;
 }) {
   const { fontScale } = useWindowDimensions();
-  const stacked = fontScale >= LARGE_TEXT_SCALE;
+  const stacked = useLargeText();
   const timeWidth = Math.round(72 * Math.max(1, fontScale));
   const progress = progressOf(item, now);
   const ended = item.stop <= now;

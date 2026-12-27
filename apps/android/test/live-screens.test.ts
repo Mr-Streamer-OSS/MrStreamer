@@ -92,7 +92,10 @@ vi.mock("../src/ui/icon-button.tsx", () => ({ IconButton: () => null }));
 
 vi.mock("../src/ui/top-app-bar.tsx", () => ({ TopAppBar: () => null }));
 
-vi.mock("../src/ui/sheet.tsx", () => ({ Sheet: () => null }));
+vi.mock("../src/ui/sheet.tsx", () => ({
+  Sheet: ({ visible, children }: { visible: boolean; children: ReactNode }) =>
+    visible ? h("section", {}, children) : null,
+}));
 
 vi.mock("../src/connect/connect-screen.tsx", () => ({ ConnectScreen: () => null }));
 

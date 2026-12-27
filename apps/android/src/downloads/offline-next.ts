@@ -1,6 +1,6 @@
 import { type } from "arktype";
 import { t } from "./copy.ts";
-import { rowStatus } from "./presentation.ts";
+import { fileProblem, replaceable, rowStatus } from "./presentation.ts";
 import { Snapshot, type DownloadRow, type TransferPort } from "./state.ts";
 
 export type OfflineNext =
@@ -42,12 +42,7 @@ export async function offlineNext(
         if (fresh instanceof type.errors) return { kind: "read" };
         const checked = fresh.rows.find((r) => r.id === row.id);
         unavailable ??= {
-          kind:
-            checked?.reason === "file-changed"
-              ? "changed"
-              : checked?.reason === "missing"
-                ? "missing"
-                : "read",
+          kind: fileProblem(checked) ?? "read",
           row: checked ?? row,
         };
       }
@@ -61,19 +56,12 @@ export async function offlineNext(
 
     if (unavailable) return unavailable;
 
-    const row =
-      matches.find((row) => row.reason === "file-changed" || row.reason === "missing") ??
-      matches[0];
+    const row = matches.find(replaceable) ?? matches[0];
 
     if (!row) return { kind: "not-saved" };
 
     return {
-      kind:
-        row.reason === "file-changed"
-          ? "changed"
-          : row.reason === "missing"
-            ? "missing"
-            : "not-saved",
+      kind: fileProblem(row) ?? "not-saved",
       row,
     };
   } catch {

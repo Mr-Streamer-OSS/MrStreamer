@@ -32,6 +32,15 @@ vi.mock("../src/guide/ui.tsx", () => ({
 
 vi.mock("react-native", () => ({
   AppState: { addEventListener: () => ({ remove: vi.fn() }) },
+  Pressable: ({
+    children,
+    onPress,
+    accessibilityLabel,
+  }: {
+    children: ReactNode;
+    onPress?: () => void;
+    accessibilityLabel?: string;
+  }) => h("button", { onClick: onPress, "aria-label": accessibilityLabel }, children),
   ScrollView: ({ children }: { children: ReactNode }) => h("div", {}, children),
   useWindowDimensions: () => ({ width: 400 }),
   AccessibilityInfo: { announceForAccessibility: vi.fn() },
