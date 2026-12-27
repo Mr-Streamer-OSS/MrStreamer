@@ -792,6 +792,8 @@ export const fr: Translation = {
   "Move down, or to the bottom with Shift": "Descendre, ou tout en bas avec Maj",
   "{name}, {position} of {count}": "{name}, {position} sur {count}",
   "Couldn't save the order.": "Impossible d'enregistrer l'ordre.",
+  "Couldn't save favourite.": "Impossible d'enregistrer le favori.",
+  "Couldn't save quality.": "Impossible d'enregistrer la qualité.",
   "Option with Up or Down moves the selected row":
     "Option avec Haut ou Bas déplace la ligne choisie",
   "Alt with Up or Down moves the selected row": "Alt avec Haut ou Bas déplace la ligne choisie",
@@ -2285,4 +2287,13 @@ export const fr: Translation = {
   "You're {name} · Default is Main": "Vous êtes {name} · Par défaut est principal",
   "settings.search.profiles":
     "personnes personne spectateur enfants code pin image avatar principal foyer",
+  "Couldn't go back.": "Impossible de revenir en arrière.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "{count} sur {total} retiré. Impossible de retirer le reste.",
+    other: "{count} sur {total} retirés. Impossible de retirer le reste.",
+  },
+  "Watchlist couldn't be read.": "Impossible de lire la liste À voir.",
+  "Later programmes couldn't be read.": "Impossible de lire les programmes suivants.",
+  "Couldn't reload your favourites.": "Impossible de recharger vos favoris.",
+  "Couldn't reload this list.": "Impossible de recharger cette liste.",
 };

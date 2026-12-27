@@ -58,13 +58,9 @@ export interface AdjustmentsState {
   } | null;
 }
 
-const DEFAULT_SETTINGS: ResolvedSettings = {
+const store = createStore<AdjustmentsState>(() => ({
   adjustments: DEFAULT_PLAYBACK_ADJUSTMENTS,
   soundAdvanceMs: 0,
-};
-
-const store = createStore<AdjustmentsState>(() => ({
-  ...DEFAULT_SETTINGS,
   failed: null,
 }));
 
@@ -74,6 +70,23 @@ const advanceListeners = new Set<(soundAdvanceMs: number) => void>();
 let pending: ResolvedSettings | null = null;
 let owner = profileOwner();
 let operation = 0;
+
+/** Keeps a sound choice that didn't apply as `failed`, to say so and to try again. */
+function soundFailed(
+  captured: ReturnType<typeof profileOwner>,
+  settings: ResolvedSettings,
+  cause: unknown,
+): void {
+  store.setState({
+    failed: {
+      kind: "sound",
+      owner: captured,
+      adjustments: settings.adjustments,
+      soundAdvanceMs: settings.soundAdvanceMs,
+      message: describeError(appError(cause)),
+    },
+  });
+}
 
 function play(
   settings: ResolvedSettings,
@@ -97,15 +110,7 @@ function play(
       if (cause === null) {
         if (store.getState().failed?.kind === "sound") store.setState({ failed: null });
       } else {
-        store.setState({
-          failed: {
-            kind: "sound",
-            owner: captured,
-            adjustments: settings.adjustments,
-            soundAdvanceMs: settings.soundAdvanceMs,
-            message: describeError(appError(cause)),
-          },
-        });
+        soundFailed(captured, settings, cause);
       }
     },
   );
@@ -164,15 +169,7 @@ export function hydratePlaybackAdjustments(preferences: Preferences): void {
 
       if (store.getState().failed?.kind === "save") return;
 
-      store.setState({
-        failed: {
-          kind: "sound",
-          owner: captured,
-          adjustments: next.adjustments,
-          soundAdvanceMs: next.soundAdvanceMs,
-          message: describeError(appError(cause)),
-        },
-      });
+      soundFailed(captured, next, cause);
     });
   }
 }
@@ -268,15 +265,7 @@ export async function adjustPlayback(
       if (identity !== operation || !currentProfile(captured)) return;
 
       if (store.getState().failed?.kind === "save") return;
-      store.setState({
-        failed: {
-          kind: "sound",
-          owner: captured,
-          adjustments: next.adjustments,
-          soundAdvanceMs: next.soundAdvanceMs,
-          message: describeError(appError(cause)),
-        },
-      });
+      soundFailed(captured, next, cause);
     });
   }
 }

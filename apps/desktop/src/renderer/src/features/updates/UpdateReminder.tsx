@@ -15,7 +15,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { call } from "../../lib/ipc.ts";
 import { NOTE_LINES, useKeptUpdate } from "./UpdateNotice.tsx";
 import { noteItems } from "./notes.ts";
-import { useUpdates } from "./use-updates.ts";
+import { showUpdateSettings, useUpdates } from "./use-updates.ts";
 
 type Ui = ReturnType<typeof useUi.getState>;
 
@@ -175,13 +175,7 @@ export function UpdateReminder() {
             </Button>
             <button
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() =>
-                useUi.setState({
-                  settings: "updates",
-                  settingsTarget: "update-check",
-                  updateDialog: null,
-                })
-              }
+              onClick={showUpdateSettings}
               className="ml-auto text-[12px] leading-[16px] text-muted-foreground hover:text-white"
             >
               {t("Release notes")} ›

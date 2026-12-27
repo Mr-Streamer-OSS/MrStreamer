@@ -2,6 +2,7 @@
 // plays, and playing one. The player itself is in ../player/title-player.ts. A version is named
 // with its subscription throughout, and so is what plays. A title can gather versions of several
 // subscriptions: one of them plays, and how far it got is that version's subscription's alone.
+import { useRef } from "react";
 import {
   isCancelledError,
   keepPreviousData,
@@ -28,7 +29,8 @@ import {
   type NowPlaying,
   type ProviderNow,
 } from "../player/title-player.ts";
-import { call } from "./ipc.ts";
+import { call, profileOwner } from "./ipc.ts";
+import { titlePrivacyGeneration } from "./preferences.ts";
 import { queries, updateSubscriptionPreferences } from "./queries.ts";
 import { usePresentationVisible } from "./presentation.ts";
 
@@ -181,8 +183,13 @@ export function useContinueWatching(
   readonly entries: readonly ContinueEntry[];
   readonly loading: boolean;
   readonly error: Error | null;
+  readonly retry: () => void;
 } {
+  const client = useQueryClient();
   const visible = usePresentationVisible();
+  const account = useUi((state) => state.account);
+  const privacy = titlePrivacyGeneration();
+  const scope = `${account}:${privacy}:${JSON.stringify(profileOwner())}`;
   const viewing = useQuery(queries.viewing());
   // All the record offers: the limit applies to what is left to show.
   const items = enabled ? (viewing.data?.continueWatching ?? []) : [];
@@ -198,20 +205,64 @@ export function useContinueWatching(
   const movieVersions = versions("movie");
   const seriesVersions = [...versions("episode"), ...marks.map((mark) => mark.series)];
 
+  const moviesQuery = queries.continuing("movie", movieVersions);
+  const seriesQuery = queries.continuing("series", seriesVersions);
+
   const movies = useQuery({
-    ...queries.continuing("movie", movieVersions),
+    ...moviesQuery,
     enabled: visible && movieVersions.length > 0,
     placeholderData: keepPreviousData,
   });
 
   const series = useQuery({
-    ...queries.continuing("series", seriesVersions),
+    ...seriesQuery,
     enabled: visible && seriesVersions.length > 0,
     placeholderData: keepPreviousData,
   });
 
+  // Retain the last successful titles across key changes when a new key fails, gated by both
+  // privacy generation and the previous query key's presence in cache so a fast rejection after an
+  // adult-visibility reset never restores stale artwork.
+  const retained = useRef<{
+    scope: string;
+    moviesKey: readonly unknown[] | null;
+    movies: readonly Title[];
+    seriesKey: readonly unknown[] | null;
+    series: readonly Title[];
+  }>({ scope, moviesKey: null, movies: [], seriesKey: null, series: [] });
+
+  if (retained.current.scope !== scope)
+    retained.current = { scope, moviesKey: null, movies: [], seriesKey: null, series: [] };
+
+  if (movies.isSuccess && !movies.isPlaceholderData) {
+    retained.current.moviesKey = moviesQuery.queryKey;
+    retained.current.movies = movies.data;
+  } else if (
+    (!movies.isError && movies.data === undefined) ||
+    (retained.current.moviesKey !== null &&
+      client.getQueryData(retained.current.moviesKey) === undefined)
+  ) {
+    retained.current.moviesKey = null;
+    retained.current.movies = [];
+  }
+
+  if (series.isSuccess && !series.isPlaceholderData) {
+    retained.current.seriesKey = seriesQuery.queryKey;
+    retained.current.series = series.data;
+  } else if (
+    (!series.isError && series.data === undefined) ||
+    (retained.current.seriesKey !== null &&
+      client.getQueryData(retained.current.seriesKey) === undefined)
+  ) {
+    retained.current.seriesKey = null;
+    retained.current.series = [];
+  }
+
+  const movieTitles = movies.data ?? (movies.isError ? retained.current.movies : []);
+  const seriesTitles = series.data ?? (series.isError ? retained.current.series : []);
+
   const byVersion = new Map(
-    [...(movies.data ?? []), ...(series.data ?? [])].flatMap((title) =>
+    [...movieTitles, ...seriesTitles].flatMap((title) =>
       title.versions.map((version) => [`${title.kind}:${ownedKey(version)}`, title] as const),
     ),
   );
@@ -227,7 +278,15 @@ export function useContinueWatching(
     limit,
   );
 
-  return { entries, loading, error: viewing.error };
+  const retry = () => {
+    if (viewing.isError) void viewing.refetch();
+
+    if (movies.isError) void movies.refetch();
+
+    if (series.isError) void series.refetch();
+  };
+
+  return { entries, loading, error: viewing.error ?? movies.error ?? series.error, retry };
 }
 
 /** Rises with every resume, so only the latest acts once its details arrive. */

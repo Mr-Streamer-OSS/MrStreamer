@@ -77,12 +77,6 @@ export function createInspector() {
   const payloads = new Map<number, Uint8Array>();
   const videos = new Map<number, ReturnType<typeof videoInspector>>();
 
-  function inspection(): Inspection | null {
-    if (!table || pmtPid === null) return null;
-
-    return buildInspection(pmtPid, table);
-  }
-
   function packet(bytes: Uint8Array): void {
     const pid = ((bytes[1]! & 0x1f) << 8) | bytes[2]!;
     const start = (bytes[1]! & 0x40) !== 0;
@@ -165,7 +159,7 @@ export function createInspector() {
 
       carry = data.subarray(offset).slice();
 
-      return inspection();
+      return table && pmtPid !== null ? buildInspection(pmtPid, table) : null;
     },
     /** True once enough data has passed to be sure it is not MPEG-TS, such as a radio stream. */
     get notTransportStream(): boolean {
@@ -217,7 +211,11 @@ export function createTableInspector() {
 
         if (!raw) return null;
 
-        if (pmtPid === lastPmtPid && lastSection !== null && bytesEqual(raw, lastSection)) {
+        if (
+          pmtPid === lastPmtPid &&
+          lastSection !== null &&
+          Buffer.compare(raw, lastSection) === 0
+        ) {
           parsed = true;
 
           return lastInspection;
@@ -263,14 +261,6 @@ function buildInspection(pmtPid: number, table: ProgramTable): Inspection {
     },
     open: table.tracks.flatMap((track) => (track.pending ? [CANDIDATES[track.pending]] : [])),
   };
-}
-
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-
-  return true;
 }
 
 /** Scan each elementary byte once, retaining only a bounded sequence header and split PES header. */

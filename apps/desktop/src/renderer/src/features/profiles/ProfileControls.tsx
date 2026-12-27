@@ -24,8 +24,16 @@ import robot from "../../assets/profiles/robot.svg";
 import whale from "../../assets/profiles/whale.svg";
 
 /** A PIN is 4 to 12 digits, as main checks. */
-export const PIN_MIN = 4;
+const PIN_MIN = 4;
 const PIN_MAX = 12;
+
+/** Why a new PIN can't be saved yet, if it can't. */
+export const newPinProblem = (pin: string, again: string) =>
+  pin.length < PIN_MIN
+    ? t("A PIN has 4 to 12 digits.")
+    : pin !== again
+      ? t("The PINs don't match.")
+      : null;
 
 /** Default is the app's own profile, named in the window's language rather than stored words. */
 export const nameOf = (profile: LocalProfile) =>
@@ -125,13 +133,11 @@ export function PicturePicker({
   name,
   value,
   onChange,
-  disabled = false,
 }: {
   profile: LocalProfile | undefined;
   name: string;
   value: ProfilePicture | null;
   onChange: (picture: ProfilePicture | null) => void;
-  disabled?: boolean;
 }) {
   const choices: readonly (ProfilePicture | null)[] = [null, ...PROFILE_PICTURES];
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
@@ -172,11 +178,10 @@ export function PicturePicker({
             role="radio"
             aria-checked={checked}
             aria-label={label}
-            disabled={disabled}
             tabIndex={checked ? 0 : -1}
             onClick={() => onChange(picture)}
             onKeyDown={(event) => move(event, index)}
-            className="flex w-14 flex-col items-center gap-1.5 rounded-xl px-0.5 pt-1 pb-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+            className="flex w-14 flex-col items-center gap-1.5 rounded-xl px-0.5 pt-1 pb-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span
               className={cn(
@@ -308,6 +313,32 @@ export function PinInput({
       onChange={(event) => onChange(event.target.value.replace(/\D/g, "").slice(0, PIN_MAX))}
       onKeyDown={onKeyDown}
     />
+  );
+}
+
+/** A new PIN, typed twice. */
+export function NewPinFields({
+  pin,
+  onPin,
+  again,
+  onAgain,
+  invalid,
+}: {
+  pin: string;
+  onPin: (pin: string) => void;
+  again: string;
+  onAgain: (pin: string) => void;
+  invalid: boolean;
+}) {
+  return (
+    <>
+      <div className="w-40">
+        <PinInput label={t("New PIN")} value={pin} onChange={onPin} invalid={invalid} />
+      </div>
+      <div className="w-40">
+        <PinInput label={t("Confirm PIN")} value={again} onChange={onAgain} invalid={invalid} />
+      </div>
+    </>
   );
 }
 

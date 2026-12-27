@@ -6,7 +6,7 @@ import { requireNativeModule } from "expo";
 import { Alert, AppState, PermissionsAndroid, Platform } from "react-native";
 import { sources } from "../bootstrap/sources.ts";
 import { library } from "../library/runtime.ts";
-import { libraryDownload } from "./library-presentation.ts";
+import { libraryDownload, libraryDownloadRow } from "./library-presentation.ts";
 import { libraryDownloads, libraryIntents, type DownloadIntent } from "../library/intents.ts";
 import { player } from "../player/instance.ts";
 import { store } from "../platform/store.ts";
@@ -28,11 +28,51 @@ function createRuntime() {
   const native = requireNativeModule<BulkTransferPort>("Transfers");
   const model = downloadState(native);
 
+  type TapError = {
+    readonly media: DownloadIntent["media"];
+    readonly retry: () => void;
+  };
+
+  type RowError = {
+    readonly state: DownloadRow["state"];
+    readonly reason: string;
+    readonly kind: "read" | "write";
+    readonly retry: () => void;
+  };
+
   let askedNotifications = false;
-  const tapErrors = new Map<string, () => Promise<void>>();
+  const tapErrors = new Map<string, TapError>();
+  const rowErrors = new Map<string, RowError>();
   const identity = (media: DownloadIntent["media"]) => JSON.stringify(media);
   const presentation = store(0);
   const prompt = store<ReplacePrompt | null>(null);
+
+  /** Drop stale row and enqueue errors once durable state moves past the failed snapshot. */
+  model.state.subscribe(() => {
+    const rows = model.state.get().rows;
+
+    for (const [id, error] of rowErrors) {
+      const current = rows.find((entry) => entry.id === id);
+
+      if (!current || current.state !== error.state || current.reason !== error.reason)
+        rowErrors.delete(id);
+    }
+
+    for (const [key, error] of tapErrors) {
+      if (libraryDownloadRow(rows, error.media)) tapErrors.delete(key);
+    }
+  });
+
+  function alertRefusal(reason: "playing" | "closing" | null) {
+    if (!reason) return;
+    Alert.alert(
+      t(
+        reason === "playing"
+          ? "Stop playing this copy first."
+          : "The old copy is still closing. Try again.",
+      ),
+    );
+  }
 
   /** Why a copy's file can't be removed now: it is playing, or a retired reader still holds it. */
   async function fileInUse(id: string): Promise<"playing" | "closing" | null> {
@@ -59,7 +99,10 @@ function createRuntime() {
         await operation();
         tapErrors.delete(identity(media));
       } catch {
-        tapErrors.set(identity(media), operation);
+        tapErrors.set(identity(media), {
+          media,
+          retry: () => tapAction(media, operation),
+        });
         throw new Error("write");
       } finally {
         presentation.set((value) => value + 1);
@@ -129,11 +172,15 @@ function createRuntime() {
 
     if (!title) throw new Error("title");
 
-    const details = await library().details({
-      ...title,
-      subscriptionId: media.sourceId,
-      id: media.titleId,
-    });
+    const details = await library().details(
+      {
+        ...title,
+        subscriptionId: media.sourceId,
+        id: media.titleId,
+      },
+      undefined,
+      { metadata: false },
+    );
 
     const episode =
       media.kind === "episode" && details.value?.kind === "series"
@@ -251,6 +298,153 @@ function createRuntime() {
   }
 
   const removing = new Set<string>();
+  const rowEpoch = new Map<string, number>();
+
+  async function durableRow(id: string): Promise<DownloadRow | null | "unreadable"> {
+    try {
+      const parsed = Snapshot(JSON.parse(await native.snapshot()));
+
+      if (parsed instanceof type.errors) return "unreadable";
+
+      return parsed.rows.find((entry) => entry.id === id) ?? null;
+    } catch {
+      return "unreadable";
+    }
+  }
+
+  async function runCommand(
+    row: DownloadRow,
+    action: Action,
+    recordDetailsError = false,
+  ): Promise<"playing" | "closing" | null> {
+    if (providerRequired("download", row.sourceId)) return null;
+
+    if (removing.has(row.id)) return null;
+    removing.add(row.id);
+
+    const hadRow = model.state.get().rows.some((entry) => entry.id === row.id);
+    const epoch = rowEpoch.get(row.id) ?? 0;
+    let refusal: "playing" | "closing" | null = null;
+
+    const retry = async () => {
+      if ((rowEpoch.get(row.id) ?? 0) !== epoch) {
+        rowErrors.delete(row.id);
+        presentation.set((value) => value + 1);
+        await model.change(async () => {}, row.id);
+
+        return;
+      }
+
+      let current = model.state.get().rows.find((entry) => entry.id === row.id);
+      let stale = current ? current.state !== row.state || current.reason !== row.reason : hadRow;
+
+      if (!stale && hadRow && (action === "remove" || action === "cancel")) {
+        const durable = await durableRow(row.id);
+
+        if (durable === "unreadable") {
+          await model.refresh();
+
+          return;
+        }
+
+        if (!durable || durable.state !== row.state || durable.reason !== row.reason) {
+          stale = true;
+        } else {
+          current = durable;
+        }
+      }
+
+      if (stale) {
+        rowErrors.delete(row.id);
+        presentation.set((value) => value + 1);
+        await model.change(async () => {}, row.id);
+
+        return;
+      }
+
+      alertRefusal(await runCommand(current ?? row, action, recordDetailsError));
+    };
+
+    try {
+      await model.change(
+        async () => {
+          try {
+            // Retry repeats the reader checks too, because playback may have changed.
+            if (action === "remove" || action === "cancel") {
+              const inUse = await fileInUse(row.id);
+
+              if (inUse) {
+                refusal = inUse;
+                rowErrors.delete(row.id);
+
+                return;
+              }
+            }
+
+            await native.command(row.id, action);
+            rowEpoch.set(row.id, (rowEpoch.get(row.id) ?? 0) + 1);
+            rowErrors.delete(row.id);
+          } catch (cause) {
+            if (recordDetailsError) {
+              rowErrors.set(row.id, {
+                state: row.state,
+                reason: row.reason,
+                kind: "write",
+                retry: () => void retry(),
+              });
+            }
+
+            throw cause;
+          } finally {
+            presentation.set((value) => value + 1);
+          }
+        },
+        row.id,
+        retry,
+      );
+
+      return refusal;
+    } finally {
+      removing.delete(row.id);
+    }
+  }
+
+  async function openCopy(row: DownloadRow) {
+    if (removing.has(row.id)) return;
+
+    const currentBefore = model.state.get().rows.find((entry) => entry.id === row.id);
+
+    if (!currentBefore || currentBefore.state !== "complete") {
+      rowErrors.delete(row.id);
+      presentation.set((value) => value + 1);
+
+      return;
+    }
+
+    try {
+      await downloads().playCopy(currentBefore);
+      rowErrors.delete(row.id);
+      presentation.set((value) => value + 1);
+      router.push("/offline/play");
+    } catch (cause) {
+      if (cause instanceof Error && cause.message === "removing") return;
+
+      // playCopy refreshes the native missing-file state before refusing.
+      // Surface a localized failure when refresh could not establish a replacement state.
+      const current = model.state.get().rows.find((entry) => entry.id === row.id);
+
+      if (current?.state === "complete") {
+        rowErrors.set(row.id, {
+          state: current.state,
+          reason: current.reason,
+          kind: model.state.get().error === "read" ? "read" : "write",
+          retry: () => void openCopy(current),
+        });
+        presentation.set((value) => value + 1);
+      }
+    }
+  }
+
   let stop: (() => void) | undefined;
   let leases = 0;
   let visible = 0;
@@ -317,44 +511,45 @@ function createRuntime() {
           };
         },
         read: (media) => {
-          const shown = libraryDownload(model.state.get().rows, media, (row, action) => {
-            tapAction(media, async () => {
+          const rows = model.state.get().rows;
+          const matched = libraryDownloadRow(rows, media);
+
+          if (matched) {
+            const error = rowErrors.get(matched.id);
+
+            if (error && error.state === matched.state && error.reason === matched.reason)
+              return {
+                text: t(
+                  error.kind === "read" ? "Couldn't read downloads." : "Couldn't save that change.",
+                ),
+                label: t("Try again"),
+                icon: "retry",
+                progress: 0,
+                activate: error.retry,
+              };
+
+            return libraryDownload(rows, media, (row, action) => {
               if (action === "open") {
-                try {
-                  await downloads().playCopy(row);
-                  router.push("/offline/play");
-                } catch {
-                  // playCopy refreshes the native missing-file state before refusing.
-                }
+                void openCopy(row);
               } else if (action === "replace") {
+                if (providerRequired("download", row.sourceId)) return;
                 askReplace(downloads(), row);
               } else {
-                const reason = await downloads().command(row, action);
-
-                if (reason)
-                  Alert.alert(
-                    t(
-                      reason === "playing"
-                        ? "Stop playing this copy first."
-                        : "The old copy is still closing. Try again.",
-                    ),
-                  );
+                void runCommand(row, action, true).then(alertRefusal);
               }
             });
-          });
+          }
 
-          if (!tapErrors.has(identity(media))) return shown;
+          const error = tapErrors.get(identity(media));
+
+          if (!error) return undefined;
 
           return {
             text: t("Couldn't save that change."),
             label: t("Try again"),
             icon: "retry",
             progress: 0,
-            activate: () => {
-              const retry = tapErrors.get(identity(media));
-
-              if (retry) tapAction(media, retry);
-            },
+            activate: error.retry,
           };
         },
       });
@@ -420,11 +615,18 @@ function createRuntime() {
 
         if (inUse) return inUse;
 
-        return await admissionPort.admit(
+        const outcome = await admissionPort.admit(
           parsed.token,
           row.key,
           row.reason === "file-changed" ? "changed" : "missing",
         );
+
+        if (outcome === "replaced") {
+          rowEpoch.set(row.id, (rowEpoch.get(row.id) ?? 0) + 1);
+          rowErrors.delete(row.id);
+        }
+
+        return outcome;
       } finally {
         await native.endReview(parsed.token);
         await model.refresh();
@@ -444,49 +646,8 @@ function createRuntime() {
       if (removing.has(row.id)) throw new Error("removing");
       player.play({ kind: "file", path, title: row.title });
     },
-    async command(row: DownloadRow, action: Action) {
-      if (providerRequired("download", row.sourceId)) return null;
-
-      if (removing.has(row.id)) return null;
-      removing.add(row.id);
-
-      let refusal: "playing" | "closing" | null = null;
-
-      try {
-        await model.change(
-          async () => {
-            // Retry repeats the reader checks too, because playback may have changed.
-            if (action === "remove" || action === "cancel") {
-              const inUse = await fileInUse(row.id);
-
-              if (inUse) {
-                refusal = inUse;
-
-                return;
-              }
-            }
-
-            await native.command(row.id, action);
-          },
-          `${row.id}:${action}`,
-          async () => {
-            const reason = await downloads().command(row, action);
-
-            if (reason)
-              Alert.alert(
-                t(
-                  reason === "playing"
-                    ? "Stop playing this copy first."
-                    : "The old copy is still closing. Try again.",
-                ),
-              );
-          },
-        );
-
-        return refusal;
-      } finally {
-        removing.delete(row.id);
-      }
+    command(row: DownloadRow, action: Action) {
+      return runCommand(row, action);
     },
   };
 }

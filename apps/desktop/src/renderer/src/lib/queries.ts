@@ -1,5 +1,4 @@
 import type { ActiveProfile } from "@mrstreamer/contracts/profiles";
-import { isCallable } from "../../../../../../packages/contracts/src/callable.ts";
 import { type } from "arktype";
 // React Query bindings for the IPC contract. Components read data through these hooks only.
 // Whatever a provider lists is asked for with the subscription it belongs to, and cached under
@@ -36,9 +35,12 @@ import {
 import type { TitleFilter, Viewing } from "@mrstreamer/contracts/viewing";
 import type { WatchlistSort } from "@mrstreamer/contracts/watchlist";
 import { TitleFilters } from "@mrstreamer/contracts/title-filters";
+import { t } from "@mrstreamer/core/i18n";
 import { invalidateDetailsCatalogue } from "../app/ui-store.ts";
 import { collectionQueries } from "../features/collections/collections.ts";
+import { flashNote, useFlash, type Note } from "../features/watch/flash-state.ts";
 import { player } from "../player/player.ts";
+import { appError, describeError } from "./errors.ts";
 import { hostOf } from "./format.ts";
 import {
   call,
@@ -49,7 +51,7 @@ import {
   currentProfile,
   currentProfileReply,
 } from "./ipc.ts";
-import { preferenceQuery } from "./preferences.ts";
+import { bumpTitlePrivacy, preferenceQuery } from "./preferences.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 /** Listings move on as programmes end; asking again each minute is enough for progress. */
@@ -71,6 +73,19 @@ export const savedAs = (subscriptions: readonly { readonly id: string }[] | unde
 /** The saved sources known to this renderer, empty until the subscription query has data. */
 export const rosterOf = (client: QueryClient) =>
   savedAs(client.getQueryData(queries.subscriptions().queryKey));
+
+/**
+ * Gives a subscription's channels, which come in a row, one string for its id. Parsed from text
+ * each has a copy, and Live TV reads every one for its rows' keys each time it opens.
+ */
+function shareSubscriptionIds(channels: readonly { subscriptionId: string }[]): void {
+  let shared = "";
+
+  for (const channel of channels) {
+    if (channel.subscriptionId === shared) channel.subscriptionId = shared;
+    else shared = channel.subscriptionId;
+  }
+}
 
 export const queries = {
   /** Every saved subscription, in the order added. Changed only by what Settings does to them. */
@@ -130,7 +145,7 @@ export const queries = {
         )
           return previous;
 
-        if (type.keywords.object.root.allows(next) && !isCallable(next)) {
+        if (type.keywords.object.root.allows(next)) {
           const read = viewingReads.get(next);
 
           if (read) {
@@ -189,6 +204,7 @@ export const queries = {
       queryFn: async ({ signal }) => {
         const result = await call("library.browse", request);
         signal.throwIfAborted();
+        shareSubscriptionIds(result.channels);
 
         return result;
       },
@@ -581,12 +597,40 @@ export const queries = {
     }),
 };
 
+interface ChannelFailureNote {
+  readonly channel: string;
+  readonly note: Note | null;
+}
+
+const favouriteRequests = new Map<string, number>();
+const qualityRequests = new Map<string, number>();
+let favouriteRequestSeq = 0;
+let qualityRequestSeq = 0;
+let lastFavouriteNote: ChannelFailureNote | null = null;
+let lastQualityNote: ChannelFailureNote | null = null;
+
+function showFailureNote(message: string): Note | null {
+  flashNote(message, true);
+
+  return useFlash.getState().note;
+}
+
+function clearFailureNote(note: Note | null): void {
+  if (note && useFlash.getState().note === note) flashNote(null);
+}
+
 /** Stars or unstars a channel. The favourites list updates as soon as the main process has it. */
-export function useToggleFavourite(): (channel: OwnedId) => void {
+export function useToggleFavourite(
+  onFailure?: (message: string | null, channel: string) => boolean | void,
+): (channel: OwnedId) => void {
   const client = useQueryClient();
 
   return useCallback(
     (channel: OwnedId) => {
+      const owner = profileOwner();
+      const key = ownedKey(channel);
+      const request = ++favouriteRequestSeq;
+      favouriteRequests.set(key, request);
       const favourites = client.getQueryData(queries.viewing().queryKey)?.favourites ?? [];
       const roster = rosterOf(client);
       void call("viewing.setFavourite", {
@@ -594,11 +638,30 @@ export function useToggleFavourite(): (channel: OwnedId) => void {
         channel: ownedId(channel),
         favourite: !favourites.some((each) => sameOwned(each, channel)),
       }).then(
-        (viewing) => keepViewing(client, viewing, roster),
-        () => {},
+        (viewing) => {
+          keepViewing(client, viewing, roster);
+
+          if (!currentProfile(owner) || favouriteRequests.get(key) !== request) return;
+          favouriteRequests.delete(key);
+          onFailure?.(null, key);
+
+          if (lastFavouriteNote?.channel === key) {
+            clearFailureNote(lastFavouriteNote.note);
+            lastFavouriteNote = null;
+          }
+        },
+        (cause: unknown) => {
+          if (!currentProfile(owner) || favouriteRequests.get(key) !== request) return;
+          favouriteRequests.delete(key);
+          const message = `${t("Couldn't save favourite.")} ${describeError(appError(cause))}`;
+
+          if (!onFailure?.(message, key)) {
+            lastFavouriteNote = { channel: key, note: showFailureNote(message) };
+          }
+        },
       );
     },
-    [client],
+    [client, onFailure],
   );
 }
 
@@ -631,6 +694,9 @@ export function useChooseQuality(): (channel: LiveChannel, variantId: string | n
   return useCallback(
     (channel: LiveChannel, variantId: string | null) => {
       const owner = profileOwner();
+      const key = ownedKey(channel);
+      const request = ++qualityRequestSeq;
+      qualityRequests.set(key, request);
       void (async () => {
         const { subscriptionId } = channel;
         const left = await client.fetchQuery(queries.subscriptionPreferences(subscriptionId));
@@ -648,8 +714,26 @@ export function useChooseQuality(): (channel: LiveChannel, variantId: string | n
 
         await updateSubscriptionPreferences(client, subscriptionId, { channelVariants }, owner);
 
-        if (currentProfile(owner) && sameOwned(player.current(), channel)) player.reopen();
-      })().catch(() => {});
+        if (!currentProfile(owner)) return;
+
+        if (qualityRequests.get(key) === request) {
+          qualityRequests.delete(key);
+
+          if (lastQualityNote?.channel === key) {
+            clearFailureNote(lastQualityNote.note);
+            lastQualityNote = null;
+          }
+        }
+
+        if (sameOwned(player.current(), channel)) player.reopen();
+      })().catch((cause: unknown) => {
+        if (!currentProfile(owner) || qualityRequests.get(key) !== request) return;
+        qualityRequests.delete(key);
+        lastQualityNote = {
+          channel: key,
+          note: showFailureNote(`${t("Couldn't save quality.")} ${describeError(appError(cause))}`),
+        };
+      });
     },
     [client],
   );
@@ -725,19 +809,16 @@ export function useSearchSubscriptionNames(): (subscriptionId: string) => string
 
 /**
  * What the viewer left each saved subscription at, by its id; undefined until every one is
- * known. `refetchOnMount` reads them afresh as a view opens: the main process notes the channel
- * watched last without going through this cache.
+ * known.
  */
-export function useSubscriptionPreferences(
-  refetchOnMount?: "always",
-): ReadonlyMap<string, SubscriptionPreferences> | undefined {
+export function useSubscriptionPreferences():
+  ReadonlyMap<string, SubscriptionPreferences> | undefined {
   const subscriptions = useQuery(queries.subscriptions()).data;
 
   return useQueries({
-    queries: (subscriptions ?? NO_SUBSCRIPTIONS).map(({ id }) => ({
-      ...queries.subscriptionPreferences(id),
-      ...defined({ refetchOnMount }),
-    })),
+    queries: (subscriptions ?? NO_SUBSCRIPTIONS).map(({ id }) =>
+      queries.subscriptionPreferences(id),
+    ),
     // The same function until the subscriptions change, so the same map until an answer does.
     combine: useCallback(
       (results: readonly { readonly data: SubscriptionPreferences | undefined }[]) => {
@@ -796,16 +877,12 @@ export function useFavouriteKeys(): ReadonlySet<string> {
   return useMemo(() => new Set(data?.map(ownedKey)), [data]);
 }
 
-function useCategories() {
-  return useQuery(queries.categories());
-}
-
 /**
  * Categories by the `ownedKey` of each provider category they show, for labelling channels and
  * finding a list by any of them.
  */
 export function useCategoryMap(): ReadonlyMap<string, Category> {
-  const { data } = useCategories();
+  const { data } = useQuery(queries.categories());
 
   return useMemo(
     () =>
@@ -915,6 +992,7 @@ export function syncOnDemand(client: QueryClient): () => void {
 
     // Privacy follows the query client even while collections and follow surfaces are closed.
     if (marked) {
+      bumpTitlePrivacy();
       forget(client, { queryKey: ["collections"] });
       forget(client, { queryKey: ["follows"] });
     } else {

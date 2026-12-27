@@ -38,10 +38,6 @@ export type DownloadRow = typeof Row.infer;
 
 export type Action = "pause" | "resume" | "retry" | "cancel" | "remove" | "up" | "down";
 
-type DownloadOperation = () => Promise<void>;
-
-type DownloadActionKey = string | DownloadOperation;
-
 export interface TransferPort {
   restore(): Promise<string>;
   snapshot(): Promise<string>;
@@ -80,7 +76,7 @@ export function downloadState(port: TransferPort) {
   let serial = Promise.resolve();
   let failedAction: (() => Promise<void>) | undefined;
   let writeFailed = false;
-  let failedKey: DownloadActionKey | undefined;
+  let failedKey: string | (() => Promise<void>) | undefined;
   let restored = false;
 
   function publish(next: DownloadState) {
@@ -115,8 +111,8 @@ export function downloadState(port: TransferPort) {
   }
 
   function change(
-    operation: DownloadOperation,
-    key: DownloadActionKey = operation,
+    operation: () => Promise<void>,
+    key: string | (() => Promise<void>) = operation,
     retry?: () => Promise<void>,
   ) {
     return run(async () => {
@@ -125,6 +121,7 @@ export function downloadState(port: TransferPort) {
 
         if (!failedAction || failedKey === key) {
           failedAction = undefined;
+          failedKey = undefined;
           writeFailed = false;
         }
       } catch {

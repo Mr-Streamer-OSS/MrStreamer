@@ -95,8 +95,7 @@ export class CustomLists extends Context.Service<
       readonly order: readonly string[];
     }): Effect.Effect<readonly CustomList[], Failed>;
     /** Says so after each change of a list. */
-    readonly changes: Stream.Stream<void>;
-    readonly profileChanges?: Stream.Stream<ActiveProfile | null>;
+    readonly profileChanges: Stream.Stream<ActiveProfile | null>;
   }
 >()("mrstreamer/CustomLists") {
   static readonly layer = Layer.effect(CustomLists, make());
@@ -182,12 +181,10 @@ function make() {
     const library = yield* Library;
     const settings = yield* Settings;
     const store = yield* CustomListStore;
-    const changes = yield* PubSub.unbounded<void>();
     const profileChanges = yield* PubSub.unbounded<ActiveProfile | null>();
 
     const announce = Effect.gen(function* () {
       const admitted = yield* Effect.serviceOption(AdmittedSettings);
-      yield* PubSub.publish(changes, undefined);
       yield* PubSub.publish(profileChanges, admitted._tag === "Some" ? admitted.value.owner : null);
     });
 
@@ -435,7 +432,6 @@ function make() {
           return yield* after(changed);
         }),
 
-      changes: Stream.fromPubSub(changes),
       profileChanges: Stream.fromPubSub(profileChanges),
     };
 

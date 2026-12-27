@@ -1,6 +1,6 @@
 import type { DownloadPresentation, MediaIdentity } from "../library/intents.ts";
 import type { DownloadRow } from "./state.ts";
-import { replaceable, rowStatus } from "./presentation.ts";
+import { rowStatus, trailingChoice } from "./presentation.ts";
 import { t } from "./copy.ts";
 
 type Message = Parameters<typeof t>[0];
@@ -16,26 +16,38 @@ const labels = {
   pause: "Pause",
 } as const satisfies Record<LibraryAction, Message>;
 
-/** A row's line in the library, its one action and that action's icon. */
-function presented(row: DownloadRow): [string, LibraryAction, DownloadPresentation["icon"]] {
+/** A row's line in the library and that action's icon. */
+function presented(row: DownloadRow): [string, DownloadPresentation["icon"]] {
   switch (row.state) {
     case "complete":
-      return [t("Downloaded"), "open", "done"];
+      return [t("Downloaded"), "done"];
     case "failed":
-      return [
-        rowStatus(row, false).text ?? t("File missing"),
-        replaceable(row) ? "replace" : row.reason === "remove" ? "remove" : "retry",
-        "retry",
-      ];
+      return [rowStatus(row, false).text ?? t("File missing"), "retry"];
     case "paused":
-      return [t("Paused"), "resume", "empty"];
+      return [t("Paused"), "empty"];
     case "queued":
-      return [t("Queued"), "pause", "empty"];
+      return [t("Queued"), "empty"];
     case "running":
-      return [t("Downloading"), "pause", "stop"];
+      return [t("Downloading"), "stop"];
     case "removing":
-      return [t("Removing"), "pause", "stop"];
+      return [t("Removing"), "stop"];
   }
+}
+
+/** Exact provider file identity keeps other episodes and versions independent. */
+export function libraryDownloadRow(
+  rows: readonly DownloadRow[],
+  media: MediaIdentity,
+): DownloadRow | undefined {
+  const id = media.kind === "movie" ? media.titleId : media.episodeId;
+
+  return rows.find(
+    (entry) =>
+      entry.sourceId === media.sourceId &&
+      entry.kind === media.kind &&
+      entry.mediaId === id &&
+      (!media.version.container || entry.container === media.version.container),
+  );
 }
 
 /** Exact provider file identity keeps other episodes and versions independent. */
@@ -44,18 +56,12 @@ export function libraryDownload(
   media: MediaIdentity,
   act: (row: DownloadRow, action: LibraryAction) => void,
 ): DownloadPresentation | undefined {
-  const id = media.kind === "movie" ? media.titleId : media.episodeId;
-
-  const row = rows.find(
-    (entry) =>
-      entry.sourceId === media.sourceId &&
-      entry.kind === media.kind &&
-      entry.mediaId === id &&
-      (!media.version.container || entry.container === media.version.container),
-  );
+  const row = libraryDownloadRow(rows, media);
 
   if (!row) return undefined;
-  const [text, action, icon] = presented(row);
+  const [text, icon] = presented(row);
+  const choice = trailingChoice(row);
+  const action: LibraryAction = choice === "play" ? "open" : (choice ?? "pause");
 
   return {
     text,

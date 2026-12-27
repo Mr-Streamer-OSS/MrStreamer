@@ -17,7 +17,8 @@ import {
   Avatar,
   Failure,
   nameOf,
-  PIN_MIN,
+  NewPinFields,
+  newPinProblem,
   PicturePicker,
   PinInput,
   roleOf,
@@ -119,15 +120,12 @@ export function ProfileSettings({
     self && !!profile.pin && (pinChange !== "keep" || (!!profile.requirePin && !requirePin));
 
   const pinProblem =
-    pinChange === "set" && newPin.length < PIN_MIN
-      ? t("A PIN has 4 to 12 digits.")
-      : pinChange === "set" && newPin !== confirmPin
-        ? t("The PINs don't match.")
-        : requirePin && !pinAfter
-          ? t("Set a PIN first.")
-          : needsProof && !proof
-            ? t("Enter your current PIN.")
-            : null;
+    (pinChange === "set" && newPinProblem(newPin, confirmPin)) ||
+    (requirePin && !pinAfter
+      ? t("Set a PIN first.")
+      : needsProof && !proof
+        ? t("Enter your current PIN.")
+        : null);
 
   const dirty = picture !== saved || pinTouched;
 
@@ -252,22 +250,13 @@ export function ProfileSettings({
           </div>
           {pinChange === "set" && (
             <div className="flex flex-wrap gap-2 border-b border-white/8 py-3">
-              <div className="w-40">
-                <PinInput
-                  label={t("New PIN")}
-                  value={newPin}
-                  onChange={setNewPin}
-                  invalid={checked && !!pinProblem}
-                />
-              </div>
-              <div className="w-40">
-                <PinInput
-                  label={t("Confirm PIN")}
-                  value={confirmPin}
-                  onChange={setConfirmPin}
-                  invalid={checked && !!pinProblem}
-                />
-              </div>
+              <NewPinFields
+                pin={newPin}
+                onPin={setNewPin}
+                again={confirmPin}
+                onAgain={setConfirmPin}
+                invalid={checked && !!pinProblem}
+              />
               <p className="w-full pt-1 text-muted-foreground">{t("A PIN has 4 to 12 digits.")}</p>
             </div>
           )}

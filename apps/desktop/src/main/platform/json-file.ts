@@ -153,6 +153,7 @@ export async function removeFile(path: string): Promise<void> {
   await rm(path, { force: true });
 }
 
-function isMissing(cause: unknown): boolean {
+/** Whether `cause` says a file or folder is not there. */
+export function isMissing(cause: unknown): boolean {
   return cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 }

@@ -7,11 +7,11 @@ import { useCallback } from "react";
 import type { Download, DownloadFailure, DownloadList } from "@mrstreamer/contracts/downloads";
 import type { RawTitleRef } from "@mrstreamer/contracts/ondemand";
 import { formatBytes, formatPercent, t } from "@mrstreamer/core/i18n";
+import { minutesLeft } from "@mrstreamer/core/viewing/continue";
 import { useUi } from "../app/ui-store.ts";
 import { copyNow, titlePlayer } from "../player/title-player.ts";
 import { describeError } from "./errors.ts";
 import { call, listen, currentProfile, profileOwner } from "./ipc.ts";
-import { minutesLeft } from "./format.ts";
 
 export const downloadsQuery = () =>
   queryOptions({
@@ -58,7 +58,7 @@ export function downloadOf(
 
       if (!kind) subscription.set(file.title.kind, (kind = new Map()));
 
-      // Keep the same first match as the list's previous find, even for duplicate records.
+      // The first record wins where two name the same file.
       if (!kind.has(file.title.id)) kind.set(file.title.id, file);
     }
 

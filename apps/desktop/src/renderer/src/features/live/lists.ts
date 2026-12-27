@@ -2,7 +2,7 @@
 // hierarchy stays available behind Provider lists, and the viewer's own lists sit between All
 // channels and the topics. Library owns membership and facet policy; the main process says which
 // channels each of the viewer's lists shows.
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BROWSE_TOPICS,
@@ -115,7 +115,8 @@ export function useListChannels(list: ChannelList, visibility: "viewer" | "ordin
         ? customLists
         : null;
 
-  const unknown = holder && !holder.isSuccess ? holder : null;
+  // A failed refresh keeps cached membership data instead of blanking out the list.
+  const unknown = holder && holder.data === undefined ? holder : null;
   const request = browseQuery(list, viewing.data, visibility, preferences.data, customLists.data);
   const empty = request.scope.kind === "channels" && request.scope.channels.length === 0;
 
@@ -129,7 +130,7 @@ export function useListChannels(list: ChannelList, visibility: "viewer" | "ordin
   return {
     channels: unknown ? undefined : data?.channels,
     data,
-    error: unknown ? unknown.error : result.error,
+    error: holder?.error ?? result.error,
   };
 }
 
@@ -214,7 +215,7 @@ export function useListSearch(
   const until = endOfDay(useNow());
   const searching = text.trim() !== "";
 
-  // Disabled queries still hash their keys on render. Empty search needs no channel scope.
+  // Empty search needs no channel scope.
   const scope = useMemo(
     () => ({ channels: searching ? channels.map(ownedId) : [] }),
     [channels, searching],
@@ -227,14 +228,21 @@ export function useListSearch(
   });
 
   const actionable = text.trim() === "" || text === settled;
-  const programmeSearch = queries.listSearch(scope, actionable ? query : "", until);
+
+  // React Query hashes a key it gets without a hash on every render, disabled queries' too, and
+  // each id of a large list takes longer than drawing its rows. This hash is React Query's own.
+  const programmeSearch = useMemo(() => {
+    const search = queries.listSearch(scope, actionable ? query : "", until);
+
+    // Nothing is asked while paused, so that key needs no channels.
+    const queryKey = actionable ? search.queryKey : ["guide", "searchList", "paused", query, until];
+
+    return { ...search, queryKey, queryHash: hashKey(queryKey) };
+  }, [scope, query, actionable, until]);
 
   const found = useQuery({
     ...programmeSearch,
     enabled: visible && actionable && query !== "",
-    queryKey: actionable
-      ? programmeSearch.queryKey
-      : ["guide", "searchList", "paused", scope, query, until],
     placeholderData: (previous) => (actionable ? undefined : previous),
   });
 
@@ -430,6 +438,17 @@ export type ListEntry = (
   readonly apart?: true;
 };
 
+/** A stable key for a list. */
+export function listKey(list: ChannelList): string {
+  return list.kind === "category"
+    ? `c:${ownedKey(list.category)}`
+    : list.kind === "topic"
+      ? `t:${list.topic}`
+      : list.kind === "custom"
+        ? `l:${list.id}`
+        : list.kind;
+}
+
 /**
  * Fixed topics first; Provider lists keeps native countries/categories and catalogue-wide Find.
  * The viewer's lists come after All channels, with New list after them where `create` says so,
@@ -444,14 +463,7 @@ export function useListPicker(selected: ChannelList, { create = false } = {}) {
   const subscriptions = useSubscriptions();
   const locale = useLocale();
 
-  const selectedKey =
-    selected.kind === "category"
-      ? ownedKey(selected.category)
-      : selected.kind === "topic"
-        ? selected.topic
-        : selected.kind === "custom"
-          ? `custom:${selected.id}`
-          : selected.kind;
+  const selectedKey = listKey(selected);
 
   const selectedGroup =
     selected.kind === "category"

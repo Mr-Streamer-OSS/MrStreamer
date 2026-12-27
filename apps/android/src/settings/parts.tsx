@@ -1,16 +1,9 @@
 import { currentLanguage } from "@mrstreamer/core/i18n";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useEffect, useState, type ComponentRef, type ReactNode, type Ref } from "react";
-import {
-  AccessibilityInfo,
-  Modal,
-  Pressable,
-  ScrollView,
-  useWindowDimensions,
-  Text,
-  View,
-} from "react-native";
+import { AccessibilityInfo, Pressable, useWindowDimensions, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { DialogShell, TextButton } from "../ui/dialog.tsx";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import type { IconName } from "../ui/icon-button.tsx";
 import { colors } from "../ui/theme.ts";
@@ -20,6 +13,24 @@ import { colors } from "../ui/theme.ts";
 
 const body = { fontSize: 16, lineHeight: 20 } as const;
 const small = { fontSize: 14, lineHeight: 18 } as const;
+
+/** A 12sp uppercase section heading in secondary grey, marked as a header for TalkBack. */
+export function SectionLabel({ children }: { children: string }) {
+  return (
+    <Text
+      accessibilityRole="header"
+      style={{
+        color: colors.secondary,
+        fontSize: 12,
+        lineHeight: 16,
+        fontWeight: "700",
+        letterSpacing: 0.72,
+      }}
+    >
+      {children.toLocaleUpperCase(currentLanguage().locale)}
+    </Text>
+  );
+}
 
 /** A group of rows under its caps label, a hairline above all but the first. */
 export function Section({
@@ -34,18 +45,7 @@ export function Section({
   return (
     <View style={first ? null : { borderTopWidth: 1, borderColor: colors.hairline, paddingTop: 8 }}>
       <View style={{ height: 40, justifyContent: "flex-end", paddingBottom: 8, paddingLeft: 16 }}>
-        <Text
-          accessibilityRole="header"
-          style={{
-            color: colors.secondary,
-            fontSize: 12,
-            lineHeight: 16,
-            fontWeight: "700",
-            letterSpacing: 0.72,
-          }}
-        >
-          {name.toLocaleUpperCase(currentLanguage().locale)}
-        </Text>
+        <SectionLabel>{name}</SectionLabel>
       </View>
       {children}
     </View>
@@ -334,53 +334,21 @@ export function useSnackbar() {
       {message.action ? (
         <TextButton
           label={message.action.label}
+          accessibilityLabel={message.action.label}
+          strong
+          minHeight={40}
+          lineHeight={20}
+          padding={8}
           onPress={() => {
             show(null);
             message.action?.run();
           }}
-          padding={8}
         />
       ) : null}
     </View>
   ) : null;
 
   return { snackbar, show };
-}
-
-/** A Material text button: 40dp tall, bold 14dp, in white or `color`. */
-function TextButton({
-  label,
-  onPress,
-  weight = "700",
-  padding = 12,
-}: {
-  label: string;
-  onPress: () => void;
-  weight?: "500" | "700";
-  padding?: number;
-}) {
-  const { focused, handlers } = useKeyboardFocus();
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      {...handlers}
-      android_ripple={{ color: colors.ripple }}
-      style={{
-        minHeight: 40,
-        justifyContent: "center",
-        paddingHorizontal: padding,
-        borderRadius: 20,
-        backgroundColor: focused ? colors.focus : undefined,
-      }}
-    >
-      <Text style={{ color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: weight }}>
-        {label}
-      </Text>
-    </Pressable>
-  );
 }
 
 export interface DialogButton {
@@ -413,74 +381,35 @@ export function Dialog({
   const { height, fontScale } = useWindowDimensions();
 
   return (
-    <Modal
+    <DialogShell
       visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      navigationBarTranslucent
-      onRequestClose={onDismiss ?? (() => {})}
+      title={title}
+      maxHeight={height * 0.88}
+      paddingBottom={16}
+      gap={16}
+      scroll="body"
+      avoidKeyboard={false}
+      closeLabel={buttons.find((each) => each.dismiss)?.label}
+      onClose={onDismiss}
+      actionsStyle={
+        stacked || fontScale > 1.3
+          ? { alignItems: "flex-end", paddingTop: 8 }
+          : { flexDirection: "row", justifyContent: "flex-end", gap: 8, paddingTop: 8 }
+      }
+      actions={buttons.map((button) => (
+        <TextButton
+          key={button.label}
+          label={button.label}
+          accessibilityLabel={button.label}
+          onPress={button.onPress}
+          strong={!button.dismiss}
+          minHeight={40}
+          lineHeight={20}
+        />
+      ))}
     >
-      <View style={{ flex: 1, justifyContent: "center", paddingHorizontal: 24 }}>
-        {onDismiss ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={buttons.find((each) => each.dismiss)?.label}
-            onPress={onDismiss}
-            focusable={false}
-            style={{ position: "absolute", inset: 0, backgroundColor: colors.scrim }}
-          />
-        ) : (
-          <View style={{ position: "absolute", inset: 0, backgroundColor: colors.scrim }} />
-        )}
-        <View
-          style={{
-            width: "100%",
-            maxWidth: 560,
-            maxHeight: height * 0.88,
-            alignSelf: "center",
-            gap: 16,
-            paddingTop: 24,
-            paddingHorizontal: 24,
-            paddingBottom: 16,
-            borderRadius: 28,
-            backgroundColor: colors.surface,
-          }}
-        >
-          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 16 }}>
-            <Text
-              accessibilityRole="header"
-              style={{
-                color: colors.text,
-                fontSize: 22,
-                lineHeight: 28,
-                fontWeight: "700",
-                letterSpacing: -0.22,
-              }}
-            >
-              {title}
-            </Text>
-            <View style={{ gap: 12 }}>{children}</View>
-          </ScrollView>
-          <View
-            style={
-              stacked || fontScale > 1.3
-                ? { alignItems: "flex-end", paddingTop: 8 }
-                : { flexDirection: "row", justifyContent: "flex-end", gap: 8, paddingTop: 8 }
-            }
-          >
-            {buttons.map((button) => (
-              <TextButton
-                key={button.label}
-                label={button.label}
-                onPress={button.onPress}
-                weight={button.dismiss ? "500" : "700"}
-              />
-            ))}
-          </View>
-        </View>
-      </View>
-    </Modal>
+      <View style={{ gap: 12 }}>{children}</View>
+    </DialogShell>
   );
 }
 

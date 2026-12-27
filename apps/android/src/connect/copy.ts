@@ -56,38 +56,28 @@ const dutch = {
 
 export const t = catalogue(english, { "nl-NL": dutch });
 
+const registryFailureKeys = {
+  unreadable:
+    "Saved providers couldn't be read right now. Your logins and downloads weren't deleted.",
+  newer:
+    "Saved providers were written by a newer version of Mr. Streamer. Your logins and downloads weren't deleted.",
+} as const;
+
 /** Localized message for a saved provider registry that couldn't be read or came from a newer app. */
 export const describeRegistryFailure = (reason: "unreadable" | "newer"): string =>
-  reason === "newer"
-    ? t(
-        "Saved providers were written by a newer version of Mr. Streamer. Your logins and downloads weren't deleted.",
-      )
-    : t("Saved providers couldn't be read right now. Your logins and downloads weren't deleted.");
+  t(registryFailureKeys[reason]);
 
-const registryFailureReasons = new Map<string, "unreadable" | "newer">([
-  [
-    english[
-      "Saved providers couldn't be read right now. Your logins and downloads weren't deleted."
-    ],
-    "unreadable",
-  ],
-  [
-    dutch["Saved providers couldn't be read right now. Your logins and downloads weren't deleted."],
-    "unreadable",
-  ],
-  [
-    english[
-      "Saved providers were written by a newer version of Mr. Streamer. Your logins and downloads weren't deleted."
-    ],
-    "newer",
-  ],
-  [
-    dutch[
-      "Saved providers were written by a newer version of Mr. Streamer. Your logins and downloads weren't deleted."
-    ],
-    "newer",
-  ],
-]);
+const registryFailureReasons = new Map<string, "unreadable" | "newer">(
+  (
+    Object.entries(registryFailureKeys) as [
+      "unreadable" | "newer",
+      (typeof registryFailureKeys)["unreadable" | "newer"],
+    ][]
+  ).flatMap(([reason, key]) => [
+    [english[key], reason],
+    [dutch[key], reason],
+  ]),
+);
 
 /** Recognizes a localized registry recovery message from either Android language. */
 export const registryFailureReason = (text: string): "unreadable" | "newer" | null =>

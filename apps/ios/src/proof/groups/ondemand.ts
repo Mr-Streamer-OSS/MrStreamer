@@ -1,4 +1,3 @@
-import { type as arkType } from "arktype";
 import type { Title } from "@mrstreamer/contracts/ondemand";
 import { metadataStore, type MetadataFile } from "@mrstreamer/core/metadata/store";
 import { tmdb } from "@mrstreamer/core/metadata/tmdb";
@@ -213,11 +212,7 @@ function tmdbAnswer(url: string) {
 }
 
 const standIn: typeof fetch = async (input) => {
-  const url = arkType.keywords.string.root.allows(input)
-    ? input
-    : input instanceof URL
-      ? input.href
-      : input.url;
+  const url = input instanceof Request ? input.url : String(input);
 
   const body = tmdbAnswer(url);
 

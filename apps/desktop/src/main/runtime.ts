@@ -151,7 +151,7 @@ export function mainLayer(config: MainConfig): Layer.Layer<MainServices> {
       worker: config.catalogueWorker,
       tmdbKey: config.tmdbKey,
       region: config.region,
-      ...defined({ tmdbApi: config.tmdbApi || undefined }),
+      ...defined({ tmdbApi: config.tmdbApi }),
     }),
     Playback.layer({
       userAgent: config.userAgent,

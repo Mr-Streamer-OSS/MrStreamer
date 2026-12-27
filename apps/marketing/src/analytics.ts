@@ -102,7 +102,7 @@ type SiteEvent =
           readonly download_type: "stable";
           readonly route: string;
           /** Where on the page. Every installer link now sits in /download's body, as "page". */
-          readonly location: "hero" | "page";
+          readonly location: "page";
         };
     }
   | {
@@ -526,10 +526,9 @@ export function startSiteAnalytics(capture: SiteCapture | null): () => void {
 
         send({ event: "docs_link_clicked", properties: { doc_section, route, location } });
       } else if (download) {
-        const location = link.closest(".hero") ? "hero" : "page";
         send({
           event: "download_clicked",
-          properties: { ...download, ...entry, download_type: "stable", route, location },
+          properties: { ...download, ...entry, download_type: "stable", route, location: "page" },
         });
       } else if (href.startsWith(REPOSITORY)) {
         const link_location = !link.closest("footer")

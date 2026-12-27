@@ -1,11 +1,11 @@
 import { useEffect, useRef, type ComponentRef } from "react";
-import { AccessibilityInfo, Text, useWindowDimensions, View } from "react-native";
+import { AccessibilityInfo, Text, View } from "react-native";
 import type { EdgeInsets } from "react-native-safe-area-context";
 import type { NavigationLayout } from "../navigation/destinations.ts";
 import { useOpenShared } from "../navigation/open.ts";
 import { t } from "../navigation/copy.ts";
 import { IconButton } from "./icon-button.tsx";
-import { colors, LARGE_TEXT_SCALE } from "./theme.ts";
+import { colors, useLargeText } from "./theme.ts";
 
 /**
  * A screen's top app bar. A destination's root shows its title, with Search, Downloads and
@@ -38,7 +38,7 @@ export function TopAppBar({
   }, [focusTitle, title]);
   const bar = layout === "bar";
   const margin = bar ? 16 : 24;
-  const large = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
+  const large = useLargeText();
 
   return (
     <View

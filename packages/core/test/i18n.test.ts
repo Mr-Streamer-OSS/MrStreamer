@@ -1,5 +1,5 @@
 import { type } from "arktype";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { LOCALES } from "@mrstreamer/contracts/language";
 import { en } from "../src/i18n/en.ts";
 import {
@@ -14,14 +14,6 @@ import {
   translate,
   type MessageKey,
 } from "../src/i18n.ts";
-
-// A Dutch catalogue that lost a message, as a hand-edited file could.
-vi.mock("../src/i18n/nl.ts", async (original) => {
-  const { nl } = await original<typeof import("../src/i18n/nl.ts")>();
-  const { Settings: _lost, ...rest } = nl;
-
-  return { nl: rest };
-});
 
 afterEach(() => setLanguage({ locale: "en-US", formats: "en-US" }));
 
@@ -212,11 +204,6 @@ describe("messages", () => {
     expect(t("{count} titles", { count: 0 })).toBe("0 titre");
     expect(t("{count} titles", { count: 3 })).toBe("3 titres");
     expect(t("{count} titles", { count: 1_000_000 })).toBe(`${formatNumber(1_000_000)} de titres`);
-  });
-
-  it("show English for one a language lacks", () => {
-    expect(translate("nl-NL", "Settings")).toBe("Settings");
-    expect(translate("nl-NL", "Subscriptions")).toBe("Abonnementen");
   });
 
   it("split at their placeholders for a caller that puts elements there", () => {

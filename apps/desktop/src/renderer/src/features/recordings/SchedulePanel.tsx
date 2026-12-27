@@ -54,6 +54,7 @@ import {
   type Repeat,
   type ScheduleBasis,
 } from "./schedules.ts";
+import { missText } from "./recordings.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 type Props = {
@@ -467,13 +468,7 @@ function Standing({
     case "recording":
       return <p>{`${span} ${t("Recording now.")}`}</p>;
     case "retrying":
-      return (
-        <p>{`${span} ${
-          status.why === "stream"
-            ? t("The stream couldn't be opened.")
-            : t("It couldn't be written to this computer.")
-        }`}</p>
-      );
+      return <p>{`${span} ${missText(status.why)}`}</p>;
     case "changed":
       return <p>{t("The guide lists {title} at that time now.", { title: status.title })}</p>;
     case "gone":
@@ -555,7 +550,6 @@ export function RulePanel({ rule, onDone }: { rule: RecordingRule; onDone: () =>
           name:
             names.data?.find((channel) => ownedKey(channel) === ownedKey(owned))?.title ?? owned.id,
         }))}
-        chosen={plan.channels}
         mode={plan.mode ?? "every"}
         priority={plan.priority ?? RECORDING_PRIORITY_DEFAULT}
         padding={padding}
@@ -577,7 +571,7 @@ const SHOWN_MATCHES = 8;
 /**
  * A rule's channels and what it records, the airings main would record now, and how it saves.
  * The channels offered are `named`, then those whose guide lists the title in their
- * subscriptions; `chosen` are on as it opens, else all of `named`. Every match is the default.
+ * subscriptions; all of `named` are on as it opens. Every match is the default.
  * New episodes only needs the guide to mark an airing as a premiere with its episode number, so
  * it can't be chosen while no airing found is marked so. Priority starts at `priority`, the default
  * for a new rule, and says where it stands among the other rules. Saved, it is `id`'s rule
@@ -586,7 +580,6 @@ const SHOWN_MATCHES = 8;
 function RuleFields({
   title,
   named,
-  chosen,
   mode: initialMode = "every",
   priority: initialPriority = RECORDING_PRIORITY_DEFAULT,
   padding,
@@ -595,7 +588,6 @@ function RuleFields({
 }: {
   title: string;
   named: readonly NamedChannel[];
-  chosen?: readonly OwnedId[];
   mode?: Mode;
   priority?: number;
   padding: RecordingPadding;
@@ -612,7 +604,7 @@ function RuleFields({
   const fullId = useId();
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(
-    () => new Set((chosen ?? named.map((each) => each.owned)).map(ownedKey)),
+    () => new Set(named.map((each) => ownedKey(each.owned))),
   );
 
   const subscriptions = [...new Set(named.map((each) => each.owned.subscriptionId))];

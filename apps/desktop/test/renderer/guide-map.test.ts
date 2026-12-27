@@ -526,4 +526,245 @@ describe("mapping channels to a guide's by hand", () => {
     await ready(() => expect(dialog()).toBeNull());
     expect(dialog()).toBeNull();
   });
+
+  it("surfaces a guide options read failure with Try again instead of showing only Automatic and 0 of 0 shown", async () => {
+    const { type, fields, dialog, options, click, button } = await sheet();
+    const picker = fields()[1]!.closest("section")!;
+
+    ipc.refuse("guide.mapOptions", { kind: "unexpected", detail: "policy db unreadable" });
+    await type(fields()[1], "BBC");
+
+    await ready(() =>
+      expect(picker.querySelector('[role="alert"]')?.textContent).toContain("policy db unreadable"),
+    );
+    expect(picker.textContent).not.toContain("0 of 0 shown");
+    expect(picker.textContent).not.toContain("Automatic");
+    expect(options()).toEqual([]);
+
+    ipc.always("guide.mapOptions", {
+      total: 1,
+      listed: 1204,
+      channels: [{ ...sourced("bbc1.ex"), name: "BBC One", programmes: true }],
+    });
+    await click(button("Try again", picker));
+
+    await ready(() =>
+      expect(options()).toEqual([
+        "> Automatic · no id matchCurrent",
+        "BBC Oneguide.example.org · bbc1.exMap",
+      ]),
+    );
+    expect(picker.querySelector('[role="alert"]')).toBeNull();
+    expect(dialog()?.textContent).toContain("1 of 1,204 shown");
+  });
+
+  it("keeps loaded page 0 options visible and retries when a later guide options page fails", async () => {
+    const page0Channels = Array.from({ length: 120 }, (_, index) => ({
+      ...sourced(`ch-${index}`),
+      name: `Guide Channel ${index}`,
+      programmes: true,
+    }));
+
+    const { type, options, optionList, fields, click, button } = await sheet();
+    const picker = fields()[1]!.closest("section")!;
+    ipc
+      .hold("guide.mapOptions", ({ query, offset }) => query === "Guide" && offset === 0)
+      .resolve({ total: 140, listed: 140, channels: page0Channels });
+    ipc
+      .hold("guide.mapOptions", ({ query, offset }) => query === "Guide" && offset === 120)
+      .reject({ kind: "unexpected", detail: "page 2 failed" });
+
+    await type(fields()[1], "Guide");
+    await ready(() =>
+      expect(options().some((each) => each.includes("Guide Channel 0"))).toBe(true),
+    );
+
+    // Jump to the end of the picker list and notify the virtualizer so page 2 (offset 120) is requested.
+    await act(async () => {
+      const box = optionList()!;
+      box.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }),
+      );
+      box.scrollTop = 5200;
+      box.dispatchEvent(new Event("scroll"));
+    });
+
+    await ready(() =>
+      expect(picker.querySelector('[role="alert"]')?.textContent).toContain("page 2 failed"),
+    );
+    // Page 0 options survive when scrolling back rather than being replaced by the error alert.
+    await act(async () => {
+      const box = optionList()!;
+      box.scrollTop = 0;
+      box.dispatchEvent(new Event("scroll"));
+    });
+    await ready(() =>
+      expect(options().some((each) => each.includes("Guide Channel 0"))).toBe(true),
+    );
+
+    ipc
+      .hold("guide.mapOptions", ({ query, offset }) => query === "Guide" && offset === 120)
+      .resolve({
+        total: 140,
+        listed: 140,
+        channels: Array.from({ length: 20 }, (_, index) => ({
+          ...sourced(`ch-${120 + index}`),
+          name: `Guide Channel ${120 + index}`,
+          programmes: true,
+        })),
+      });
+
+    await click(button("Try again", picker));
+    await ready(() => expect(picker.querySelector('[role="alert"]')).toBeNull());
+    await act(async () => {
+      const box = optionList()!;
+      box.scrollTop = 5200;
+      box.dispatchEvent(new Event("scroll"));
+    });
+    await ready(() =>
+      expect(options().some((each) => each.includes("Guide Channel 139"))).toBe(true),
+    );
+  });
+
+  it("shows a later-page guide options read error and Try again alongside a mapping save error", async () => {
+    const page0Channels = Array.from({ length: 120 }, (_, index) => ({
+      ...sourced(`ch-${index}`),
+      name: `Guide Channel ${index}`,
+      programmes: true,
+    }));
+
+    const { type, options, optionList, fields, click, button } = await sheet();
+    const picker = fields()[1]!.closest("section")!;
+    ipc
+      .hold("guide.mapOptions", ({ query, offset }) => query === "Guide" && offset === 0)
+      .resolve({ total: 140, listed: 140, channels: page0Channels });
+
+    await type(fields()[1], "Guide");
+    await ready(() =>
+      expect(options().some((each) => each.includes("Guide Channel 0"))).toBe(true),
+    );
+
+    // First trigger a mapping save failure so map.error is active.
+    ipc.hold("guide.map").reject({ kind: "unexpected", detail: "map save failed" });
+    await click(button("Map", optionList()?.querySelectorAll('[role="option"]')[1]));
+    await ready(() =>
+      expect(picker.querySelector('[role="alert"]')?.textContent).toContain("map save failed"),
+    );
+
+    // Now scroll to trigger a page 2 read failure; both errors and Try again must render.
+    ipc
+      .hold("guide.mapOptions", ({ query, offset }) => query === "Guide" && offset === 120)
+      .reject({ kind: "unexpected", detail: "page 2 failed" });
+    await act(async () => {
+      const box = optionList()!;
+      box.scrollTop = 5200;
+      box.dispatchEvent(new Event("scroll"));
+    });
+
+    await ready(() => {
+      const alerts = [...picker.querySelectorAll('[role="alert"]')].map(
+        (each) => each.textContent ?? "",
+      );
+
+      expect(alerts.some((text) => text.includes("map save failed"))).toBe(true);
+      expect(alerts.some((text) => text.includes("page 2 failed"))).toBe(true);
+    });
+
+    ipc
+      .hold("guide.mapOptions", ({ query, offset }) => query === "Guide" && offset === 120)
+      .resolve({
+        total: 140,
+        listed: 140,
+        channels: Array.from({ length: 20 }, (_, index) => ({
+          ...sourced(`ch-${120 + index}`),
+          name: `Guide Channel ${120 + index}`,
+          programmes: true,
+        })),
+      });
+
+    await click(button("Try again", picker));
+    await ready(() =>
+      expect(options().some((each) => each.includes("Guide Channel 139"))).toBe(true),
+    );
+
+    const remaining = [...picker.querySelectorAll('[role="alert"]')].map(
+      (each) => each.textContent ?? "",
+    );
+
+    expect(remaining.some((text) => text.includes("page 2 failed"))).toBe(false);
+    expect(remaining.some((text) => text.includes("map save failed"))).toBe(true);
+  });
+
+  it("retries failed channel list reads and failed guide sources reads in GuideRows and GuideMap", async () => {
+    ipc.reset();
+    ipc.refuse("guide.sources", { kind: "unexpected", detail: "sources unreadable" });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["subscriptions"], [holiday]);
+    client.setQueryData(["guide", "status"], [guide]);
+    client.setQueryData(["library", "status"], []);
+    client.setQueryData(["ondemand", "status"], { lists: [], metadata: null });
+    const view = queryView(client);
+    unmount = view.unmount;
+    await view.render(createElement(SubscriptionSection));
+
+    // GuideSource (GuideRows) surfaces the failed guide.sources read with Try again alongside guide info.
+    await ready(() =>
+      expect(view.container.querySelector('[role="alert"]')?.textContent).toContain(
+        "sources unreadable",
+      ),
+    );
+    expect(view.container.textContent).toContain("Mapped channels");
+
+    // Open Map channels while both guide.sources and guide.mapChannels fail.
+    ipc.hold("guide.mapChannels").reject({ kind: "unexpected", detail: "channels unreadable" });
+
+    const mapButton = view.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Map channels of Holiday house"]',
+    )!;
+
+    await act(async () => mapButton.click());
+    await ready(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+    const openDialog = document.querySelector('[role="dialog"]')!;
+    await ready(() => {
+      const alerts = [...openDialog.querySelectorAll('[role="alert"]')].map(
+        (each) => each.textContent ?? "",
+      );
+
+      expect(alerts.some((text) => text.includes("sources unreadable"))).toBe(true);
+      expect(alerts.some((text) => text.includes("channels unreadable"))).toBe(true);
+    });
+
+    // Retry both guide.sources and guide.mapChannels from their Try again buttons.
+    ipc.always("guide.sources", [
+      {
+        id: "source-1",
+        origin: ORIGIN,
+        label: "United Kingdom",
+        locked: false,
+        processing: {
+          state: "ready",
+          channels: 1204,
+          programmes: 80_000,
+          until: null,
+          fetchedAt: 0,
+        },
+      },
+    ]);
+    ipc.always("guide.mapChannels", WITHOUT);
+    ipc.always("guide.mapOptions", OPTIONS);
+
+    const retries = [...openDialog.querySelectorAll<HTMLButtonElement>("button")].filter(
+      (each) => each.textContent?.trim() === "Try again",
+    );
+
+    expect(retries).toHaveLength(2);
+
+    for (const retryBtn of retries) await act(async () => retryBtn.click());
+
+    await ready(() => {
+      expect(openDialog.querySelectorAll('[role="alert"]')).toHaveLength(0);
+      expect(openDialog.textContent).toContain("United Kingdom");
+      expect(openDialog.textContent).toContain("Canal Nord Sport");
+    });
+  });
 });

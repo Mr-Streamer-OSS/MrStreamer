@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
-import { realpathSync, readFileSync, writeFileSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
 
 export const profile = "desktop-v1";
 
@@ -152,18 +152,5 @@ if (
     };
 
     writeFileSync(file, JSON.stringify(evidence, null, 2) + "\n");
-  } else if (command === "verify" && file) {
-    const producer = JSON.parse(readFileSync(process.argv[4]!, "utf8")) as Producer;
-    process.exitCode = acceptsEvidence(
-      JSON.parse(readFileSync(file, "utf8")),
-      {
-        sha: process.env["VALIDATION_SHA"] ?? "",
-        identity: validationIdentity(),
-      },
-      producer,
-    )
-      ? 0
-      : 1;
-  } else
-    throw new Error("Use identity, record <file> or verify <evidence> <API producer metadata>");
+  } else throw new Error("Use identity or record <file>");
 }

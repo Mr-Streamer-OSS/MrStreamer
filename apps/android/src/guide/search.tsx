@@ -92,14 +92,7 @@ export function GuideSearchScreen() {
   const now = Date.now();
 
   // Up to 20 programmes on now or later: those on now first, then by start.
-  const found = (value?.found ?? [])
-    .filter((f) => f.programme.stop > now)
-    .sort(
-      (a, b) =>
-        Number(b.programme.start <= now) - Number(a.programme.start <= now) ||
-        a.programme.start - b.programme.start,
-    )
-    .slice(0, 20);
+  const found = (value?.found ?? []).filter((f) => f.programme.stop > now);
 
   // Refill the bounded result set when one of the shown programmes ends.
   const nextEnd = value?.found.length
@@ -374,12 +367,6 @@ function retain(value: ProgrammeSearch, previous: ProgrammeSearch | null): Progr
 
   return {
     ...value,
-    found: [...merged.values()]
-      .sort(
-        (a, b) =>
-          Number(b.programme.start <= now) - Number(a.programme.start <= now) ||
-          a.programme.start - b.programme.start,
-      )
-      .slice(0, 20),
+    found: [...merged.values()].sort((a, b) => a.programme.start - b.programme.start).slice(0, 20),
   };
 }

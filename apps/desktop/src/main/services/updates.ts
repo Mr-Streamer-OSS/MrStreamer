@@ -501,7 +501,7 @@ function make(deps: UpdatesDeps & DirectUpdates) {
 
     return {
       status,
-      check: Effect.as(runCheck(true), undefined).pipe(Effect.andThen(status)),
+      check: Effect.andThen(runCheck(true), status),
 
       setChannel: (next: Channel) =>
         Effect.gen(function* () {

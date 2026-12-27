@@ -78,24 +78,18 @@ export const collectionsStoreLayer: Layer.Layer<CollectionsStore, never, Databas
   Effect.gen(function* () {
     const opened = yield* Database;
 
-    if ("failure" in opened)
-      return {
-        erase: () => unavailable(opened.failure),
-        read: unavailable(opened.failure),
-        change: () => unavailable(opened.failure),
-      };
+    if ("failure" in opened) return closed(unavailable(opened.failure));
 
     return yield* attempt(() => storeOn(opened.db)).pipe(
-      Effect.catch((failure) =>
-        Effect.succeed({
-          erase: () => Effect.fail(failure),
-          read: Effect.fail(failure),
-          change: () => Effect.fail(failure),
-        }),
-      ),
+      Effect.catch((failure) => Effect.succeed(closed(Effect.fail(failure)))),
     );
   }),
 );
+
+/** A store whose every call fails, for when the database can't open or be read. */
+function closed(failure: Effect.Effect<never, Failed>): CollectionsStore["Service"] {
+  return { erase: () => failure, read: failure, change: () => failure };
+}
 
 function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
   db.exec(`
@@ -280,7 +274,7 @@ function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
               )
                 throw new Failed({ error: { kind: "list-name-taken" } });
 
-              if (change.kind === "create")
+              if (change.kind === "create") {
                 db.prepare("insert into personal_collections values (?, ?, ?)").run(
                   change.id,
                   name,
@@ -292,16 +286,16 @@ function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
                       .get()?.["next"],
                   ),
                 );
-
-              if (change.kind === "create")
                 db.prepare("insert into collection_receipts values (?)").run(change.id);
-              else
+
+                if (change.rules) saveRules(change.id, change.rules);
+              } else {
                 db.prepare("update personal_collections set name = ? where id = ?").run(
                   name,
                   change.id,
                 );
+              }
 
-              if (change.kind === "create" && change.rules) saveRules(change.id, change.rules);
               break;
             }
 
@@ -333,9 +327,6 @@ function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
 
             case "member": {
               const title = change.title;
-
-              if (!title.account || !title.titleId || !TITLE_KINDS.includes(title.kind))
-                throw new Error("Invalid title identity.");
 
               if (change.present) {
                 anchor(title.account);
@@ -392,11 +383,14 @@ function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
   };
 }
 
-function exactOrder(before: readonly string[], after: readonly string[]): void {
+/** Fails with `list-changed` unless `after` names every one of `before` exactly once. */
+export function exactOrder(before: readonly string[], after: readonly string[]): void {
+  const known = new Set(before);
+
   if (
     before.length !== after.length ||
     new Set(after).size !== after.length ||
-    after.some((id) => !before.includes(id))
+    after.some((id) => !known.has(id))
   )
     throw new Failed({ error: { kind: "list-changed" } });
 }

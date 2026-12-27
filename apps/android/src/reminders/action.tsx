@@ -1,21 +1,22 @@
 import { providerRequired } from "../preview/session.ts";
 import { useState } from "react";
-import { Text, useWindowDimensions, View } from "react-native";
+import { Text, View } from "react-native";
 import type { Programme } from "@mrstreamer/contracts/guide";
 import { currentLanguage } from "@mrstreamer/core/i18n";
+import { Icon } from "../library/parts.tsx";
 import { useStore } from "../platform/store.ts";
-import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
+import { TextButton } from "../ui/dialog.tsx";
+import { colors, useLargeText } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import { nativeReminders, type Permission } from "./native.ts";
 import { reminderId } from "./rules.ts";
 import { cancelReminder, reminders, requestReminderAccess, saveReminder } from "./runtime.ts";
 import type { ChannelIdentity } from "../guide/routes.ts";
-import { Icon, Press, guideColors } from "../guide/ui.tsx";
+import { Press, guideColors } from "../guide/ui.tsx";
 
 // Paper A's reminder action on a programme: Remind me, outlined, in the actions row beside Watch
-// live once that is wired; once set it reads Reminder set on #262626 and pressing it cancels.
-// A refusal or failure is one line under the actions, with Allow when Android has a setting to
-// open.
+// live; once set it reads Reminder set on #262626 and pressing it cancels. A refusal or failure is
+// one line under the actions, with Allow when Android has a setting to open.
 
 /** Opens the Android setting `permission` names; a failure shows as `failed`. */
 export function Allow({
@@ -26,25 +27,17 @@ export function Allow({
   failed: (message: string) => void;
 }) {
   return (
-    <Press
+    <TextButton
+      label={t("Allow")}
+      strong
+      fontSize={15}
+      clipRipple
       onPress={() => {
         void nativeReminders()
           .openSetting(permission.missing)
           .catch(() => failed(t("Couldn't update reminders. Try again.")));
       }}
-      style={{
-        minHeight: 48,
-        flexShrink: 0,
-        justifyContent: "center",
-        paddingHorizontal: 12,
-        borderRadius: 24,
-        overflow: "hidden",
-      }}
-    >
-      <Text style={{ color: colors.text, fontSize: 15, lineHeight: 18, fontWeight: "700" }}>
-        {t("Allow")}
-      </Text>
-    </Press>
+    />
   );
 }
 
@@ -76,7 +69,7 @@ export function ReminderAction({
   inset: number;
 }) {
   const state = useStore(reminders);
-  const stacked = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
+  const stacked = useLargeText();
   const id = reminderId(identity, programme.start);
 
   const saved = state.rows.some(

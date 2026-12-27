@@ -108,10 +108,7 @@ export function useKeptScroll(
     return () => {
       element.removeEventListener("scroll", onScroll);
 
-      if (frame !== 0) {
-        cancelAnimationFrame(frame);
-        frame = 0;
-      }
+      if (frame !== 0) cancelAnimationFrame(frame);
 
       if (dirty && !restoring.current && element.isConnected) top.current = element.scrollTop;
       latest.current?.keep(top.current);

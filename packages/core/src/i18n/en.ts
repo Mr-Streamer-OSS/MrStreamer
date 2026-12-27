@@ -745,6 +745,8 @@ export const en = {
   "Move down, or to the bottom with Shift": "Move down, or to the bottom with Shift",
   "{name}, {position} of {count}": "{name}, {position} of {count}",
   "Couldn't save the order.": "Couldn't save the order.",
+  "Couldn't save favourite.": "Couldn't save favourite.",
+  "Couldn't save quality.": "Couldn't save quality.",
   "Option with Up or Down moves the selected row": "Option with Up or Down moves the selected row",
   "Alt with Up or Down moves the selected row": "Alt with Up or Down moves the selected row",
   "Reorder (R)": "Reorder (R)",
@@ -2121,4 +2123,13 @@ export const en = {
   "You're {name} · Default is Main": "You're {name} · Default is Main",
   "settings.search.profiles":
     "people person viewer viewers kids children pin picture avatar main household",
+  "Couldn't go back.": "Couldn't go back.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "Removed {count} of {total}. Couldn't remove the rest.",
+    other: "Removed {count} of {total}. Couldn't remove the rest.",
+  },
+  "Watchlist couldn't be read.": "Watchlist couldn't be read.",
+  "Later programmes couldn't be read.": "Later programmes couldn't be read.",
+  "Couldn't reload your favourites.": "Couldn't reload your favourites.",
+  "Couldn't reload this list.": "Couldn't reload this list.",
 } as const satisfies Readonly<Record<string, string | Plural>>;

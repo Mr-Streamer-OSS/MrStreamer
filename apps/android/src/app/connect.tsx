@@ -22,14 +22,6 @@ export default function Connect() {
   const [hasDownloads, setHasDownloads] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const retryingRef = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
   useEffect(() => {
     let disposed = false;
     let cleanup: (() => void) | undefined;
@@ -69,11 +61,9 @@ export default function Connect() {
       await sources.restore();
     } finally {
       retryingRef.current = false;
-
-      if (mounted.current) setRetrying(false);
+      setRetrying(false);
     }
 
-    if (!mounted.current) return;
     const next = sources.state.get();
 
     if (next.kind === "failed")

@@ -25,9 +25,10 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { sources } from "../bootstrap/sources.ts";
+import { Icon } from "../library/parts.tsx";
 import { t as liveText } from "../live/copy.ts";
 import { IconButton } from "../ui/icon-button.tsx";
-import { LARGE_TEXT_SCALE } from "../ui/theme.ts";
+import { useLargeText } from "../ui/theme.ts";
 import { discover } from "../live/discovery.ts";
 import { destinationIn, useOpenShared } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
@@ -42,7 +43,7 @@ import { BESIDE, param, programmeHref, scheduleHref, type ChannelIdentity } from
 import { catalogueFailures, retryGuideChannels, guide, useGuideStatus } from "./runtime.ts";
 import { ProgrammeDetails } from "./schedule-screen.tsx";
 import { t as guideText } from "./strings.ts";
-import { Button, Icon, OutOfDate, Press, Still, guideColors, text } from "./ui.tsx";
+import { Button, OutOfDate, Press, Still, guideColors, text } from "./ui.tsx";
 
 const HALF = 30 * 60_000;
 const QUARTER = HALF / 2;
@@ -276,7 +277,6 @@ function GuideGridView({
   }, [chosen, offset, last]);
   const [strip, setStrip] = useState(240);
   const [visible, setVisible] = useState<readonly string[]>([]);
-  const scroll = useRef(place.scroll);
   const list = useRef<FlatList<GridChannel>>(null);
 
   const viewability = useRef(({ viewableItems }: { viewableItems: { item: GridChannel }[] }) =>
@@ -304,12 +304,12 @@ function GuideGridView({
 
   // Each country keeps its own scroll, restored on a country change and on layout (rotation, resizing).
   const restore = () =>
-    list.current?.scrollToOffset({ offset: scroll.current.get(country) ?? 0, animated: false });
+    list.current?.scrollToOffset({ offset: place.scroll.get(country) ?? 0, animated: false });
 
   useEffect(() => {
     restore();
   }, [country]);
-  const large = fontScale >= LARGE_TEXT_SCALE;
+  const large = useLargeText();
   const day = localDay(chosen ?? now);
   const span = (large ? 45 : width >= BESIDE ? 120 : 60) * 60_000;
   const latest = day.until - day.from - span;
@@ -537,7 +537,7 @@ function GuideGridView({
         windowSize={3}
         onViewableItemsChanged={viewability}
         viewabilityConfig={{ itemVisiblePercentThreshold: 1 }}
-        onScroll={(e) => scroll.current.set(country, e.nativeEvent.contentOffset.y)}
+        onScroll={(e) => place.scroll.set(country, e.nativeEvent.contentOffset.y)}
         scrollEventThrottle={100}
         onLayout={restore}
         // Live's body already pads the bottom inset; a pushed grid pads its own.
@@ -657,7 +657,7 @@ function Target({
   onPress: () => void;
   box?: number;
 }) {
-  const { fontScale } = useWindowDimensions();
+  const large = useLargeText();
 
   return (
     <Press
@@ -672,7 +672,7 @@ function Target({
         overflow: "hidden",
       }}
     >
-      <Icon name={icon} size={fontScale >= LARGE_TEXT_SCALE ? 32 : 24} />
+      <Icon name={icon} size={large ? 32 : 24} />
     </Press>
   );
 }

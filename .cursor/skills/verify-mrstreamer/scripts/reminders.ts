@@ -1,11 +1,6 @@
-// Programme reminders through the built window, on the real clock, with a fake guide of
-// three-minute programmes so one comes due within the run. Remind me is pressed from the guide
-// grid's details with the keyboard, from a list's schedule line and from a programme in Search;
-// the bell in Live TV's header lists them; a second press and the list's cross cancel. A write
-// that fails, as reminders.json turned into a folder makes it, says so and changes nothing, and
-// the same press works once it can. After a restart the bell still lists them. At its start the
-// window's notice shows, and its Watch plays the channel on one provider connection. The rest of
-// a day and Search use a channel without catch-up, whose day starts at now.
+// Programme reminders through the built window on the real clock (three-minute fake guide
+// programmes so one comes due within the run): setting, cancelling, write failure, restart and
+// due notice. See features/live-tv/search-reminders.md.
 import { mkdir, readFile, rename, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { byText, expect } from "./helpers.ts";

@@ -114,11 +114,6 @@ export function startSubtitles(
 
         void prune();
       },
-      remove(key) {
-        const file = fileOf(key);
-
-        if (file.exists) file.delete();
-      },
     },
     languages() {
       const text = mediaPersistence.read().text;

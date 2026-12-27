@@ -19,7 +19,6 @@ import type { ProfileAdmission } from "./services/profiles.ts";
 import type { Type } from "arktype";
 import { ipcMain, type WebContents } from "electron";
 import { type } from "arktype";
-import type { Result } from "@mrstreamer/contracts/errors";
 import {
   ipcInputs,
   PaneIntent,
@@ -28,6 +27,7 @@ import {
   type IpcInput,
   type IpcMethod,
   type IpcOutput,
+  type IpcReply,
 } from "@mrstreamer/contracts/ipc";
 import { Diagnostics, outcomeOf } from "@mrstreamer/core/diagnostics";
 import { Failed } from "@mrstreamer/core/failure";
@@ -133,7 +133,7 @@ export function registerIpc(
     let validate: Type<IpcInput<IpcMethod>> | null = null;
 
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Electron supplies untyped arguments; the method input schema validates raw before dispatch.
-    ipcMain.handle(method, async (event, raw: unknown): Promise<Result<unknown>> => {
+    ipcMain.handle(method, async (event, raw: unknown): Promise<IpcReply<unknown>> => {
       // Electron gives no frame once the one that sent the call has navigated or gone.
       const from = event.senderFrame;
 
@@ -179,10 +179,10 @@ export function registerIpc(
       const frame = `${from.processId}:${from.routingId}`;
 
       if (method === "guide.cancelSearch") {
-        const request = ipcInputs["guide.cancelSearch"]()(input);
-
-        if (!(request instanceof type.errors))
-          pending.get(event.sender)?.get(requestKey(frame, request))?.abort();
+        pending
+          .get(event.sender)
+          ?.get(requestKey(frame, input as IpcInput<"guide.cancelSearch">))
+          ?.abort();
 
         return { ok: true, value: null };
       }
@@ -190,32 +190,28 @@ export function registerIpc(
       let owned: ReturnType<typeof track> | undefined;
 
       if (
-        (method === "guide.search" ||
-          method === "guide.searchList" ||
-          method === "guide.searchPage") &&
-        type.keywords.object.root.allows(input) &&
-        "request" in input &&
-        input.request !== undefined
+        method === "guide.search" ||
+        method === "guide.searchList" ||
+        method === "guide.searchPage"
       ) {
-        const request = ipcInputs["guide.cancelSearch"]()(input.request);
+        const { request } = input as IpcInput<
+          "guide.search" | "guide.searchList" | "guide.searchPage"
+        >;
 
-        if (request instanceof type.errors)
-          return {
-            ok: false,
-            error: { kind: "invalid-input", detail: "Search needs the main frame." },
-          };
-        const key = requestKey(frame, request);
-        const requests = pending.get(event.sender);
+        if (request !== undefined) {
+          const key = requestKey(frame, request);
+          const requests = pending.get(event.sender);
 
-        if (requests?.has(key) || (requests?.size ?? 0) >= 256)
-          return {
-            ok: false,
-            error: {
-              kind: "invalid-input",
-              detail: "Search request already active or limit reached.",
-            },
-          };
-        owned = track(event.sender, key);
+          if (requests?.has(key) || (requests?.size ?? 0) >= 256)
+            return {
+              ok: false,
+              error: {
+                kind: "invalid-input",
+                detail: "Search request already active or limit reached.",
+              },
+            };
+          owned = track(event.sender, key);
+        }
       }
 
       let work = Effect.gen(function* () {
@@ -303,7 +299,10 @@ export function registerIpc(
         ),
       ).finally(() => owned?.done());
 
-      if (Exit.isSuccess(exit)) return { ok: true, value: exit.value };
+      if (Exit.isSuccess(exit))
+        return method === "library.browse"
+          ? { ok: true, json: JSON.stringify(exit.value) }
+          : { ok: true, value: exit.value };
       const failed = Cause.findErrorOption(exit.cause);
 
       if (failed._tag === "Some") return { ok: false, error: failed.value.error };

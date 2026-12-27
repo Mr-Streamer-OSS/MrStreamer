@@ -121,10 +121,36 @@ export interface OutputDeps {
 export type ListPlace = (signal: AbortSignal) => Promise<ScreenRect | null>;
 
 /** What the receiver may show about what it plays. */
-export interface Shown {
+interface Shown {
   readonly name: string;
   readonly detail?: string | null | undefined;
   readonly artworkUrl?: string | null | undefined;
+}
+
+/** How `playChannel` plays a channel on the receiver. */
+interface ChannelPlay {
+  readonly measurement?: string | undefined;
+  readonly owner?: ActiveProfile | undefined;
+  readonly variants: readonly string[];
+  readonly audio?: number | null;
+  readonly audioLanguage?: string | null;
+  readonly savedAudio?: TrackChoice | null;
+  readonly shown: Shown;
+  /** The turn it was asked under (`PlaybackCoordination.begin`): it plays nothing once another began. */
+  readonly turn?: number | undefined;
+}
+
+/** How `playTitle` plays an opened title on the receiver. */
+interface TitlePlay {
+  readonly position: number;
+  readonly audio: number | null;
+  readonly subtitle: number | null;
+  readonly paused?: boolean | undefined;
+  readonly shown: Shown;
+  readonly measurement?: string | undefined;
+  /** A failed request before this load has a physical observer; fixed category and optional diagnostic facts only. */
+  readonly onPreloadFailure?:
+    ((failure: AnalyticsFailure, diagnostic?: PlaybackDiagnostic) => void) | undefined;
 }
 
 interface OutputAdmission {
@@ -203,20 +229,7 @@ export class Output extends Context.Service<
      * Plays a channel on the connected receiver, in place of what it had and of what was open
      * here. `variants` are the channel's streams to try, as for `Playback.open`.
      */
-    playChannel(
-      channel: OwnedId,
-      options: {
-        readonly measurement?: string | undefined;
-        readonly owner?: ActiveProfile | undefined;
-        readonly variants: readonly string[];
-        readonly audio?: number | null;
-        readonly audioLanguage?: string | null;
-        readonly savedAudio?: TrackChoice | null;
-        readonly shown: Shown;
-        /** The turn it was asked under (`PlaybackCoordination.begin`): it plays nothing once another began. */
-        readonly turn?: number | undefined;
-      },
-    ): Effect.Effect<RemoteMedia, Failed>;
+    playChannel(channel: OwnedId, options: ChannelPlay): Effect.Effect<RemoteMedia, Failed>;
     /**
      * Opens a movie or episode for the connected receiver from its provider file, in place of
      * what was open here, and says what it holds. Nothing plays until `playTitle`. `since` is
@@ -232,20 +245,7 @@ export class Output extends Context.Service<
       asked?: Asked & { readonly measurement?: string | undefined },
     ): Effect.Effect<RemoteTitle, Failed>;
     /** Plays an opened title on the receiver from `position` seconds with these tracks. */
-    playTitle(
-      sessionId: string,
-      options: {
-        readonly position: number;
-        readonly audio: number | null;
-        readonly subtitle: number | null;
-        readonly paused?: boolean | undefined;
-        readonly shown: Shown;
-        readonly measurement?: string | undefined;
-        /** A failed request before this load has a physical observer; fixed category and optional diagnostic facts only. */
-        readonly onPreloadFailure?:
-          ((failure: AnalyticsFailure, diagnostic?: PlaybackDiagnostic) => void) | undefined;
-      },
-    ): Effect.Effect<RemoteMedia, Failed>;
+    playTitle(sessionId: string, options: TitlePlay): Effect.Effect<RemoteMedia, Failed>;
     /** Tells the receiver. Does nothing when `generation` is no longer what it plays. */
     command(generation: number, command: RemoteCommand): Effect.Effect<void, Failed>;
     setVolume(volume: {
@@ -1059,19 +1059,7 @@ function make(deps: OutputDeps) {
         ),
       ),
 
-      playChannel: (
-        channel: OwnedId,
-        options: {
-          readonly measurement?: string | undefined;
-          readonly owner?: ActiveProfile | undefined;
-          readonly variants: readonly string[];
-          readonly audio?: number | null;
-          readonly audioLanguage?: string | null;
-          readonly savedAudio?: TrackChoice | null;
-          readonly shown: Shown;
-          readonly turn?: number | undefined;
-        },
-      ) =>
+      playChannel: (channel: OwnedId, options: ChannelPlay) =>
         one(
           Effect.gen(function* () {
             const connection = yield* receiver;
@@ -1170,19 +1158,7 @@ function make(deps: OutputDeps) {
         );
       },
 
-      playTitle: (
-        sessionId: string,
-        options: {
-          readonly position: number;
-          readonly audio: number | null;
-          readonly subtitle: number | null;
-          readonly paused?: boolean | undefined;
-          readonly shown: Shown;
-          readonly measurement?: string | undefined;
-          readonly onPreloadFailure?:
-            ((failure: AnalyticsFailure, diagnostic?: PlaybackDiagnostic) => void) | undefined;
-        },
-      ) => {
+      playTitle: (sessionId: string, options: TitlePlay) => {
         const request = ++titleLoadRequest;
         const turn = opened.get(sessionId)?.turn;
 
@@ -1300,9 +1276,7 @@ function make(deps: OutputDeps) {
           if (!connection?.volume) return Effect.void;
 
           return told(() =>
-            connection.setVolume({
-              ...defined({ level: volume.level, muted: volume.muted }),
-            }),
+            connection.setVolume(defined({ level: volume.level, muted: volume.muted })),
           );
         }),
 

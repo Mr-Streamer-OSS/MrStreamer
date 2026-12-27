@@ -30,6 +30,7 @@ import { defined } from "../defined.ts";
 import { normalize, searchWords } from "../text.ts";
 import {
   eachMatch,
+  type FirstFound,
   type GuideIndex,
   type GuideSearching,
   type IndexedChannel,
@@ -387,15 +388,7 @@ export async function searchAt(
       signal,
     );
 
-    for (const { channel, programme } of found) {
-      const shownOn = keys.get(channel);
-
-      if (shownOn)
-        matches.push({
-          channel: shownOn,
-          programme: scoped(programme, { part, channel: part.index.channel(channel)! }),
-        });
-    }
+    matches.push(...programmeMatches(found, keys, part));
   }
 
   const onNow = (match: ProgrammeMatch) => (match.programme.start <= at ? 0 : 1);
@@ -403,6 +396,26 @@ export async function searchAt(
   return matches
     .sort((a, b) => onNow(a) - onNow(b) || a.programme.start - b.programme.start)
     .slice(0, SEARCH_LIMIT);
+}
+
+function programmeMatches(
+  found: FirstFound,
+  keys: ReadonlyMap<number, LiveChannel>,
+  part: GuidePart,
+): ProgrammeMatch[] {
+  const matches: ProgrammeMatch[] = [];
+
+  for (const { channel, programme } of found) {
+    const shownOn = keys.get(channel);
+
+    if (shownOn)
+      matches.push({
+        channel: shownOn,
+        programme: scoped(programme, { part, channel: part.index.channel(channel)! }),
+      });
+  }
+
+  return matches;
 }
 
 /**
@@ -855,15 +868,7 @@ export async function searchPageAt(
       signal,
     );
 
-    for (const { channel, programme } of found) {
-      const shownOn = keys.get(channel);
-
-      if (shownOn)
-        matches.push({
-          channel: shownOn,
-          programme: scoped(programme, { part, channel: part.index.channel(channel)! }),
-        });
-    }
+    matches.push(...programmeMatches(found, keys, part));
   }
 
   matches.sort((a, b) => a.programme.start - b.programme.start || byId(a.channel.id, b.channel.id));

@@ -1475,8 +1475,14 @@ export interface IpcEvents {
 
 export type IpcEvent = keyof IpcEvents;
 
+/**
+ * A result as it crosses to the page. Electron copies a value object by object, twice on the way,
+ * so one with a whole channel list crosses as its JSON text instead.
+ */
+export type IpcReply<T> = Result<T> | { readonly ok: true; readonly json: string };
+
 /** The API the preload script exposes as `window.mrStreamer`. */
 export interface BridgeApi {
-  invoke<M extends IpcMethod>(method: M, ...args: IpcArgs<M>): Promise<Result<IpcOutput<M>>>;
+  invoke<M extends IpcMethod>(method: M, ...args: IpcArgs<M>): Promise<IpcReply<IpcOutput<M>>>;
   on<E extends IpcEvent>(event: E, listener: (payload: IpcEvents[E]) => void): () => void;
 }

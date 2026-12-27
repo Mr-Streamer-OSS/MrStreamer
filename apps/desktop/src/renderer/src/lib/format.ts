@@ -1,6 +1,7 @@
 import type { Programme } from "@mrstreamer/contracts/guide";
 import type { Category, LiveChannel } from "@mrstreamer/contracts/library";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
+import { DAY_MS } from "@mrstreamer/core/catchup";
 import { formatDate, t } from "@mrstreamer/core/i18n";
 import { minutesLeft } from "@mrstreamer/core/viewing/continue";
 import type { StreamInfo } from "../player/engine.ts";
@@ -67,19 +68,14 @@ export function techLine(info: StreamInfo | null): string {
 
 /** "21:00", or "Tomorrow 06:00" when it's after today. */
 export function clockTime(at: number, now: number): string {
-  const dayOf = (moment: number) => new Date(moment).setHours(0, 0, 0, 0);
   const time = formatDate(at, "time");
 
-  return dayOf(at) > dayOf(now) ? t("Tomorrow {time}", { time }) : time;
+  return startOfDay(at) > startOfDay(now) ? t("Tomorrow {time}", { time }) : time;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /** How many days `at` is after today, by the calendar: -1 for any time yesterday. */
-function daysFrom(now: number, at: number): number {
-  const dayOf = (moment: number) => new Date(moment).setHours(0, 0, 0, 0);
-
-  return Math.round((dayOf(at) - dayOf(now)) / DAY_MS);
+export function daysFrom(now: number, at: number): number {
+  return Math.round((startOfDay(at) - startOfDay(now)) / DAY_MS);
 }
 
 /** "2 Oct" */
@@ -131,6 +127,11 @@ export function dayTime(at: number, now: number): string {
   });
 }
 
+/** The midnight that starts the day of `at`. */
+export function startOfDay(at: number): number {
+  return new Date(at).setHours(0, 0, 0, 0);
+}
+
 /** The midnight that ends the day of `at`. */
 export function endOfDay(at: number): number {
   return new Date(at).setHours(24, 0, 0, 0);
@@ -147,5 +148,3 @@ export function progressOf(programme: Pick<Programme, "start" | "stop">, now: nu
 
   return length > 0 ? Math.min(1, Math.max(0, (now - programme.start) / length)) : 0;
 }
-
-export { minutesLeft };

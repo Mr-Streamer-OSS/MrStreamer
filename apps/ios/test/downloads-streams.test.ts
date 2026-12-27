@@ -239,7 +239,6 @@ describe("downloads", { timeout: 30_000 }, () => {
           close: () => undefined,
           closed: () => ended,
           failure: () => null,
-          trace: () => [],
           addListener: () => ({ remove: () => undefined }),
         },
       });

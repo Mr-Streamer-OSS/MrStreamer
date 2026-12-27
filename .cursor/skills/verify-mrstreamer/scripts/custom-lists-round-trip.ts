@@ -1,13 +1,6 @@
 import { type as arkType } from "arktype";
-// The prior stable release and this build on one profile, each driven through its own window.
-// This build makes a list holding channels of two subscriptions and chooses it in Live TV. The
-// prior release, which knows nothing of lists, starts on the same profile: it shows its own
-// choice, records its own favourite, removes the second subscription with Also delete, adds the
-// same account again and records a watch and a favourite of it. This build starts again: the
-// list is chosen still, the first account's channels are in it as they were, nothing of the
-// erased account comes back however much the prior release recorded for it since, the prior
-// release's viewing shows, and a channel of the account added again goes in the list anew.
-//
+// Round-trip of custom channel lists between this build and the prior stable release on one
+// profile. See features/live-tv/custom-lists.md.
 // What the database holds between the runs is read, never written, as diagnostics apart from
 // the user paths: the anchors and channels of each account, and the remembered choice.
 import { createHash } from "node:crypto";

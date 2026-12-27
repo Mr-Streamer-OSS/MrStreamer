@@ -193,11 +193,9 @@ let listedFrom: { readonly window: BrowserWindow; readonly page: Rectangle } | n
 const FULL_SCREEN_MS = 2000;
 
 /**
- * How long the system's list waits after the window arrived in full screen. As macOS finishes
- * the change of Space it gives the window's app the front once more, and takes it from the helper
- * when that has just opened the list, which then closes by itself. On one Mac that happened to
- * lists opened up to 63 ms after `enter-full-screen` and to none from 65 ms on. The system names
- * no event for it, so this is that time with room to spare.
+ * How long the system's list waits after the window arrived in full screen. macOS takes the front
+ * back from the helper shortly after full screen finishes, with no event for it, so this waits
+ * with room to spare.
  */
 const FULL_SCREEN_SETTLE_MS = 250;
 
@@ -232,9 +230,7 @@ function putAway(window: BrowserWindow): void {
  * Brings the window back, or opens it again: a second launch of the app, and the tray, ask for it.
  * Set once the app started.
  */
-let reopen = () => {
-  if (mainWindow) bringBack(mainWindow);
-};
+let reopen = () => {};
 
 /**
  * Whether the app stays, without a window, as Windows and Linux close their last: while a
@@ -1070,7 +1066,7 @@ async function start(): Promise<void> {
     onDemand.detailsChanged,
     "ondemand.detailsChanged",
     (title) => title,
-    (title, viewer) => (viewer.allows({ ...title, kind: title.kind }) ? title : null),
+    (title, viewer) => (viewer.allows(title) ? title : null),
   );
   forward(guide.changes, "guide.updated", () => null);
   const profileEventsAcquired = await runtime.runPromise(Deferred.make<void>());
@@ -1931,8 +1927,6 @@ async function start(): Promise<void> {
     if (!mainWindow) mainWindow = open(true);
     else showWindow();
     const window = mainWindow;
-
-    if (!window) return;
     const ask = () => emit(window.webContents, "window.leaveAsked", null);
 
     if (window.webContents.isLoading()) window.webContents.once("did-finish-load", ask);

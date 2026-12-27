@@ -80,8 +80,8 @@ export function SeriesDownload({
   const eligible = titles.filter(
     (_, index) =>
       !files[index] ||
-      files[index]?.status.kind === "failed" ||
-      files[index]?.status.kind === "missing",
+      files[index].status.kind === "failed" ||
+      files[index].status.kind === "missing",
   );
 
   const [busy, setBusy] = useState(false);
@@ -112,17 +112,29 @@ export function SeriesDownload({
     setBusy(true);
     setError(null);
     const selectedScope = life.current.revision;
+    const stale = () => !life.current.mounted || life.current.revision !== selectedScope;
     let added = 0;
     let skippedComplete = 0;
     let skippedQueued = 0;
     let attempted = 0;
     const failures: Result["failures"][number][] = [];
 
+    const report = () => {
+      if (!stale())
+        setResult({
+          revision: selectedScope,
+          added,
+          attempted,
+          complete: skippedComplete,
+          queued: skippedQueued,
+          failures: [...failures],
+        });
+    };
+
     // Read at confirmation and again between calls. Download events can change the queue while
     // a previous file is being resolved. A submitted call may finish after this view unmounts.
     for (const title of selected) {
-      if (!life.current.mounted || life.current.disabled || life.current.revision !== selectedScope)
-        break;
+      if (stale()) break;
       const current = downloadOf(client.getQueryData(downloadsQuery().queryKey), title);
 
       if (current?.status.kind === "complete") {
@@ -144,12 +156,7 @@ export function SeriesDownload({
           if (current?.status.kind === "missing")
             await call("downloads.remove", { id: current.id });
 
-          if (
-            !life.current.mounted ||
-            life.current.disabled ||
-            life.current.revision !== selectedScope
-          )
-            break;
+          if (stale()) break;
           await call("downloads.add", { title });
         }
 
@@ -158,29 +165,13 @@ export function SeriesDownload({
         failures.push({ title, reason: describeError(appError(cause)) });
       }
 
-      if (life.current.mounted && life.current.revision === selectedScope)
-        setResult({
-          revision: selectedScope,
-          added,
-          attempted,
-          complete: skippedComplete,
-          queued: skippedQueued,
-          failures: [...failures],
-        });
+      report();
     }
 
     life.current.busy = false;
+    report();
 
     if (life.current.mounted) {
-      if (life.current.revision === selectedScope)
-        setResult({
-          revision: selectedScope,
-          added,
-          attempted,
-          complete: skippedComplete,
-          queued: skippedQueued,
-          failures,
-        });
       setBusy(false);
       // Also reconcile a successful answer if an event was missed while the list first loaded.
       void client.invalidateQueries({ queryKey: downloadsQuery().queryKey });

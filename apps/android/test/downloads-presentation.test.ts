@@ -7,7 +7,7 @@ import {
   sheetChoices,
   trailingChoice,
 } from "../src/downloads/presentation.ts";
-import { downloadPresentationRegistry } from "../src/library/intents.ts";
+import { adapterRegistry, type DownloadPresentationAdapter } from "../src/library/intents.ts";
 import type { DownloadRow } from "../src/downloads/state.ts";
 
 const GB = 1e9;
@@ -157,7 +157,7 @@ it("presents only the exact episode file and dispatches its state action", () =>
 });
 
 it("keeps the successor presentation adapter when an older registration cleans up", () => {
-  const registry = downloadPresentationRegistry();
+  const registry = adapterRegistry<DownloadPresentationAdapter>();
   const adapter = { read: () => undefined, snapshot: () => "", subscribe: () => () => {} };
   const first = registry.register(adapter);
   const successor = { ...adapter };

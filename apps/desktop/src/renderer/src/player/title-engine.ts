@@ -452,11 +452,7 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
       return value === "copy" || value === "convert" || value === "none" ? value : undefined;
     };
 
-    const videoDelivery = delivered("x-title-video");
-    const audioDelivery = delivered("x-title-audio");
-    delivery = {
-      ...defined({ video: videoDelivery, audio: audioDelivery }),
-    };
+    delivery = defined({ video: delivered("x-title-video"), audio: delivered("x-title-audio") });
     const pictureStart = Number(response.headers.get("x-start")) || 0;
 
     const reader = response.body.getReader();

@@ -96,7 +96,6 @@ async function readStored(path: string): Promise<Stored | null> {
 
   if (
     parsed instanceof type.errors ||
-    data === null ||
     !type.keywords.object.root.allows(data) ||
     Array.isArray(data)
   )
@@ -442,10 +441,7 @@ function make(dataDir: string, usage: UsageObservers | undefined, profileId: str
       interfaceLanguage: one.withPermits(1)(Effect.map(stored, (file) => file.interfaceLanguage)),
       setInterfaceLanguage: (choice: LanguageChoice) =>
         Effect.asVoid(change((previous) => ({ ...previous, interfaceLanguage: choice }))),
-      ofSubscription: (subscriptionId: string) =>
-        whileSaved(subscriptionId, (subscription) =>
-          subscription.original ? Effect.map(stored, ofOriginal) : ofAdded(subscription),
-        ),
+      ofSubscription: (subscriptionId: string) => whileSaved(subscriptionId, leftAt),
       updateSubscription: (subscriptionId: string, asked: Partial<SubscriptionPreferences>) => {
         // A patch from a window keeps keys its schema doesn't declare. The original's keys share
         // the file with every other setting, so only a subscription's own keys are taken.

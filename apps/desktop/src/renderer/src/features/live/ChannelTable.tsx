@@ -9,16 +9,9 @@
 //   A search shows the same rows for the channels it found, with what matched underlined: the
 // name, the programme on now, or a later one, which then stands where what's next does, in white
 // and at every width. The rest of the day opens on that programme.
-//   While the favourites, or a list of the viewer's, are being put in another order, the same rows
-// stand in the order being made. Each has an Up and a Down button where its star and its arrows
-// were, and plays nothing. One row holds the focus, the one the keys move, and keeps it wherever
-// it goes: its row stays in the page while the list draws only the rows in view.
-//   Beside its star, a row's lists button opens the viewer's lists, each ticked where it holds
-// the channel. A list's channels its subscription no longer lists follow the others, dimmed.
-//   Then its options (Paper A5): the viewer's own name and number for it, hiding it from lists,
-// the fallback channels to try when it doesn't play, the sound and subtitles kept for it, and
-// Restore channel. A renamed channel says the provider's name and number under its own. A kids
-// profile has no options: the main process refuses them its channel choices.
+//   Reordering uses the same rows (see ./reorder.ts); one row holds the focus, the one the keys
+// move, and keeps it wherever it goes while the list draws only the rows in view. Row menus cover
+// custom lists and channel options; a kids profile has no options, as main refuses channel choices.
 import { Popover } from "@base-ui/react/popover";
 import {
   queryOptions,
@@ -81,7 +74,7 @@ import { useNow } from "../../lib/clock.ts";
 import { clockTime, endOfDay, pastTime, progressOf, timeLeft } from "../../lib/format.ts";
 import { useOutput } from "../../player/output.ts";
 import { qualitiesLine } from "../../lib/quality.ts";
-import { appError } from "../../lib/errors.ts";
+import { appError, describeError } from "../../lib/errors.ts";
 import { call } from "../../lib/ipc.ts";
 import {
   queries,
@@ -140,10 +133,10 @@ export interface TableLists {
  */
 export function ChannelTable({
   channels,
-  searchRows = null,
-  searchFocus = 0,
+  searchRows,
+  searchFocus,
   categories,
-  expandedCopies = new Set<string>(),
+  expandedCopies,
   onToggleCopies,
   onSelectSearch,
   selected,
@@ -153,9 +146,9 @@ export function ChannelTable({
   favourites,
   words,
   matches,
-  order = null,
-  lists = null,
-  unlisted = [],
+  order,
+  lists,
+  unlisted,
   onRemoveUnlisted,
   onWatch,
   onWatchArchive,
@@ -164,13 +157,13 @@ export function ChannelTable({
   restore,
 }: {
   channels: readonly LiveChannel[];
-  searchRows?: readonly SearchChannelRow[] | null;
+  searchRows: readonly SearchChannelRow[] | null;
   /** Changes when a result-navigation key explicitly asks the selected row to take focus. */
-  searchFocus?: number;
-  categories?: ReadonlyMap<string, Category>;
-  expandedCopies?: ReadonlySet<string>;
-  onToggleCopies?: (key: string) => void;
-  onSelectSearch?: (index: number) => void;
+  searchFocus: number;
+  categories: ReadonlyMap<string, Category>;
+  expandedCopies: ReadonlySet<string>;
+  onToggleCopies: (key: string) => void;
+  onSelectSearch: (index: number) => void;
   /**
    * The keyboard selection, or null while the pointer is in use. While `order` is set, the row
    * that holds the focus, whichever is in use.
@@ -188,12 +181,12 @@ export function ChannelTable({
   /** What that search found in each channel's programmes, by the channel's `ownedKey`. */
   matches: Readonly<Record<string, ListingMatch>>;
   /** Set while `channels` are the favourites, or a list of the viewer's, in an order being made. */
-  order?: TableOrder | null;
+  order: TableOrder | null;
   /** The viewer's lists for the rows' lists menus; none while an order is being made. */
-  lists?: TableLists | null;
+  lists: TableLists | null;
   /** A list's channels its saved subscription no longer lists, after the others. */
-  unlisted?: readonly UnlistedChannel[];
-  onRemoveUnlisted?: (member: string) => void;
+  unlisted: readonly UnlistedChannel[];
+  onRemoveUnlisted: (member: string) => void;
   onWatch: (channel: LiveChannel, index: number) => void;
   /** A programme of the channel's schedule that aired, to play from its catch-up archive. */
   onWatchArchive: (channel: LiveChannel, index: number, programme: Programme) => void;
@@ -258,8 +251,8 @@ export function ChannelTable({
 
   const rowActions = useMemo(
     () => ({
-      onToggleCopies: (groupKey: string) => callbacks.current.onToggleCopies?.(groupKey),
-      onSelectSearch: (index: number) => callbacks.current.onSelectSearch?.(index),
+      onToggleCopies: (groupKey: string) => callbacks.current.onToggleCopies(groupKey),
+      onSelectSearch: (index: number) => callbacks.current.onSelectSearch(index),
       onWatch: (channel: LiveChannel, index: number) => callbacks.current.onWatch(channel, index),
       onWatchArchive: (channel: LiveChannel, index: number, programme: Programme) =>
         callbacks.current.onWatchArchive(channel, index, programme),
@@ -435,7 +428,7 @@ export function ChannelTable({
           );
         })}
       </div>
-      <UnlistedRows channels={unlisted} onRemove={(member) => onRemoveUnlisted?.(member)} />
+      <UnlistedRows channels={unlisted} onRemove={onRemoveUnlisted} />
     </div>
   );
 }
@@ -1038,6 +1031,23 @@ function Schedule({
 
   return (
     <div className="rounded-b-lg bg-white/5 py-2 pr-4 pl-[17.5rem]">
+      {schedule.isError && (
+        <p role="alert" className="flex items-baseline gap-3 px-2 py-1.5 text-sm text-destructive">
+          <span>
+            {t("Later programmes couldn't be read.")} {describeError(appError(schedule.error))}
+          </span>
+          <button
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              void schedule.refetch();
+            }}
+            className="flex-none text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {t("Try again")}
+          </button>
+        </p>
+      )}
       {programmes.map((programme) => (
         <ScheduleLine
           key={programme.start}

@@ -454,20 +454,24 @@ struct LedgerFile {
     return put(data, at: url)
   }
 
-  private func prepared() throws -> URL {
-    guard var folder else { throw CocoaError(.fileNoSuchFile) }
+  private func prepared() throws {
+    guard let folder else { throw CocoaError(.fileNoSuchFile) }
+    try prepareDirectory(folder)
+  }
+
+  private func prepareDirectory(_ url: URL) throws {
+    var folder = url
     try FileManager.default.createDirectory(
       at: folder, withIntermediateDirectories: true,
       attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try folder.setResourceValues(values)
-    return folder
   }
 
   private func put(_ data: Data, at url: URL) -> Bool {
     do {
-      _ = try prepared()
+      try prepared()
       try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       return true
     } catch {
@@ -482,14 +486,8 @@ struct LedgerFile {
   func stage(_ token: String) -> URL? {
     guard Names.isAttempt(token), let stages else { return nil }
     do {
-      _ = try prepared()
-      var folder = stages
-      try FileManager.default.createDirectory(
-        at: folder, withIntermediateDirectories: true,
-        attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-      var values = URLResourceValues()
-      values.isExcludedFromBackup = true
-      try folder.setResourceValues(values)
+      try prepared()
+      try prepareDirectory(stages)
     } catch {
       return nil
     }

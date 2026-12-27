@@ -1,20 +1,9 @@
 import type { Json } from "../../../../packages/contracts/src/json.ts";
 import type { preflight } from "./control.ts";
-// The downloads scenario of `pnpm verify:desktop`: the built app, started three times on one
-// profile, driven through its window. It downloads a movie and an episode from their details,
-// gives a running download's connection to playback of the same subscription, cancels, retries
-// and deletes through the Downloads page, then plays a copy offline: seeking, changing its sound
-// track, leaving and resuming. The second start has the fake provider, TMDB and picture server
-// stopped; the subscription is removed there, and the third start plays both copies from the
-// Connect screen's Downloads with no subscription saved, then opens a copy whose file it removed
-// and returns to the page, which must say it is missing. Along the way the top bar's notice is read
-// as it says how the downloads stand, pressed with the pointer, Enter and Space, from a playing
-// title and Watch too, and laid out at 960 and 760 CSS px, where every page's name must still
-// fit. Main's outbound connections are recorded
-// by network-hook.cjs, the window's requests over CDP, and each local playback window must have
-// none but the window's own loopback proxy requests. It runs in the interface language it is
-// given, English unless asked for another, by starting the app on a system in that language:
-// what it looks for is the catalogue's text in it, so untranslated text fails the run.
+// `downloads`: online download, playback priority, offline playback, top-bar notices and missing
+// files across three starts on one profile. See features/downloads/desktop.md.
+// Runs in the given interface locale (default English); `network-hook.cjs` records main's outbound
+// connections and CDP records window requests so offline playback proves loopback-only traffic.
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -495,7 +484,7 @@ export async function runDownloads(
       "Retry from the details",
       `[...document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.includes(${JSON.stringify(t("Retry"))}))`,
     );
-    await online.wait(async () => provider!.fileRequests() > retried);
+    await online.wait(async () => provider.fileRequests() > retried);
     await online.key("Escape", 27);
 
     const held = provider.titles.movies.find((each) =>
@@ -661,7 +650,7 @@ export async function runDownloads(
     notices["focusAcrossFolds"] = focused;
     await online.click("Cancel the held download", inRow(heldId, t("Cancel")));
     await online.wait(
-      async () => provider!.activeStreams() === 0 && !(await online.exists(row(heldId))),
+      async () => provider.activeStreams() === 0 && !(await online.exists(row(heldId))),
     );
     await online.wait(async () => stopped(labelOf(await barOf(online))));
     focused["stoppedOnDownloads"] = await kept(
@@ -760,7 +749,7 @@ export async function runDownloads(
     // its sound, leave and resume.
     await provider.close();
     await tmdb.close();
-    await new Promise<void>((resolve) => pictures!.close(() => resolve()));
+    await new Promise<void>((resolve) => pictures.close(() => resolve()));
     action("Stop the fake provider, TMDB and picture server");
     const offline = await start("network denied");
     await offline.wait(() => offline.exists("document.querySelector('header')"));

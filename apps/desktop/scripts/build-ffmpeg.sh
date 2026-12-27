@@ -73,24 +73,23 @@ sha256() {
   if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
 }
 
+fetch() {
+  local file=$1 url=$2 expected=$3
+  if [[ ! -f $file || $(sha256 "$file") != "$expected" ]]; then
+    curl -sSfL -o "$file" "$url"
+  fi
+  if [[ $(sha256 "$file") != "$expected" ]]; then
+    echo "$file does not match its pinned SHA-256" >&2
+    exit 1
+  fi
+}
+
 mkdir -p "$work"
 cd "$work"
 archive=ffmpeg-$FFMPEG_VERSION.tar.xz
-if [[ ! -f $archive || $(sha256 "$archive") != "$FFMPEG_SHA256" ]]; then
-  curl -sSfL -o "$archive" "https://ffmpeg.org/releases/$archive"
-fi
-if [[ $(sha256 "$archive") != "$FFMPEG_SHA256" ]]; then
-  echo "$archive does not match its pinned SHA-256" >&2
-  exit 1
-fi
+fetch "$archive" "https://ffmpeg.org/releases/$archive" "$FFMPEG_SHA256"
 dav1d_archive=dav1d-$DAV1D_VERSION.tar.xz
-if [[ ! -f $dav1d_archive || $(sha256 "$dav1d_archive") != "$DAV1D_SHA256" ]]; then
-  curl -sSfL -o "$dav1d_archive" "https://downloads.videolan.org/pub/videolan/dav1d/$DAV1D_VERSION/$dav1d_archive"
-fi
-if [[ $(sha256 "$dav1d_archive") != "$DAV1D_SHA256" ]]; then
-  echo "$dav1d_archive does not match its pinned SHA-256" >&2
-  exit 1
-fi
+fetch "$dav1d_archive" "https://downloads.videolan.org/pub/videolan/dav1d/$DAV1D_VERSION/$dav1d_archive" "$DAV1D_SHA256"
 rm -rf ffmpeg x264 dav1d dav1d-build "$prefix"
 mkdir ffmpeg
 tar -xJf "$archive" -C ffmpeg --strip-components 1

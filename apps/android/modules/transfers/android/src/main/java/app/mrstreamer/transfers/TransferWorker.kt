@@ -174,8 +174,6 @@ class TransferWorker(private val context: Context, params: WorkerParameters) : W
                 output.fd.sync()
                 synchronized(Ledger.lock) {
                   authority(row)
-                  val current = ledger.read().firstOrNull { it.getString("id") == id } ?: return
-                  if (current.getString("attempt") != attempt) return
                   if (Transfers.isBlocked(row.getString("sourceId"))) {
                     update(id, attempt) { it.put("state", "queued").put("bytes", bytes) }
                     return
@@ -247,6 +245,9 @@ class TransferAction : BroadcastReceiver() {
         val row = Ledger(context).read().firstOrNull { it.getString("id") == id }
         if (row != null && row.optString("attempt") == intent.getStringExtra("attempt") && row.optString("state") in listOf("queued", "running")) Transfers.command(context, id, action)
       }
-    } finally { pending.finish() } }.start()
+    } catch (cause: Exception) {
+      // Unreadable or unwritable storage must not crash the process from a notification action.
+      android.util.Log.w("TransferAction", "Notification action '$action' failed: ${cause.javaClass.simpleName}")
+    } finally { pending?.finish() } }.start()
   }
 }

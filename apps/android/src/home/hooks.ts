@@ -2,11 +2,12 @@ import { preview } from "../preview/session.ts";
 import { channels, titles } from "../preview/catalogue.ts";
 import { type } from "arktype";
 import { useRootNavigationState } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { sources } from "../bootstrap/sources.ts";
 import type { ChannelRow } from "../connect/sources.ts";
 import { guide } from "../guide/guide.ts";
 import { useGuideStart, useListingRevision } from "../guide/hooks.ts";
+import type { MetadataLookupState } from "../library/model.ts";
 import { useLibraryModel } from "../library/runtime.ts";
 import { lists } from "../live/runtime.ts";
 import { useLocale } from "../library/catalogue.ts";
@@ -43,7 +44,7 @@ function liveCountry(state: NavigationTree | undefined, inLive = false): string 
 }
 
 /** React screens follow the same pure Home model, including source removal and metadata updates. */
-export function useHome(country?: string) {
+export function useHome() {
   const browsing = useStore(preview);
   const locale = useLocale();
   const navigation = useRootNavigationState();
@@ -55,7 +56,12 @@ export function useHome(country?: string) {
 
   const metadataRevision = library.metadata?.revision() ?? 0;
 
-  const chosenCountry = country ?? liveCountry(navigation);
+  const metadataStatus = useSyncExternalStore(
+    library.metadata?.subscribe ?? noSubscription,
+    library.metadata?.lookupState ?? noLookupState,
+  );
+
+  const country = liveCountry(navigation);
 
   const model = useMemo(
     () =>
@@ -64,9 +70,9 @@ export function useHome(country?: string) {
         accounts,
         library,
         saved.lists.find((list) => list.id === "favourites"),
-        chosenCountry,
+        country,
       ),
-    [state, accounts, library, catalogue, saved, chosenCountry, locale, metadataRevision],
+    [state, accounts, library, catalogue, saved, country, locale, metadataRevision],
   );
 
   return browsing
@@ -81,12 +87,16 @@ export function useHome(country?: string) {
         watchlistCount: 0,
         movies: titles.filter((t) => t.kind === "movie"),
         moviesTab: "all",
+        metadataStatus: "idle" as const,
         loading: [],
         failures: [],
         restoring: false,
       }
-    : model;
+    : { ...model, metadataStatus };
 }
+
+const noSubscription = () => () => {};
+const noLookupState = (): MetadataLookupState => "idle";
 
 /** Missing guide facts leave the channel's own name; they never invent a programme or rating. */
 export function useOnNow(rows: readonly ChannelRow[]) {

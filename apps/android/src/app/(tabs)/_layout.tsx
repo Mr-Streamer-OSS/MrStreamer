@@ -1,19 +1,15 @@
 import { preview } from "../../preview/session.ts";
 import { useStore } from "../../platform/store.ts";
 import { PreviewBack, PreviewFrame } from "../../preview/controls.tsx";
-import { lazy, Suspense, useSyncExternalStore } from "react";
-import * as Native from "react-native";
+import { useSyncExternalStore } from "react";
 import { currentLanguage, onLanguageChange } from "@mrstreamer/core/i18n";
 
 import { Tabs } from "expo-router/js-tabs";
 import { useWindowDimensions } from "react-native";
 import { DestinationBar } from "../../navigation/destination-bar.tsx";
 import { DESTINATIONS, layoutFor, START_DESTINATION } from "../../navigation/destinations.ts";
+import ConsentPrompt from "../../settings/consent-prompt.tsx";
 import { colors } from "../../ui/theme.ts";
-
-// The statistics choice, loaded only on Android: a runtime without `Platform` (the navigation
-// tests' React Native) never loads its storage and telemetry.
-const Preferences = lazy(() => import("../../settings/consent-prompt.tsx"));
 
 export const unstable_settings = { anchor: START_DESTINATION };
 
@@ -28,11 +24,7 @@ export default function DestinationsLayout() {
   return (
     <>
       <PreviewBack />
-      {!browsing && "Platform" in Native && Native.Platform.OS === "android" ? (
-        <Suspense fallback={null}>
-          <Preferences />
-        </Suspense>
-      ) : null}
+      {browsing ? null : <ConsentPrompt />}
       <Tabs
         backBehavior="initialRoute"
         tabBar={(props) => <DestinationBar {...props} layout={layout} />}

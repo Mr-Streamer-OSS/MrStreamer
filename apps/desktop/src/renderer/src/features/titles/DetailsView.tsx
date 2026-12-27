@@ -9,22 +9,12 @@
 // with the arrow beside Play, else the one it was opened on, as from the 4K tab, else the one that
 // suits best; the sheet shows that version, so a series lists its episodes. The versions can be of
 // several subscriptions: the menu then names each one's, and Resume goes by how far the version
-// that plays got in its own subscription, never by another's. A series opens on the season being
-// watched, and marks the episode. Each episode's row carries everything known about it, TMDB's
-// details once the season shown has its answer, and beside it the three dots that mark it watched
-// or unwatched by hand (see EpisodeMarks.tsx). A movie is marked watched or unwatched in its
-// actions, and a series' season shown or the whole series beside its season tabs, each in the
-// subscription of the version that plays, with one line saying what changed and Undo. Where a
-// series goes on, and how each episode stands, follow one set of rules
-// (`@mrstreamer/core/viewing/episodes`), which Continue watching and the player go by too, on what
-// the viewing record says: when it can't be read, the sheet says so, names no episode to go on with
-// and shows none as watched or not. The title from the lists heads the sheet at once; the rest
-// follows when the provider answers, and TMDB's details when they arrive. A related title opens its
-// details in place of these, and Back in the sheet's top bar returns through them as they stood
-// (`openRelated` in `app/ui-store.ts`); Close and Escape return to the page. A cast member, a
-// director or creator and a film's franchise that TMDB gave an id open, in place of these details,
-// the titles the subscriptions list with them (`LinkedTitles`); Back returns to the details with
-// the keyboard on the link. Names without an id are plain text.
+// that plays got in its own subscription, never by another's. Manual watched marks live in
+// EpisodeMarks.tsx. Where a series goes on, and how each episode stands, follow
+// `@mrstreamer/core/viewing/episodes` on what the viewing record says: when it can't be read, the
+// sheet says so, names no episode to go on with and shows none as watched or not. Related and
+// linked titles navigate in place (see `RelatedTitles` and `LinkedTitles` in RelatedTitles.tsx);
+// Close and Escape return to the page.
 import { Dialog } from "@base-ui/react/dialog";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Circle, CircleDashed, Play, RotateCcw } from "lucide-react";
@@ -49,6 +39,7 @@ import { standingFilmMark } from "@mrstreamer/core/viewing/marks";
 import { continuation, episodeStates } from "@mrstreamer/core/viewing/episodes";
 import { formatDate, formatDecimal, t } from "@mrstreamer/core/i18n";
 import {
+  backDetails,
   closeDetails,
   openLinked,
   openSubscription,
@@ -248,6 +239,7 @@ export function DetailsView({
   const scroller = useRef<HTMLDivElement>(null);
   // A person's or franchise's titles in place of these details, as Back may also restore them.
   const linked = useUi((state) => state.linked);
+  const backError = useUi((state) => state.backError);
   // What Back restores is restored once, by the list or the related row that shows first.
   const [returnTo, setReturnTo] = useState(returned?.related ?? null);
 
@@ -308,6 +300,20 @@ export function DetailsView({
   return (
     <Sheet onClose={closeDetails} bar={bar} scroller={scroller}>
       {/* Inside the content's side padding and clear of Close, above whatever the sheet shows. */}
+      {backError && (
+        <p
+          role="alert"
+          className="sticky top-0 z-10 border-b border-white/10 bg-black py-4 pr-16 pl-10 text-sm text-destructive"
+        >
+          {t("Couldn't go back.")} {describeError(backError)}{" "}
+          <button
+            onClick={() => void backDetails()}
+            className="text-white underline underline-offset-4"
+          >
+            {t("Try again")}
+          </button>
+        </p>
+      )}
       {listed.error && (
         <p role="alert" className="py-6 pr-16 pl-10 text-sm text-destructive">
           {describeError(appError(listed.error))}{" "}

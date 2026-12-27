@@ -17,15 +17,8 @@
 // playback, programmes watch live only: catch-up plays on this computer.
 //   A click on a programme opens its details, and on it again closes them; a double click does
 // what Enter does, and a click on the channel watches it. Wheels and trackpads scroll both ways.
-//   A programme still to come offers Remind me beside Watch live in its details, and once a
-// reminder is set its cell shows a bell (../reminders/). One that hasn't ended offers Record,
-// which opens the schedule's controls in the details (../recordings/SchedulePanel.tsx); its cell
-// shows a ring once a schedule records it, and Record there changes or cancels that.
-//   The timeline goes back as far as the list's longest archive, and ahead to where the guide
-// ends: see `timeline`. Rows are drawn as they come into view, and each draws only the hours in
-// view. The grid reads slots with `guide.range` in pages of channels by hours, those in view and
-// a little around them, and draws where a page has none as hatched: no guide there. Until a page
-// is in, nothing. The details read the programme's description with `guide.programme`.
+//   Reminders (../reminders/) and recording schedules (../recordings/SchedulePanel.tsx) open from
+// a programme's details. Timeline bounds and paged slot loading live in ./guide-grid.ts.
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { Bell, ChevronLeft, ChevronRight, History, Play, RotateCcw } from "lucide-react";
@@ -90,8 +83,12 @@ import {
   timeline,
   type Cell,
   type GridAction,
+  type Page,
   type Span,
 } from "./guide-grid.ts";
+
+/** Names a page among the answers. */
+const pageKey = ({ rows, time }: Page) => `${rows}:${time}`;
 
 /** A channel's row, 48 px at 14 px. */
 const ROW_REM = 48 / 14;
@@ -410,7 +407,7 @@ export function GuideGrid({
   for (const [index, page] of pages.entries()) {
     const data = reads[index]?.data;
 
-    if (data) answers.set(`${page.rows}:${page.time}`, data);
+    if (data) answers.set(pageKey(page), data);
   }
 
   // Each row keeps its programmes while its pages' answers stay the same, so rows already drawn
@@ -422,18 +419,9 @@ export function GuideGrid({
 
     if (!channel || drawn.stop <= drawn.start) return NO_GUIDE;
     const key = ownedKey(channel);
-    const rows = Math.floor(index / PAGE_ROWS);
-    const times: number[] = [];
-
-    for (
-      let time = Math.floor(drawn.start / PAGE_MS);
-      time <= Math.floor((drawn.stop - 1) / PAGE_MS);
-      time++
-    )
-      times.push(time);
-    const answered = times.filter((time) => answers.has(`${rows}:${time}`));
-    const pagesRead = answered.map((time) => answers.get(`${rows}:${time}`)?.[key]);
-    const covered = answered.join(",");
+    const answered = pagesFor([index], drawn).filter((page) => answers.has(pageKey(page)));
+    const pagesRead = answered.map((page) => answers.get(pageKey(page))?.[key]);
+    const covered = answered.map((page) => page.time).join(",");
     const before = kept.current.get(key);
 
     // A row whose page is being read again, as when the list changed around it, keeps what it
@@ -443,7 +431,6 @@ export function GuideGrid({
     if (
       before &&
       before.covered === covered &&
-      before.pages.length === pagesRead.length &&
       before.pages.every((page, at) => page === pagesRead[at])
     )
       return before;
@@ -453,7 +440,7 @@ export function GuideGrid({
       covered,
       programmes: mergeSlots(pagesRead),
       known: joinSpans(
-        answered.map((time) => ({ start: time * PAGE_MS, stop: (time + 1) * PAGE_MS })),
+        answered.map(({ time }) => ({ start: time * PAGE_MS, stop: (time + 1) * PAGE_MS })),
       ),
     };
 
@@ -622,7 +609,7 @@ export function GuideGrid({
 
     if (target !== left) scrollTo(origin + Math.max(target, 0) / msPx);
 
-    if (tall || !row) return;
+    if (tall) return;
 
     // Details read just after the key, as a description, can still make it outgrow the room: it
     // then shows its top too, while the keys are in the grid. The viewer's own wheel or click, or

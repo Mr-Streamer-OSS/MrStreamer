@@ -6,13 +6,8 @@
 // episode's copy on this computer, or says why it can't. The time before the scrubber is a button
 // that turns into a field: a typed time, such as 1:02:13, goes there. Back returns to where the
 // title was opened.
-//   Space or K pauses, Left and Right skip the seek step set in Settings (10 seconds unless
-//   changed), Up and Down change the volume, F is full screen, M mutes, C turns subtitles on or
-//   off, N plays the next episode, also during the countdown, G and H move subtitles earlier or
-//   later, < and > play slower or faster, P shrinks the window into the mini player and back, O
-//   opens the chooser of where it plays. While a menu
-//   is open, keys are its own: Escape closes it, then leaves full screen or the mini player, then
-//   goes back.
+//   The playback commands and their default keys are in app/shortcuts.ts. While a menu is open,
+// keys are its own: Escape closes it, then leaves full screen or the mini player, then goes back.
 // In the mini player the picture fills the small window, with a few controls along its foot.
 // While a receiver on the network plays the title, the same controls command it and show what it
 // confirmed, the picture area says where it plays, and the controls stay: there is no picture to
@@ -67,6 +62,7 @@ import {
 } from "../../player/title-player.ts";
 import { CloseMessage, useClosed, type Closable } from "../watch/CloseMessage.tsx";
 import { openDownloads } from "../downloads/DownloadsNotice.tsx";
+import { isLive } from "../recordings/recordings.ts";
 import { Flash, flash, flashNote } from "../watch/Flash.tsx";
 import { useFullscreen, useWake } from "../watch/layout.ts";
 import { MINI_NEEDS_PICTURE, MiniControls, MiniPlayerButton } from "../watch/MiniPlayer.tsx";
@@ -548,9 +544,9 @@ function Scrubber({
         min={0}
         max={length}
         step={1}
-        onValueChange={(next) => setDragging(Array.isArray(next) ? (next[0] ?? 0) : next)}
+        onValueChange={setDragging}
         onValueCommitted={(next) => {
-          titlePlayer.seek(Array.isArray(next) ? (next[0] ?? 0) : next);
+          titlePlayer.seek(next);
           setDragging(null);
         }}
         className="flex-1"
@@ -696,7 +692,7 @@ function RecordingActions() {
   const latest = useTitlePlayer(recordingLatest);
 
   if (!recording) return null;
-  const live = recording.status.kind === "recording" || recording.status.kind === "paused";
+  const live = isLive(recording);
 
   return (
     <>

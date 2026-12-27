@@ -17,6 +17,17 @@ import {
 const key = ["preferences"] as const;
 let connected: QueryClient | undefined;
 
+/** Rises whenever adult-visibility policy or adult markings invalidate cached on-demand titles. */
+let titlePrivacy = 0;
+
+export function bumpTitlePrivacy(): void {
+  titlePrivacy += 1;
+}
+
+export function titlePrivacyGeneration(): number {
+  return titlePrivacy;
+}
+
 /** Synchronous cache observers can deliver another snapshot before the current call returns. */
 const applying = new WeakSet<QueryClient>();
 
@@ -73,6 +84,8 @@ function applyChanges(
     const titles = before.titleLanguage !== after.titleLanguage || before.tmdbKey !== after.tmdbKey;
 
     if (adult) {
+      bumpTitlePrivacy();
+
       if (!after.adultTitles) consumers.get(client)?.hideAdults();
 
       for (const group of ["library", "guide", "watchlist", "collections"]) {

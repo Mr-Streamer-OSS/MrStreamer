@@ -22,7 +22,7 @@ const PINNED = 500;
  * rest, the oldest go first, as segments scroll out of the live window. A playlist reloaded every
  * few seconds names thousands of addresses it named before, so finding one costs one lookup.
  */
-export function hlsAddresses(kept = KEPT) {
+export function hlsAddresses() {
   const ids = new Map<string, string>();
   const addresses = new Map<string, { address: string; outcome: Outcome }>();
 
@@ -56,7 +56,7 @@ export function hlsAddresses(kept = KEPT) {
       addresses.set(id, { address, outcome: { attempt: 0, failure: null } });
 
       for (const [oldest, oldId] of ids) {
-        if (ids.size - pinned.size <= kept) break;
+        if (ids.size - pinned.size <= KEPT) break;
 
         if (pinned.has(oldId)) continue;
         ids.delete(oldest);

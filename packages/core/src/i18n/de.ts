@@ -765,6 +765,8 @@ export const de: Translation = {
   "Move down, or to the bottom with Shift": "Nach unten, mit Umschalt ganz nach unten",
   "{name}, {position} of {count}": "{name}, {position} von {count}",
   "Couldn't save the order.": "Die Reihenfolge konnte nicht gespeichert werden.",
+  "Couldn't save favourite.": "Favorit konnte nicht gespeichert werden.",
+  "Couldn't save quality.": "Qualität konnte nicht gespeichert werden.",
   "Option with Up or Down moves the selected row":
     "Wahltaste mit Auf oder Ab verschiebt die gewählte Zeile",
   "Alt with Up or Down moves the selected row": "Alt mit Auf oder Ab verschiebt die gewählte Zeile",
@@ -2191,4 +2193,13 @@ export const de: Translation = {
   },
   "You're {name} · Default is Main": "Du bist {name} · Standard ist das Hauptprofil",
   "settings.search.profiles": "Personen Person Zuschauer Kinder PIN Bild Avatar Haupt Haushalt",
+  "Couldn't go back.": "Zurückgehen fehlgeschlagen.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "{count} von {total} entfernt. Der Rest konnte nicht entfernt werden.",
+    other: "{count} von {total} entfernt. Der Rest konnte nicht entfernt werden.",
+  },
+  "Watchlist couldn't be read.": "Die Merkliste konnte nicht gelesen werden.",
+  "Later programmes couldn't be read.": "Spätere Sendungen konnten nicht gelesen werden.",
+  "Couldn't reload your favourites.": "Deine Favoriten konnten nicht neu geladen werden.",
+  "Couldn't reload this list.": "Diese Liste konnte nicht neu geladen werden.",
 };

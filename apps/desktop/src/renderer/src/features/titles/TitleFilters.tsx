@@ -62,17 +62,7 @@ const NEEDS_OPTIONS = [
   "verified",
 ] as const satisfies readonly Rule[];
 
-const RULES: readonly Rule[] = [
-  "genres",
-  "year",
-  "runtime",
-  "rating",
-  "watched",
-  "sourceIds",
-  "quality",
-  "language",
-  "verified",
-];
+const RULES = Object.keys(RULE_NAMES) as readonly Rule[];
 
 /** Runtime picks, as inclusive bounds in seconds: "Under 90 min" ends at 89:59. */
 const RUNTIMES = [
@@ -477,8 +467,7 @@ function YearMenu({
  * stays a choice, so it can be seen and removed.
  */
 export function useRuleChoices(kind: TitleKind, filters: TitleFilters) {
-  const available = useQuery(queries.titleFilterOptions(kind));
-  const options = available.data;
+  const options = useQuery(queries.titleFilterOptions(kind)).data;
   const subscriptions = useSubscriptions();
 
   const languages = new Set(options?.languages ?? []);
@@ -560,7 +549,7 @@ export function useRuleChoices(kind: TitleKind, filters: TitleFilters) {
     }
   };
 
-  return { available, options, choices, valueOf };
+  return { options, choices, valueOf };
 }
 
 /** The rules a filter sets, in the bar's order. */

@@ -153,7 +153,7 @@ afterEach(async () => {
   onlineSubtitles.bind(null);
   titlePlayer.close();
   setSubtitleDelay(player.element, 0);
-  useUi.setState({ settings: null, onlineSubtitles: false });
+  useUi.setState({ settings: null });
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -562,7 +562,6 @@ describe("subtitle choices while the picture plays", () => {
     expect(useUi.getState()).toMatchObject({
       settings: "subtitles",
       settingsTarget: "online-subtitles",
-      onlineSubtitles: true,
     });
   });
 

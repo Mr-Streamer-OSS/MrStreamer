@@ -26,7 +26,7 @@ import { AdmittedSettings } from "./preferences.ts";
 import type { ActiveProfile } from "@mrstreamer/contracts/profiles";
 import type { TitleKind, TitleListsStatus } from "@mrstreamer/contracts/ondemand";
 import { hasTitles, type OwnedId } from "@mrstreamer/contracts/subscription";
-import type { WatchlistPage, WatchlistSort } from "@mrstreamer/contracts/watchlist";
+import type { WatchlistPage } from "@mrstreamer/contracts/watchlist";
 import { Failed } from "@mrstreamer/core/failure";
 import { factsOf } from "@mrstreamer/core/ondemand/watchlist";
 import * as Clock from "effect/Clock";
@@ -35,18 +35,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
+import type { WatchlistQuery } from "../ondemand/protocol.ts";
 import { WatchlistStore, type Membership } from "../platform/watchlist-store.ts";
 import { OnDemand } from "./ondemand.ts";
 import { sameSource, Subscriptions, type SavedSubscription } from "./subscription.ts";
 import { defined } from "@mrstreamer/core/defined";
-
-/** Which page of the watchlist. */
-export interface WatchlistQuery {
-  readonly home?: boolean;
-  readonly sort: WatchlistSort;
-  readonly offset: number;
-  readonly limit: number;
-}
 
 export class Watchlist extends Context.Service<
   Watchlist,

@@ -369,6 +369,14 @@ export function tmdb(options: TmdbOptions) {
     }
   }
 
+  function checked<T>(body: T | type.errors): T {
+    if (body instanceof type.errors) {
+      throw new TmdbError({ kind: "unavailable", detail: body.summary });
+    }
+
+    return body;
+  }
+
   return {
     /**
      * What TMDB knows about a film or series, with its name in `language`, an ISO 639-1 code.
@@ -381,11 +389,7 @@ export function tmdb(options: TmdbOptions) {
       language: string,
       signal?: AbortSignal,
     ): Promise<TitleMetadata & TitleNames> {
-      const body = Details()(await get(`/${kind}/${id}`, { language }, signal));
-
-      if (body instanceof type.errors) {
-        throw new TmdbError({ kind: "unavailable", detail: body.summary });
-      }
+      const body = checked(Details()(await get(`/${kind}/${id}`, { language }, signal)));
 
       const name = (body.title ?? body.name)?.trim() || null;
       const original = (body.original_title ?? body.original_name)?.trim() || null;
@@ -414,13 +418,9 @@ export function tmdb(options: TmdbOptions) {
       language: string,
       signal?: AbortSignal,
     ): Promise<TitleAbout> {
-      const body = About()(
-        await get(`/${kind}/${id}`, { language, append_to_response: "credits" }, signal),
+      const body = checked(
+        About()(await get(`/${kind}/${id}`, { language, append_to_response: "credits" }, signal)),
       );
-
-      if (body instanceof type.errors) {
-        throw new TmdbError({ kind: "unavailable", detail: body.summary });
-      }
 
       const credited =
         kind === "tv"
@@ -460,13 +460,11 @@ export function tmdb(options: TmdbOptions) {
      * name in `language`. One request.
      */
     async person(id: number, language: string, signal?: AbortSignal): Promise<TmdbTitles> {
-      const body = PersonCredits()(
-        await get(`/person/${id}`, { language, append_to_response: "combined_credits" }, signal),
+      const body = checked(
+        PersonCredits()(
+          await get(`/person/${id}`, { language, append_to_response: "combined_credits" }, signal),
+        ),
       );
-
-      if (body instanceof type.errors) {
-        throw new TmdbError({ kind: "unavailable", detail: body.summary });
-      }
 
       const { cast = [], crew = [] } = body.combined_credits;
 
@@ -481,11 +479,7 @@ export function tmdb(options: TmdbOptions) {
 
     /** Film franchise `id`'s films in release order, with its name in `language`. One request. */
     async franchise(id: number, language: string, signal?: AbortSignal): Promise<TmdbTitles> {
-      const body = Franchise()(await get(`/collection/${id}`, { language }, signal));
-
-      if (body instanceof type.errors) {
-        throw new TmdbError({ kind: "unavailable", detail: body.summary });
-      }
+      const body = checked(Franchise()(await get(`/collection/${id}`, { language }, signal)));
 
       return {
         name: body.name,
@@ -505,11 +499,9 @@ export function tmdb(options: TmdbOptions) {
       language: string,
       signal?: AbortSignal,
     ): Promise<readonly EpisodeAbout[]> {
-      const body = seasonEpisodes()(await get(`/tv/${id}/season/${season}`, { language }, signal));
-
-      if (body instanceof type.errors) {
-        throw new TmdbError({ kind: "unavailable", detail: body.summary });
-      }
+      const body = checked(
+        seasonEpisodes()(await get(`/tv/${id}/season/${season}`, { language }, signal)),
+      );
 
       return body.episodes.map((episode): EpisodeAbout => {
         const name = episode.name?.trim() || null;
@@ -541,13 +533,9 @@ export function tmdb(options: TmdbOptions) {
 
     /** The streaming services TMDB knows in a region, most prominent first. */
     async services(kind: TmdbKind, region: string, signal?: AbortSignal) {
-      const body = Services()(
-        await get(`/watch/providers/${kind}`, { watch_region: region }, signal),
+      const body = checked(
+        Services()(await get(`/watch/providers/${kind}`, { watch_region: region }, signal)),
       );
-
-      if (body instanceof type.errors) {
-        throw new TmdbError({ kind: "unavailable", detail: body.summary });
-      }
 
       return body.results
         .map((service): StreamingService => ({
@@ -567,23 +555,21 @@ export function tmdb(options: TmdbOptions) {
       page: number,
       signal?: AbortSignal,
     ): Promise<{ readonly ids: readonly string[]; readonly pages: number }> {
-      const body = Page()(
-        await get(
-          `/discover/${kind}`,
-          {
-            watch_region: region,
-            with_watch_providers: String(service),
-            with_watch_monetization_types: "flatrate",
-            sort_by: "popularity.desc",
-            page: String(page),
-          },
-          signal,
+      const body = checked(
+        Page()(
+          await get(
+            `/discover/${kind}`,
+            {
+              watch_region: region,
+              with_watch_providers: String(service),
+              with_watch_monetization_types: "flatrate",
+              sort_by: "popularity.desc",
+              page: String(page),
+            },
+            signal,
+          ),
         ),
       );
-
-      if (body instanceof type.errors) {
-        throw new TmdbError({ kind: "unavailable", detail: body.summary });
-      }
 
       return { ids: body.results.map((result) => String(result.id)), pages: body.total_pages };
     },

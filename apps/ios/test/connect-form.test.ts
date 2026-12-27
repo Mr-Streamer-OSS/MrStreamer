@@ -55,6 +55,7 @@ vi.mock("../src/downloads-screen.tsx", () => ({ DownloadsLink: () => null }));
 
 vi.mock("../src/downloads.ts", () => ({
   useDownloads: () => ({ items: [], series: {}, bytes: 0, free: null, ended: 0 }),
+  useDownloadsStorageStatus: () => ({ kind: "ready" }),
 }));
 
 vi.mock("expo-router", () => ({ router: { push: () => undefined } }));

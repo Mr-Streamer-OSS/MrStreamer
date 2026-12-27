@@ -314,12 +314,7 @@ export function EpisodeDownload({ title }: { title: Extract<TitleRef, { kind: "e
 
   if (!download) {
     return (
-      <Button
-        {...shared}
-        size="icon-sm"
-        aria-label={t("Download {title}", { title: label })}
-        onClick={add}
-      >
+      <Button {...shared} aria-label={t("Download {title}", { title: label })} onClick={add}>
         <ArrowDownToLine />
       </Button>
     );
@@ -340,13 +335,15 @@ export function EpisodeDownload({ title }: { title: Extract<TitleRef, { kind: "e
       );
     case "queued":
     case "waiting":
+    case "transferring":
       return (
         <Button
           {...shared}
           aria-label={t("Cancel download of {title}", { title: label })}
           onClick={() => remove(id)}
+          className={status.kind === "transferring" ? "tabular-nums" : undefined}
         >
-          <X />
+          {status.kind === "transferring" ? <Square /> : <X />}
         </Button>
       );
     case "paused":
@@ -359,19 +356,6 @@ export function EpisodeDownload({ title }: { title: Extract<TitleRef, { kind: "e
           <ArrowDownToLine />
         </Button>
       );
-    case "transferring": {
-      return (
-        <Button
-          {...shared}
-          aria-label={t("Cancel download of {title}", { title: label })}
-          onClick={() => remove(id)}
-          className="tabular-nums"
-        >
-          <Square />
-        </Button>
-      );
-    }
-
     case "failed":
       return (
         <Button

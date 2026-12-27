@@ -5,25 +5,14 @@
 // Overview is what records now, what is scheduled, by when it records next, the rules, then what
 // was recorded, newest first; a group is its recordings, each named by its day. Find a recording
 // looks through every recording's title and channel name.
-//   Each recording's row says what it is, its channel and when, a bar of the minutes captured
-// against those planned, red where a schedule's start or a gap in between was missed, how far
-// this viewer got in it, how it ended and why, and its size. One that records, or waits paused for
-// the rest of its time, has Play or Resume and Stop, an ended one Play or Resume and, in its menu,
-// Delete. One a schedule missed, or whose file is gone, has no file: it says why, and Remove.
-// Where each viewer got to is theirs; while it can't be read, the page says so with Try again,
-// and Play starts where main says. A schedule's row says how often it records, how its next time
-// stands, and offers Edit, the schedule's controls in a popover, and Cancel schedule in its menu;
-// one a rule made has no Edit, as the rule sets its padding, and cancelling it lets that one
-// airing go. Rules are each a programme followed on its channels: what it records, its padding and
-// priority, Edit in a popover and Stop following in its menu.
+//   Each recording's row shows its channel, time, coverage bar (see `Coverage`), resume progress,
+// outcome and size, with Play/Resume, Stop or Delete/Remove. Where each viewer got to is theirs;
+// while it can't be read, the page says so with Try again, and Play starts where main says.
+// Scheduled rows offer Edit and Cancel schedule; rule rows offer Edit, Retention (see
+// `RetentionPanel`) and Stop following.
 //   Any recording with a copy, also one still recording, has Protect or Take protection off in its
 // menu; a protected one has a lock beside its name, Protected lists them on the side, and Delete
-// and Remove refuse it. A rule's Retention popover chooses what it keeps: until deleted (default),
-// its last few, or those of the last days, taking in older recordings only when asked. Its preview
-// lists what goes now and what it keeps for now and why, and the button names how many it deletes
-// and sends that list, so a save never deletes one the viewer wasn't shown; a refused save reads
-// the preview again. A recording retention couldn't delete says so until it goes.
-// An action that fails says so in place of the reason.
+// and Remove refuse it. An action that fails says so in place of the reason.
 // Narrower windows put the size, or a schedule's repeat, in the row's second line and the outcome
 // under the bar. A recording's outcome and why wrap rather than cut off: two lines fit its row,
 // and a longer one makes the row taller.
@@ -74,6 +63,7 @@ import {
   formatLimit,
   isLive,
   matchesRecording,
+  missText,
   outcome,
   placeText,
   playRecording,
@@ -196,7 +186,7 @@ export function RecordingsPage({ standalone = false }: { standalone?: boolean })
                 : { title: t("Recordings"), count };
 
   // Standing alone, nothing is scheduled and nothing follows a rule.
-  const shelves: { id: RecordingsShelf; label: string; count: number | null }[] = [
+  const shelves: Shelf[] = [
     { id: "overview", label: t("Overview"), count: null },
     { id: "recorded", label: t("Recorded"), count: recordedCount },
     ...(standalone
@@ -220,6 +210,16 @@ export function RecordingsPage({ standalone = false }: { standalone?: boolean })
       ? [{ id: "other" as const, label: t("Other"), count: other.length }]
       : []),
   ];
+
+  const shelfButton = (each: Shelf) => (
+    <ShelfButton
+      key={each.id}
+      label={each.label}
+      count={each.count}
+      current={!searching && showing === each.id}
+      onClick={() => show(each.id)}
+    />
+  );
 
   // Where this viewer got to, and why that can't be said while the read fails.
   const places = resume.data?.places;
@@ -273,27 +273,11 @@ export function RecordingsPage({ standalone = false }: { standalone?: boolean })
               className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
             />
           </label>
-          {shelves.map((each) => (
-            <ShelfButton
-              key={each.id}
-              label={each.label}
-              count={each.count}
-              current={!searching && showing === each.id}
-              onClick={() => show(each.id)}
-            />
-          ))}
+          {shelves.map(shelfButton)}
           {groupShelves.length > 0 && (
             <span aria-hidden className="my-2.5 h-px flex-none bg-border" />
           )}
-          {groupShelves.map((each) => (
-            <ShelfButton
-              key={each.id}
-              label={each.label}
-              count={each.count}
-              current={!searching && showing === each.id}
-              onClick={() => show(each.id)}
-            />
-          ))}
+          {groupShelves.map(shelfButton)}
           <span className="flex-1" />
           {storage && <StorageLine storage={storage} settings={!standalone} />}
         </nav>
@@ -413,7 +397,14 @@ export function RecordingsPage({ standalone = false }: { standalone?: boolean })
   );
 }
 
-/** One place on the side: its name and how many it holds, marked while it shows. */
+/** One place on the side: its name and how many it holds. */
+interface Shelf {
+  readonly id: RecordingsShelf;
+  readonly label: string;
+  readonly count: number | null;
+}
+
+/** A place on the side, marked while it shows. */
 function ShelfButton({
   label,
   count,
@@ -811,7 +802,6 @@ function ScheduleRow({
   const [editing, setEditing] = useState(false);
 
   const cancel = useMutation({
-    mutationKey: ["schedules", "cancel", schedule.id],
     mutationFn: () => call("recordings.cancel", { id: schedule.id }),
   });
 
@@ -963,7 +953,6 @@ function RuleRow({
   const [retaining, setRetaining] = useState(false);
 
   const stop = useMutation({
-    mutationKey: ["rules", "cancel", rule.id],
     mutationFn: () => call("recordings.cancelRule", { id: rule.id }),
     onSuccess: () =>
       client.setQueryData(rulesQuery().queryKey, (list) =>
@@ -1444,10 +1433,7 @@ function standing(
     case "retrying":
       return {
         word: t("Trying again"),
-        reason:
-          status.why === "stream"
-            ? t("The stream couldn't be opened.")
-            : t("It couldn't be written to this computer."),
+        reason: missText(status.why),
       };
     case "recording":
       return {

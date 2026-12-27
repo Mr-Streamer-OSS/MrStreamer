@@ -4,7 +4,7 @@
 // order, and to rebuild afterwards. Uses a temporary database the size of years of heavy use.
 //
 //   node scripts/measure-viewing.ts [--events 100000] [--subscriptions 1] [--json results.json]
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import {
+  cleanUpMeasurement,
   environment,
   median,
   metric,
@@ -293,20 +294,5 @@ try {
   });
   console.log(`Raw measurement: ${output}`);
 } finally {
-  let runtimesDisposed = false;
-
-  try {
-    await Promise.all(runtimes.map((runtime) => runtime.dispose()));
-    runtimesDisposed = true;
-  } finally {
-    await rm(dataDir, { recursive: true, force: true });
-    await writeFile(
-      `${output}.cleanup.json`,
-      JSON.stringify(
-        { dataDir, runtimesDisposed, dataDirRemoved: !(await stat(dataDir).catch(() => null)) },
-        null,
-        2,
-      ),
-    );
-  }
+  await cleanUpMeasurement(output, dataDir, runtimes);
 }

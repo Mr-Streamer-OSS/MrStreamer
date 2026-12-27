@@ -4,6 +4,8 @@
 // the receiver has come closer. A receiver that asks for a segment not made yet waits for it; only
 // so many requests wait at once, the oldest giving way.
 
+import { tell, until } from "./signals.ts";
+
 export interface SegmentLimits {
   /** Segments kept after the newest one the receiver asked for, and before it. */
   readonly ahead: number;
@@ -39,6 +41,9 @@ export function segmentStore(limits: SegmentLimits = SEGMENT_LIMITS) {
 
   const wanted = (index: number) => index >= asked - limits.behind && index <= asked + limits.ahead;
 
+  /** Whether segment `index` may be taken from ffmpeg now: the receiver is near it, and it fits. */
+  const room = (index: number): boolean => index <= asked + limits.ahead && bytes < limits.bytes;
+
   function drop(index: number): void {
     const segment = segments.get(index);
 
@@ -48,23 +53,10 @@ export function segmentStore(limits: SegmentLimits = SEGMENT_LIMITS) {
   }
 
   return {
-    /** Whether segment `index` may be taken from ffmpeg now: the receiver is near it, and it fits. */
-    room: (index: number): boolean => index <= asked + limits.ahead && bytes < limits.bytes,
+    room,
     /** Resolves once `room(index)` holds, or `signal` aborts. */
-    whenRoom(index: number, signal: AbortSignal): Promise<void> {
-      return new Promise((resolve) => {
-        const look = () => {
-          if (!signal.aborted && !(index <= asked + limits.ahead && bytes < limits.bytes)) return;
-          makers.delete(look);
-          signal.removeEventListener("abort", look);
-          resolve();
-        };
-
-        makers.add(look);
-        signal.addEventListener("abort", look, { once: true });
-        look();
-      });
-    },
+    whenRoom: (index: number, signal: AbortSignal): Promise<void> =>
+      until(makers, () => room(index), signal),
     /** A segment arrived whole. One the receiver has moved away from meanwhile is not kept. */
     put(index: number, segment: Buffer): void {
       if (!wanted(index)) return;
@@ -85,7 +77,7 @@ export function segmentStore(limits: SegmentLimits = SEGMENT_LIMITS) {
 
       for (const kept of [...segments.keys()]) if (!wanted(kept)) drop(kept);
 
-      for (const maker of [...makers]) maker();
+      tell(makers);
       const ready = segments.get(index);
 
       if (ready) return Promise.resolve(ready);
@@ -120,9 +112,6 @@ export function segmentStore(limits: SegmentLimits = SEGMENT_LIMITS) {
     /** How many segments are kept after the newest one the receiver asked for. */
     get ahead(): number {
       return [...segments.keys()].filter((index) => index > asked).length;
-    },
-    get bytes(): number {
-      return bytes;
     },
     limits,
   };

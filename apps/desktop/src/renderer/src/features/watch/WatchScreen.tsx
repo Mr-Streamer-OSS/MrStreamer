@@ -2,15 +2,12 @@
 // guide, which wait underneath unchanged. The channel list slides over the left to switch without
 // leaving; Escape closes it, then leaves full screen, then goes back to the page underneath.
 //   Up and Down switch channel, or move in the open list. The wheel over the full picture
-//   switches channel once per gesture while no menu, list or dialog owns input.
-//   Enter or Left opens the list; in it,
-//   Enter plays, Left swaps to the lists and Right swaps back. Backspace returns to the previous
-//   channel, digits jump to a number, F is full screen, M mutes, C turns subtitles on or off, G
-//   and H move them earlier or later, I shows the details, S stars, Q opens the quality menu of a
-//   channel with several streams, P shrinks the window into the mini player and back, O opens the
-//   chooser of where it plays, R tries a failed channel again. While a menu is open, keys are its
-//   own. Tab reaches what a failed channel offers, and Enter there presses it; Enter or Space on
-//   a message's cross closes the message.
+//   switches channel once per gesture while no menu, list or dialog owns input. Enter or Left
+//   opens the list; in it, Enter plays, Left swaps to the lists and Right swaps back. Backspace
+//   returns to the previous channel and digits jump to a number. The playback commands and their
+//   default keys are in app/shortcuts.ts. While a menu is open, keys are its own. Tab reaches what
+//   a failed channel offers, and Enter there presses it; Enter or Space on a message's cross
+//   closes the message.
 // A local MPEG-TS channel keeps its recent history while it plays, shown on a timeline under the
 // controls: Space or K pauses while the channel goes on arriving, J and L skip the seek step set in
 // Settings (10 seconds unless changed), End goes live, and the slider seeks when let go. Other
@@ -71,6 +68,7 @@ import {
   type MultiviewMenu,
   type TransportSlots,
 } from "./multiview/Multiview.tsx";
+import { behindLive } from "./multiview/state.ts";
 
 /** Controls fade out after this long without input. */
 const IDLE_MS = 3000;
@@ -714,10 +712,7 @@ function RetainedTimeline({
   const cursor = Math.min(end, Math.max(start, dragging ?? timeline.cursor));
   const live = !paused && dragging === null && end - cursor < LIVE_EDGE_MS;
 
-  const behind = (at: number) =>
-    end - at < LIVE_EDGE_MS
-      ? t("Live")
-      : t("{time} behind live", { time: clock((end - at) / 1000) });
+  const behind = (at: number) => behindLive({ ...timeline, cursor: at }) ?? t("Live");
 
   const seek = (at: number) =>
     void (end - at < LIVE_EDGE_MS ? player.goLive() : player.seekLive(at));

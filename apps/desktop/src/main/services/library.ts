@@ -1309,11 +1309,9 @@ function browse(lists: Combined, query: LiveBrowseQuery, own: OwnView): LiveBrow
         ? (lists.byCategory.get(ownedKey(scope.category)) ?? [])
         : [
             ...new Set(
-              scope.channels.flatMap(({ subscriptionId, id }) => {
+              scope.channels.flatMap((ref) => {
                 // Personal lists reuse the accepted source's lookup for just the requested ids.
-                const channel = lists.members
-                  .find((member) => member.subscriptionId === subscriptionId)
-                  ?.byId.get(id);
+                const channel = channelIn(lists, ref);
 
                 return channel ? lists.shown(channel) : [];
               }),

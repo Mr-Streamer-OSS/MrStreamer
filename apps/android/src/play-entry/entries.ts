@@ -81,7 +81,10 @@ export function startEntries(options: {
         if (!title || !version || !reader) throw new Error("Version unavailable");
         authority = () => options.library().reader(intent.sourceId) === reader;
         failure = "details";
-        const details = await model.details({ ...title, ...version });
+
+        const details = await model.details({ ...title, ...version }, undefined, {
+          metadata: false,
+        });
 
         if (!stands()) return;
 
@@ -197,12 +200,6 @@ export function startEntries(options: {
   };
 
   // Only the admitted reader changing withdraws pending Play and Next; catalogue ticks do not.
-  const withdraw = () => {
-    ++request;
-    stopNext?.();
-    stopNext = undefined;
-  };
-
   const stopAuthority = options.subscribe(() => {
     if (authority && !authority()) ++request;
 
@@ -217,7 +214,7 @@ export function startEntries(options: {
 
   return () => {
     active = false;
-    withdraw();
+    stopNext?.();
     unregister();
     stopAuthority();
     stopPlayer();

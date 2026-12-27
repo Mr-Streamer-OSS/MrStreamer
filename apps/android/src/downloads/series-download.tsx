@@ -6,10 +6,11 @@ import type { SeriesDetails, TitleVersion } from "@mrstreamer/contracts/ondemand
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { Icon } from "../library/parts.tsx";
 import type { LibrarySource } from "../library/model.ts";
-import { Dialog, FitSheet, SheetRow, TextButton } from "../live/chrome.tsx";
+import { closeSheetLabel, Dialog, SheetRow, TextButton } from "../live/chrome.tsx";
 import { useOpenShared } from "../navigation/open.ts";
 import { store, useStore } from "../platform/store.ts";
 import { useKeyboardFocus } from "../ui/focus.ts";
+import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import { Body, BODY, ReplaceDialog } from "./replace-dialog.tsx";
@@ -415,7 +416,15 @@ function ReviewSheet({
   const line = { color: BODY, fontSize: 14, lineHeight: 18 } as const;
 
   return (
-    <FitSheet visible label={label} onClose={onClose} maxWidth={640}>
+    <Sheet
+      visible
+      label={label}
+      closeLabel={closeSheetLabel(label)}
+      onClose={onClose}
+      fit
+      padded
+      maxWidth={640}
+    >
       <View style={{ gap: 4, paddingHorizontal: 24, paddingTop: 4, paddingBottom: 12 }}>
         <Text
           accessibilityRole="header"
@@ -496,7 +505,7 @@ function ReviewSheet({
         ) : null}
         <SheetRow icon="close" label={t("Cancel")} onPress={onClose} />
       </View>
-    </FitSheet>
+    </Sheet>
   );
 }
 

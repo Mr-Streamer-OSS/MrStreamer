@@ -23,7 +23,6 @@ typedef struct {
 mr_guide_disk *mr_guide_disk_create(const char *root, uint64_t total,
                                   uint64_t floor, uint64_t database);
 void mr_guide_disk_destroy(mr_guide_disk *);
-int mr_guide_disk_check(mr_guide_disk *);
 int mr_guide_disk_open(mr_guide_disk *, const char *path);
 int mr_guide_disk_write(mr_guide_disk *, const char *path, int fd,
                         const void *, size_t);

@@ -43,7 +43,7 @@ import {
   type Playback,
 } from "../../../playback.ts";
 import { openDetails, resume, useContinueWatching } from "../../../resume.ts";
-import { useSavedState } from "../../../storage.ts";
+import { retryState, useSavedState, useStateStatus } from "../../../storage.ts";
 import {
   named,
   titlesWorkedOut,
@@ -54,8 +54,13 @@ import {
 } from "../../../titles.ts";
 import { PlaceholderShelf, Shelf, ShelfHead } from "../../../titles-ui.tsx";
 import { ChannelLogo, colors, Message, Notice, TextButton } from "../../../ui.tsx";
-import { removeFromContinue } from "../../../viewing.ts";
-import { useWatchlist, watchlistRows } from "../../../watchlist.ts";
+import { removeFromContinue, retryViewing, useViewingStatus } from "../../../viewing.ts";
+import {
+  retryWatchlist,
+  useWatchlist,
+  useWatchlistStatus,
+  watchlistRows,
+} from "../../../watchlist.ts";
 
 /** How many channels On now shows. */
 const ON_NOW = 12;
@@ -64,15 +69,10 @@ const ON_NOW = 12;
 const MOVIES = 20;
 
 /**
- * Home: the Stage, a muted preview of what plays or of the channel to play, then On now,
- * Favourites, Continue watching, the watchlist and Movies for you. The headings of Favourites
- * and the watchlist are always there, with nothing saved too, and open all of it. On now lists
- * the channels watched lately, or the first of the country last chosen in Live until there are
- * any; their programmes use the guide owner, with category fallback. Favourites lists those that open now
- * (favourites.ts), in their order; a tile previews its channel on the Stage, as On now's do.
- * Downloads join Home as they come to iOS.
- * Until channels and movies first come, still shapes hold On now and Movies for you; what loads
- * or failed by provider is the status line at the bottom.
+ * Home: the Stage preview and home shelves. The Favourites and watchlist headings always show,
+ * even when empty, to open all of each. On now lists channels watched lately, or the first of the
+ * country last chosen in Live until there are any; their programmes use the guide owner, with
+ * category fallback.
  */
 export default function Home() {
   // The status line's words are made here, so a new language makes them again; Home's own words
@@ -93,6 +93,7 @@ export default function Home() {
   });
 
   const { recentChannels: recent = [], region } = useSavedState();
+  const stateStatus = useStateStatus();
   const playback = usePlayback();
   const continuing = useContinueWatching();
   const saved = useWatchlist();
@@ -156,6 +157,23 @@ export default function Home() {
           now={programmes.now}
           onPlay={() => suggested && preview(suggested)}
         />
+        {stateStatus.kind === "failed" ? (
+          <View testID="state-storage-error">
+            <Notice
+              failure={{
+                headline:
+                  stateStatus.reason === "newer"
+                    ? t("Your app state was saved by a newer version of Mr. Streamer.")
+                    : t("Couldn't read your saved state."),
+                advice:
+                  stateStatus.reason === "newer"
+                    ? t("Update Mr. Streamer to open it. Nothing was changed.")
+                    : t("Nothing was changed. Try again."),
+              }}
+              actions={[{ label: t("Try again"), onPress: () => void retryState() }]}
+            />
+          </View>
+        ) : null}
         {library && onNow.length > 0 ? (
           <OnNow
             channels={onNow}
@@ -269,6 +287,7 @@ function Favourites({
   onPress: (channel: Channel) => void;
 }) {
   const favourites = useFavourites();
+  const viewingStatus = useViewingStatus();
   const channels = favourites?.shown.map(({ channel }) => channel) ?? [];
 
   return (
@@ -280,7 +299,23 @@ function Favourites({
         onAll={openFavourites}
         testID="favourites-heading"
       />
-      {library && channels.length > 0 ? (
+      {viewingStatus.kind === "failed" ? (
+        <View testID="viewing-storage-error">
+          <Notice
+            failure={{
+              headline:
+                viewingStatus.reason === "newer"
+                  ? live("Your viewing history was saved by a newer version of Mr. Streamer.")
+                  : live("Couldn't read your viewing history."),
+              advice:
+                viewingStatus.reason === "newer"
+                  ? live("Update Mr. Streamer to open it. Nothing was changed.")
+                  : live("Nothing was changed. Try again."),
+            }}
+            actions={[{ label: t("Try again"), onPress: () => void retryViewing() }]}
+          />
+        </View>
+      ) : library && channels.length > 0 ? (
         <Tiles
           channels={channels}
           library={library}
@@ -443,6 +478,7 @@ function TitleRows() {
   const lists = useTitleLists();
   const roster = useRoster();
   const saved = useWatchlist();
+  const watchlistStatus = useWatchlistStatus();
   const metadata = useMetadataVersion();
 
   const watchlist = useMemo(
@@ -498,7 +534,24 @@ function TitleRows() {
           }
         />
       ) : null}
-      {watchlist.length > 0 ? (
+      {watchlistStatus.kind === "failed" ? (
+        <View style={styles.block} testID="watchlist-storage-error">
+          <ShelfHead name={t("Watchlist")} total={0} onAll={openWatchlist} />
+          <Notice
+            failure={{
+              headline:
+                watchlistStatus.reason === "newer"
+                  ? t("Your watchlist was saved by a newer version of Mr. Streamer.")
+                  : t("Couldn't read your watchlist."),
+              advice:
+                watchlistStatus.reason === "newer"
+                  ? t("Update Mr. Streamer to open it. Nothing was changed.")
+                  : t("Nothing was changed. Try again."),
+            }}
+            actions={[{ label: t("Try again"), onPress: () => void retryWatchlist() }]}
+          />
+        </View>
+      ) : watchlist.length > 0 ? (
         <Shelf
           name={t("Watchlist")}
           titles={watchlist}

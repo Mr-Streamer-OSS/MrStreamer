@@ -20,7 +20,7 @@ import { layoutFor } from "../navigation/destinations.ts";
 import { useStore } from "../platform/store.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Sheet } from "../ui/sheet.tsx";
-import { colors } from "../ui/theme.ts";
+import { colors, useLargeText } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import {
   enterPreview,
@@ -35,9 +35,6 @@ import {
 
 /** The strip's own surface, a step above true black, as Paper A has it. */
 const stripSurface = "#0A0A0A";
-
-/** Paper's 200% text, at which the strip puts its actions on their own line. */
-const useLargeText = () => useWindowDimensions().fontScale >= 1.5;
 
 function leave() {
   exitPreview();
