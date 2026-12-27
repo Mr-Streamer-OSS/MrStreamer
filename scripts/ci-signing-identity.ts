@@ -59,11 +59,8 @@ type ApiCertificate = {
 };
 
 class ApiError extends Error {
-  readonly status: number;
-
   constructor(status: number, detail: string) {
     super(`App Store Connect answered ${status}: ${detail}`);
-    this.status = status;
   }
 }
 

@@ -43,7 +43,7 @@ function liveCountry(state: NavigationTree | undefined, inLive = false): string 
 }
 
 /** React screens follow the same pure Home model, including source removal and metadata updates. */
-export function useHome(country?: string) {
+export function useHome() {
   const browsing = useStore(preview);
   const locale = useLocale();
   const navigation = useRootNavigationState();
@@ -55,7 +55,7 @@ export function useHome(country?: string) {
 
   const metadataRevision = library.metadata?.revision() ?? 0;
 
-  const chosenCountry = country ?? liveCountry(navigation);
+  const country = liveCountry(navigation);
 
   const model = useMemo(
     () =>
@@ -64,9 +64,9 @@ export function useHome(country?: string) {
         accounts,
         library,
         saved.lists.find((list) => list.id === "favourites"),
-        chosenCountry,
+        country,
       ),
-    [state, accounts, library, catalogue, saved, chosenCountry, locale, metadataRevision],
+    [state, accounts, library, catalogue, saved, country, locale, metadataRevision],
   );
 
   return browsing

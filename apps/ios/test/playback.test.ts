@@ -208,7 +208,6 @@ Object.assign(globalThis, {
         close: (id: string) => closeSession.get(id)?.(),
         closed: (id: string) => new Promise<void>((done) => closeSession.set(id, done)),
         failure: () => null,
-        trace: () => [],
         addListener: () => ({ remove: () => undefined }),
       },
     },

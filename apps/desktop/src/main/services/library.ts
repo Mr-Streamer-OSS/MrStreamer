@@ -1,5 +1,5 @@
 import type { KidsApproval } from "@mrstreamer/contracts/profiles";
-import { AdmittedKids, allowsApproval } from "./profile-policy.ts";
+import { AdmittedKids } from "./profile-policy.ts";
 import type { UsageObservers } from "../analytics/observers.ts";
 // The live catalogue: each saved subscription's, fetched from its provider and cached on disk,
 // and all of them together as the UI asks for them over IPC. Every channel and category says
@@ -302,10 +302,11 @@ function make(options: LibraryOptions) {
     /** Why a subscription's refreshes fail, and since when, until one succeeds. */
     const failures = new Map<string, { readonly error: AppError; readonly at: number }>();
 
-    /** The lists last made, with and without the channels for adults. */
-    const made: { all: Combined | null; ordinary: Combined | null } = {
+    /** The lists last made: with and without the channels for adults, and as a kids viewer has them. */
+    const made: { all: Combined | null; ordinary: Combined | null; kids: Combined | null } = {
       all: null,
       ordinary: null,
+      kids: null,
     };
 
     /** Each subscription's channels as the guide reads them, kept while the lists are the same. */
@@ -615,9 +616,8 @@ function make(options: LibraryOptions) {
         new Failed({ error: { kind: "needs-secret", subscriptionId: first.id } });
     });
 
-    /** The lists of `loaded`, kept while the same catalogues make them. */
-    const listsOf = (slot: "all" | "ordinary", loaded: readonly IndexedCatalogue[]) => {
-      const members = slot === "all" ? loaded : loaded.map(withoutAdults);
+    /** The lists `members` make, kept while the same catalogues make them. */
+    const listsOf = (slot: keyof typeof made, members: readonly IndexedCatalogue[]) => {
       const kept = made[slot];
 
       if (kept && sameMembers(kept.members, members)) return kept;
@@ -636,15 +636,17 @@ function make(options: LibraryOptions) {
       const approved = policy._tag === "Some" ? policy.value.approved : null;
 
       if (approved !== null) {
-        const lists = combine(loaded.map((member) => admittedCatalogue(member, approved)));
+        const lists = listsOf(
+          "kids",
+          loaded.map((member) => admittedCatalogue(member, approved)),
+        );
 
         return { lists, search: lists };
       }
 
-      return {
-        lists: listsOf((yield* adults) ? "all" : "ordinary", loaded),
-        search: listsOf("ordinary", loaded),
-      };
+      const search = listsOf("ordinary", loaded.map(withoutAdults));
+
+      return { lists: (yield* adults) ? listsOf("all", loaded) : search, search };
     });
 
     /** The catalogue of `subscriptionId` among those the lists show, or `no-subscription`. */
@@ -1609,27 +1611,44 @@ function changedChoices(
     : null;
 }
 
-/** Rebuild from admitted provider streams before deriving names, groups, guide IDs or facets. */
+/** Each catalogue as last made for a kids viewer, and the ids of its channels approved then. */
+const admitted = new WeakMap<
+  IndexedCatalogue,
+  { readonly ids: readonly string[]; readonly made: IndexedCatalogue }
+>();
+
+/**
+ * Rebuild from admitted provider streams before deriving names, groups, guide IDs or facets. Kept
+ * while exactly the same channels are approved: the ids are compared with a copy only this holds,
+ * so nothing a caller does to `approved` reaches another request.
+ */
 function admittedCatalogue(
   member: IndexedCatalogue,
   approved: readonly KidsApproval[],
 ): IndexedCatalogue {
-  const isAdult = adultIn(member.file.categories);
+  const ids = approved.flatMap((each) =>
+    each.kind === "channel" && each.subscriptionId === member.subscriptionId ? [each.id] : [],
+  );
 
-  return index(
+  const known = admitted.get(member);
+
+  if (known && known.ids.length === ids.length && known.ids.every((id, at) => id === ids[at]))
+    return known.made;
+  const isAdult = adultIn(member.file.categories);
+  const allowed = new Set(ids);
+
+  const made = index(
     {
       ...member.file,
       channels: member.file.channels.filter(
-        (channel) =>
-          !isAdult(channel) &&
-          allowsApproval(approved, {
-            kind: "channel",
-            subscriptionId: member.subscriptionId,
-            id: channel.id,
-          }),
+        (channel) => !isAdult(channel) && allowed.has(channel.id),
       ),
     },
     member.subscriptionId,
     member.outdated,
   );
+
+  admitted.set(member, { ids, made });
+
+  return made;
 }

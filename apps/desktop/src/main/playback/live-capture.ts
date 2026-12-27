@@ -135,8 +135,6 @@ export interface LiveCapturesOptions {
   readonly keepFree?: number;
   /** SILENCE_MS unless given. */
   readonly silenceMs?: number;
-  /** Thirty minutes by default, at most sixty, always subject to the shared byte cap. */
-  readonly retentionMs?: number;
 }
 
 export class LiveCaptures extends Context.Service<
@@ -220,7 +218,6 @@ function make(options: LiveCapturesOptions) {
       bytes: options.bytes ?? TEMPORARY_BYTES,
       pieceBytes: options.pieceBytes ?? PIECE_BYTES,
       keepFree: options.keepFree ?? DEFAULT_KEEP_FREE,
-      retentionMs: options.retentionMs,
     });
 
     const entries = new Map<string, Entry>();

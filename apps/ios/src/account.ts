@@ -505,11 +505,9 @@ function setMember(id: string, change: (member: Member) => Member) {
   );
 }
 
-const lastOf = <A>(loadable: Loadable<A>): A | null =>
-  loadable.kind === "ready" ? loadable.value : loadable.kind === "idle" ? null : loadable.last;
-
 /** Shown lists: the last that loaded, while a new load runs or after it failed. */
-export const shownOf = lastOf;
+export const shownOf = <A>(loadable: Loadable<A>): A | null =>
+  loadable.kind === "ready" ? loadable.value : loadable.kind === "idle" ? null : loadable.last;
 
 type Kind = Saved["kind"];
 
@@ -668,14 +666,14 @@ function follow<
 
   if (!load) return;
   const { login: source, signal, stands } = load;
-  set((now) => ({ kind: "loading", last: lastOf(now) }));
+  set((now) => ({ kind: "loading", last: shownOf(now) }));
   const started = Date.now();
   read(source.provider, signal).then(
     async (answer) => {
       if (!stands()) return;
       const fetchedAt = Date.now();
       const before = shown();
-      const last = before ? lastOf(before) : null;
+      const last = before ? shownOf(before) : null;
 
       const same =
         last !== null &&
@@ -690,7 +688,7 @@ function follow<
     (cause: unknown) => {
       if (!stands()) return;
       const error = appError(cause);
-      set((now) => ({ kind: "failed", error, last: lastOf(now), since: Date.now() }));
+      set((now) => ({ kind: "failed", error, last: shownOf(now), since: Date.now() }));
     },
   );
 }
@@ -749,10 +747,7 @@ export function retryTitles() {
 function check(id: string, source: Source, load: Promise<boolean> = Promise.resolve(true)) {
   void source.provider
     .authenticate()
-    .then(
-      (account) => account,
-      (cause: unknown) => appError(cause),
-    )
+    .catch((cause: unknown) => appError(cause))
     .then(async (account) => {
       if (currentSource(id) !== source) return;
       setMember(id, (member) => ({ ...member, account }));
@@ -1931,7 +1926,7 @@ let working = false;
 /** Each subscription whose channels show, with the last of them that loaded. */
 const liveSources = (all = members()): LiveSource[] =>
   all.flatMap((member) => {
-    const listed = lastOf(member.live);
+    const listed = shownOf(member.live);
 
     return listed
       ? [{ subscriptionId: member.entry.id, label: member.label, catalogue: listed }]

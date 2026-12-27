@@ -1,5 +1,4 @@
 import type { Json, JsonObject } from "../../../../../packages/contracts/src/json.ts";
-import { isCallable } from "../../../../../packages/contracts/src/callable.ts";
 import { type } from "arktype";
 // Build an export from known fields, never by copying or trying to scrub a raw log. Older or
 // damaged records can contain anything, so even string fields have an explicit set of values.
@@ -113,7 +112,7 @@ function record(line: string): string | null {
   }
 
   const object = (input: Json): input is JsonObject =>
-    type.keywords.object.root.allows(input) && !isCallable(input) && !Array.isArray(input);
+    type.keywords.object.root.allows(input) && !Array.isArray(input);
 
   if (!object(value)) return null;
   const raw = value;
@@ -175,14 +174,11 @@ async function lines(path: string): Promise<readonly string[]> {
     const text = buffer.subarray(0, bytesRead).toString("utf8");
     const complete = start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
 
-    return complete
-      .split("\n")
-      .flatMap((line) => {
-        const safe = record(line);
+    return complete.split("\n").flatMap((line) => {
+      const safe = record(line);
 
-        return safe === null ? [] : [safe];
-      })
-      .slice(-ENTRIES);
+      return safe === null ? [] : [safe];
+    });
   } catch {
     return [];
   } finally {
@@ -252,7 +248,6 @@ export function diagnosticsExporter(dataDir: string, context: () => Promise<Diag
 
           return (
             type.keywords.object.root.allows(value) &&
-            !isCallable(value) &&
             "outcome" in value &&
             value.outcome !== "ok" &&
             value.outcome !== "interrupted" &&

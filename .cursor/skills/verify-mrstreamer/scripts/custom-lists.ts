@@ -13,10 +13,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { LANGUAGE_NAMES, type Locale } from "../../../../packages/contracts/src/language.ts";
 import { translate } from "../../../../packages/core/src/i18n.ts";
+import { byText, expect, size, typeAhead } from "./helpers.ts";
 import type { Driver } from "./language.ts";
-
-const named = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
 
 const PICKER = `document.querySelector('[role=navigation][aria-label="Channel categories"]')`;
 
@@ -33,13 +31,10 @@ const row = (name: string) =>
 
 /** The row names Live TV's list shows, in order. */
 const ROWS = `[...document.querySelectorAll('main [data-index]')].sort((a, b) => a.dataset.index - b.dataset.index).map(r => r.querySelector('[data-name]')?.dataset.name)`;
-const HEADING = "document.querySelector('main h1')?.textContent";
-const SETTINGS = "document.querySelector('header button[aria-pressed]')";
+export const HEADING = "document.querySelector('main h1')?.textContent";
+export const SETTINGS = "document.querySelector('header button[aria-pressed]')";
+export const SUBSCRIPTION_ROWS = "document.querySelectorAll('main section > ul > li')";
 const MENU = "document.querySelector('[role=menu]')";
-
-const check = (value: boolean, message: string) => {
-  if (!value) throw new Error(message);
-};
 
 /** The two TEST channels both providers list under stream id 1000, as each names it. */
 export const FIRST = "TEST | H.264 + AAC";
@@ -54,13 +49,18 @@ export function backupChannel<C extends { readonly name: string }>(channel: C): 
 }
 
 /** Adds the second fixture subscription through Settings, as the viewer does. */
-export async function addBackup(d: Driver, url: string, label = "Add second fixture subscription") {
+export async function addBackup(
+  d: Driver,
+  url: string,
+  label = "Add second fixture subscription",
+  name = "Backup",
+) {
   await d.click("Open Settings", SETTINGS);
-  await d.click("Open Subscriptions", named("nav button", "Subscriptions"));
-  await d.click(label, named("button", "Add subscription"));
+  await d.click("Open Subscriptions", byText("nav button", "Subscriptions"));
+  await d.click(label, byText("button", "Add subscription"));
   await d.wait(() => d.evaluate<boolean>("document.querySelectorAll('form input').length === 4"));
 
-  for (const [index, text] of ["Backup", url, "demo", "demo"].entries()) {
+  for (const [index, text] of [name, url, "demo", "demo"].entries()) {
     await d.click(
       `Fill second fixture field ${index + 1}`,
       `document.querySelectorAll('form input')[${index}]`,
@@ -69,17 +69,26 @@ export async function addBackup(d: Driver, url: string, label = "Add second fixt
   }
 
   await d.click("Connect second fixture", "document.querySelector('form button[type=submit]')");
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "[...document.querySelectorAll('main section > ul > li')].some(row => row.innerText.includes('Backup'))",
-    ),
+  await d.wait(
+    () =>
+      d.evaluate<boolean>(
+        `[...document.querySelectorAll('main section > ul > li')].some(row => row.innerText.includes(${JSON.stringify(name)}))`,
+      ),
+    60_000,
   );
   await d.key("Escape", 27);
 }
 
+/** Clears Live TV's list search through its Clear search button. */
+export const clearSearch = (d: Driver) =>
+  d.click(
+    "Clear the list search",
+    "document.querySelector('main button[aria-label=\"Clear search\"]')",
+  );
+
 /** Opens Live TV on a list of the viewer's, or another entry of the lists, by its name. */
 export async function openList(d: Driver, title: string) {
-  if (!(await d.exists(PICKER))) await d.click("Open Live TV", named("header button", "Live TV"));
+  if (!(await d.exists(PICKER))) await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.click(`Open ${title}`, rail(title));
   await d.wait(async () => (await d.evaluate<string | undefined>(HEADING)) === title);
 }
@@ -99,11 +108,7 @@ export async function rowMenu(d: Driver, name: string, search: string) {
   const typed = await d.evaluate<string>(`${field}?.value ?? ''`);
 
   if (typed !== search) {
-    if (typed !== "")
-      await d.click(
-        "Clear the list search",
-        "document.querySelector('main button[aria-label=\"Clear search\"]')",
-      );
+    if (typed !== "") await clearSearch(d);
     await d.click("Search the list", field);
     await d.send("Input.insertText", { text: search });
   }
@@ -118,7 +123,7 @@ export async function rowMenu(d: Driver, name: string, search: string) {
 
 /** Ticks or clears a list in the open lists menu by pointer, and closes the menu. */
 export async function tick(d: Driver, list: string, member: boolean) {
-  const item = named("[role=menuitemcheckbox]", list);
+  const item = byText("[role=menuitemcheckbox]", list);
   await d.wait(() => d.exists(item));
   const was = await d.evaluate<string>(`${item}.getAttribute('aria-checked')`);
 
@@ -174,8 +179,16 @@ export async function customListsScenario(
   d: Driver,
   fixture: { otherUrl: string; streams(): { requests: number; active: number } },
 ) {
+  const saved = () =>
+    d.evaluate<{ name: string; revision: number; channels: string[] }[]>(
+      "(async()=>{const r=await window.mrStreamer.invoke('customLists.get');if(!r.ok)throw new Error('customLists.get failed: '+JSON.stringify(r.error));return r.value.map(l=>({name:l.name,revision:l.revision,channels:l.members.map(m=>m.channel?.id??m.kind)}));})()",
+    );
+
+  const listed = async () =>
+    (await saved()).map((list) => [list.name, list.channels.length] as const);
+
   await addBackup(d, fixture.otherUrl);
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.wait(() => d.exists(PICKER));
 
   // New list by pointer: the field in the row's place, Enter makes the list and selects it.
@@ -206,7 +219,7 @@ export async function customListsScenario(
   }
 
   d.observed["keyboardHighlight"] = await highlighted();
-  check(d.observed["keyboardHighlight"] === "New list", "Down didn't reach New list");
+  expect(d.observed["keyboardHighlight"] === "New list", "Down didn't reach New list");
   await d.key("Enter", 13);
   await d.wait(() => d.exists(`document.activeElement === ${LIST_FIELD}`));
   await d.send("Input.insertText", { text: "Kids weekend" });
@@ -234,11 +247,9 @@ export async function customListsScenario(
     "document.activeElement?.textContent.trim() ?? ''",
   );
 
-  const listsAfterTaken = await d.evaluate<Json>(
-    "(async()=>{const r=await window.mrStreamer.invoke('customLists.get');return r.ok?r.value.map(l=>l.name):null;})()",
-  );
+  const listsAfterTaken = (await saved()).map((list) => list.name);
 
-  check(
+  expect(
     JSON.stringify(listsAfterTaken) === JSON.stringify(["Late sport", "Kids weekend"]),
     "A taken name made a list",
   );
@@ -254,11 +265,11 @@ export async function customListsScenario(
   d.observed["menuHighlight"] = await d.evaluate<string | null>(
     "document.querySelector('[role=menu] [data-highlighted]')?.textContent.trim() ?? null",
   );
-  check(d.observed["menuHighlight"] === "Late sport", "Down didn't highlight the first list");
+  expect(d.observed["menuHighlight"] === "Late sport", "Down didn't highlight the first list");
   await d.key(" ", 32);
   await d.wait(() =>
     d.evaluate<boolean>(
-      `${named("[role=menuitemcheckbox]", "Late sport")}?.getAttribute('aria-checked') === 'true'`,
+      `${byText("[role=menuitemcheckbox]", "Late sport")}?.getAttribute('aria-checked') === 'true'`,
     ),
   );
   await d.key("Escape", 27);
@@ -267,16 +278,13 @@ export async function customListsScenario(
   await tick(d, "Late sport", true);
   await rowMenu(d, "TEST | HEVC + AAC", "HEVC");
   await tick(d, "Kids weekend", true);
-  await d.click(
-    "Clear the list search",
-    "document.querySelector('main button[aria-label=\"Clear search\"]')",
-  );
+  await clearSearch(d);
 
   await openList(d, "Late sport");
   await d.wait(async () => (await shownRows(d)).length === 3);
   const members = await shownRows(d);
   d.observed["lateSport"] = members;
-  check(
+  expect(
     JSON.stringify(members) === JSON.stringify([FIRST, SECOND, "TEST | HEVC + AAC"]),
     "Late sport holds other channels",
   );
@@ -294,7 +302,7 @@ export async function customListsScenario(
   );
 
   d.observed["gridRows"] = grid;
-  check(JSON.stringify(grid) === JSON.stringify(members), "The guide grid shows other channels");
+  expect(JSON.stringify(grid) === JSON.stringify(members), "The guide grid shows other channels");
   await d.capture("list-guide-grid");
   await d.key("g", 71);
   await d.wait(() => d.exists(row(FIRST)));
@@ -320,7 +328,7 @@ export async function customListsScenario(
     "[...document.querySelectorAll('[data-view=watch] [role=button] > span[title]')].sort((a, b) => parseFloat(a.parentElement.style.top) - parseFloat(b.parentElement.style.top)).map(e => e.title)",
   );
   await d.capture("list-watch-overlay");
-  check(
+  expect(
     JSON.stringify(d.observed["watchList"]) === JSON.stringify(members),
     "Watch's channel list holds other channels",
   );
@@ -338,12 +346,12 @@ export async function customListsScenario(
   await d.wait(async () => !(await d.exists("document.querySelector('[data-view=watch]')")));
 
   // Home's category row follows the list chosen in Live TV, at ordinary visibility.
-  await d.click("Open Home", named("header button", "Home"));
+  await d.click("Open Home", byText("header button", "Home"));
   await d.wait(() => d.exists("document.querySelector('[data-home-row=category] h2')"));
   d.observed["homeRow"] = await d.evaluate<{ title: string; text: string }>(
     "(() => { const r = document.querySelector('[data-home-row=category]'); return { title: r.querySelector('h2').textContent, text: r.innerText }; })()",
   );
-  check(
+  expect(
     (d.observed["homeRow"] as { title: string }).title === "Late sport",
     "Home's row isn't the list",
   );
@@ -353,25 +361,13 @@ export async function customListsScenario(
   // since channel down; Alt with Down moves it, Enter saves.
   const reordered = [FIRST, "TEST | HEVC + AAC", SECOND];
   await openList(d, "Late sport");
-  await d.click("Reorder", named("main button", "Reorder"));
+  await d.click("Reorder", byText("main button", "Reorder"));
   await d.wait(() =>
     d.exists(
       "document.querySelector('[role=list][aria-label=\"Late sport, in the order to save\"]')",
     ),
   );
-  await d.send("Input.dispatchKeyEvent", {
-    type: "rawKeyDown",
-    key: "ArrowDown",
-    windowsVirtualKeyCode: 40,
-    modifiers: 1,
-  });
-  await d.send("Input.dispatchKeyEvent", {
-    type: "keyUp",
-    key: "ArrowDown",
-    windowsVirtualKeyCode: 40,
-    modifiers: 1,
-  });
-  d.action("Press Alt+ArrowDown");
+  await d.key("ArrowDown", 40, ["alt"]);
   await d.capture("reorder-draft");
   await d.key("Enter", 13);
   await d.wait(
@@ -390,7 +386,7 @@ export async function customListsScenario(
   d.observed["rememberedAfterRestart"] = await d.evaluate<Json>(
     "(async()=>{const r=await window.mrStreamer.invoke('liveBrowse.get');return r.ok?r.value:null;})()",
   );
-  await d.click("Open Live TV after restart", named("header button", "Live TV"));
+  await d.click("Open Live TV after restart", byText("header button", "Live TV"));
   await d.wait(async () => (await d.evaluate<string | undefined>(HEADING)) === "Late sport");
   await d.wait(async () => JSON.stringify(await shownRows(d)) === JSON.stringify(reordered));
   d.observed["afterRestart"] = await shownRows(d);
@@ -418,7 +414,7 @@ export async function customListsScenario(
     "Options for Late sports",
     "document.querySelector('main button[aria-label=\"Options for Late sports\"]')",
   );
-  await d.click("Move down", named("[role=menuitem]", "Move down"));
+  await d.click("Move down", byText("[role=menuitem]", "Move down"));
   await d.wait(() =>
     d.evaluate<boolean>(
       `(() => { const t = [...${PICKER}.querySelectorAll('[data-entry]')].map(e => e.title); return t.indexOf('Kids weekend') < t.indexOf('Late sports'); })()`,
@@ -455,7 +451,7 @@ export async function customListsScenario(
     );
     await d.capture("failed-create");
   });
-  await d.click("Retry the list's change", named("main [role=alert] button", "Retry"));
+  await d.click("Retry the list's change", byText("main [role=alert] button", "Retry"));
   await d.wait(() =>
     d.evaluate<boolean>(`${rail("Late sports")}?.textContent.trim() === 'Late sports2'`),
   );
@@ -468,10 +464,8 @@ export async function customListsScenario(
     await d.click("Back to the New list field", LIST_FIELD);
   await d.key("Enter", 13);
   await d.wait(async () => (await d.evaluate<string | undefined>(HEADING)) === "News 24");
-  d.observed["afterRetry"] = await d.evaluate<Json>(
-    "(async()=>{const r=await window.mrStreamer.invoke('customLists.get');return r.ok?r.value.map(l=>[l.name,l.members.length]):null;})()",
-  );
-  check(
+  d.observed["afterRetry"] = await listed();
+  expect(
     JSON.stringify(d.observed["afterRetry"]) ===
       JSON.stringify([
         ["Kids weekend", 1],
@@ -492,36 +486,29 @@ export async function customListsScenario(
     "Options for Kids weekend",
     "document.querySelector('main button[aria-label=\"Options for Kids weekend\"]')",
   );
-  await d.click("Delete list", named("[role=menuitem]", "Delete list"));
+  await d.click("Delete list", byText("[role=menuitem]", "Delete list"));
   await d.wait(() =>
     d.evaluate<boolean>(
       "document.querySelector('main [role=group]')?.textContent.includes('Delete Kids weekend?') ?? false",
     ),
   );
   await d.capture("delete-question");
-  await d.click("Confirm Delete list", named("main [role=group] button", "Delete list"));
+  await d.click("Confirm Delete list", byText("main [role=group] button", "Delete list"));
   await d.wait(async () => (await d.evaluate<string | undefined>(HEADING)) === "All channels");
   d.observed["noticeAfterDelete"] = await d.evaluate<boolean>(
     `${PICKER}.textContent.includes('no longer listed')`,
   );
-  check(d.observed["noticeAfterDelete"] === false, "Deleting a list said it was no longer listed");
+  expect(d.observed["noticeAfterDelete"] === false, "Deleting a list said it was no longer listed");
   await makeList(d, "Kids weekend");
   await d.wait(() =>
     d.evaluate<boolean>("document.querySelector('main')?.textContent.includes('No channels yet.')"),
   );
-  d.observed["sameNameAfterDelete"] = await d.evaluate<Json>(
-    "(async()=>{const r=await window.mrStreamer.invoke('customLists.get');return r.ok?r.value.map(l=>[l.name,l.members.length]):null;})()",
-  );
+  d.observed["sameNameAfterDelete"] = await listed();
   await d.capture("same-name-empty");
 
   // A new order belongs to the list it was made in. Kids weekend gets Late sports' two channels in
   // the same order, so both lists show one answer of the library; a draft of Late sports ends when
   // Kids weekend is chosen, and Kids weekend's own Save changes Kids weekend alone.
-  const saved = () =>
-    d.evaluate<{ name: string; revision: number; channels: string[] }[]>(
-      "(async()=>{const r=await window.mrStreamer.invoke('customLists.get');return r.ok?r.value.map(l=>({name:l.name,revision:l.revision,channels:l.members.map(m=>m.channel?.id??m.kind)})):[];})()",
-    );
-
   const favourites = () =>
     d.evaluate<Json>(
       "(async()=>{const r=await window.mrStreamer.invoke('viewing.get');return r.ok?r.value.favourites:null;})()",
@@ -535,17 +522,14 @@ export async function customListsScenario(
     await tick(d, "Kids weekend", true);
   }
 
-  await d.click(
-    "Clear the list search",
-    "document.querySelector('main button[aria-label=\"Clear search\"]')",
-  );
+  await clearSearch(d);
   await openList(d, "Late sports");
   const before = await lateSports();
   await draftFirstDown(d, "Late sports");
   await openList(d, "Kids weekend");
   d.observed["draftAfterListSwitch"] = await d.exists(DRAFT);
-  check(d.observed["draftAfterListSwitch"] === false, "Late sports' draft stayed in Kids weekend");
-  check(
+  expect(d.observed["draftAfterListSwitch"] === false, "Late sports' draft stayed in Kids weekend");
+  expect(
     JSON.stringify(await shownRows(d)) === JSON.stringify([FIRST, SECOND]),
     "Kids weekend shows another order",
   );
@@ -554,12 +538,12 @@ export async function customListsScenario(
   await d.key("Enter", 13);
   await d.wait(async () => !(await d.exists(DRAFT)));
   await d.wait(async () => JSON.stringify(await shownRows(d)) === JSON.stringify([SECOND, FIRST]));
-  check(
+  expect(
     JSON.stringify(await lateSports()) === JSON.stringify(before),
     "Kids weekend's Save changed Late sports",
   );
   await openList(d, "Late sports");
-  check(
+  expect(
     JSON.stringify(await shownRows(d)) === JSON.stringify([FIRST, SECOND]),
     "Late sports doesn't show its saved order",
   );
@@ -577,7 +561,7 @@ export async function customListsScenario(
   await draftFirstDown(d, "Favourites");
   await openList(d, "Late sports");
   d.observed["draftAfterFavouritesSwitch"] = await d.exists(DRAFT);
-  check(
+  expect(
     d.observed["draftAfterFavouritesSwitch"] === false,
     "The Favourites draft stayed in Late sports",
   );
@@ -585,12 +569,12 @@ export async function customListsScenario(
   await d.key("Enter", 13);
   await d.wait(async () => !(await d.exists(DRAFT)));
   await d.wait(async () => JSON.stringify(await shownRows(d)) === JSON.stringify([SECOND, FIRST]));
-  check(
+  expect(
     JSON.stringify(await favourites()) === JSON.stringify(starred),
     "Late sports' Save changed the favourites",
   );
   await openList(d, "Favourites");
-  check(
+  expect(
     JSON.stringify(await shownRows(d)) === JSON.stringify([FIRST, SECOND]),
     "Favourites doesn't show its saved order",
   );
@@ -599,16 +583,13 @@ export async function customListsScenario(
 
   // New list in a row's lists menu opens the rail's field, focused, from a provider's category,
   // which stays on screen: Escape makes no list, and Enter makes one with that row's channel.
-  const listed = async () =>
-    (await saved()).map((list) => [list.name, list.channels.length] as const);
-
   const newListFromRow = async (name: string) => {
     await d.click(
       `Lists menu of ${name}`,
       `${row(name)}.querySelector('button[aria-label^="Lists for "]')`,
     );
     await d.wait(() => d.exists(MENU));
-    await d.click(`New list for ${name}`, named("[role=menu] [role=menuitem]", "New list"));
+    await d.click(`New list for ${name}`, byText("[role=menu] [role=menuitem]", "New list"));
     await d.wait(() => d.exists(`document.activeElement === ${LIST_FIELD}`));
   };
 
@@ -619,7 +600,7 @@ export async function customListsScenario(
     await d.click("Open Provider lists", rail("Provider lists"));
     await d.click("Open Belgium", rail("Belgium"));
     const quality = (await entries()).find((title) => title.startsWith("Kwaliteit"));
-    check(quality !== undefined, "Belgium lists no Kwaliteit");
+    expect(quality !== undefined, "Belgium lists no Kwaliteit");
     await d.click(`Open ${quality}`, rail(quality!));
     await d.wait(async () => (await d.evaluate<string | undefined>(HEADING)) === "Kwaliteit");
 
@@ -637,14 +618,14 @@ export async function customListsScenario(
   await newListFromRow(firstRow);
   const fromCategory = { heading: await d.evaluate<string | undefined>(HEADING) };
   d.observed["fieldFromCategory"] = fromCategory;
-  check(fromCategory.heading === "Kwaliteit", "The category left the screen");
+  expect(fromCategory.heading === "Kwaliteit", "The category left the screen");
   await d.capture("new-list-from-category");
   await d.send("Input.insertText", { text: "Never made" });
   await d.key("Escape", 27);
   await d.wait(async () => !(await d.exists(LIST_FIELD)));
   const escaped = { heading: await d.evaluate<string | undefined>(HEADING), lists: await listed() };
   d.observed["escapeFromCategory"] = escaped;
-  check(
+  expect(
     escaped.heading === "Kwaliteit" &&
       JSON.stringify(escaped.lists) === JSON.stringify(listsBefore),
     "Escape made a list or left the category",
@@ -658,7 +639,7 @@ export async function customListsScenario(
   const made = (await saved()).filter((list) => list.name === "From Belgium");
   const shown = await shownRows(d);
   d.observed["madeFromCategory"] = { from: quality, row: firstRow, shown, stored: made };
-  check(
+  expect(
     JSON.stringify(shown) === JSON.stringify([firstRow]) && made.length === 1,
     "The list from the category holds another channel, or was made twice",
   );
@@ -678,14 +659,14 @@ export async function customListsScenario(
   };
 
   d.observed["fieldFromFind"] = fromFind;
-  check(
+  expect(
     fromFind.heading === "Late sports" && fromFind.find === "",
     "Late sports left the screen, or Find kept its text",
   );
   await d.send("Input.insertText", { text: "From Find" });
   await d.key("Enter", 13);
   await d.wait(async () => (await d.evaluate<string | undefined>(HEADING)) === "From Find");
-  check(
+  expect(
     JSON.stringify(await shownRows(d)) === JSON.stringify([FIRST]),
     "The list from Find holds another channel",
   );
@@ -698,18 +679,10 @@ const DRAFT = "document.querySelector('[role=list][aria-label$=\"in the order to
 
 /** Reorder, then Home and Alt+Down: the first channel goes down one place in the draft. */
 async function draftFirstDown(d: Driver, list: string) {
-  await d.click(`Reorder ${list}`, named("main button", "Reorder"));
+  await d.click(`Reorder ${list}`, byText("main button", "Reorder"));
   await d.wait(() => d.exists(DRAFT));
   await d.key("Home", 36);
-  d.action(`Press Alt+ArrowDown in ${list}'s draft`);
-
-  for (const type of ["rawKeyDown", "keyUp"])
-    await d.send("Input.dispatchKeyEvent", {
-      type,
-      key: "ArrowDown",
-      windowsVirtualKeyCode: 40,
-      modifiers: 1,
-    });
+  await d.key("ArrowDown", 40, ["alt"]);
 }
 
 /** The first provider's channel in Full HD, HD and SD, by its Full HD stream's name and id. */
@@ -723,12 +696,11 @@ const DROPPED = "TEST | HEVC + AAC";
 const AFTER_HOURS = "AFTER HOURS";
 const LATE_SHOW = "LATE SHOW";
 const AWAY_ADULT = "AFTER HOURS BACKUP";
-const SUBSCRIPTION_ROWS = "document.querySelectorAll('main section > ul > li')";
 
 /** Settings > Movies and series: For adults, on or off, saved before it goes on. */
 async function adults(d: Driver, on: boolean) {
   await d.click("Open Settings for adults", SETTINGS);
-  await d.click("Open Movies and series settings", named("nav button", "Movies and series"));
+  await d.click("Open Movies and series settings", byText("nav button", "Movies and series"));
   const toggle = "document.querySelector('[role=checkbox][aria-label=\"For adults\"]')";
   await d.wait(() => d.exists(toggle));
 
@@ -745,7 +717,7 @@ async function adults(d: Driver, on: boolean) {
 /** Refreshes a subscription's channels from Settings > Subscriptions, and waits for the fetch. */
 async function refreshChannels(d: Driver, index: number) {
   await d.click("Open Settings to refresh channels", SETTINGS);
-  await d.click("Open Subscriptions", named("nav button", "Subscriptions"));
+  await d.click("Open Subscriptions", byText("nav button", "Subscriptions"));
   const item = `${SUBSCRIPTION_ROWS}[${index}]`;
 
   if (!(await d.exists(`${item}.querySelector('button[aria-label="Refresh channels"]')`)))
@@ -778,7 +750,7 @@ async function interfaceLanguage(d: Driver, from: Locale, to: Locale | "system")
   await d.click("Open Settings for the interface language", SETTINGS);
 
   if (!(await d.exists(select)))
-    await d.click("Open General settings", named("nav button", translate(from, "General")));
+    await d.click("Open General settings", byText("nav button", translate(from, "General")));
   await d.wait(() => d.exists(select));
 
   const name =
@@ -788,11 +760,7 @@ async function interfaceLanguage(d: Driver, from: Locale, to: Locale | "system")
 
   d.action(`Pick ${name} with the keyboard`);
   await d.evaluate(`${select}.focus()`);
-
-  for (const char of name) {
-    await d.send("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char });
-    await d.send("Input.dispatchKeyEvent", { type: "keyUp", key: char });
-  }
+  await typeAhead(d, name);
 
   const lang = to === "system" ? "en-US" : to;
   await d.wait(() =>
@@ -808,14 +776,7 @@ async function interfaceLanguage(d: Driver, from: Locale, to: Locale | "system")
  * as the language scenario does.
  */
 async function removalQuestion(d: Driver, locale: Locale) {
-  await d.send("Emulation.setDeviceMetricsOverride", {
-    width: 960,
-    height: 600,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  d.action("Size the page as the smallest window, 960 × 600");
-  await d.wait(() => d.evaluate<boolean>("innerWidth === 960 && innerHeight === 600"));
+  await size(d, 960, 600);
   const item = `${SUBSCRIPTION_ROWS}[1]`;
 
   const label = translate(
@@ -864,8 +825,8 @@ async function removalQuestion(d: Driver, locale: Locale) {
   })()`);
 
   d.observed[`removalQuestion:${locale}`] = seen;
-  check(seen.label === label, `The Also delete label in ${locale} reads otherwise`);
-  check(
+  expect(seen.label === label, `The Also delete label in ${locale} reads otherwise`);
+  expect(
     seen.parts.every((part) => part.fits && part.hit),
     `Part of the removal question in ${locale} is clipped or covered`,
   );
@@ -883,29 +844,23 @@ async function removeBackup(
   { locale = "en-US", keep = false }: { locale?: Locale; keep?: boolean } = {},
 ) {
   await d.click("Open Settings to remove a subscription", SETTINGS);
-  await d.click("Open Subscriptions", named("nav button", translate(locale, "Subscriptions")));
+  await d.click("Open Subscriptions", byText("nav button", translate(locale, "Subscriptions")));
   const item = `${SUBSCRIPTION_ROWS}[1]`;
 
   if (!(await d.exists(`${item}.querySelector('[role=region]')`)))
     await d.click("Open the second subscription", `${item}.querySelector('button')`);
   const ask = translate(locale, "Remove {name}", { name: "Backup" });
-  await d.click(
-    "Ask to remove it",
-    `[...${item}.querySelectorAll('button')].find(e => e.textContent.trim() === ${JSON.stringify(ask)})`,
-  );
+  await d.click("Ask to remove it", byText("button", ask, item));
   await removalQuestion(d, locale);
 
   if (keep) {
-    await d.click(
-      "Keep it",
-      `[...${item}.querySelectorAll('button')].find(e => e.textContent.trim() === ${JSON.stringify(translate(locale, "Keep"))})`,
-    );
+    await d.click("Keep it", byText("button", translate(locale, "Keep"), item));
     await d.wait(async () => !(await d.exists(`${item}.querySelector('[role=checkbox]')`)));
   } else {
     if (erase) await d.click("Tick Also delete", `${item}.querySelector('[role=checkbox]')`);
     await d.click(
       erase ? "Remove with Also delete" : "Remove without erasing",
-      `[...${item}.querySelectorAll('button')].find(e => e.textContent.trim() === ${JSON.stringify(translate(locale, "Remove"))})`,
+      byText("button", translate(locale, "Remove"), item),
     );
     await d.wait(() =>
       d.evaluate<boolean>(
@@ -939,7 +894,7 @@ export async function customListSourcesScenario(
 ) {
   await addBackup(d, fixture.otherUrl);
   await adults(d, true);
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.wait(() => d.exists(PICKER));
   await makeList(d, "Mixed");
   await openList(d, "All channels");
@@ -957,10 +912,7 @@ export async function customListSourcesScenario(
     await tick(d, "Mixed", true);
   }
 
-  await d.click(
-    "Clear the list search",
-    "document.querySelector('main button[aria-label=\"Clear search\"]')",
-  );
+  await clearSearch(d);
   await openList(d, "Mixed");
   const all = [FIRST, QUALITY, DROPPED, AFTER_HOURS, LATE_SHOW, SECOND, AWAY_ADULT];
   await d.wait(async () => JSON.stringify((await shownList(d)).rows) === JSON.stringify(all));
@@ -975,12 +927,12 @@ export async function customListSourcesScenario(
   await d.wait(async () => (await shownList(d)).unlisted.length === 2);
   const dropped = await shownList(d);
   d.observed["afterProviderChange"] = dropped;
-  check(
+  expect(
     JSON.stringify(dropped.rows) ===
       JSON.stringify([FIRST, QUALITY_HD, AFTER_HOURS, SECOND, AWAY_ADULT]),
     "The list lost a channel the provider still lists, or kept one it dropped",
   );
-  check(
+  expect(
     dropped.unlisted.every((each) => each.includes("Not listed by")),
     "Dropped channels aren't said to be unlisted",
   );
@@ -992,7 +944,7 @@ export async function customListSourcesScenario(
   await d.wait(async () => (await shownList(d)).rows.length === 3);
   const hidden = await shownList(d);
   d.observed["adultsHidden"] = hidden;
-  check(
+  expect(
     JSON.stringify(hidden.rows) === JSON.stringify([FIRST, QUALITY_HD, SECOND]) &&
       hidden.unlisted.length === 1 &&
       hidden.rail === "Mixed4",
@@ -1015,7 +967,7 @@ export async function customListSourcesScenario(
   await d.wait(async () => (await shownList(d)).away !== null);
   const away = await shownList(d);
   d.observed["awayAdultsHidden"] = away;
-  check(
+  expect(
     away.away?.startsWith("1 channel is from") === true,
     "The away count shows a channel for adults, or none",
   );
@@ -1054,7 +1006,7 @@ export async function customListSourcesScenario(
   );
   const erased = await shownList(d);
   d.observed["afterErase"] = erased;
-  check(erased.away === null, "An erased account's channels are still counted");
+  expect(erased.away === null, "An erased account's channels are still counted");
   await d.capture("sources-erased");
   // Diagnostic only, not a user path: what the file keeps of the erased account.
   const db = new DatabaseSync(join(d.profile, "mrstreamer.db"), { readOnly: true });
@@ -1069,7 +1021,7 @@ export async function customListSourcesScenario(
       backup: String(each["account"]).startsWith(fixture.otherUrl),
       n: each["n"],
     }));
-    check(
+    expect(
       !kept.some((each) => String(each["account"]).startsWith(fixture.otherUrl)),
       "The erased account's channels stayed in the file",
     );

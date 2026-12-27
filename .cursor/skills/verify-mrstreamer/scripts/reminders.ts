@@ -8,6 +8,7 @@
 // a day and Search use a channel without catch-up, whose day starts at now.
 import { mkdir, readFile, rename, rmdir } from "node:fs/promises";
 import { join } from "node:path";
+import { byText, expect } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 const GRID = "document.querySelector('[role=grid]')";
@@ -18,13 +19,6 @@ const POPUP = "document.querySelector('[role=dialog][aria-label=Reminders]')";
 
 const BANNER =
   "[...document.querySelectorAll('section[aria-label]')].find(s => /^(Starts now|Started )/.test(s.innerText))";
-
-const named = (selector: string, text: string, within = "document") =>
-  `[...${within}.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
-
-const expect = (value: boolean, message: string, seen?: string) => {
-  if (!value) throw new Error(`${message}${seen === undefined ? "" : `: ${seen}`}`);
-};
 
 /** The reminders as the main process lists them, read without changing anything. */
 const listed = (d: Driver) =>
@@ -58,7 +52,7 @@ interface ReminderFixture {
 
 export async function remindersScenario(d: Driver, fixture: ReminderFixture) {
   const file = join(d.profile, "reminders.json");
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.key("g", 71);
   await d.wait(() => d.exists(GRID));
   await d.wait(() => d.exists(`${GRID}.querySelector('[role=gridcell][data-left]')`));
@@ -66,7 +60,7 @@ export async function remindersScenario(d: Driver, fixture: ReminderFixture) {
   expect(
     firstRow.includes("H.264 + AAC"),
     "The grid doesn't start on the playable channel",
-    JSON.stringify(firstRow),
+    firstRow,
   );
 
   // The keys move along the first row to a programme a few minutes ahead.
@@ -84,12 +78,8 @@ export async function remindersScenario(d: Driver, fixture: ReminderFixture) {
   }
 
   const gridStart = await selectedStart();
-  expect(
-    gridStart !== null && gridStart - Date.now() >= 150_000,
-    "No programme ahead",
-    JSON.stringify(gridStart),
-  );
-  const remind = named("button", "Remind me", DETAILS);
+  expect(gridStart !== null && gridStart - Date.now() >= 150_000, "No programme ahead", gridStart);
+  const remind = byText("button", "Remind me", DETAILS);
   await d.wait(() => d.exists(remind));
   // Tab reaches Remind me from the grid, and Enter presses it.
   const tabs: string[] = [];
@@ -103,21 +93,17 @@ export async function remindersScenario(d: Driver, fixture: ReminderFixture) {
   }
 
   d.observed["tabsToRemindMe"] = tabs;
-  expect(tabs.at(-1) === "Remind me", "Tab didn't reach Remind me", JSON.stringify(tabs));
+  expect(tabs.at(-1) === "Remind me", "Tab didn't reach Remind me", tabs);
   await d.key("Enter", 13);
-  const set = named("button", "Reminder set", DETAILS);
+  const set = byText("button", "Reminder set", DETAILS);
   await d.wait(() => d.evaluate<boolean>(`${set}?.getAttribute('aria-pressed') === 'true'`));
   const cell = await d.evaluate<string>(`${SELECTED}.getAttribute('aria-label')`);
-  expect(
-    cell.includes("Reminder set"),
-    "The cell doesn't say it has a reminder",
-    JSON.stringify(cell),
-  );
+  expect(cell.includes("Reminder set"), "The cell doesn't say it has a reminder", cell);
   const afterGrid = await listed(d);
   expect(
     afterGrid.reminders.length === 1 && afterGrid.reminders[0]!.start === gridStart,
     "The grid's reminder isn't stored for its programme",
-    JSON.stringify(afterGrid),
+    afterGrid,
   );
   const gridReminder = afterGrid.reminders[0]!;
   d.observed["gridReminder"] = {
@@ -156,29 +142,25 @@ export async function remindersScenario(d: Driver, fixture: ReminderFixture) {
   await d.wait(() => d.evaluate<boolean>(`${later}.length >= 6`));
   await d.click("Open a later programme", `${later}[3]`);
   const block = `${later}[3].parentElement`;
-  await d.click("Remind me on the schedule line", named("button", "Remind me", block));
-  await d.wait(() => d.exists(named("button", "Reminder set", block)));
+  await d.click("Remind me on the schedule line", byText("button", "Remind me", block));
+  await d.wait(() => d.exists(byText("button", "Reminder set", block)));
   expect(
     await d.exists(`${later}[3].querySelector('[role=img][aria-label="Reminder set"]')`),
     "The schedule line shows no bell",
   );
   d.observed["scheduleSet"] = (await listed(d)).reminders.length;
   await d.capture("schedule-reminder-set");
-  await d.click("Cancel it with a second press", named("button", "Reminder set", block));
-  await d.wait(() => d.exists(named("button", "Remind me", block)));
+  await d.click("Cancel it with a second press", byText("button", "Reminder set", block));
+  await d.wait(() => d.exists(byText("button", "Remind me", block)));
   d.observed["scheduleCancelled"] = (await listed(d)).reminders.length;
-  expect(
-    d.observed["scheduleCancelled"] === 1,
-    "The second press didn't cancel",
-    JSON.stringify(d.observed),
-  );
+  expect(d.observed["scheduleCancelled"] === 1, "The second press didn't cancel", d.observed);
 
   // A failed save: reminders.json is a folder, so nothing can be written over it.
   await rename(file, `${file}.kept`);
   await mkdir(file);
   await d.click("Open another later programme", `${later}[4]`);
   const other = `${later}[4].parentElement`;
-  await d.click("Remind me while it can't be saved", named("button", "Remind me", other));
+  await d.click("Remind me while it can't be saved", byText("button", "Remind me", other));
   await d.wait(() =>
     d.evaluate<boolean>(
       `${other}.querySelector('[role=alert]')?.textContent === "Couldn't save. Try again."`,
@@ -186,19 +168,19 @@ export async function remindersScenario(d: Driver, fixture: ReminderFixture) {
   );
   expect(
     await d.evaluate<boolean>(
-      `${named("button", "Remind me", other)}?.getAttribute('aria-pressed') === 'false'`,
+      `${byText("button", "Remind me", other)}?.getAttribute('aria-pressed') === 'false'`,
     ),
     "A failed save shows as set",
   );
   d.observed["failedSave"] = (await listed(d)).reminders.length;
   await d.capture("save-failed");
   await rmdir(file);
-  await d.click("Press again once it can be saved", named("button", "Remind me", other));
-  await d.wait(() => d.exists(named("button", "Reminder set", other)));
+  await d.click("Press again once it can be saved", byText("button", "Remind me", other));
+  await d.wait(() => d.exists(byText("button", "Reminder set", other)));
   d.observed["retried"] = (await listed(d)).reminders.length;
-  expect(d.observed["retried"] === 2, "The retry didn't set it", JSON.stringify(d.observed));
-  await d.click("Cancel the retried one", named("button", "Reminder set", other));
-  await d.wait(() => d.exists(named("button", "Remind me", other)));
+  expect(d.observed["retried"] === 2, "The retry didn't set it", d.observed);
+  await d.click("Cancel the retried one", byText("button", "Reminder set", other));
+  await d.wait(() => d.exists(byText("button", "Remind me", other)));
 
   // Search: a programme still to come opens to Remind me.
   const title = await d.evaluate<string>(
@@ -211,8 +193,8 @@ export async function remindersScenario(d: Driver, fixture: ReminderFixture) {
   const result = `[...document.querySelectorAll('[aria-label="Search results"] [role=treeitem][aria-expanded]')].filter(r => r.textContent.includes('H.264 + MP2')).at(-1)`;
   await d.wait(() => d.exists(result));
   await d.click("Open a programme to come in Search", `${result}.querySelector('button')`);
-  await d.click("Remind me in Search", named("button", "Remind me", result));
-  await d.wait(() => d.exists(named("button", "Reminder set", result)));
+  await d.click("Remind me in Search", byText("button", "Remind me", result));
+  await d.wait(() => d.exists(byText("button", "Reminder set", result)));
   expect(
     await d.exists(`${result}.querySelector('[role=img][aria-label="Reminder set"]')`),
     "The Search result shows no bell",
@@ -220,14 +202,14 @@ export async function remindersScenario(d: Driver, fixture: ReminderFixture) {
   await d.capture("search-reminder-set");
   await d.key("Escape", 27);
   const afterSearch = await listed(d);
-  expect(afterSearch.reminders.length === 2, "Search didn't set it", JSON.stringify(afterSearch));
+  expect(afterSearch.reminders.length === 2, "Search didn't set it", afterSearch);
   const stored = JSON.parse(await readFile(file, "utf8")) as { version: number };
   d.observed["storedVersion"] = stored.version;
 
   // A restart keeps them.
   await d.quit();
   await d.launch();
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.wait(() => d.exists(BELL));
   const bell = await d.evaluate<string>(`${BELL}.getAttribute('aria-label')`);
   d.observed["bellAfterRestart"] = bell;
@@ -250,7 +232,7 @@ export async function remindersScenario(d: Driver, fixture: ReminderFixture) {
   // Watch on the notice plays the channel, on one provider connection. The notice sits under the
   // top bar at the right, as drawn, over Live TV's bell until it goes.
   const before = fixture.streams();
-  await d.click("Watch from the reminder's notice", named("button", "Watch", BANNER));
+  await d.click("Watch from the reminder's notice", byText("button", "Watch", BANNER));
   await d.wait(async () => {
     const v = await picture(d);
 
@@ -258,17 +240,13 @@ export async function remindersScenario(d: Driver, fixture: ReminderFixture) {
   });
   const after = fixture.streams();
   d.observed["watch"] = { before, after, picture: await picture(d) };
-  expect(
-    after.active === 1,
-    "Watch holds more than one provider connection",
-    JSON.stringify(after),
-  );
+  expect(after.active === 1, "Watch holds more than one provider connection", after);
   expect(!(await d.exists(BANNER)), "The notice stayed after Watch");
   await d.capture("watch-from-banner");
   await d.key("Escape", 27);
 
   // The one that told is on now; the list's cross, from the keyboard, hands the keys on.
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.click("Open the reminders while one is on", BELL);
   await d.wait(() => d.exists(POPUP));
   d.observed["listWhileOn"] = await d.evaluate<string>(`${POPUP}.innerText`);
@@ -293,7 +271,7 @@ export async function remindersScenario(d: Driver, fixture: ReminderFixture) {
   expect(
     await d.evaluate<boolean>(`document.activeElement === ${crosses}[0]`),
     "The keys didn't go on to the next cross",
-    JSON.stringify(d.observed["focusAfterRemove"]),
+    d.observed["focusAfterRemove"],
   );
   await d.capture("bell-after-keyboard-remove");
   await d.key("Escape", 27);

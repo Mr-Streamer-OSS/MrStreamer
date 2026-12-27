@@ -6,5 +6,3 @@ declare global {
     readonly mrStreamer: BridgeApi;
   }
 }
-
-export {};

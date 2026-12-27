@@ -314,12 +314,7 @@ export function EpisodeDownload({ title }: { title: Extract<TitleRef, { kind: "e
 
   if (!download) {
     return (
-      <Button
-        {...shared}
-        size="icon-sm"
-        aria-label={t("Download {title}", { title: label })}
-        onClick={add}
-      >
+      <Button {...shared} aria-label={t("Download {title}", { title: label })} onClick={add}>
         <ArrowDownToLine />
       </Button>
     );

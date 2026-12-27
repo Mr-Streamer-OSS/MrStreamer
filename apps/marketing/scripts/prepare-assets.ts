@@ -6,8 +6,8 @@
 //   node scripts/prepare-assets.ts --readme   also the README's poster and mark, in docs/assets/
 //
 // - <name>-<width>.webp: the whole window, at the widths the page asks for.
-// - <name>-cut-<width>.webp: the part of a window a section is about, at one and two pixels a
-//   point. The five tricks show them beside their rows.
+// - <name>-cut-<width>.webp: the part of a window a section is about. The five tricks show them
+//   beside their rows.
 // - iphone-<screen>-<width>.webp: the iPhone captures docs/assets/marketing-iphone-*.png, the
 //   whole screen at the widths the page asks for.
 // - mark.svg, favicon.svg, favicon-48.png, apple-touch-icon.png: the mark, alone and on black.
@@ -31,8 +31,8 @@ const assets = join(repository, "docs/assets");
 const out = join(root, "public/generated");
 const mark = join(repository, "apps/desktop/assets/brand/mark.svg");
 
-/** Widths of the whole window, up to the capture's own. */
-const WIDTHS = [960, 1440, 1920, 2560];
+/** Widths of the whole window the page asks for. */
+const WIDTHS = [960, 1440, 1920];
 
 /** Pixels in a capture for each of the window's points. */
 const SCALE = 2;
@@ -357,14 +357,12 @@ for (const width of [...WIDTHS].reverse()) {
 }
 
 for (const [name, cut] of Object.entries(CUTS)) {
-  for (const width of [cut.width * SCALE, cut.width]) {
-    tasks.push(async () => {
-      await cutOf(cut)
-        .resize({ width })
-        .webp(webp)
-        .toFile(join(out, `${name}-cut-${width}.webp`));
-    });
-  }
+  tasks.push(async () => {
+    await cutOf(cut)
+      .resize({ width: cut.width })
+      .webp(webp)
+      .toFile(join(out, `${name}-cut-${cut.width}.webp`));
+  });
 }
 
 for (const [name, held] of Object.entries(IPHONES)) {

@@ -22,25 +22,15 @@ export const nl: Translation = {
   "A channel can't be its own fallback.": "Een zender kan niet zijn eigen reserve zijn.",
   "This channel can't keep more fallback channels, counting those you can't see now.":
     "Deze zender kan geen reservezenders meer bewaren, ook die je nu niet ziet tellen mee.",
-  "Kids · allowed titles only": "Kinderen · alleen toegestane titels",
   "Manage profiles": "Profielen beheren",
   PIN: "Pincode",
   Switch: "Wisselen",
-  "Enter the PIN to switch to {name}.": "Voer de pincode in om naar {name} te wisselen.",
-  "Enter the PIN to add {name}.": "Voer de pincode in om {name} toe te voegen.",
-  "Enter the PIN to delete {name}.": "Voer de pincode in om {name} te verwijderen.",
   "Enter the PIN to manage profiles.": "Voer de pincode in om profielen te beheren.",
   Unlock: "Ontgrendelen",
-  "Kids profiles": "Kinderprofielen",
-  "Kids profile: {name}": "Kinderprofiel: {name}",
-  "{count} approved": { one: "{count} toegestaan", other: "{count} toegestaan" },
-  "Add a profile first, then make it a kids profile.":
-    "Voeg eerst een profiel toe en maak er dan een kinderprofiel van.",
   "What {name} can open": "Wat {name} mag openen",
   "Search channels, movies and series": "Zoek zenders, films en series",
   "Approved online": "Online toegestaan",
   None: "Geen",
-  "Set a PIN": "Pincode instellen",
   "Change PIN": "Pincode wijzigen",
   "New PIN": "Nieuwe pincode",
   "Confirm PIN": "Pincode bevestigen",
@@ -74,7 +64,6 @@ export const nl: Translation = {
   Default: "Standaard",
   Profiles: "Profielen",
   "Profile: {name}": "Profiel: {name}",
-  "Profile name": "Profielnaam",
   "New profile": "Nieuw profiel",
   "Adding…": "Toevoegen…",
   "Switching…": "Wisselen…",
@@ -82,10 +71,6 @@ export const nl: Translation = {
   "Delete {name}": "{name} verwijderen",
   "Retry deleting {name}": "{name} opnieuw verwijderen",
   "Deleting didn't finish": "Verwijderen is niet afgerond",
-  "Delete {name}? Their lists, progress and settings go. Recordings and downloads stay.":
-    "{name} verwijderen? Lijsten, voortgang en instellingen verdwijnen. Opnames en downloads blijven.",
-  "Recordings and downloads are shared. Lists, progress and favourites stay with each profile.":
-    "Opnames en downloads zijn gedeeld. Lijsten, voortgang en favorieten blijven bij elk profiel.",
   "Update to {version}": "Bijwerken naar {version}",
   "You have {version}": "Je hebt {version}",
   "Find a setting": "Zoek een instelling",
@@ -133,7 +118,6 @@ export const nl: Translation = {
   "Channel filters": "Kanaalfilters",
   "Back to topics": "Terug naar onderwerpen",
 
-  Customize: "Aanpassen",
   "Customize Home": "Home aanpassen",
   Rows: "Rijen",
   Recommendations: "Aanbevelingen",
@@ -189,7 +173,6 @@ export const nl: Translation = {
     "Deze applicatie gebruikt TMDB en de TMDB-API's, maar is niet onderschreven, gecertificeerd of anderszins goedgekeurd door TMDB.",
   "Where titles stream comes from {justWatch}.":
     "Waar titels te streamen zijn, komt van {justWatch}.",
-  App: "App",
   "Interface language": "Taal van de interface",
   "System default ({language})": "Systeem ({language})",
   "Channel categories": "Zendercategorieën",
@@ -869,10 +852,7 @@ export const nl: Translation = {
       "Sporen gelezen uit {count} huidige bestanden op dit apparaat. Filteren opent geen bestanden.",
   },
   "{shown} of {total}": "{shown} van {total}",
-  "{count} files": { one: "{count} bestand", other: "{count} bestanden" },
   Any: "Alle",
-  "More: {choice}": "Meer: {choice}",
-  "More…": "Meer…",
   "No titles match these filters.": "Geen titels passen bij deze filters.",
   "Verified tracks come from files played on this device. Filtering opens no files.":
     "Gecontroleerde sporen komen uit bestanden die op dit apparaat zijn afgespeeld. Filteren opent geen bestanden.",
@@ -1365,7 +1345,6 @@ export const nl: Translation = {
   "Save diagnostics": "Diagnose bewaren",
   "Playlist exceeds the {size} MiB mapping limit.":
     "De afspeellijst overschrijdt de toewijzingsgrens van {size} MiB.",
-  // Downloads.
   "Nothing downloaded yet. Download a movie or an episode from its details.":
     "Nog niets gedownload. Download een film of aflevering vanuit de details.",
   "File missing": "Bestand ontbreekt",
@@ -1432,7 +1411,6 @@ export const nl: Translation = {
   "Waiting while {subscription} plays": "Wacht terwijl {subscription} speelt",
   Starting: "Starten",
   "{received} of {size}": "{received} van {size}",
-  "started again": "opnieuw begonnen",
   "started again, the file changed": "opnieuw begonnen, het bestand is gewijzigd",
   "The file is no longer on this computer.": "Het bestand staat niet meer op deze computer.",
   "Download missing": "Download ontbreekt",
@@ -1466,7 +1444,6 @@ export const nl: Translation = {
   "Resume download of {title}": "Download van {title} hervatten",
   // The close button on a playback error.
   "Close message": "Melding sluiten",
-  // Whole-series downloads.
   "Downloading {percent}": "Downloaden {percent}",
   "{done} of {count}": "{done} van {count}",
   "{done} of {total} · {count} failed": {
@@ -1529,7 +1506,6 @@ export const nl: Translation = {
   },
   "No channels yet.": "Nog geen zenders.",
   "{list}, in the order to save": "{list}, in de te bewaren volgorde",
-  // Programme reminders.
   "{channel} · now": "{channel} · nu",
   "{channel} · started {time} ago": "{channel} · {time} geleden begonnen",
   "Remind me": "Herinner me",
@@ -1901,7 +1877,6 @@ export const nl: Translation = {
     "Het gepauzeerde moment is verlopen. Afspelen gaat verder vanaf {time}.",
   "Rewind plays here only": "Terugspoelen werkt alleen hier",
   "This stream can't rewind": "Deze stream kan niet terugspoelen",
-  // Recording rules.
   "Follow programme": "Programma volgen",
   "Follow {title}": "{title} volgen",
   "Every match": "Elke uitzending",
@@ -1923,7 +1898,6 @@ export const nl: Translation = {
   "Turn on rule": "Regel aanzetten",
   "Stop following": "Niet meer volgen",
   "{count} more": { one: "nog {count}", other: "nog {count}" },
-  // Recording priority.
   Priority: "Prioriteit",
   "Priority {priority}": "Prioriteit {priority}",
   "The only rule": "De enige regel",
@@ -1957,7 +1931,6 @@ export const nl: Translation = {
   "The recording rule limit was reached.": "Het maximum aantal opnameregels is bereikt.",
   "A rule sets this schedule. Change the rule instead.":
     "Een regel bepaalt deze planning. Wijzig de regel.",
-  // Smart collections and discovery rules
   "rules.source": "Bron",
   Genre: "Genre",
   Year: "Jaar",
@@ -2029,7 +2002,6 @@ export const nl: Translation = {
     "Titels verschijnen hier zodra je bronnen ze toevoegen.",
   "Couldn't refresh your sources. Showing matches from {time}.":
     "Je bronnen vernieuwen mislukt. Overeenkomsten van {time} getoond.",
-  // Multiview.
   Multiview: "Multiview",
   "Add channel": "Zender toevoegen",
   "In view": "In beeld",

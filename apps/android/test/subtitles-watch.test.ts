@@ -208,9 +208,6 @@ vi.mock("../src/player/instance.ts", async () => {
       write(_key, value) {
         scenario.retained = value;
       },
-      remove() {
-        scenario.retained = null;
-      },
     },
     title: (intent) =>
       Promise.resolve(

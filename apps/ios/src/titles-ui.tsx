@@ -33,7 +33,7 @@ function hueOf(text: string): number {
 }
 
 /** TMDB's links at a width fit for the phone; any other link as it is. */
-function sized(url: string, width: 154 | 342 | 780 | 1280): string {
+function sized(url: string, width: 154 | 342 | 780): string {
   return url.replace(/^(https?:\/\/image\.tmdb\.org\/t\/p\/)[^/]+\//, `$1w${width}/`);
 }
 
@@ -47,7 +47,7 @@ export function Artwork({
 }: {
   url: string | null;
   name: string;
-  width: 154 | 342 | 780 | 1280;
+  width: 154 | 342 | 780;
   style?: StyleProp<ViewStyle>;
   /** Only the tint, where the name shows beside it. */
   plain?: boolean;
@@ -91,9 +91,9 @@ export function ProgressLine({ done }: { done: number | null }) {
 }
 
 /** The poster width that fits three to a row in the content's width, smaller on wide screens. */
-export function usePosterWidth(columns = 3): number {
+function usePosterWidth(): number {
   const width = useContentWidth();
-  const fit = Math.floor((width - 32 - (columns - 1) * 10) / columns);
+  const fit = Math.floor((width - 32 - 20) / 3);
 
   return Math.min(fit, 160);
 }
@@ -164,7 +164,7 @@ export function Shelf({
   lines?: (title: Title) => string | undefined;
   done?: (title: Title) => number | null;
 }) {
-  const width = Math.min(usePosterWidth(3), 120);
+  const width = Math.min(usePosterWidth(), 120);
 
   return (
     <View style={styles.shelf}>
@@ -226,7 +226,7 @@ export function ShelfHead({
 
 /** A shelf's place while its titles first come: a still heading and a few still posters. */
 export function PlaceholderShelf() {
-  const width = Math.min(usePosterWidth(3), 120);
+  const width = Math.min(usePosterWidth(), 120);
 
   return (
     <Placeholders style={styles.shelf} testID="placeholder-shelf">
@@ -291,7 +291,7 @@ export function TextTabs<T extends string>({
 
 /** A grid's place while its titles first come: what goes above it, then three rows of posters. */
 export function PlaceholderGrid({ header }: { header?: ReactNode }) {
-  const width = usePosterWidth(3);
+  const width = usePosterWidth();
 
   return (
     <ScrollView
@@ -327,7 +327,7 @@ export function PosterGrid({
   empty?: ReactNode;
   testID?: string;
 }) {
-  const width = usePosterWidth(3);
+  const width = usePosterWidth();
   const inset = useDockInset();
 
   return (

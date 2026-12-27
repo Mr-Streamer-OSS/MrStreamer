@@ -7,9 +7,7 @@ import type { Json } from "@mrstreamer/contracts/json";
 // GitHub Releases.
 //
 // A release counts only when its version and channel agree and it carries this platform's update
-// metadata. Each channel takes its own highest release: Stable never sees a nightly and Nightly
-// never sees a stable release. Highest by version order, never by date, so a build published late
-// cannot replace a newer one.
+// metadata.
 import { type } from "arktype";
 import type { CheckFailure } from "@mrstreamer/contracts/updates";
 import { readFeed } from "@mrstreamer/contracts/update-feed";

@@ -186,9 +186,7 @@ export async function subdlSearch(
       const format =
         sub.format?.toLowerCase() ??
         [sub.release_name, sub.name, sub.url].flatMap((name) => {
-          const match = /\.(srt|vtt|ass|ssa|sub|idx|ttml|smi|sbv|sup)(?:\.zip)?$/i.exec(
-            (name ?? "").replace(/\.zip$/i, ""),
-          );
+          const match = /\.(srt|vtt|ass|ssa|sub|idx|ttml|smi|sbv|sup)(?:\.zip)?$/i.exec(name ?? "");
 
           return match ? [match[1]!.toLowerCase()] : [];
         })[0];

@@ -1,10 +1,8 @@
 // Public window proof for the full-horizon guide search. Only the provider boundary is fake.
 import { translate } from "../../../../packages/core/src/i18n.ts";
 import { addBackup, openList } from "./custom-lists.ts";
+import { byText, expect, replaceText, size, typeAhead, xmltvTime } from "./helpers.ts";
 import type { Driver } from "./language.ts";
-
-const named = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
 
 const rows = "document.querySelectorAll('[data-guide-row]').length";
 const field = "document.querySelector('section input')";
@@ -81,9 +79,6 @@ const LAYOUT = `(() => {
 
 /** A multi-page guide with past, current and future airings and optional episode facts. */
 export function searchGuide(): string {
-  const stamp = (n: number) =>
-    new Date(n).toISOString().replace(/[-:T]/g, "").slice(0, 14) + " +0000";
-
   const now = Math.floor(Date.now() / 3600000) * 3600000;
   const id = "aac.test";
 
@@ -97,45 +92,28 @@ export function searchGuide(): string {
           ? '<episode-num system="xmltv_ns">broken</episode-num><new/>'
           : "";
 
-    return `<programme channel="${id}" start="${stamp(start)}" stop="${stamp(start + 3600000)}"><title>Weekly ${i === 0 ? "ArchiveOnly" : i}</title><desc>Fixture programme ${i}</desc>${metadata}</programme>`;
+    return `<programme channel="${id}" start="${xmltvTime(start)}" stop="${xmltvTime(start + 3600000)}"><title>Weekly ${i === 0 ? "ArchiveOnly" : i}</title><desc>Fixture programme ${i}</desc>${metadata}</programme>`;
   });
 
   return `<tv><channel id="${id}"><display-name>Fixture</display-name></channel>${programmes.join("")}</tv>`;
 }
 
-function expect(value: boolean, message: string): void {
-  if (!value) throw new Error(message);
-}
-
 /** Header and palette entry, paging/reset, day filters, save/restart/remove and keyboard exit. */
 export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<void> {
-  const button = (text: string) => named("section button", text);
+  const button = (text: string) => byText("section button", text);
+
+  const closeSearch = (label: string) =>
+    d.click(label, "document.querySelector('button[aria-label=\"Close guide search\"]')");
 
   const search = async (text: string) => {
     await d.click("Focus guide search", field);
-
-    for (const type of ["rawKeyDown", "keyUp"])
-      await d.send("Input.dispatchKeyEvent", {
-        type,
-        key: "a",
-        code: "KeyA",
-        windowsVirtualKeyCode: 65,
-        modifiers: 2,
-      });
-    await d.send("Input.insertText", { text });
+    await replaceText(d.send, text);
     await d.wait(async () => (await d.evaluate<number>(rows)) > 0);
   };
 
   /** Ctrl K, "Weekly", until the row that searches every guide day is listed and settled. */
   const palette = async (text = "Weekly") => {
-    for (const type of ["rawKeyDown", "keyUp"])
-      await d.send("Input.dispatchKeyEvent", {
-        type,
-        key: "k",
-        code: "KeyK",
-        windowsVirtualKeyCode: 75,
-        modifiers: 2,
-      });
+    await d.key("k", 75, ["main"]);
     await d.wait(() => d.exists("document.querySelector('[role=dialog] input[role=combobox]')"));
     await d.send("Input.insertText", { text });
     await d.wait(() => d.exists("document.querySelector('[data-guide-search]')"));
@@ -146,7 +124,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
     );
   };
 
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await openList(d, "News");
   await d.click("Oversized list search", "document.querySelector('[data-guide-search-opener]')");
   expect(
@@ -160,10 +138,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
     "Oversized list explains why",
   );
   await d.capture("guide-oversized-list");
-  await d.click(
-    "Close oversized list",
-    "document.querySelector('button[aria-label=\"Close guide search\"]')",
-  );
+  await closeSearch("Close oversized list");
   await openList(d, "Favourites");
   await d.click("Empty favourites search", "document.querySelector('[data-guide-search-opener]')");
   await d.wait(() => d.exists(button("Favourites")));
@@ -178,10 +153,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
     "Empty list explains why",
   );
   await d.capture("guide-empty-favourites");
-  await d.click(
-    "Close empty favourites",
-    "document.querySelector('button[aria-label=\"Close guide search\"]')",
-  );
+  await closeSearch("Close empty favourites");
   await openList(d, "All channels");
   await d.click(
     "Favourite playable channel",
@@ -198,10 +170,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
   await d.wait(async () => (await d.evaluate<number>(rows)) === 50);
   await d.capture("guide-small-list-revisited");
   d.observed.smallListRevisitAndEmpty = true;
-  await d.click(
-    "Close list search",
-    "document.querySelector('button[aria-label=\"Close guide search\"]')",
-  );
+  await closeSearch("Close list search");
   await openList(d, "All channels");
   await d.click("Header calendar", "document.querySelector('[data-guide-search-opener]')");
   await d.wait(() => d.exists(`${field} === document.activeElement`));
@@ -223,7 +192,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
   await d.wait(async () => (await d.evaluate<number>(rows)) === 24);
   await d.quit();
   await d.launch();
-  await d.click("Open Live TV after restart", named("header button", "Live TV"));
+  await d.click("Open Live TV after restart", byText("header button", "Live TV"));
   await d.click(
     "Header calendar after restart",
     "document.querySelector('[data-guide-search-opener]')",
@@ -283,10 +252,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
   await d.capture("guide-from-palette");
 
   // ArchiveOnly is past the ordinary palette guide horizon and has no catalogue/channel match.
-  await d.click(
-    "Close search before keyboard palette",
-    "document.querySelector('button[aria-label=\"Close guide search\"]')",
-  );
+  await closeSearch("Close search before keyboard palette");
   await palette("ArchiveOnly");
   expect(
     await d.evaluate<boolean>(
@@ -318,13 +284,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
   for (const locale of ["en_US", "nl_NL", "fr_FR", "de_DE", "es_ES"]) {
     await d.quit();
     await d.launch(locale);
-    await d.send("Emulation.setDeviceMetricsOverride", {
-      width: 960,
-      height: 600,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await d.wait(() => d.evaluate<boolean>("innerWidth === 960 && innerHeight === 600"));
+    await size(d, 960, 600);
     // Text enlargement is a rendering probe; application state still changes through controls.
     await d.evaluate("document.documentElement.style.fontSize = '125%'");
 
@@ -332,7 +292,10 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
       "document.documentElement.lang",
     );
 
-    await d.click("Open localized Live TV", named("header button", translate(language, "Live TV")));
+    await d.click(
+      "Open localized Live TV",
+      byText("header button", translate(language, "Live TV")),
+    );
     await palette();
     const pressable = await d.evaluate<boolean>(PRESSABLE);
 
@@ -372,7 +335,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
   expect(problems.length === 0, `Readable at 960 × 600 with 125% text:\n${problems.join("\n")}`);
   await d.quit();
   await d.launch();
-  await d.click("Return English Live TV after locale checks", named("header button", "Live TV"));
+  await d.click("Return English Live TV after locale checks", byText("header button", "Live TV"));
   await d.click(
     "Reopen search for row actions",
     "document.querySelector('[data-guide-search-opener]')",
@@ -388,10 +351,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
   await d.wait(() =>
     d.exists("document.querySelector('[data-guide-row] [aria-label=\"Reminder set\"]')"),
   );
-  await d.click(
-    "Close search to inspect header bell",
-    "document.querySelector('button[aria-label=\"Close guide search\"]')",
-  );
+  await closeSearch("Close search to inspect header bell");
   await d.wait(() =>
     d.exists("document.querySelector('button[aria-label=\"Reminders, 1 to come\"]')"),
   );
@@ -406,7 +366,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
   await d.capture("guide-future-reminder");
   await d.quit();
   await d.launch();
-  await d.click("Return Live TV for reminder", named("header button", "Live TV"));
+  await d.click("Return Live TV for reminder", byText("header button", "Live TV"));
   await d.click(
     "Search after reminder restart",
     "document.querySelector('[data-guide-search-opener]')",
@@ -452,11 +412,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
     await d.evaluate(`${select}.focus()`);
 
     if (language === "en-US") await d.key("Home", 36);
-    else
-      for (const char of prefix) {
-        await d.send("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char });
-        await d.send("Input.dispatchKeyEvent", { type: "keyUp", key: char });
-      }
+    else await typeAhead(d, prefix);
 
     await d.wait(() =>
       d.evaluate<boolean>(`document.documentElement.lang === ${JSON.stringify(language)}`),
@@ -465,16 +421,11 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
   };
 
   await pickLanguage("De", "de-DE");
-  await d.send("Emulation.setDeviceMetricsOverride", {
-    width: 960,
-    height: 600,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  await size(d, 960, 600);
   await d.evaluate("document.documentElement.style.fontSize = '125%'");
   await d.click(
     "Live TV with selected playing channel",
-    named("header button", translate("de-DE", "Live TV")),
+    byText("header button", translate("de-DE", "Live TV")),
   );
 
   if (!(await d.exists(field)))
@@ -493,7 +444,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
     "Close search restores selected preview",
     `document.querySelector('button[aria-label=${JSON.stringify(translate("de-DE", "Close guide search"))}]')`,
   );
-  const watch = named("main section button", translate("de-DE", "Watch"));
+  const watch = byText("main section button", translate("de-DE", "Watch"));
   await d.wait(() => d.exists(`${watch}?.checkVisibility()`));
   await d.capture("guide-selected-preview-restored");
   await d.click("Return to Watch to stop selected channel", watch);
@@ -505,7 +456,7 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
   if (await d.exists("document.querySelector('[data-view=watch]')")) await d.key("Escape", 27);
   await d.click(
     "Live TV with stopped selected channel",
-    named("header button", translate("de-DE", "Live TV")),
+    byText("header button", translate("de-DE", "Live TV")),
   );
   await d.click(
     "Search with stopped selected preview",
@@ -524,18 +475,13 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
     restored: true,
   };
   await pickLanguage("En", "en-US");
-  await d.send("Emulation.setDeviceMetricsOverride", {
-    width: 1280,
-    height: 800,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  await size(d, 1280, 800);
   await d.evaluate("document.documentElement.style.fontSize = ''");
 
   if (await d.exists("document.querySelector('[data-view=watch]')")) await d.key("Escape", 27);
   await d.wait(async () => !(await d.exists("document.querySelector('[data-view=watch]')")));
   await addBackup(d, otherUrl);
-  await d.click("Live TV with two sources", named("header button", "Live TV"));
+  await d.click("Live TV with two sources", byText("header button", "Live TV"));
 
   if (await d.exists("document.querySelector('[data-guide-search-opener]')"))
     await d.click("Open two-source search", "document.querySelector('[data-guide-search-opener]')");
@@ -575,25 +521,19 @@ export async function guideSearchScenario(d: Driver, otherUrl: string): Promise<
     "Settings to remove chosen Backup",
     "document.querySelector('header button[aria-pressed]')",
   );
-  await d.click("Subscriptions to remove chosen source", named("nav button", "Subscriptions"));
+  await d.click("Subscriptions to remove chosen source", byText("nav button", "Subscriptions"));
   const backup = "document.querySelectorAll('main section > ul > li')[1]";
 
   if (!(await d.exists(`${backup}.querySelector('[role=region]')`)))
     await d.click("Expand Backup subscription", `${backup}.querySelector('button')`);
-  await d.click(
-    "Ask remove Backup",
-    `[...${backup}.querySelectorAll('button')].find(e=>e.textContent.trim() === 'Remove Backup')`,
-  );
+  await d.click("Ask remove Backup", byText("button", "Remove Backup", backup));
   await d.wait(() => d.exists(`${backup}.querySelector('[role=checkbox]')`));
-  await d.click(
-    "Remove Backup keeping saved data",
-    `[...${backup}.querySelectorAll('button')].find(e=>e.textContent.trim() === 'Remove')`,
-  );
+  await d.click("Remove Backup keeping saved data", byText("button", "Remove", backup));
   await d.wait(() =>
     d.evaluate<boolean>("document.querySelectorAll('main section > ul > li').length === 1"),
   );
   await d.key("Escape", 27);
-  await d.click("Live TV after source removal", named("header button", "Live TV"));
+  await d.click("Live TV after source removal", byText("header button", "Live TV"));
   await search("Weekly");
   await d.wait(async () => (await d.evaluate<number>(rows)) === 50);
   expect(

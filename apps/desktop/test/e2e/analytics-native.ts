@@ -14,7 +14,6 @@ import type {
 import { delay, type Page } from "./app.ts";
 import { boundary, type Boundary } from "./analytics-boundary.ts";
 import type { analyticsOptions } from "./analytics-options.ts";
-import { installedTelemetryPair } from "./analytics-installed-pair.ts";
 import { windowsDeleteLock } from "./analytics-windows-lock.ts";
 
 type Target = { executable: string | undefined; version: string; source: string };
@@ -283,12 +282,6 @@ export async function runNativeTelemetry(c: Context) {
     }
   };
 
-  // A Windows published pair installs candidate before any app starts, and owns replacement.
-  const pair = c.options.installedPair
-    ? await installedTelemetryPair(c.options.installedPair, c.evidence, c.candidate)
-    : null;
-
-  if (pair) await pair.select("candidate");
   let primaryError: unknown;
   let failed = false;
   const cleanupErrors: string[] = [];
@@ -986,15 +979,13 @@ export async function runNativeTelemetry(c: Context) {
         return { normalRename: normal, failedRename: failed, lock: lock.ready };
       });
 
-    const prior = pair
-      ? pair.prior
-      : c.options.priorExecutable
-        ? {
-            executable: c.options.priorExecutable,
-            version: "0.0.15",
-            source: c.options.priorSource!,
-          }
-        : null;
+    const prior = c.options.priorExecutable
+      ? {
+          executable: c.options.priorExecutable,
+          version: "0.0.15",
+          source: c.options.priorSource!,
+        }
+      : null;
 
     if (prior)
       await run("compatibility", async () => {
@@ -1091,7 +1082,6 @@ export async function runNativeTelemetry(c: Context) {
             if (oldAlive) await quitOld();
             else await c.quit();
 
-            if (pair) await pair.select(which);
             await c.launch(which === "stable" ? prior : c.candidate, local);
 
             if (which === "stable") {
@@ -1471,30 +1461,20 @@ export async function runNativeTelemetry(c: Context) {
       productionEvidence:
         "Separately owned by the release runner; local synthetic captures do not establish production ingestion",
       pending: [
-        ...(!prior
-          ? ["installed .15 compatibility requires --prior-executable or --installed-pair"]
-          : []),
+        ...(!prior ? ["installed .15 compatibility requires --prior-executable"] : []),
         ...(!c.candidate.executable
           ? ["source-build evidence does not close installed native acceptance"]
           : []),
       ],
     };
-    pair?.accepted();
   } catch (error) {
     primaryError = error;
     failed = true;
   } finally {
-    for (const close of [
-      () => c.quit(),
-      async () => {
-        if (pair) await pair.close();
-      },
-    ]) {
-      try {
-        await close();
-      } catch (error) {
-        cleanupErrors.push(String(error));
-      }
+    try {
+      await c.quit();
+    } catch (error) {
+      cleanupErrors.push(String(error));
     }
 
     c.observations.nativeCleanupErrors = cleanupErrors;

@@ -7,7 +7,6 @@ import { useEffect, useRef, useState } from "react";
 import type { ActiveProfile } from "@mrstreamer/contracts/profiles";
 import { t } from "@mrstreamer/core/i18n";
 import { BarFrame, Brand } from "../../components/WindowBar.tsx";
-import { cn } from "../../lib/utils.ts";
 import { Avatar, Failure, nameOf, PinPrompt, roleOf } from "./ProfileControls.tsx";
 import { pinFor, pinWords } from "./ProfileMenu.tsx";
 import { describeProfileError, pinRefused, profileListQuery, unlockProfile } from "./profiles.ts";
@@ -118,9 +117,7 @@ export function ProfileGate({ owner }: { owner: ActiveProfile }) {
                     <li key={profile.id}>
                       <button
                         onClick={() => choose(profile.id)}
-                        className={cn(
-                          "flex w-20 flex-col items-center gap-1.5 rounded-xl px-1 py-2 outline-none hover:bg-white/8 focus-visible:ring-2 focus-visible:ring-ring",
-                        )}
+                        className="flex w-20 flex-col items-center gap-1.5 rounded-xl px-1 py-2 outline-none hover:bg-white/8 focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <Avatar profile={profile} size={44} />
                         <span className="max-w-full truncate font-semibold">{nameOf(profile)}</span>

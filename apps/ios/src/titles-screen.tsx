@@ -184,7 +184,6 @@ function Browse({ made, kind }: { made: Collections; kind: TitleKind }) {
   const viewing = useViewing();
   const inset = useDockInset();
   const chosen = useStore(places)[kind];
-  const open = useCallback((title: Title) => openDetails(title), []);
 
   /** For you starts with titles like the one of this kind watched last. */
   const like = useMemo(() => {
@@ -262,7 +261,7 @@ function Browse({ made, kind }: { made: Collections; kind: TitleKind }) {
     >
       {header}
       {tab === "for-you" ? (
-        <ForYou kind={kind} rows={rows} open={open} />
+        <ForYou kind={kind} rows={rows} />
       ) : tab === "new" ? (
         rows.map((row) => (
           <Shelf
@@ -271,7 +270,7 @@ function Browse({ made, kind }: { made: Collections; kind: TitleKind }) {
             titles={row.titles}
             total={row.total}
             onAll={() => router.push(collectionHref(kind, row.id))}
-            onPress={open}
+            onPress={openDetails}
           />
         ))
       ) : (
@@ -291,15 +290,7 @@ function Browse({ made, kind }: { made: Collections; kind: TitleKind }) {
   );
 }
 
-function ForYou({
-  kind,
-  rows,
-  open,
-}: {
-  kind: TitleKind;
-  rows: readonly CollectionRow[];
-  open: (title: Title) => void;
-}) {
+function ForYou({ kind, rows }: { kind: TitleKind; rows: readonly CollectionRow[] }) {
   const continuing = useContinueWatching(kind);
   const featured = rows[0]?.titles[0] ?? null;
 
@@ -326,7 +317,7 @@ function ForYou({
           titles={row.titles}
           total={row.total}
           onAll={() => router.push(collectionHref(kind, row.id))}
-          onPress={open}
+          onPress={openDetails}
         />
       ))}
       {rows.length === 0 && continuing.length === 0 ? (

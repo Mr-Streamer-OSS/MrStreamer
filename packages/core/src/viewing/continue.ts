@@ -138,9 +138,6 @@ export function continueEntries(
   titleOf: (kind: Title["kind"], version: OwnedId) => Title | undefined,
   limit: number,
 ): ContinueEntry[] {
-  const items = viewing.continueWatching;
-  const marks = viewing.marked;
-
   /** The version each entry played: the movie, or the episode's series. */
   const played = ({ title }: TitleProgress): OwnedId =>
     title.kind === "movie" ? ownedId(title) : seriesOf(title);
@@ -148,7 +145,7 @@ export function continueEntries(
   /** A series' latest mark in each subscription, by the series and that subscription. */
   const marked = new Map<string, { readonly title: Title; readonly mark: MarkedSeries }>();
 
-  for (const mark of marks) {
+  for (const mark of viewing.marked) {
     const title = titleOf("series", mark.series);
 
     if (!title || title.adult) continue;
@@ -163,59 +160,61 @@ export function continueEntries(
   /** Marks a play of their series, in their subscription, began after. */
   const replaced = new Set<string>();
 
-  const shown = items.flatMap((progress): (ContinueEntry & { readonly at: number })[] => {
-    const ref = progress.title;
-    const version = played(progress);
-    const title = titleOf(ref.kind === "movie" ? "movie" : "series", version);
+  const shown = viewing.continueWatching.flatMap(
+    (progress): (ContinueEntry & { readonly at: number })[] => {
+      const ref = progress.title;
+      const version = played(progress);
+      const title = titleOf(ref.kind === "movie" ? "movie" : "series", version);
 
-    if (!title || title.adult) return [];
-    // One entry per film or series, whichever of its versions was played, of whichever
-    // subscription: the one played last stands for the rest, and is the one that resumes.
-    const { key } = title;
-    const artworkUrl = title.backdropUrl ?? title.posterUrl;
-    const { at } = progress;
+      if (!title || title.adult) return [];
+      // One entry per film or series, whichever of its versions was played, of whichever
+      // subscription: the one played last stands for the rest, and is the one that resumes.
+      const { key } = title;
+      const artworkUrl = title.backdropUrl ?? title.posterUrl;
+      const { at } = progress;
 
-    if (ref.kind === "movie") {
+      if (ref.kind === "movie") {
+        return [
+          {
+            key,
+            title,
+            version,
+            progress,
+            line: timeLeftOf(progress) ?? "",
+            done: progress.position / progress.duration,
+            artworkUrl,
+            at,
+          },
+        ];
+      }
+
+      const own = `${key}|${ref.subscriptionId}`;
+      const exactFiles = title.versions.find((each) => sameOwned(each, version))?.episodeFiles;
+      const obsolete = exactFiles !== undefined && !exactFiles.includes(ref.id);
+      const mark = marked.get(own)?.mark;
+
+      if (mark) {
+        if (progress.since <= mark.at) return [];
+        replaced.add(own);
+      }
+
       return [
         {
           key,
           title,
           version,
-          progress,
-          line: timeLeftOf(progress) ?? "",
-          done: progress.position / progress.duration,
+          progress: null,
+          line:
+            progress.finished || obsolete
+              ? t("Next episode")
+              : `${episodeLabel(ref.season, ref.episode)} · ${timeLeftOf(progress) ?? ""}`,
+          done: progress.finished || obsolete ? null : progress.position / progress.duration,
           artworkUrl,
           at,
         },
       ];
-    }
-
-    const own = `${key}|${ref.subscriptionId}`;
-    const exactFiles = title.versions.find((each) => sameOwned(each, version))?.episodeFiles;
-    const obsolete = exactFiles !== undefined && !exactFiles.includes(ref.id);
-    const mark = marked.get(own)?.mark;
-
-    if (mark) {
-      if (progress.since <= mark.at) return [];
-      replaced.add(own);
-    }
-
-    return [
-      {
-        key,
-        title,
-        version,
-        progress: null,
-        line:
-          progress.finished || obsolete
-            ? t("Next episode")
-            : `${episodeLabel(ref.season, ref.episode)} · ${timeLeftOf(progress) ?? ""}`,
-        done: progress.finished || obsolete ? null : progress.position / progress.duration,
-        artworkUrl,
-        at,
-      },
-    ];
-  });
+    },
+  );
 
   for (const [own, { title, mark }] of marked) {
     const { next } = mark;

@@ -174,8 +174,6 @@ class TransferWorker(private val context: Context, params: WorkerParameters) : W
                 output.fd.sync()
                 synchronized(Ledger.lock) {
                   authority(row)
-                  val current = ledger.read().firstOrNull { it.getString("id") == id } ?: return
-                  if (current.getString("attempt") != attempt) return
                   if (Transfers.isBlocked(row.getString("sourceId"))) {
                     update(id, attempt) { it.put("state", "queued").put("bytes", bytes) }
                     return

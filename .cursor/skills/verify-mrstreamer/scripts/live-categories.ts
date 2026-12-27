@@ -3,6 +3,8 @@ import type { Json } from "../../../../packages/contracts/src/json.ts";
 import type { FakeProvider } from "../../../../apps/desktop/test/fake-provider.ts";
 import { LANGUAGE_NAMES, type Locale } from "../../../../packages/contracts/src/language.ts";
 import { translate } from "../../../../packages/core/src/i18n.ts";
+import { addBackup } from "./custom-lists.ts";
+import { byText, expect, size, typeAhead } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 export const LONG_CATEGORY =
@@ -20,15 +22,8 @@ export function browseFixtureLanguages(
   }));
 }
 
-const named = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
-
 const PICKER = `(document.querySelector('[data-view=watch] [role=navigation][aria-label="Channel categories"]') ?? document.querySelector('[role=navigation][aria-label="Channel categories"]'))`;
 const row = (title: string) => `${PICKER}?.querySelector('button[title=${JSON.stringify(title)}]')`;
-
-const expect = (value: boolean, message: string) => {
-  if (!value) throw new Error(message);
-};
 
 export async function liveCategoriesScenario(
   d: Driver,
@@ -38,27 +33,8 @@ export async function liveCategoriesScenario(
     refresh(kind: "reorder" | "remove"): void;
   },
 ) {
-  await d.click("Open Settings", "document.querySelector('header button[aria-pressed]')");
-  await d.click("Open Subscriptions", named("nav button", "Subscriptions"));
-  await d.click("Add second fixture subscription", named("button", "Add subscription"));
-  await d.wait(() => d.evaluate<boolean>("document.querySelectorAll('form input').length === 4"));
-
-  for (const [index, text] of ["Backup", fixture.otherUrl, "demo", "demo"].entries()) {
-    await d.click(
-      `Fill second fixture field ${index + 1}`,
-      `document.querySelectorAll('form input')[${index}]`,
-    );
-    await d.send("Input.insertText", { text });
-  }
-
-  await d.click("Connect second fixture", "document.querySelector('form button[type=submit]')");
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "[...document.querySelectorAll('li')].some(row => row.innerText.includes('Backup'))",
-    ),
-  );
-  await d.key("Escape", 27);
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await addBackup(d, fixture.otherUrl);
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.wait(() => d.exists(PICKER));
 
   const root = await d.evaluate<{ titles: string[]; all: string }>(
@@ -114,11 +90,11 @@ export async function liveCategoriesScenario(
     "document.querySelector('[aria-label=\"Channel filters\"]').innerText",
   );
   await d.capture("browse-sports-belgium-list");
-  await d.click("Sports guide grid", named("button", "Guide"));
+  await d.click("Sports guide grid", byText("button", "Guide"));
   await d.wait(() => d.exists("document.querySelector('[role=grid]')"));
   await d.capture("browse-sports-belgium-grid");
-  await d.click("Return to list", named("button", "List"));
-  await d.click("Open Home with filtered Sports", named("header button", "Home"));
+  await d.click("Return to list", byText("button", "List"));
+  await d.click("Open Home with filtered Sports", byText("header button", "Home"));
   await d.wait(() =>
     d.evaluate<boolean>(
       "[...document.querySelectorAll('h2')].some(e=>e.textContent.includes('Sports'))",
@@ -137,7 +113,7 @@ export async function liveCategoriesScenario(
   await d.quit();
   await d.launch();
   await d.wait(() => d.exists("document.querySelector('header')"));
-  await d.click("Open restored topic", named("header button", "Live TV"));
+  await d.click("Open restored topic", byText("header button", "Live TV"));
   await d.wait(() =>
     d.evaluate<boolean>("document.querySelector('main h1')?.textContent === 'Sports'"),
   );
@@ -161,7 +137,7 @@ export async function liveCategoriesScenario(
   await d.quit();
   await d.launch();
   await d.wait(() => d.exists("document.querySelector('header')"));
-  await d.click("All remains All after restart", named("header button", "Live TV"));
+  await d.click("All remains All after restart", byText("header button", "Live TV"));
   await d.wait(() =>
     d.evaluate<boolean>("document.querySelector('main h1')?.textContent === 'All channels'"),
   );
@@ -292,7 +268,7 @@ export async function liveCategoriesScenario(
   expect(fixture.streams().active === 1, "Browsing categories opened another stream");
   await d.key("Escape", 27);
   await d.key("Escape", 27);
-  await d.click("Return to Live TV", named("header button", "Live TV"));
+  await d.click("Return to Live TV", byText("header button", "Live TV"));
   await d.click(
     "Return to countries",
     `${PICKER}.querySelector('button[aria-label="Back to countries"]')`,
@@ -325,7 +301,7 @@ export async function liveCategoriesScenario(
       `Open Settings to ${kind} the fixture categories`,
       "document.querySelector('header button[aria-pressed]')",
     );
-    await d.click("Subscriptions for catalogue refresh", named("nav button", "Subscriptions"));
+    await d.click("Subscriptions for catalogue refresh", byText("nav button", "Subscriptions"));
 
     for (let index = 0; index < 2; index++) {
       const item = `document.querySelectorAll('main section > ul > li')[${index}]`;
@@ -377,7 +353,7 @@ export async function liveCategoriesScenario(
   await d.quit();
   await d.launch();
   await d.wait(() => d.exists("document.querySelector('header')"));
-  await d.click("Open remembered Live TV category", named("header button", "Live TV"));
+  await d.click("Open remembered Live TV category", byText("header button", "Live TV"));
   await d.wait(() => d.exists(`${PICKER}.querySelector('button[aria-label="Back to countries"]')`));
   expect(
     await d.evaluate<boolean>(
@@ -403,14 +379,23 @@ export async function liveCategoriesScenario(
     `${PICKER}.querySelector('button[aria-label="Back to countries"]')`,
   );
   // The page CDP session supports viewport emulation, not native window bounds.
-  d.action("Size the page to the supported minimum window, 960 × 600");
-  await d.send("Emulation.setDeviceMetricsOverride", {
-    width: 960,
-    height: 600,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  await d.wait(() => d.evaluate<boolean>("innerWidth === 960 && innerHeight === 600"));
+  await size(d, 960, 600);
+
+  const pickLocale = async (locale: Locale) => {
+    await d.click(
+      `Open Settings for ${locale}`,
+      "document.querySelector('header button[aria-pressed]')",
+    );
+    const select = "document.querySelector('select:has(option[value=\"en-US\"])')";
+    await d.wait(() => d.exists(select));
+    await d.click("Focus interface language", select);
+    await typeAhead(d, LANGUAGE_NAMES[locale].slice(0, 2));
+    await d.key("Enter", 13);
+    await d.wait(() =>
+      d.evaluate<boolean>(`document.documentElement.lang === ${JSON.stringify(locale)}`),
+    );
+    await d.key("Escape", 27);
+  };
 
   for (const locale of [
     "en-US",
@@ -419,24 +404,7 @@ export async function liveCategoriesScenario(
     "de-DE",
     "es-ES",
   ] as const satisfies readonly Locale[]) {
-    await d.click(
-      "Open Settings for category locale",
-      "document.querySelector('header button[aria-pressed]')",
-    );
-    const select = "document.querySelector('select:has(option[value=\"en-US\"])')";
-    await d.wait(() => d.exists(select));
-    await d.click("Focus interface language", select);
-
-    for (const char of LANGUAGE_NAMES[locale].slice(0, 2)) {
-      await d.send("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char });
-      await d.send("Input.dispatchKeyEvent", { type: "keyUp", key: char });
-    }
-
-    await d.key("Enter", 13);
-    await d.wait(() =>
-      d.evaluate<boolean>(`document.documentElement.lang === ${JSON.stringify(locale)}`),
-    );
-    await d.key("Escape", 27);
+    await pickLocale(locale);
     await d.wait(() =>
       d.exists(
         `document.querySelector('input[aria-label=${JSON.stringify(translate(locale, "Find a category"))}]')`,
@@ -455,21 +423,7 @@ export async function liveCategoriesScenario(
     await d.capture(`categories-narrow-${locale}`);
   }
 
-  await d.click(
-    "Return to English for source-removal checks",
-    "document.querySelector('header button[aria-pressed]')",
-  );
-  const language = "document.querySelector('select:has(option[value=\"en-US\"])')";
-  await d.click("Interface language", language);
-
-  for (const char of "En") {
-    await d.send("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char });
-    await d.send("Input.dispatchKeyEvent", { type: "keyUp", key: char });
-  }
-
-  await d.key("Enter", 13);
-  await d.wait(() => d.evaluate<boolean>("document.documentElement.lang === 'en-US'"));
-  await d.key("Escape", 27);
+  await pickLocale("en-US");
   await d.click(
     "Return to topic rail",
     `${PICKER}.querySelector('button[aria-label="Back to topics"]')`,
@@ -481,7 +435,7 @@ export async function liveCategoriesScenario(
       "Settings for source removal",
       "document.querySelector('header button[aria-pressed]')",
     );
-    await d.click("Subscriptions for source removal", named("nav button", "Subscriptions"));
+    await d.click("Subscriptions for source removal", byText("nav button", "Subscriptions"));
     const item = `document.querySelectorAll('main section > ul > li')[${index}]`;
 
     if (!(await d.exists(`${item}.querySelector('[role=region]')`)))
@@ -506,37 +460,17 @@ export async function liveCategoriesScenario(
   await d.quit();
   await d.launch();
   await d.wait(() => d.exists("document.querySelector('header')"));
-  await d.click("News survives added source removal", named("header button", "Live TV"));
+  await d.click("News survives added source removal", byText("header button", "Live TV"));
   await d.wait(() =>
     d.evaluate<boolean>("document.querySelector('main h1')?.textContent === 'News'"),
   );
   await d.capture("browse-added-source-removed");
-  await d.click(
-    "Add replacement second source",
-    "document.querySelector('header button[aria-pressed]')",
-  );
-  await d.click("Replacement source subscriptions", named("nav button", "Subscriptions"));
-  await d.click("Add subscription", named("button", "Add subscription"));
-  await d.wait(() => d.evaluate<boolean>("document.querySelectorAll('form input').length === 4"));
-
-  for (const [index, text] of ["Backup", fixture.otherUrl, "demo", "demo"].entries()) {
-    await d.click(
-      `Replacement source field ${index}`,
-      `document.querySelectorAll('form input')[${index}]`,
-    );
-    await d.send("Input.insertText", { text });
-  }
-
-  await d.click("Connect replacement source", "document.querySelector('form button[type=submit]')");
-  await d.wait(() =>
-    d.evaluate<boolean>("document.querySelectorAll('main section > ul > li').length === 2"),
-  );
-  await d.key("Escape", 27);
+  await addBackup(d, fixture.otherUrl, "Add replacement second source");
   await removeSource(0, 1);
   await d.quit();
   await d.launch();
   await d.wait(() => d.exists("document.querySelector('header')"));
-  await d.click("News survives original source removal", named("header button", "Live TV"));
+  await d.click("News survives original source removal", byText("header button", "Live TV"));
   await d.wait(() =>
     d.evaluate<boolean>("document.querySelector('main h1')?.textContent === 'News'"),
   );

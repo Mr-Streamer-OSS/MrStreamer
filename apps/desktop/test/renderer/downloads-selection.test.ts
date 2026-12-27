@@ -293,10 +293,15 @@ describe("selected downloads", () => {
     expect(series.indeterminate).toBe(true);
     expect(series.checked).toBe(false);
 
+    // The box of a copy no one pressed follows the series'.
+    const second = box(page, "Severance · Episode 2");
+    expect(second.checked).toBe(false);
     await click(series);
     expect(series.indeterminate).toBe(false);
+    expect(second.checked).toBe(true);
     expect(bar(page)?.textContent).toContain("2 selected");
     await click(series);
+    expect(second.checked).toBe(false);
     expect(bar(page)).toBeNull();
   });
 

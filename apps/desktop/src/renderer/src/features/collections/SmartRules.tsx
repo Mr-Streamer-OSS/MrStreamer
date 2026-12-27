@@ -35,7 +35,7 @@ import { problemOf, type CollectionProblem } from "./CollectionControls.tsx";
 import { useCommitCollection } from "./collections.ts";
 
 /** How many titles of `kind` match `filters` now, from the catalogue already read. */
-function useMatches(kind: TitleKind, filters: TitleFilters, enabled = true) {
+function useMatches(kind: TitleKind, filters: TitleFilters, enabled: boolean) {
   // The same first page the preview grid reads, so both share one answer.
   const read = useQuery({
     ...queries.collection(kind, "all", undefined, 0, PAGE, filters),

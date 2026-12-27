@@ -709,8 +709,6 @@ function shownChannel(
 
   const guideIds = channels.guideIdsOf(channelId);
 
-  if (guideIds.length === 0) return undefined;
-
   for (const part of guides.parts) {
     for (const guideId of guideIds) {
       const channel = part.index.channels.get(guideId);
@@ -779,13 +777,13 @@ function remembered<A>(
 /** A read on the main process lets other work in once it has run this long. */
 const SLICE_MS = 8;
 
+/** Answers a pause to take before going on, once the work since the last has had its time. */
+export type Slice = () => Promise<void> | undefined;
+
 /**
  * Lets other work in when the slice under way has run `SLICE_MS`: awaited after each step of a
  * long loop on the main process, it looks at the clock every eighth step and costs nothing else.
  */
-/** Answers a pause to take before going on, once the work since the last has had its time. */
-export type Slice = () => Promise<void> | undefined;
-
 export function slicer(): Slice {
   let began = performance.now();
   let count = 0;

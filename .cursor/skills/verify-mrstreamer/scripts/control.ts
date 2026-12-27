@@ -1,9 +1,8 @@
 #!/usr/bin/env -S node
 import { guideSearchScenario, searchGuide } from "./guide-search.ts";
 import type { Driver, Observations } from "./language.ts";
-import { focused, loadJourney } from "./journey.ts";
+import { focused, loadJourney, poster } from "./journey.ts";
 import type { Json } from "../../../../packages/contracts/src/json.ts";
-import { type as arkType } from "arktype";
 // Drives the built Electron app through its window. Fixtures replace only provider and TMDB APIs.
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -16,10 +15,12 @@ import { startFakeHls } from "../../../../apps/desktop/test/fake-hls.ts";
 import { hlsCompatibilityScenario, hlsCompatibilityCatchupScenario } from "./hls-compatibility.ts";
 import { catchupHlsScenario, catchupScenario } from "./catchup.ts";
 import { runDownloads } from "./downloads.ts";
+import { runDownloadsBackground } from "./downloads-background.ts";
 import { runDownloadsQueue } from "./downloads-queue.ts";
 import { runDownloadsSeries } from "./downloads-series.ts";
 import { guideLabelsScenario, labelledGuideId, serveLabelled } from "./guide-labels.ts";
 import { guidesScenario, serveGuides, sourcedGuideId } from "./guides.ts";
+import { byText, searchChannel } from "./helpers.ts";
 import { homeStageScenario, stageChannel, stageLogo, stageStreams } from "./home-stage.ts";
 import { startFakePlaylist } from "../../../../apps/desktop/test/fake-playlist.ts";
 import {
@@ -55,11 +56,18 @@ import { longStreams, recordingsHlsScenario, recordingsScenario } from "./record
 import { schedulesScenario } from "./schedules.ts";
 import { remindersScenario } from "./reminders.ts";
 import {
+  appEnvironment,
+  capturePage,
+  cdpSend,
+  cleanupVerdict,
+  createCleaner,
   electronExecutable,
   evidenceDirectory,
   freePort,
+  hasExited,
   injectedFailure,
   record,
+  saveFailureShot,
   stop,
 } from "./session.ts";
 import { connect, MODIFIERS, silent, type Page } from "../../../../apps/desktop/test/e2e/app.ts";
@@ -218,10 +226,11 @@ function scenarioProvider(scenario: Scenario): FakeProviderOptions {
 const [command, selected] = process.argv.slice(2);
 
 if (command === "--help" || !command) {
-  console.log(`Usage: pnpm verify:desktop doctor | ${scenarios.join(" | ")} | downloads-queue | downloads-series
+  console.log(`Usage: pnpm verify:desktop doctor | ${scenarios.join(" | ")} | downloads-queue | downloads-series | downloads-background
        pnpm verify:desktop downloads <locale>, as fr-FR: Downloads in another interface language
        pnpm verify:desktop downloads-queue [--previous <executable>]: pause and order the queue,
          with an earlier build's executable (0.0.19's unpacked AppImage) started between
+       pnpm verify:desktop downloads-background: close while paused or runnable downloads stay active
        pnpm verify:desktop custom-lists-round-trip <executable>: with a prior release's app on the same profile
        pnpm verify:desktop journey <module>: a journey module's default export, logged in on the
          fake provider with fake TMDB (scripts/journey.ts)
@@ -255,6 +264,12 @@ Each scenario owns a fresh app/profile/ports and retains proof in .local/verific
   if (!build.display)
     throw new Error("No display. Use xvfb-run -a pnpm verify:desktop downloads-series.");
   await runDownloadsSeries(build, selected ? process.argv[4] : undefined);
+} else if (command === "downloads-background" && selected === undefined) {
+  const build = await preflight();
+
+  if (!build.display)
+    throw new Error("No display. Use xvfb-run -a pnpm verify:desktop downloads-background.");
+  await runDownloadsBackground(build);
 } else if (command === "custom-lists-round-trip" && selected !== undefined) {
   await run(command, { prior: selected });
 } else if (command === "journey" && selected !== undefined) {
@@ -527,14 +542,7 @@ async function run(
       ];
 
       // Discard ambient test overrides; this run's external services are its own loopback fixtures.
-      const env = Object.fromEntries(
-        Object.entries(process.env).filter(
-          ([name]) =>
-            !name.startsWith("MR_STREAMER_") &&
-            name !== "ELECTRON_RUN_AS_NODE" &&
-            !/^(LANGUAGE|LANG|LC_ALL|LC_MESSAGES)$/.test(name),
-        ),
-      );
+      const env = appEnvironment();
 
       if (process.platform === "linux")
         Object.assign(env, { LANGUAGE: system, LANG: `${system}.UTF-8` });
@@ -601,14 +609,7 @@ async function run(
       return page;
     };
 
-    const send = async (method: string, params: Record<string, Json | undefined> = {}) => {
-      abort.signal.throwIfAborted();
-      const reply = await live().send(method, params);
-
-      if (reply.error) throw new Error(`${method}: ${JSON.stringify(reply.error)}`);
-
-      return reply.result;
-    };
+    const send = cdpSend(live, abort.signal);
 
     const doctor = async () => {
       if (app?.exitCode !== null || app?.signalCode !== null) throw new Error("Owned app exited.");
@@ -669,20 +670,9 @@ async function run(
     const exists = (expression: string) => livePage.evaluate<boolean>(`!!(${expression})`);
     const action = (label: string) => actions.push({ action: label, at: new Date().toISOString() });
 
-    const capture = async (name: string) => {
+    const capture = (name: string) =>
       // DOM readiness can precede Chromium's paint, especially immediately after a locale switch.
-      await livePage.evaluate(
-        "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
-      );
-      await delay(200, undefined, { signal: abort.signal });
-      const shot = await send("Page.captureScreenshot", { format: "png" });
-
-      if (!record(shot) || !arkType.keywords.string.root.allows(shot["data"]))
-        throw new Error("No screenshot returned.");
-      await writeFile(join(evidence, `${name}.png`), Buffer.from(shot["data"], "base64"));
-      const tree = await send("Accessibility.getFullAXTree");
-      await writeFile(join(evidence, `${name}.ax.json`), JSON.stringify(tree, null, 2));
-    };
+      capturePage(live(), evidence, name, { pauseMs: 200, signal: abort.signal });
 
     const click = async (label: string, element: string) => {
       // Popup transitions and late details can move a button after it enters the DOM. Like a
@@ -753,9 +743,6 @@ async function run(
       }
     };
 
-    const button = (selector: string, text: string) =>
-      `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
-
     const key: Driver["key"] = async (name, code, held = []) => {
       // App shortcuts skip keys aimed at buttons, fields and dialogs, so the log keeps the focus.
       const focus = await livePage.evaluate<string>(focused);
@@ -784,13 +771,41 @@ async function run(
       });
     };
 
+    const driver = {
+      profile,
+      observed,
+      evaluate: livePage.evaluate,
+      send,
+      wait,
+      exists,
+      click,
+      key,
+      capture,
+      action,
+      launch,
+      quit,
+    } satisfies Driver;
+
+    const streams = () => ({
+      requests: provider!.streamRequests(),
+      active: provider!.activeStreams(),
+    });
+
+    const counts = () => ({
+      titleLists: provider!.titleListRequests(),
+      details: provider!.detailRequests(),
+      files: provider!.fileRequests(),
+      tmdbDetails: tmdb!.detailRequests(),
+      tmdbAbout: tmdb!.aboutRequests(),
+    });
+
     await wait(() =>
       livePage.evaluate<boolean>("document.querySelectorAll('form input').length >= 3"),
     );
     await capture("before-connect");
 
     if (playlist) {
-      await click("Use a Live-only M3U link", button("form button", "Use an M3U link"));
+      await click("Use a Live-only M3U link", byText("form button", "Use an M3U link"));
       await wait(() =>
         livePage.evaluate<boolean>("document.querySelectorAll('form input').length === 1"),
       );
@@ -817,116 +832,24 @@ async function run(
     injectedFailure(scenario);
 
     if (scenario.startsWith("hls-compatibility")) {
-      if (scenario === "hls-compatibility-catchup")
-        await hlsCompatibilityCatchupScenario({
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        });
-      else
-        await hlsCompatibilityScenario(
-          {
-            observed,
-            evaluate: livePage.evaluate,
-            send,
-            wait,
-            exists,
-            click,
-            key,
-            capture,
-          },
-          scenario.endsWith("baseline"),
-        );
+      if (scenario === "hls-compatibility-catchup") await hlsCompatibilityCatchupScenario(driver);
+      else await hlsCompatibilityScenario(driver, scenario.endsWith("baseline"));
       observed["hlsRequests"] = playlist!.requests();
 
       if (playlist && "stats" in playlist) observed["hlsResources"] = playlist.stats();
     } else if (stage) {
-      await homeStageScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        {
-          liveOnly: !!playlist,
-          otherUrl: other?.url,
-          counts: () => ({
-            titleLists: provider!.titleListRequests(),
-            details: provider!.detailRequests(),
-            files: provider!.fileRequests(),
-            tmdbDetails: tmdb!.detailRequests(),
-            tmdbAbout: tmdb!.aboutRequests(),
-          }),
-          streams: () => ({
-            requests: provider!.streamRequests(),
-            active: provider!.activeStreams(),
-          }),
-        },
-      );
+      await homeStageScenario(driver, {
+        liveOnly: !!playlist,
+        otherUrl: other?.url,
+        counts,
+        streams,
+      });
     } else if (scenario === "home") {
-      await homeScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        () => ({
-          titleLists: provider!.titleListRequests(),
-          details: provider!.detailRequests(),
-          files: provider!.fileRequests(),
-          tmdbDetails: tmdb!.detailRequests(),
-          tmdbAbout: tmdb!.aboutRequests(),
-        }),
-      );
+      await homeScenario(driver, counts);
     } else if (scenario === "slow-catalogue") {
-      await slowCatalogueScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        provider,
-        other!,
-        releaseTitles!,
-      );
+      await slowCatalogueScenario(driver, provider, other!, releaseTitles!);
     } else if (scenario === "background-refresh") {
-      await click("Stay on Live TV while the guide waits", button("button", "Watch"));
+      await click("Stay on Live TV while the guide waits", byText("button", "Watch"));
       await wait(() => exists("document.querySelector('[data-view=watch]')"));
       // Status reads readiness without fetching. Home may already have requested missing lists.
       await wait(() =>
@@ -967,47 +890,15 @@ async function run(
       observed["guideReadyAfterRelease"] = true;
     } else if (scenario === "remove-during-guide") {
       const ownedProvider = provider;
-      await removeDuringGuideScenario(
-        {
-          profile: ownedProfile,
-          observed,
-          evaluate: (expression) => livePage.evaluate(expression),
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        {
-          hold: () => ownedProvider.serveGuide("hold"),
-          requests: () => ownedProvider.guideRequests(),
-        },
-      );
+      await removeDuringGuideScenario(driver, {
+        hold: () => ownedProvider.serveGuide("hold"),
+        requests: () => ownedProvider.guideRequests(),
+      });
     } else if (scenario === "moved-guide") {
-      await movedGuideScenario(
-        {
-          profile: ownedProfile,
-          observed,
-          evaluate: (expression) => livePage.evaluate(expression),
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        movedHost!,
-      );
+      await movedGuideScenario(driver, movedHost!);
     } else if (scenario === "subscriptions") {
       await click("Open Settings", "document.querySelector('button[aria-label=Settings]')");
-      await click("Open Subscriptions", button("nav button", "Subscriptions"));
+      await click("Open Subscriptions", byText("nav button", "Subscriptions"));
       await wait(() =>
         livePage.evaluate<boolean>(
           "[...document.querySelectorAll('li')].some(row => row.querySelector('button')?.textContent.includes(' · '))",
@@ -1033,481 +924,131 @@ async function run(
               : scenario === "title-controls"
                 ? titleControlsScenario
                 : preferencesScenario
-      )({
-        profile: ownedProfile,
-        observed,
-        evaluate: (expression) => livePage.evaluate(expression),
-        send,
-        wait,
-        exists,
-        click,
-        key,
-        capture,
-        action,
-        launch,
-        quit,
-      });
+      )(driver);
     } else if (scenario === "guides") {
-      await guidesScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        guideHosts!,
-      );
+      await guidesScenario(driver, guideHosts!);
     } else if (scenario === "guide-labels") {
-      await guideLabelsScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        labelHost!,
-      );
+      await guideLabelsScenario(driver, labelHost!);
     } else if (scenario === "custom-lists") {
-      await customListsScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        {
-          otherUrl: other!.url,
-          streams: () => ({
-            requests: provider!.streamRequests() + other!.streamRequests(),
-            active: provider!.activeStreams() + other!.activeStreams(),
-          }),
-        },
-      );
+      await customListsScenario(driver, {
+        otherUrl: other!.url,
+        streams: () => ({
+          requests: provider!.streamRequests() + other!.streamRequests(),
+          active: provider!.activeStreams() + other!.activeStreams(),
+        }),
+      });
     } else if (scenario === "live-names") {
-      await liveNamesScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        { otherUrl: other!.url },
-      );
+      await liveNamesScenario(driver, { otherUrl: other!.url });
     } else if (scenario === "custom-lists-round-trip") {
-      await customListRoundTripScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        { otherUrl: other!.url, otherOrigin: new URL(other!.url).origin },
-      );
+      await customListRoundTripScenario(driver, {
+        otherUrl: other!.url,
+        otherOrigin: new URL(other!.url).origin,
+      });
     } else if (scenario === "custom-lists-sources") {
       const ownedProvider = provider;
-      await customListSourcesScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        {
-          otherUrl: other!.url,
-          // The Full HD stream of BE | KWALITEIT 1, TEST | HEVC + AAC and LATE SHOW go.
-          drop: () =>
-            ownedProvider.serveChannels((all) =>
-              all.filter(
-                (channel) =>
-                  channel.streamId !== QUALITY_STREAM_IDS &&
-                  channel.name !== "TEST | HEVC + AAC" &&
-                  channel.name !== "LATE SHOW",
-              ),
+      await customListSourcesScenario(driver, {
+        otherUrl: other!.url,
+        // The Full HD stream of BE | KWALITEIT 1, TEST | HEVC + AAC and LATE SHOW go.
+        drop: () =>
+          ownedProvider.serveChannels((all) =>
+            all.filter(
+              (channel) =>
+                channel.streamId !== QUALITY_STREAM_IDS &&
+                channel.name !== "TEST | HEVC + AAC" &&
+                channel.name !== "LATE SHOW",
             ),
-        },
-      );
+          ),
+      });
     } else if (scenario === "live-categories") {
-      await liveCategoriesScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
+      await liveCategoriesScenario(driver, {
+        otherUrl: other!.url,
+        refresh: (kind) => {
+          provider!.serveCategories((all) =>
+            browseFixtureLanguages(all)
+              .filter((category) => kind !== "remove" || category.name !== "BE | Entertainment")
+              .map((category) =>
+                category.id === "1" ? { ...category, name: LONG_CATEGORY } : category,
+              )
+              .toReversed(),
+          );
+          other!.serveCategories((all) =>
+            browseFixtureLanguages(all)
+              .filter((category) => kind !== "remove" || category.name !== "BE | Entertainment")
+              .toReversed(),
+          );
         },
-        {
-          otherUrl: other!.url,
-          refresh: (kind) => {
-            provider!.serveCategories((all) =>
-              browseFixtureLanguages(all)
-                .filter((category) => kind !== "remove" || category.name !== "BE | Entertainment")
-                .map((category) =>
-                  category.id === "1" ? { ...category, name: LONG_CATEGORY } : category,
-                )
-                .toReversed(),
-            );
-            other!.serveCategories((all) =>
-              browseFixtureLanguages(all)
-                .filter((category) => kind !== "remove" || category.name !== "BE | Entertainment")
-                .toReversed(),
-            );
-          },
-          streams: () => ({
-            requests: provider!.streamRequests(),
-            active: provider!.activeStreams(),
-          }),
-        },
-      );
+        streams,
+      });
     } else if (scenario === "catch-up") {
-      await catchupScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        {
-          archiveRequests: () => provider!.archiveRequests(),
-          breakNextArchive: (pieces) => provider!.breakNextArchive(pieces),
-          streams: () => ({
-            requests: provider!.streamRequests(),
-            active: provider!.activeStreams(),
-          }),
-        },
-      );
+      await catchupScenario(driver, {
+        archiveRequests: () => provider!.archiveRequests(),
+        breakNextArchive: (pieces) => provider!.breakNextArchive(pieces),
+        streams,
+      });
     } else if (scenario === "catch-up-hls") {
-      await catchupHlsScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        playlist!,
-      );
+      await catchupHlsScenario(driver, playlist!);
     } else if (
       scenario === "guide-search" ||
       scenario === "guide-grid" ||
       scenario === "guide-grid-cells" ||
       scenario === "guide-grid-scroll"
     ) {
-      const driver = {
-        profile,
-        observed,
-        evaluate: livePage.evaluate,
-        send,
-        wait,
-        exists,
-        click,
-        key,
-        capture,
-        action,
-        launch,
-        quit,
-      };
-
       if (scenario === "guide-search") await guideSearchScenario(driver, other!.url);
       else if (scenario === "guide-grid")
         await guideGridScenario(driver, {
-          streams: () => ({
-            requests: provider!.streamRequests(),
-            active: provider!.activeStreams(),
-          }),
+          streams,
           archiveRequests: () => provider!.archiveRequests(),
         });
       else if (scenario === "guide-grid-cells") await guideGridCellsScenario(driver);
       else await guideGridScrollScenario(driver);
     } else if (scenario === "schedules") {
-      await schedulesScenario({
-        profile,
-        observed,
-        evaluate: livePage.evaluate,
-        send,
-        wait,
-        exists,
-        click,
-        key,
-        capture,
-        action,
-        launch,
-        quit,
-      });
+      await schedulesScenario(driver);
     } else if (scenario === "recordings") {
-      await recordingsScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        {
-          streams: () => ({
-            requests: provider!.streamRequests(),
-            active: provider!.activeStreams(),
-          }),
-        },
-      );
+      await recordingsScenario(driver, { streams });
     } else if (scenario === "recordings-hls" || scenario === "recordings-hls-qualities") {
       await recordingsHlsScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
+        driver,
         { requests: () => playlist!.requests() },
         scenario === "recordings-hls-qualities",
       );
     } else if (scenario === "reminders") {
-      await remindersScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        {
-          streams: () => ({
-            requests: provider!.streamRequests(),
-            active: provider!.activeStreams(),
-          }),
-        },
-      );
+      await remindersScenario(driver, { streams });
     } else if (scenario === "poster-grid") {
-      await posterGridScenario(
-        {
-          profile: ownedProfile,
-          observed,
-          evaluate: (expression) => livePage.evaluate(expression),
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        () => ({ details: provider!.detailRequests(), tmdbAbout: tmdb!.aboutRequests() }),
-      );
+      await posterGridScenario(driver, () => ({
+        details: provider!.detailRequests(),
+        tmdbAbout: tmdb!.aboutRequests(),
+      }));
     } else if (scenario === "details-back") {
       const second = other!;
-      await detailsBackScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        {
-          otherUrl: second.url,
-          providerUrl: provider.url,
-          details: () => ({ first: provider!.detailRequests(), second: second.detailRequests() }),
-          listB: (listed) =>
-            second.serveTitles((all) =>
-              listed ? all : { ...all, series: all.series.filter((each) => each.id !== B_SERIES) },
-            ),
-          fileRequests: () => provider!.fileRequests() + second.fileRequests(),
-        },
-      );
+      await detailsBackScenario(driver, {
+        otherUrl: second.url,
+        providerUrl: provider.url,
+        details: () => ({ first: provider!.detailRequests(), second: second.detailRequests() }),
+        listB: (listed) =>
+          second.serveTitles((all) =>
+            listed ? all : { ...all, series: all.series.filter((each) => each.id !== B_SERIES) },
+          ),
+        fileRequests: () => provider!.fileRequests() + second.fileRequests(),
+      });
     } else if (scenario === "next-episode") {
-      await nextEpisodeScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        () => ({
-          requests: provider!.fileRequests(),
-          mostAtOnce: provider!.mostFilesAtOnce(),
-          streams: provider!.streamRequests(),
-          active: provider!.activeStreams(),
-        }),
-      );
+      await nextEpisodeScenario(driver, () => ({
+        requests: provider!.fileRequests(),
+        mostAtOnce: provider!.mostFilesAtOnce(),
+        streams: provider!.streamRequests(),
+        active: provider!.activeStreams(),
+      }));
     } else if (scenario === "picture-sound") {
-      await pictureSoundScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        () => (event, listener) => live().on(event, listener),
-      );
+      await pictureSoundScenario(driver, () => (event, listener) => live().on(event, listener));
     } else if (scenario === "multiview") {
-      await multiviewScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        () => ({ requests: provider!.streamRequests(), active: provider!.activeStreams() }),
-      );
+      await multiviewScenario(driver, streams);
     } else if (scenario === "live-rewind") {
-      await liveRewindScenario(
-        {
-          profile,
-          observed,
-          evaluate: livePage.evaluate,
-          send,
-          wait,
-          exists,
-          click,
-          key,
-          capture,
-          action,
-          launch,
-          quit,
-        },
-        {
-          pid: app!.pid!,
-          breakStream: breakRewindStream,
-          streams: () => ({
-            requests: provider!.streamRequests(),
-            active: provider!.activeStreams(),
-          }),
-        },
-      );
+      await liveRewindScenario(driver, {
+        pid: app!.pid!,
+        breakStream: breakRewindStream,
+        streams,
+      });
     } else if (scenario === "live-tv") {
-      await click("Open global Search", "document.querySelector('button[aria-label=Search]')");
-      action("Search TEST | H.264 + AAC");
-      await send("Input.insertText", { text: "TEST | H.264 + AAC" });
-      await wait(() =>
-        livePage.evaluate<boolean>(
-          "document.querySelector('[aria-label=\"Search results\"] [aria-selected=true]')?.textContent.includes('H.264 + AAC') ?? false",
-        ),
-      );
-      await key("Enter", 13);
+      await searchChannel(driver, "TEST | H.264 + AAC");
 
       const video = () =>
         livePage.evaluate<{
@@ -1540,7 +1081,7 @@ async function run(
       });
       observed["home"] = await video();
       await capture("home-preview");
-      await click("Return through Watch", button("button", "Watch"));
+      await click("Return through Watch", byText("button", "Watch"));
       await wait(async () => {
         const v = await video();
 
@@ -1552,48 +1093,32 @@ async function run(
       if (observed["additionalStreamRequests"] !== 0 || provider.activeStreams() !== 1)
         throw new Error("Home/Watch opened another stream.");
     } else if (scenario === "journey") {
-      const driver: Driver = {
-        profile,
-        observed,
-        evaluate: livePage.evaluate,
-        send,
-        wait,
-        exists,
-        click,
-        key,
-        capture,
-        action,
-        launch,
-        quit,
-      };
-
       if (!journey) throw new Error("No journey module was given.");
       await journey(driver, { provider, tmdb });
     } else {
       if (scenario === "watchlist") {
-        await wait(async () => !(await exists(button("header button", "Watchlist"))));
-        await wait(async () => !(await exists(button("header button", "Downloads"))));
+        await wait(async () => !(await exists(byText("header button", "Watchlist"))));
+        await wait(async () => !(await exists(byText("header button", "Downloads"))));
         observed["emptyNavigation"] = true;
         await capture("empty-navigation");
       }
 
-      await click("Open Movies", button("header button", "Movies"));
-      await click("Open All movies", button("nav button", "All movies"));
-      const poster = `[...document.querySelectorAll('button[title]')].find(b => b.title.includes('Two sound tracks'))`;
-      await click("Open fixture movie details", poster);
-      await wait(() => exists(button('[role="dialog"] button', "Save")));
-      await wait(() => exists(button('[role="dialog"] button', "Play")));
+      await click("Open Movies", byText("header button", "Movies"));
+      await click("Open All movies", byText("nav button", "All movies"));
+      await click("Open fixture movie details", poster("Two sound tracks"));
+      await wait(() => exists(byText('[role="dialog"] button', "Save")));
+      await wait(() => exists(byText('[role="dialog"] button', "Play")));
       await wait(async () => tmdb!.aboutRequests() >= 1);
       await capture("movie-details");
 
       if (scenario === "watchlist") {
-        await click("Save movie", button('[role="dialog"] button', "Save"));
-        await wait(() => exists(button('[role="dialog"] button', "Saved")));
+        await click("Save movie", byText('[role="dialog"] button', "Save"));
+        await wait(() => exists(byText('[role="dialog"] button', "Saved")));
         observed["savedButton"] = true;
         await capture("saved");
         await key("Escape", 27);
-        await click("Return Home", button("header button", "Home"));
-        await click("Open Watchlist from top navigation", button("header button", "Watchlist"));
+        await click("Return Home", byText("header button", "Home"));
+        await click("Open Watchlist from top navigation", byText("header button", "Watchlist"));
         await wait(() =>
           livePage.evaluate<boolean>(
             "document.querySelector('h1')?.textContent === 'Watchlist' && [...document.querySelectorAll('button[title]')].some(b => b.title.includes('Two sound tracks'))",
@@ -1606,7 +1131,7 @@ async function run(
         // Use the grid's actual keyboard removal, leaving focus on its empty page.
         await livePage.evaluate("document.querySelector('button[data-remove]').focus()");
         await key("Enter", 13);
-        await wait(async () => !(await exists(button("header button", "Watchlist"))));
+        await wait(async () => !(await exists(byText("header button", "Watchlist"))));
         await wait(() =>
           livePage.evaluate<boolean>(
             "document.querySelector('h1')?.textContent === 'Watchlist' && document.body.innerText.includes('Nothing saved yet') && document.activeElement?.getAttribute('tabindex') === '-1' && !!document.activeElement?.querySelector('h1')",
@@ -1614,16 +1139,13 @@ async function run(
         );
         observed["lastRemoval"] = { hidden: true, pageRetained: true, focusOnPage: true };
         await capture("last-save-removed");
-        await click("Leave empty Watchlist normally", button("header button", "Home"));
+        await click("Leave empty Watchlist normally", byText("header button", "Home"));
       } else {
         await key("Escape", 27);
-        await click("Open Series", button("header button", "Series"));
-        await click("Open All series", button("nav button", "All series"));
-        await click(
-          "Open fixture series details",
-          `[...document.querySelectorAll('button[title]')].find(b => b.title.includes('Formats'))`,
-        );
-        await wait(() => exists(button('[role="dialog"] button', "Save")));
+        await click("Open Series", byText("header button", "Series"));
+        await click("Open All series", byText("nav button", "All series"));
+        await click("Open fixture series details", poster("Formats"));
+        await wait(() => exists(byText('[role="dialog"] button', "Save")));
         await wait(() =>
           livePage.evaluate<boolean>(
             "[...document.querySelectorAll('[role=dialog] button')].some(b => b.textContent.trim().startsWith('Play'))",
@@ -1656,26 +1178,11 @@ async function run(
         .evaluate("document.body.innerText")
         .catch(() => "unavailable");
 
-    if (page) {
-      const shot = await page
-        .send("Page.captureScreenshot", { format: "png" })
-        .catch(() => undefined);
-
-      if (record(shot?.result) && arkType.keywords.string.root.allows(shot.result["data"]))
-        await writeFile(join(evidence, "failure.png"), Buffer.from(shot.result["data"], "base64"));
-    }
+    await saveFailureShot(page, evidence);
   } finally {
     releaseTitles?.();
     releaseGuide?.();
-    const cleanupErrors: string[] = [];
-
-    const clean = async (operation: () => Promise<void>) => {
-      try {
-        await operation();
-      } catch (error) {
-        cleanupErrors.push(String(error));
-      }
-    };
+    const { clean, errors: cleanupErrors } = createCleaner();
 
     if (app) {
       const ownedApp = app;
@@ -1696,39 +1203,19 @@ async function run(
         cleanupErrors.push("Provider still has active streams after app exit.");
     }
 
-    if (playlist) {
-      const ownedPlaylist = playlist;
-      await clean(() => ownedPlaylist.close());
+    for (const fixture of [
+      playlist,
+      other,
+      guideHosts?.north,
+      guideHosts?.south,
+      movedHost,
+      labelHost,
+      tmdb,
+    ]) {
+      if (fixture) await clean(() => fixture.close());
     }
 
-    if (other) {
-      const ownedOther = other;
-      await clean(() => ownedOther.close());
-    }
-
-    if (guideHosts) {
-      const owned = guideHosts;
-      await clean(async () => {
-        await Promise.all([owned.north.close(), owned.south.close()]);
-      });
-    }
-
-    if (movedHost) {
-      const owned = movedHost;
-      await clean(() => owned.close());
-    }
-
-    if (labelHost) {
-      const owned = labelHost;
-      await clean(() => owned.close());
-    }
-
-    if (tmdb) {
-      const ownedTmdb = tmdb;
-      await clean(() => ownedTmdb.close());
-    }
-
-    if (profile && (!app || app.exitCode !== null || app.signalCode !== null)) {
+    if (profile && hasExited(app)) {
       const ownedProfile = profile;
       await clean(() => rm(ownedProfile, { recursive: true, force: true, maxRetries: 5 }));
     }
@@ -1748,17 +1235,7 @@ async function run(
           actions,
           observed,
           error: failed ? String(failed) : null,
-          cleanup: {
-            fixturesClosed: cleanupErrors.length === 0,
-            appExited: !app || app.exitCode !== null || app.signalCode !== null,
-            profileRemoved: profile
-              ? await access(profile).then(
-                  () => false,
-                  () => true,
-                )
-              : true,
-            errors: cleanupErrors,
-          },
+          cleanup: await cleanupVerdict(app, profile, cleanupErrors),
           limits: [
             "Fake provider/TMDB; no real subscription acceptance",
             "Development build; no installer/update proof",

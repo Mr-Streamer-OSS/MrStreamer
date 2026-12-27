@@ -40,16 +40,10 @@ const shortcuts = (): readonly Shortcut<Tab | "search" | "settings" | "back">[] 
   { id: "back", input: "[", command: true, title: t("Back") },
 ];
 
-// The system tab bar, Liquid Glass from iOS 26: Home, Live, Movies and Series, with Search in
-// every screen's top bar instead of a tab of its own. While Watch is closed with something in
-// Picture in Picture, on AirPlay or set aside for Downloads or Settings, the now playing accessory
-// sits above the bar. The bar shrinks as Home, the shelves of Movies and Series and their details
-// scroll: iOS can't follow a virtualised list, as Live's and the poster grids are, so there it
-// stays put. Selecting another tab closes the Downloads, Settings and provider form the last one
-// had open (`useCloseOnTabChange`). With a keyboard, ⌘1 to ⌘4 select the tabs, ⌘F opens Search,
-// ⌘, Settings and ⌘[ goes back, Live's detail column first (key-commands.ts). The labels and
-// shortcuts follow the interface language as Settings changes it. Each tab sets its spoken label
-// too, which otherwise kept the language the app launched in.
+// The system tab bar shrinks on scrollable screens, except virtualised lists (Live and poster
+// grids), which iOS can't follow. Selecting another tab closes shared top-bar routes
+// (`useCloseOnTabChange`). Each tab sets its spoken label explicitly, or it keeps the language
+// the app launched in.
 export default function TabsLayout() {
   const { locale } = useInterfaceLanguage();
   // Made again for a new language only: the native module installs them whenever they change.

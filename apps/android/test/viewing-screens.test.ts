@@ -103,6 +103,7 @@ vi.mock("../src/home/storage.ts", () => ({ readViewing: () => structuredClone(sc
 
 vi.mock("../src/platform/storage.ts", () => ({
   readJson: () => null,
+  readJsonResult: () => ({ kind: "missing" }),
   readJsonStrict: () => structuredClone(scenario.saved),
   writeJson: (name: string, value: Json) => {
     if (scenario.refused) throw new Error("refused");

@@ -74,28 +74,6 @@ final class CopyBytes: ByteSource {
   func whenEnded(_ ended: @escaping () -> Void) { ended() }
 }
 
-/// What happened to one request to the provider, for the native proof: where it asked from
-/// and when, in milliseconds since the session began. No address.
-struct RequestTrace {
-  let offset: Int64
-  let sent: Int
-  var answered: Int?
-  var status: Int?
-  var cancelled: Int?
-  var ended: Int?
-  var bytes: Int64 = 0
-  var outcome = ""
-
-  var record: [String: Any] {
-    var out: [String: Any] = ["offset": offset, "sent": sent, "bytes": bytes, "outcome": outcome]
-    if let answered { out["answered"] = answered }
-    if let status { out["status"] = status }
-    if let cancelled { out["cancelled"] = cancelled }
-    if let ended { out["ended"] = ended }
-    return out
-  }
-}
-
 /// A provider's file, over one connection: at most one request is open at a time, and a new one
 /// is sent only once URLSession said the last one ended. A read near where the last stopped
 /// carries on with the request that is open. Its body is taken as it is read, up to a bound.
@@ -116,7 +94,6 @@ final class ProviderBytes: NSObject, ByteSource, URLSessionDataDelegate {
   private let url: URL
   private let headers: [String: String]
   private let condition = NSCondition()
-  private let began = Date()
   private let queue: OperationQueue = {
     let queue = OperationQueue()
     queue.maxConcurrentOperationCount = 1
@@ -142,21 +119,12 @@ final class ProviderBytes: NSObject, ByteSource, URLSessionDataDelegate {
   private var ended: [() -> Void] = []
   private(set) var size: Int64 = -1
   private(set) var failure: SessionFailure?
-  private var trace: [RequestTrace] = []
-  /// The requests so far, read under the lock.
-  var traced: [RequestTrace] {
-    condition.lock()
-    defer { condition.unlock() }
-    return trace
-  }
 
   init(url: URL, headers: [String: String]) {
     self.url = url
     self.headers = headers
     super.init()
   }
-
-  private var now: Int { Int(Date().timeIntervalSince(began) * 1000) }
 
   func prepare() -> Bool {
     condition.lock()
@@ -189,7 +157,6 @@ final class ProviderBytes: NSObject, ByteSource, URLSessionDataDelegate {
     session = made
     let next = made.dataTask(with: request)
     task = next
-    trace.append(RequestTrace(offset: offset, sent: now))
     next.resume()
   }
 
@@ -262,7 +229,6 @@ final class ProviderBytes: NSObject, ByteSource, URLSessionDataDelegate {
   /// seconds on the simulator, so it is resumed first; the lock is held.
   private func stopTask() {
     stopping = true
-    if trace.indices.last.map({ trace[$0].cancelled == nil }) == true { trace[trace.count - 1].cancelled = now }
     if paused {
       paused = false
       task?.resume()
@@ -311,8 +277,6 @@ final class ProviderBytes: NSObject, ByteSource, URLSessionDataDelegate {
       completionHandler(.cancel)
       return
     }
-    trace[trace.count - 1].answered = now
-    trace[trace.count - 1].status = http.statusCode
     switch http.statusCode {
     case 206:
       // "bytes <first>-<last>/<size>": it must start where it was asked.
@@ -349,7 +313,6 @@ final class ProviderBytes: NSObject, ByteSource, URLSessionDataDelegate {
     }
     guard dataTask === task, !stopping else { return }
     bytes.append(contentsOf: data)
-    trace[trace.count - 1].bytes += Int64(data.count)
     dropsInRow = 0
     if available > Self.high && !paused {
       paused = true
@@ -363,25 +326,19 @@ final class ProviderBytes: NSObject, ByteSource, URLSessionDataDelegate {
     if ended === task {
       open = false
       finished = true
-      trace[trace.count - 1].ended = now
-      let error = error as NSError?
-      if stopping || closed {
-        trace[trace.count - 1].outcome = "cancelled"
-      } else if failure != nil {
-        // The answer was refused already, and cancelling it ended the task: its failure stands.
-        trace[trace.count - 1].outcome = "refused"
-      } else if let error, !answered {
-        failure = .network(Self.describe(error.code))
-        trace[trace.count - 1].outcome = "failed \(error.code)"
-      } else if let error {
-        // A drop: the next read goes on from where it stopped.
-        dropped = true
-        trace[trace.count - 1].outcome = "dropped \(error.code)"
-        lastError = error.code
-      } else {
-        trace[trace.count - 1].outcome = "finished"
-        dropped = size >= 0 && start + Int64(available) < size
-        if dropped { lastError = 0 }
+      if !stopping && !closed && failure == nil {
+        if let error = error as NSError? {
+          if !answered {
+            failure = .network(Self.describe(error.code))
+          } else {
+            // A drop: the next read goes on from where it stopped.
+            dropped = true
+            lastError = error.code
+          }
+        } else {
+          dropped = size >= 0 && start + Int64(available) < size
+          if dropped { lastError = 0 }
+        }
       }
       session.finishTasksAndInvalidate()
       if closed { done = takeEnded() }

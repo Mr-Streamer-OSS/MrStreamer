@@ -1,7 +1,5 @@
+import { byText, typeAhead } from "./helpers.ts";
 import type { Driver } from "./language.ts";
-
-const button = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
 
 const audio = `document.querySelector('select[aria-label="Audio in"]')`;
 const subtitles = `document.querySelector('select[aria-label="Subtitles"]')`;
@@ -13,33 +11,15 @@ export async function preferencesScenario(d: Driver): Promise<void> {
     await d.evaluate(
       "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
     );
-    d.action("Open Settings with the application shortcut");
-    const modifiers = process.platform === "darwin" ? 4 : 2;
-    await d.send("Input.dispatchKeyEvent", {
-      type: "rawKeyDown",
-      key: ",",
-      windowsVirtualKeyCode: 188,
-      modifiers,
-    });
-    await d.send("Input.dispatchKeyEvent", {
-      type: "keyUp",
-      key: ",",
-      windowsVirtualKeyCode: 188,
-      modifiers,
-    });
-    await d.click("Open Playback", button("nav button", "Playback"));
+    await d.key(",", 188, ["main"]);
+    await d.click("Open Playback", byText("nav button", "Playback"));
     await d.wait(() => d.exists(audio));
   };
 
   const pick = async (select: string, name: string) => {
     await d.evaluate(`${select}.focus()`);
     d.action(`Choose ${name} with native select typeahead`);
-
-    for (const char of name.slice(0, 2)) {
-      await d.send("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char });
-      await d.send("Input.dispatchKeyEvent", { type: "keyUp", key: char });
-    }
-
+    await typeAhead(d, name.slice(0, 2));
     await d.key("Tab", 9);
   };
 
@@ -61,13 +41,13 @@ export async function preferencesScenario(d: Driver): Promise<void> {
   await d.wait(async () => (await saved()).audio === "fr");
   await d.capture("settings-french-audio");
   await d.key("Escape", 27);
-  await d.click("Open Movies", button("header button", "Movies"));
-  await d.click("Open All movies", button("nav button", "All movies"));
+  await d.click("Open Movies", byText("header button", "Movies"));
+  await d.click("Open All movies", byText("nav button", "All movies"));
   await d.click(
     "Open the two-track movie",
     "[...document.querySelectorAll('button[title]')].find(b => b.title.includes('Two sound tracks'))",
   );
-  await d.click("Play the movie", button('[role="dialog"] button', "Play"));
+  await d.click("Play the movie", byText('[role="dialog"] button', "Play"));
   await d.wait(() =>
     d.evaluate<boolean>(
       "!!document.querySelector('[data-view=title]') && document.querySelector('video').currentTime > 0.5",
@@ -96,9 +76,9 @@ export async function preferencesScenario(d: Driver): Promise<void> {
   await d.capture("settings-player-track-current");
 
   // Independent controls use separate writes, without replacing the saved sound track.
-  await d.click("Open Subtitles", button("nav button", "Subtitles"));
+  await d.click("Open Subtitles", byText("nav button", "Subtitles"));
   await pick(subtitles, "Français");
-  await d.click("Return to Playback", button("nav button", "Playback"));
+  await d.click("Return to Playback", byText("nav button", "Playback"));
   await d.click(
     "Turn next episode off",
     "document.querySelector('[role=checkbox][aria-label=\"Next episode\"]')",
@@ -114,7 +94,7 @@ export async function preferencesScenario(d: Driver): Promise<void> {
   await d.quit();
   await d.launch();
   await openSettings();
-  await d.click("Open Subtitles after restart", button("nav button", "Subtitles"));
+  await d.click("Open Subtitles after restart", byText("nav button", "Subtitles"));
   await d.wait(() =>
     d.evaluate<boolean>(
       `${audio}.value === 'es' && ${subtitles}.value === 'fr' && document.querySelector('[role=checkbox][aria-label="Next episode"]').getAttribute('aria-checked') === 'false'`,

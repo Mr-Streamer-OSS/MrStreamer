@@ -5,6 +5,9 @@ import {
   type FakeChannel,
   type FakeProviderOptions,
 } from "../../../../apps/desktop/test/fake-provider.ts";
+import { addBackup } from "./custom-lists.ts";
+import { byText, expect, size } from "./helpers.ts";
+import { check, move } from "./home.ts";
 import type { Driver } from "./language.ts";
 
 export type HomeFrame = {
@@ -113,19 +116,6 @@ export function stageLogo(channel: FakeChannel): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" rx="1" fill="white"/><path d="M0 0 L${width} ${height} M0 ${height} L${width} 0" stroke="#2861bd" stroke-width="${Math.min(width, height) / 5}"/></svg>`;
 }
 
-const text = (selector: string, name: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(name)})`;
-
-const check = (name: string) =>
-  `${text('section[aria-label="Customize Home"] label', name)}.querySelector('input')`;
-
-const move = (name: string, direction: string) =>
-  `document.querySelector('button[aria-label="Move ${name} ${direction}"]')`;
-
-const require = (condition: boolean, message: string) => {
-  if (!condition) throw new Error(message);
-};
-
 interface Fixture {
   liveOnly: boolean;
   otherUrl: string | undefined;
@@ -137,6 +127,18 @@ interface Fixture {
 export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<void> {
   const row = (id: string) => `document.querySelector('[data-home-row="${id}"]')`;
 
+  const playing = (view: "watch" | "title") =>
+    d.wait(() =>
+      d.evaluate<boolean>(
+        `!!document.querySelector('[data-view=${view}] video') && document.querySelector('[data-view=${view}] video').videoWidth > 0 && document.querySelector('[data-view=${view}] video').currentTime > 0.5`,
+      ),
+    );
+
+  const remainingRows = () =>
+    d.evaluate<string[]>(
+      "[...document.querySelectorAll('[data-home-row]')].filter(r=>!r.hasAttribute('data-home-promoted')).map(r=>r.dataset.homeRow)",
+    );
+
   const promoted = () =>
     d.evaluate<string | null>(
       "document.querySelector('[data-home-promoted]')?.getAttribute('data-home-row') ?? null",
@@ -147,12 +149,20 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
       "(async () => { const read = await window.mrStreamer.invoke('preferences.get'); return read.ok ? read.value.preferences.homeRows ?? [] : []; })()",
     );
 
+  const moveUpTo = async (id: string, name: string, index: number, label: string) => {
+    while ((await preferences())[index]?.id !== id) {
+      const before = (await preferences()).findIndex((r) => r.id === id);
+      await d.click(label, move(name, "up"));
+      await d.wait(async () => (await preferences()).findIndex((r) => r.id === id) < before);
+    }
+  };
+
   const customize = async () => {
     await d.click(
       "Open Settings",
       "document.querySelector('header button[aria-label=\"Settings\"]')",
     );
-    await d.click("Open Home settings", text("nav button", "Home"));
+    await d.click("Open Home settings", byText("nav button", "Home"));
     await d.wait(() =>
       d.exists("document.querySelector('section[aria-label=\"Customize Home\"]')"),
     );
@@ -161,8 +171,10 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
       "[...document.querySelectorAll('section[aria-label=\"Customize Home\"] [data-slot=button]')].map(b => ({ label:b.getAttribute('aria-label') ?? b.innerText, radius:parseFloat(getComputedStyle(b).borderRadius), height:b.getBoundingClientRect().height }))",
     );
 
-    require(controls.length === 17 &&
-      controls.every((c) => c.radius >= c.height / 2), "Customize controls are not rounded");
+    expect(
+      controls.length === 17 && controls.every((c) => c.radius >= c.height / 2),
+      "Customize controls are not rounded",
+    );
     d.observed["customizeControls"] = controls;
     await d.capture("home-customize-controls");
   };
@@ -174,7 +186,7 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
     );
 
   const reset = async () => {
-    await d.click("Reset Home rows", text("button", "Reset to defaults"));
+    await d.click("Reset Home rows", byText("button", "Reset to defaults"));
     await d.wait(
       async () =>
         (await preferences()).every((r) => r.visible) &&
@@ -193,7 +205,7 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
   };
 
   const home = async () => {
-    await d.click("Return Home", text("header button", "Home"));
+    await d.click("Return Home", byText("header button", "Home"));
     await d.wait(() => d.exists("document.querySelector('[data-home-stage]')"));
   };
 
@@ -208,15 +220,7 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
 
     for (const [width, height] of sizes) {
       d.action(`Measure ${state} at ${width} by ${height}`);
-      await d.send("Emulation.setDeviceMetricsOverride", {
-        width,
-        height,
-        deviceScaleFactor: 1,
-        mobile: false,
-      });
-      await d.wait(() =>
-        d.evaluate<boolean>(`innerWidth === ${width} && innerHeight === ${height}`),
-      );
+      await size(d, width, height);
       await d.evaluate("document.querySelector('[data-home-stage]').parentElement.scrollTop = 0");
       await d.wait(() =>
         d.evaluate<boolean>(
@@ -245,49 +249,67 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
         };
       })()`);
 
-      require(geometry.overflow <= 1, `${state}/${width} overflowed`);
-      require(Math.abs(geometry.preview.width / geometry.preview.height - 16 / 9) <
-        0.01, `${state}/${width} preview aspect`);
-      require(new Set(geometry.rows).size ===
-        geometry.rows.length, `${state}/${width} duplicated promoted row`);
+      expect(geometry.overflow <= 1, `${state}/${width} overflowed`);
+      expect(
+        Math.abs(geometry.preview.width / geometry.preview.height - 16 / 9) < 0.01,
+        `${state}/${width} preview aspect`,
+      );
+      expect(
+        new Set(geometry.rows).size === geometry.rows.length,
+        `${state}/${width} duplicated promoted row`,
+      );
 
       for (const art of geometry.arts) {
-        require(Math.abs(art.width / art.height - 16 / 9) <
-          0.01, `${state}/${width} channel art aspect`);
+        expect(
+          Math.abs(art.width / art.height - 16 / 9) < 0.01,
+          `${state}/${width} channel art aspect`,
+        );
 
         if (art.logo)
-          require(art.logo.fit === "contain" &&
-            art.logo.x >= 0 &&
-            art.logo.y >= 0 &&
-            art.logo.x + art.logo.width <= art.width + 1 &&
-            art.logo.y + art.logo.height <= art.height + 1, `${state}/${width} logo escaped`);
+          expect(
+            art.logo.fit === "contain" &&
+              art.logo.x >= 0 &&
+              art.logo.y >= 0 &&
+              art.logo.x + art.logo.width <= art.width + 1 &&
+              art.logo.y + art.logo.height <= art.height + 1,
+            `${state}/${width} logo escaped`,
+          );
       }
 
       for (const id of geometry.rows) {
         const arts = geometry.arts.filter((a) => a.row === id);
-        require(arts.length === 0 ||
-          Math.max(...arts.map((a) => a.height)) - Math.min(...arts.map((a) => a.height)) <
-            1, `${state}/${width} inconsistent channel heights`);
+        expect(
+          arts.length === 0 ||
+            Math.max(...arts.map((a) => a.height)) - Math.min(...arts.map((a) => a.height)) < 1,
+          `${state}/${width} inconsistent channel heights`,
+        );
 
         if (id !== geometry.promoted)
-          require(arts.length === 0 ||
-            Math.max(...arts.map((a) => a.labelY)) - Math.min(...arts.map((a) => a.labelY)) <
-              1, `${state}/${width} inconsistent label baselines`);
+          expect(
+            arts.length === 0 ||
+              Math.max(...arts.map((a) => a.labelY)) - Math.min(...arts.map((a) => a.labelY)) < 1,
+            `${state}/${width} inconsistent label baselines`,
+          );
       }
 
-      require(geometry.controls.every(
-        (b) => b.radius >= b.height / 2,
-      ), `${state}/${width} square control`);
-      require(geometry.controls.every(
-        (b) => b.x >= 0 && b.right <= width + 1,
-      ), `${state}/${width} clipped action`);
-      require(geometry.headings.every(
-        (h) => h.x >= 0 && h.right <= width + 1,
-      ), `${state}/${width} clipped heading`);
+      expect(
+        geometry.controls.every((b) => b.radius >= b.height / 2),
+        `${state}/${width} square control`,
+      );
+      expect(
+        geometry.controls.every((b) => b.x >= 0 && b.right <= width + 1),
+        `${state}/${width} clipped action`,
+      );
+      expect(
+        geometry.headings.every((h) => h.x >= 0 && h.right <= width + 1),
+        `${state}/${width} clipped heading`,
+      );
 
       for (const art of geometry.titleArt) {
-        require(Math.abs(art.width / art.height - (art.row === "continue" ? 16 / 9 : 2 / 3)) <
-          0.01, `${state}/${width} title art aspect`);
+        expect(
+          Math.abs(art.width / art.height - (art.row === "continue" ? 16 / 9 : 2 / 3)) < 0.01,
+          `${state}/${width} title art aspect`,
+        );
       }
 
       frames.push(geometry);
@@ -304,24 +326,29 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
   };
 
   await d.wait(async () => (await promoted()) === "category");
-  require(!(await d.exists(row("continue"))) &&
-    !(await d.exists(row("recommendations"))), "No-history personalized rows");
+  expect(
+    !(await d.exists(row("continue"))) && !(await d.exists(row("recommendations"))),
+    "No-history personalized rows",
+  );
   await measure(fixture.liveOnly ? "live-only" : "no-history");
-  await d.wait(async () => !(await d.exists(text("header button", "Watchlist"))));
+  await d.wait(async () => !(await d.exists(byText("header button", "Watchlist"))));
   await d.capture("empty-navigation");
 
   if (fixture.liveOnly) {
-    require(!(await d.exists(text("header button", "Movies"))), "Live-only title navigation");
-    require(fixture.counts().titleLists === 0 &&
-      fixture.counts().details === 0, "Live-only fetched titles");
+    expect(!(await d.exists(byText("header button", "Movies"))), "Live-only title navigation");
+    expect(
+      fixture.counts().titleLists === 0 && fixture.counts().details === 0,
+      "Live-only fetched titles",
+    );
     await customize();
     await d.click("Hide only channel row", check("Current category"));
     await d.wait(async () => (await promoted()) === null);
     await done();
     await d.capture("live-only-hidden-category");
-    require(!(await d.exists(
-      text("header button", "Watchlist"),
-    )), "Empty Watchlist navigation returned");
+    expect(
+      !(await d.exists(byText("header button", "Watchlist"))),
+      "Empty Watchlist navigation returned",
+    );
     await customize();
     await reset();
     await done();
@@ -332,17 +359,17 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
   }
 
   const save = async (name: string, kind: "Movies" | "Series" = "Movies") => {
-    await d.click(`Open ${kind}`, text("header button", kind));
+    await d.click(`Open ${kind}`, byText("header button", kind));
     await d.click(
       `Open All ${kind.toLowerCase()}`,
-      text("nav button", `All ${kind.toLowerCase()}`),
+      byText("nav button", `All ${kind.toLowerCase()}`),
     );
     await d.click(
       `Open ${name}`,
       `[...document.querySelectorAll('button[title]')].find(b => b.title.includes(${JSON.stringify(name)}))`,
     );
-    await d.click(`Save ${name}`, text('[role="dialog"] button', "Save"));
-    await d.wait(() => d.exists(text('[role="dialog"] button', "Saved")));
+    await d.click(`Save ${name}`, byText('[role="dialog"] button', "Save"));
+    await d.wait(() => d.exists(byText('[role="dialog"] button', "Saved")));
     await d.key("Escape", 27);
     await home();
   };
@@ -352,11 +379,7 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
   for (const [index, name] of CHANNELS.entries()) {
     await search(`STAGE | ${name}`);
     await d.key("Enter", 13);
-    await d.wait(() =>
-      d.evaluate<boolean>(
-        "!!document.querySelector('[data-view=watch]') && document.querySelector('video')?.videoWidth > 0 && document.querySelector('video').currentTime > 0.5",
-      ),
-    );
+    await playing("watch");
     await d.wait(() =>
       d.evaluate<boolean>(
         `(async () => { const r = await window.mrStreamer.invoke('viewing.get'); return r.ok && r.value.recent[0]?.id === '${1000 + index}'; })()`,
@@ -370,10 +393,13 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
   await d.wait(() =>
     d.evaluate<boolean>(`${row("recent")}?.querySelectorAll('button[title]').length === 6`),
   );
-  require((await d.evaluate<number>(
-    `${row("watchlist")}.querySelectorAll('[data-home-title]').length`,
-  )) === 1, "Sparse saved count is not one");
-  require(!(await d.exists(row("continue"))), "Sparse Continue was populated");
+  expect(
+    (await d.evaluate<number>(
+      `${row("watchlist")}.querySelectorAll('[data-home-title]').length`,
+    )) === 1,
+    "Sparse saved count is not one",
+  );
+  expect(!(await d.exists(row("continue"))), "Sparse Continue was populated");
   await measure("sparse");
   const before = fixture.streams();
 
@@ -391,14 +417,16 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
     "document.querySelector('[data-home-preview] video').currentTime",
   );
 
-  await d.click("Watch shares the live preview", text("button", "Watch"));
+  await d.click("Watch shares the live preview", byText("button", "Watch"));
   await d.wait(() =>
     d.evaluate<boolean>(
       "!!document.querySelector('[data-view=watch]') && !document.querySelector('video').muted && !document.querySelector('video').paused",
     ),
   );
-  require(fixture.streams().requests === before.requests &&
-    fixture.streams().active === 1, "Watch restarted stream");
+  expect(
+    fixture.streams().requests === before.requests && fixture.streams().active === 1,
+    "Watch restarted stream",
+  );
   d.observed["handoff"] = {
     before,
     after: fixture.streams(),
@@ -412,20 +440,19 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
   d.observed["sparseSavedName"] = savedName;
   await d.click(
     "Open sparse saved title details",
-    text("[data-home-row=watchlist] button", "Details"),
+    byText("[data-home-row=watchlist] button", "Details"),
   );
-  await d.wait(() => d.exists(text('[role="dialog"] button', "Saved")));
-  require(await d.evaluate<boolean>(
-    `document.querySelector('[role=dialog]').innerText.includes(${JSON.stringify(savedName)})`,
-  ), "Saved details mismatch");
+  await d.wait(() => d.exists(byText('[role="dialog"] button', "Saved")));
+  expect(
+    await d.evaluate<boolean>(
+      `document.querySelector('[role=dialog]').innerText.includes(${JSON.stringify(savedName)})`,
+    ),
+    "Saved details mismatch",
+  );
   await d.capture("sparse-saved-details");
   await d.key("Escape", 27);
-  await d.click("Play sparse resolved movie", text("[data-home-row=watchlist] button", "Play"));
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "!!document.querySelector('[data-view=title] video') && document.querySelector('[data-view=title] video').currentTime > 0.5",
-    ),
-  );
+  await d.click("Play sparse resolved movie", byText("[data-home-row=watchlist] button", "Play"));
+  await playing("title");
   await d.wait(() =>
     d.evaluate<boolean>(
       "(async () => { const r=await window.mrStreamer.invoke('viewing.get'); return r.ok && r.value.recentTitles.some(p=>p.finished); })()",
@@ -447,8 +474,8 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
     "First episode actions",
     "document.querySelector('[aria-label=\"More for S1 E1\"]')",
   );
-  await d.click("Mark first episode watched", text('[role="menuitem"]', "Mark watched"));
-  await d.wait(() => d.exists(text('[role="dialog"] button', "Play S1 E2")));
+  await d.click("Mark first episode watched", byText('[role="menuitem"]', "Mark watched"));
+  await d.wait(() => d.exists(byText('[role="dialog"] button', "Play S1 E2")));
   await d.key("Escape", 27);
   await home();
   await d.wait(() => d.evaluate<boolean>(`${row("continue")}?.innerText.includes('S1 E2')`));
@@ -469,27 +496,31 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
   await customize();
   await d.click("Move Continue below Recommendations", move("Continue watching", "down"));
   await d.wait(async () => (await preferences())[0]?.id === "recommendations");
-  require((
-    await d.evaluate<string[]>(
-      "[...document.querySelectorAll('[data-home-row]')].filter(r=>!r.hasAttribute('data-home-promoted')).map(r=>r.dataset.homeRow)",
-    )
-  )[0] === "continue", "Continue lost its first title-row placement after reorder");
+  expect(
+    (await remainingRows())[0] === "continue",
+    "Continue lost its first title-row placement after reorder",
+  );
   // Recent starts below Favourites; one keyboard move places it first among channel rows.
   await d.evaluate(`${move("Recently watched", "up")}.focus()`);
   await d.key("Enter", 13);
   await d.wait(async () => (await promoted()) === "recent");
-  require((await d.evaluate<number>(
-    "document.querySelectorAll('[data-home-row=recent]').length",
-  )) === 1, "Reorder duplicated Recent");
+  expect(
+    (await d.evaluate<number>("document.querySelectorAll('[data-home-row=recent]').length")) === 1,
+    "Reorder duplicated Recent",
+  );
   await done();
-  require(JSON.stringify(fixture.counts()) ===
-    JSON.stringify(requestCounts), "Reorder fetched provider/TMDB data");
+  expect(
+    JSON.stringify(fixture.counts()) === JSON.stringify(requestCounts),
+    "Reorder fetched provider/TMDB data",
+  );
   const kept = await preferences();
   await d.quit();
   await d.launch();
   await d.wait(async () => (await promoted()) === "recent");
-  require(JSON.stringify(await preferences()) ===
-    JSON.stringify(kept), "Promotion order lost after restart");
+  expect(
+    JSON.stringify(await preferences()) === JSON.stringify(kept),
+    "Promotion order lost after restart",
+  );
   await d.capture("promoted-recent-restart");
   await customize();
   await d.click("Hide promoted Recent", check("Recently watched"));
@@ -498,7 +529,7 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
   await d.wait(async () => (await promoted()) === "category");
   await d.click("Hide populated Watchlist", check("Watchlist"));
   await done();
-  await d.click("Permanent populated Watchlist while hidden", text("header button", "Watchlist"));
+  await d.click("Permanent populated Watchlist while hidden", byText("header button", "Watchlist"));
   await d.wait(() =>
     d.exists("document.querySelector('button[title*=" + JSON.stringify("Index at the end") + "]')"),
   );
@@ -508,11 +539,7 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
   await reset();
   await done();
   await d.wait(async () => (await promoted()) === "favourites");
-  require((
-    await d.evaluate<string[]>(
-      "[...document.querySelectorAll('[data-home-row]')].filter(r=>!r.hasAttribute('data-home-promoted')).map(r=>r.dataset.homeRow)",
-    )
-  )[0] === "continue", "Continue is not first among remaining rows");
+  expect((await remainingRows())[0] === "continue", "Continue is not first among remaining rows");
   await d.capture("promoted-reset");
   d.observed["promotion"] = {
     kept,
@@ -521,30 +548,18 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
     reorderRequestCounts: requestCounts,
   };
   await customize();
-
-  while ((await preferences())[0]?.id !== "favourites") {
-    const before = (await preferences()).findIndex((r) => r.id === "favourites");
-    await d.click("Move Favourites before title rows", move("Favourites", "up"));
-    await d.wait(
-      async () => (await preferences()).findIndex((r) => r.id === "favourites") < before,
-    );
-  }
-
-  while ((await preferences())[1]?.id !== "recent") {
-    const before = (await preferences()).findIndex((r) => r.id === "recent");
-    await d.click("Keep another channel row before title rows", move("Recently watched", "up"));
-    await d.wait(async () => (await preferences()).findIndex((r) => r.id === "recent") < before);
-  }
-
+  await moveUpTo("favourites", "Favourites", 0, "Move Favourites before title rows");
+  await moveUpTo("recent", "Recently watched", 1, "Keep another channel row before title rows");
   await done();
 
   const mixedOrder = await d.evaluate<string[]>(
     "[...document.querySelectorAll('[data-home-row]')].map(r=>r.dataset.homeRow)",
   );
 
-  require(mixedOrder[0] === "favourites" &&
-    mixedOrder[1] === "recent" &&
-    mixedOrder[2] === "continue", "Continue displaced a saved channel-row position");
+  expect(
+    mixedOrder[0] === "favourites" && mixedOrder[1] === "recent" && mixedOrder[2] === "continue",
+    "Continue displaced a saved channel-row position",
+  );
   d.observed["mixedRowOrder"] = mixedOrder;
   await d.capture("channel-row-before-title-rows");
   await customize();
@@ -552,29 +567,7 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
   await done();
 
   if (fixture.otherUrl) {
-    await d.click(
-      "Open subscriptions for owner labels",
-      "document.querySelector('button[aria-label=Settings]')",
-    );
-    await d.click("Subscriptions", text("nav button", "Subscriptions"));
-    await d.click("Add a second fixture owner", text("button", "Add subscription"));
-    await d.wait(() => d.evaluate<boolean>("document.querySelectorAll('form input').length >= 4"));
-
-    for (const [index, value] of ["Nova TV", fixture.otherUrl, "demo", "demo"].entries()) {
-      await d.click(
-        `Fill second-owner field ${index + 1}`,
-        `document.querySelectorAll('form input')[${index}]`,
-      );
-      await d.send("Input.insertText", { text: value });
-    }
-
-    await d.click("Connect second owner", "document.querySelector('form button[type=submit]')");
-    await d.wait(() =>
-      d.evaluate<boolean>(
-        "[...document.querySelectorAll('li')].some(r => r.innerText.includes('Nova TV'))",
-      ),
-    );
-    await d.key("Escape", 27);
+    await addBackup(d, fixture.otherUrl, "Add a second fixture owner", "Nova TV");
     await home();
     await d.wait(() =>
       d.evaluate<boolean>(
@@ -591,7 +584,7 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
     "Settings for adult channel exclusion",
     "document.querySelector('button[aria-label=Settings]')",
   );
-  await d.click("Open Movies and series settings", text("nav button", "Movies and series"));
+  await d.click("Open Movies and series settings", byText("nav button", "Movies and series"));
   await d.click(
     "Enable adult titles",
     "document.querySelector('[role=checkbox][aria-label=\"For adults\"]')",
@@ -610,7 +603,7 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
   );
   await d.click(
     "Browse adult channels in Live TV",
-    text("[data-home-preview] button", "All channels"),
+    byText("[data-home-preview] button", "All channels"),
   );
   await d.click(
     "Search adult channel in Live TV",
@@ -630,25 +623,18 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
     "Watch adult channel through its Live TV row",
     "document.querySelector('main [data-search-row]')",
   );
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "!!document.querySelector('[data-view=watch] video') && document.querySelector('[data-view=watch] video').currentTime > 0.5",
-    ),
-  );
+  await playing("watch");
   await d.key("Escape", 27);
   await home();
-  require(!(await d.evaluate<boolean>(
-    "document.body.innerText.toUpperCase().includes('AFTER HOURS')",
-  )), "Adult channel leaked into Home");
+  expect(
+    !(await d.evaluate<boolean>("document.body.innerText.toUpperCase().includes('AFTER HOURS')")),
+    "Adult channel leaked into Home",
+  );
   await d.capture("home-adult-channel-excluded");
   // A listed channel with no guide, followed by a failed stream, retains usable Watch actions.
   await search("STAGE | Newsroom");
   await d.key("Enter", 13);
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "!!document.querySelector('[data-view=watch] video') && document.querySelector('[data-view=watch] video').currentTime > 0.5",
-    ),
-  );
+  await playing("watch");
   await d.key("Escape", 27);
   await d.capture("home-no-guide");
   await search("TEST | Offline");
@@ -665,8 +651,9 @@ export async function homeStageScenario(d: Driver, fixture: Fixture): Promise<vo
       "!document.querySelector('[data-view=watch]') && document.querySelector('[data-home-preview]')?.checkVisibility()",
     ),
   );
-  require(!(await d.exists(
-    "document.querySelector('[data-home-preview] button[aria-label=Unmute]')",
-  )), "Failed stream offered mute");
+  expect(
+    !(await d.exists("document.querySelector('[data-home-preview] button[aria-label=Unmute]')")),
+    "Failed stream offered mute",
+  );
   await d.capture("home-no-stream");
 }

@@ -34,7 +34,6 @@ export interface SubtitleTitle {
 export interface SubtitleFiles {
   read(key: string): Json;
   write(key: string, value: SavedSubtitle): void;
-  remove(key: string): void;
 }
 
 export interface SubtitleState {
@@ -509,7 +508,6 @@ export function subtitleModel(options: {
     saveKey,
     removeKey,
     readKey,
-    cancel,
     retry: () =>
       retrySave ? retrySave() : !state.get().title && resolveTitle ? resolveTitle() : restore(),
     dismissError: () => patch({ error: null }),
@@ -520,23 +518,6 @@ export function subtitleModel(options: {
         offset: Math.round((previous.offset + seconds) * 10) / 10,
       })),
     reset: () => scheduleTiming(() => DEFAULT_SUBTITLE_TIMING),
-    async removeRetained() {
-      cancel();
-      const title = state.get().title;
-
-      if (!title) return false;
-
-      try {
-        files.remove(title.key);
-        patch({ saved: null, error: null });
-
-        return true;
-      } catch {
-        fail("not-saved");
-
-        return false;
-      }
-    },
   };
 }
 

@@ -277,7 +277,6 @@ function GuideGridView({
   }, [chosen, offset, last]);
   const [strip, setStrip] = useState(240);
   const [visible, setVisible] = useState<readonly string[]>([]);
-  const scroll = useRef(place.scroll);
   const list = useRef<FlatList<GridChannel>>(null);
 
   const viewability = useRef(({ viewableItems }: { viewableItems: { item: GridChannel }[] }) =>
@@ -305,7 +304,7 @@ function GuideGridView({
 
   // Each country keeps its own scroll, restored on a country change and on layout (rotation, resizing).
   const restore = () =>
-    list.current?.scrollToOffset({ offset: scroll.current.get(country) ?? 0, animated: false });
+    list.current?.scrollToOffset({ offset: place.scroll.get(country) ?? 0, animated: false });
 
   useEffect(() => {
     restore();
@@ -538,7 +537,7 @@ function GuideGridView({
         windowSize={3}
         onViewableItemsChanged={viewability}
         viewabilityConfig={{ itemVisiblePercentThreshold: 1 }}
-        onScroll={(e) => scroll.current.set(country, e.nativeEvent.contentOffset.y)}
+        onScroll={(e) => place.scroll.set(country, e.nativeEvent.contentOffset.y)}
         scrollEventThrottle={100}
         onLayout={restore}
         // Live's body already pads the bottom inset; a pushed grid pads its own.

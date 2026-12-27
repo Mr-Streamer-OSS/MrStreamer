@@ -9,7 +9,11 @@ import type { TitleRun } from "../../src/renderer/src/player/title-engine.ts";
 import { player, paneGroup } from "../../src/renderer/src/player/player.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { TitleWatch } from "../../src/renderer/src/features/titles/TitleWatch.tsx";
-import { readPreferences, syncPreferences } from "../../src/renderer/src/lib/preferences.ts";
+import {
+  acceptPreferences,
+  readPreferences,
+  syncPreferences,
+} from "../../src/renderer/src/lib/preferences.ts";
 import { queryView } from "./mount.ts";
 import { bareView } from "./mount.ts";
 import { useUi } from "../../src/renderer/src/app/ui-store.ts";
@@ -132,7 +136,7 @@ function unavailable(
 beforeEach(async () => {
   vi.useFakeTimers();
   titlePlayer.close();
-  player.reset();
+  player.clearForProfile();
   await emit(local);
   ipc.reset();
   mediaEngine.starts.length = 0;
@@ -162,7 +166,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   titlePlayer.close();
-  player.reset();
+  player.clearForProfile();
   await emit(local);
   await settle();
   vi.useRealTimers();
@@ -2791,5 +2795,261 @@ it("allows retained controls after admission before decoder readiness", async ()
     held.resolve({ _tag: "PaneRefused", reason: "stale" });
     await settle();
     player.stop();
+  }
+});
+
+it.each([
+  "stop",
+  "close-selected",
+  "close-last",
+  "movie",
+  "catchup",
+  "receiver",
+  "single",
+  "single-selected",
+] as const)(
+  "flushes and preserves pending multiview volume/mute across rapid %s",
+  async (transition) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const stopSync = syncPreferences(client, (preferences) => player.hydrate(preferences));
+
+    try {
+      acceptPreferences(client, {
+        revision: 1,
+        preferences: { ...defaultPreferences, volume: 0.8, muted: false },
+      });
+      await openPaneFixture();
+
+      if (
+        transition === "close-selected" ||
+        transition === "single" ||
+        transition === "single-selected" ||
+        transition === "stop" ||
+        transition === "movie" ||
+        transition === "catchup" ||
+        transition === "receiver"
+      ) {
+        paneGroup.add("2", { ...channel, id: "second" });
+        await settle();
+      }
+
+      const save = ipc.hold("preferences.update");
+      let singleReply: ReturnType<typeof ipc.hold<"playback.singlePane">> | null = null;
+      let pendingSingle: Promise<void> | null = null;
+
+      if (transition === "single") {
+        singleReply = ipc.hold("playback.singlePane");
+        pendingSingle = paneGroup.single();
+        await settle();
+        paneGroup.select("2");
+      }
+
+      player.setVolume(0.35);
+      player.toggleMute();
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+
+      if (transition === "stop") player.stop();
+      else if (transition === "close-selected" || transition === "close-last")
+        await paneGroup.close("1");
+      else if (transition === "movie") void titlePlayer.open(now, 0);
+      else if (transition === "catchup")
+        player.playArchive(channel, {
+          start: Date.now() - 60_000,
+          stop: Date.now() + 60_000,
+          title: "Earlier",
+          description: null,
+        });
+      else if (transition === "receiver") await emit(remote());
+      else if (transition === "single") {
+        singleReply!.resolve({
+          sessionId: "live",
+          channel,
+          url: "http://127.0.0.1/live",
+          format: "hls",
+        });
+        await pendingSingle;
+      } else if (transition === "single-selected") {
+        ipc.always("playback.singlePane", {
+          sessionId: "live",
+          channel,
+          url: "http://127.0.0.1/live",
+          format: "hls",
+        });
+        await paneGroup.single();
+      }
+
+      await settle();
+
+      expect(player.state()).toMatchObject({ volume: 0.35, muted: true, audible: true });
+      expect(player.element.volume).toBe(0.35);
+      expect(player.element.muted).toBe(true);
+      expect(ipc.argsOf("preferences.update")).toEqual([{ volume: 0.35, muted: true }]);
+      ipc.emit("preferences.changed", {
+        revision: 2,
+        preferences: { ...defaultPreferences, volume: 0.8, muted: false, audioLanguage: "nl" },
+      });
+      expect(player.state()).toMatchObject({ volume: 0.35, muted: true, audible: true });
+
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      expect(ipc.argsOf("preferences.update")).toEqual([{ volume: 0.35, muted: true }]);
+
+      save.resolve({
+        revision: 3,
+        preferences: { ...defaultPreferences, volume: 0.35, muted: true, audioLanguage: "nl" },
+      });
+      await settle();
+      expect(player.state()).toMatchObject({ volume: 0.35, muted: true, audible: true });
+    } finally {
+      stopSync();
+      client.clear();
+      player.clearForProfile();
+    }
+  },
+);
+
+it("flushes pending volume/mute when a promoted single pane makes way for a movie", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const stopSync = syncPreferences(client, (preferences) => player.hydrate(preferences));
+
+  try {
+    acceptPreferences(client, {
+      revision: 1,
+      preferences: { ...defaultPreferences, volume: 0.8, muted: false },
+    });
+    await openPaneFixture();
+    paneGroup.add("2", { ...channel, id: "second" });
+    await settle();
+    paneGroup.select("2");
+    ipc.always("playback.singlePane", {
+      sessionId: "pane-2",
+      channel: { ...channel, id: "second" },
+      url: "http://127.0.0.1/pane-2",
+      format: "hls",
+    });
+    await paneGroup.single();
+    const save = ipc.hold("preferences.update");
+    player.setVolume(0.42);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    void titlePlayer.open(now, 0);
+    await settle();
+    expect(player.state()).toMatchObject({ volume: 0.42, muted: false });
+    expect(player.element.volume).toBe(0.42);
+    expect(player.element.muted).toBe(false);
+    expect(ipc.argsOf("preferences.update")).toEqual([{ volume: 0.42, muted: false }]);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(ipc.argsOf("preferences.update")).toEqual([{ volume: 0.42, muted: false }]);
+    save.resolve({
+      revision: 2,
+      preferences: { ...defaultPreferences, volume: 0.42, muted: false },
+    });
+    await settle();
+    expect(player.state()).toMatchObject({ volume: 0.42, muted: false });
+  } finally {
+    stopSync();
+    client.clear();
+    player.clearForProfile();
+  }
+});
+
+it("avoids stale or duplicate saves when a newer pane supersedes volume", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const stopSync = syncPreferences(client, (preferences) => player.hydrate(preferences));
+
+  try {
+    acceptPreferences(client, {
+      revision: 1,
+      preferences: { ...defaultPreferences, volume: 0.8, muted: false },
+    });
+    await openPaneFixture();
+    paneGroup.add("2", { ...channel, id: "second" });
+    await settle();
+    player.setVolume(0.2);
+    paneGroup.select("2");
+    player.setVolume(0.7);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(ipc.argsOf("preferences.update")).toEqual([{ volume: 0.7, muted: false }]);
+    expect(player.state()).toMatchObject({ volume: 0.7, muted: false });
+
+    paneGroup.select("1");
+    player.setVolume(0.3);
+    paneGroup.select("2");
+    player.setVolume(0.6);
+    await paneGroup.close("1");
+    expect(ipc.argsOf("preferences.update")).toEqual([{ volume: 0.7, muted: false }]);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(ipc.argsOf("preferences.update")).toEqual([
+      { volume: 0.7, muted: false },
+      { volume: 0.6, muted: false },
+    ]);
+    expect(player.state()).toMatchObject({ volume: 0.6, muted: false });
+  } finally {
+    stopSync();
+    client.clear();
+    player.clearForProfile();
+  }
+});
+
+it("saves a pending volume change from a previously selected pane when that pane closes", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const stopSync = syncPreferences(client, (preferences) => player.hydrate(preferences));
+
+  try {
+    acceptPreferences(client, {
+      revision: 1,
+      preferences: { ...defaultPreferences, volume: 0.8, muted: false },
+    });
+    await openPaneFixture();
+    paneGroup.add("2", { ...channel, id: "second" });
+    await settle();
+    player.setVolume(0.25);
+    paneGroup.select("2");
+    await paneGroup.close("1");
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(ipc.argsOf("preferences.update")).toEqual([{ volume: 0.25, muted: false }]);
+    expect(player.state()).toMatchObject({ volume: 0.25, muted: false });
+  } finally {
+    stopSync();
+    client.clear();
+    player.clearForProfile();
+  }
+});
+
+it("discards unsaved multiview volume/mute on profile switch and rolls back failed flushed saves", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const stopSync = syncPreferences(client, (preferences) => player.hydrate(preferences));
+
+  try {
+    acceptPreferences(client, {
+      revision: 1,
+      preferences: { ...defaultPreferences, volume: 0.8, muted: false },
+    });
+    await openPaneFixture();
+    player.setVolume(0.25);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    player.clearForProfile();
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(ipc.argsOf("preferences.update")).toEqual([]);
+    expect(player.state()).toMatchObject({ volume: 1, muted: false, audible: false });
+    expect(player.element.volume).toBe(1);
+    expect(player.element.muted).toBe(true);
+
+    acceptPreferences(client, {
+      revision: 2,
+      preferences: { ...defaultPreferences, volume: 0.8, muted: false },
+    });
+    await openPaneFixture();
+    const failed = ipc.hold("preferences.update");
+    player.setVolume(0.3);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    player.stop();
+    await settle();
+    expect(player.state()).toMatchObject({ volume: 0.3, muted: false });
+    failed.reject({ kind: "unexpected", detail: "save refused" });
+    await settle();
+    expect(player.state()).toMatchObject({ volume: 0.8, muted: false });
+  } finally {
+    stopSync();
+    client.clear();
+    player.clearForProfile();
   }
 });

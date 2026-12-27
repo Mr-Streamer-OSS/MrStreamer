@@ -412,7 +412,7 @@ export async function serveOnRelay(
  * Told when the app leaves the foreground with a TV connected, with the call that gives back the
  * time iOS gave to stop it. playback.ts registers it.
  */
-export function onLeftApp(listener: ((done: () => void) => void) | null) {
+export function onLeftApp(listener: (done: () => void) => void) {
   native();
   leaving = listener;
 }

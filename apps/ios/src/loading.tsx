@@ -146,7 +146,6 @@ export function libraryStatus(
 ): Status | null {
   const groups = new Map<Verb, Map<Lists, string[]>>();
   const passwords: string[] = [];
-  const failed: string[] = [];
   const failures: { id: string; label: string; kind: ProviderFailureKind }[] = [];
 
   for (const member of members) {
@@ -180,8 +179,6 @@ export function libraryStatus(
       const group = groups.get(verb) ?? new Map<Lists, string[]>();
       group.set(what, [...(group.get(what) ?? []), member.label]);
       groups.set(verb, group);
-
-      if (verb === "stale" || verb === "failed") failed.push(member.entry.id);
     }
   }
 
@@ -207,7 +204,7 @@ export function libraryStatus(
     };
   }
 
-  const ids = [...new Set(failed)];
+  const ids = failures.flatMap((f) => (f.kind === "unavailable" ? [f.id] : []));
 
   return {
     text: sentences.join(" "),
@@ -378,12 +375,9 @@ export function useStatusFits(space: number): boolean {
  * and stay reachable by scrolling; with no room at all it isn't drawn. Without `space` it isn't
  * bounded and its host scrolls it, as Search's results do where the bottom has too little room.
  */
-export function StatusLine({ status: supplied, space }: { status: Status; space?: number }) {
-  const status = useProviderStatus(supplied);
-  const { text = "", actions = [], progress, announce = true, dismiss } = status ?? {};
-  useStatusAnnouncement(status ? text || null : null, announce);
-
-  if (!status) return null;
+export function StatusLine({ status, space }: { status: Status; space?: number }) {
+  const { text, actions = [], progress, announce = true, dismiss } = status;
+  useStatusAnnouncement(text || null, announce);
 
   const body = (
     <>
@@ -586,10 +580,10 @@ function Band({ clock, width }: { clock: Animated.Value; width: number }) {
 }
 
 /** Still rows at the list's real height while channels load. */
-export function PlaceholderRows({ height, count = 8 }: { height: number; count?: number }) {
+export function PlaceholderRows({ height }: { height: number }) {
   return (
     <Placeholders testID="placeholder-rows">
-      {Array.from({ length: count }, (_, index) => (
+      {Array.from({ length: 8 }, (_, index) => (
         <View key={index} style={[styles.row, { height }]}>
           <Placeholder style={styles.rowMark} />
           <View style={styles.names}>

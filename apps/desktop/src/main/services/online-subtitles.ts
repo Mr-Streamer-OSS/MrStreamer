@@ -9,7 +9,7 @@ import {
   type SavedSubtitle,
   type SubtitleCredentials,
   type SubtitleService,
-  SubtitleTiming,
+  type SubtitleTiming,
 } from "@mrstreamer/contracts/online-subtitles";
 import { Failed } from "@mrstreamer/core/failure";
 import * as Context from "effect/Context";
@@ -367,12 +367,7 @@ function make(deps: Parameters<typeof subtitleServiceClient>[0]) {
       timing: (id: string, timing: SubtitleTiming, selection?: string) =>
         Effect.gen(function* () {
           const session = yield* current(id);
-          yield* storage.timing(
-            session.file,
-            SubtitleTiming().assert(timing),
-            selection,
-            session.proof(),
-          );
+          yield* storage.timing(session.file, timing, selection, session.proof());
 
           return (yield* storage.read(session.file))!;
         }),

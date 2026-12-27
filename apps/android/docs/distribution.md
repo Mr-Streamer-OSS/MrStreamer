@@ -226,8 +226,8 @@ emulator) and a physical Android device (never a daily-driver profile):
 `.github/workflows/android-packaging.yml` runs strictly read-only (`contents: read`) with zero
 secrets and zero publication steps:
 
-- On Android pull requests, `preflight` runs `package.ts preflight`, `test_licenses.py`, Android
-  TypeScript checking and Android packaging/licence Vitest suites.
+- On Android pull requests, `preflight` runs `package.ts preflight` and `test_licenses.py`
+  (Android TypeScript checking and the Android Vitest suite run in `.github/workflows/checks.yml`).
 - On manual `workflow_dispatch`, `candidate` builds and audits a non-publishing `unsigned` or
   `ephemeral-test` AAB, direct APK and bundle split archive and uploads the receipt and artifacts
   for 14 days.

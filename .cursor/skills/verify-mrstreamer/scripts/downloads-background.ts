@@ -3,13 +3,11 @@
 import { type } from "arktype";
 import type { preflight } from "./control.ts";
 import type { Observations } from "./language.ts";
-import { execFileSync } from "node:child_process";
-import { readFile, readdir } from "node:fs/promises";
-import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
-import { ownedRun, type Started } from "./downloads-run.ts";
-import { pictureServer } from "./downloads-queue.ts";
-import { electronExecutable } from "./session.ts";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { connectFixture, ownedRun, pictureServer, type Started } from "./downloads-run.ts";
+import { byText } from "./helpers.ts";
+import { poster } from "./journey.ts";
 import { SOURCE_LOCALE } from "../../../../packages/contracts/src/language.ts";
 import { setLanguage, t } from "../../../../packages/core/src/i18n.ts";
 
@@ -50,9 +48,6 @@ export async function runDownloadsBackground(build: Awaited<ReturnType<typeof pr
       done: "downloads-background",
     },
     async ({ start, provider, profile, action }) => {
-      const button = (selector: string, words: string) =>
-        `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(words)})`;
-
       const first = provider.titles.movies.find((movie) =>
         movie.name.startsWith("TEST | Two sound tracks"),
       );
@@ -65,37 +60,21 @@ export async function runDownloadsBackground(build: Awaited<ReturnType<typeof pr
       provider.stallMovieFile(first.id, 200_000, 120_000);
       provider.stallMovieFile(second.id, 200_000, 4000);
       let d = await start("runnable queue");
-      await d.wait(() =>
-        d.page.evaluate<boolean>("document.querySelectorAll('form input').length >= 3"),
-      );
-
-      for (const [index, value] of [provider.url, "demo", "demo"].entries()) {
-        await d.click(
-          `Connect field ${index + 1}`,
-          `document.querySelectorAll('form input')[${index}]`,
-        );
-        await d.page.send("Input.insertText", { text: value });
-      }
-
-      await d.click("Connect", "document.querySelector('form button[type=submit]')");
-      await d.wait(() => d.exists("document.querySelector('header')"));
+      await connectFixture(d, provider.url);
 
       for (const movie of [first, second]) {
-        await d.click("Movies", button("header button", t("Movies")));
-        await d.click("All movies", button("nav button", t("All movies")));
+        await d.click("Movies", byText("header button", t("Movies")));
+        await d.click("All movies", byText("nav button", t("All movies")));
         const name = movie.name.replace(/^TEST \| /, "").replace(/ \(.*$/, "");
-        await d.click(
-          "Movie details",
-          `[...document.querySelectorAll('button[title]')].find(b => b.title.includes(${JSON.stringify(name)}))`,
-        );
-        await d.click("Download", button('[role="dialog"] button', t("Download")));
+        await d.click("Movie details", poster(name));
+        await d.click("Download", byText('[role="dialog"] button', t("Download")));
         await d.wait(async () => /%|Queued/.test(await d.text('[role="dialog"]')));
         await d.key("Escape", 27);
       }
 
-      await d.click("Downloads", button("header button", t("Downloads")));
-      await d.click("Pause all", button("button", t("Pause all")));
-      await d.wait(() => d.exists(button("button", t("Resume all"))));
+      await d.click("Downloads", byText("header button", t("Downloads")));
+      await d.click("Pause all", byText("button", t("Pause all")));
+      await d.wait(() => d.exists(byText("button", t("Resume all"))));
       await d.capture("paused-before-close");
       const pausedPid = started?.pid;
 
@@ -106,8 +85,8 @@ export async function runDownloadsBackground(build: Awaited<ReturnType<typeof pr
       observed["pausedOnlyExited"] = true;
       d = await start("resume runnable queue");
       await d.wait(() => d.exists("document.querySelector('header')"));
-      await d.click("Downloads", button("header button", t("Downloads")));
-      await d.wait(() => d.exists(button("button", t("Resume all"))));
+      await d.click("Downloads", byText("header button", t("Downloads")));
+      await d.wait(() => d.exists(byText("button", t("Resume all"))));
       provider.stallMovieFile(first.id, 400_000, 4000);
       await d.capture("before-immediate-resume-close");
       const instance = started;
@@ -150,36 +129,4 @@ export async function runDownloadsBackground(build: Awaited<ReturnType<typeof pr
       await d.wait(async () => provider.activeStreams() === 0);
     },
   );
-}
-
-// Standalone entry point keeps the shared control helper outside this ticket's ownership.
-if (process.argv[1]?.endsWith("downloads-background.ts")) {
-  const main = await readFile(
-    new URL("../../../../apps/desktop/out/main/index.js", import.meta.url),
-  );
-
-  const pkg = type({ version: "string" }).assert(
-    JSON.parse(
-      await readFile(new URL("../../../../apps/desktop/package.json", import.meta.url), "utf8"),
-    ),
-  );
-
-  const ffmpeg = process.env["MR_STREAMER_FFMPEG"] || "ffmpeg";
-
-  const ffprobe = process.env["MR_STREAMER_FFMPEG"]
-    ? join(dirname(ffmpeg), process.platform === "win32" ? "ffprobe.exe" : "ffprobe")
-    : "ffprobe";
-
-  const version = (tool: string) =>
-    execFileSync(tool, ["-version"], { encoding: "utf8" }).split("\n")[0];
-
-  await runDownloadsBackground({
-    appVersion: pkg.version,
-    revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
-    ffmpeg: version(ffmpeg),
-    ffprobe: version(ffprobe),
-    display: process.platform !== "linux" || Boolean(process.env["DISPLAY"]),
-    executable: await electronExecutable(),
-    mainSha256: createHash("sha256").update(main).digest("hex"),
-  });
 }
