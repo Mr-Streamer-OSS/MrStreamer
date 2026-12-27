@@ -384,12 +384,13 @@ it("ignores settled episodes with no current episode numbers without breaking pl
 
 it.each(["marks", "replay"])("keeps version-specific series behavior: %s", async (check) => {
   const f = fixture();
+  const other = {};
 
   const model = libraryModel({
     language: () => "en",
     sources: () => [
       { ...f.source, reader: f.source },
-      { ...f.source, id: "other", reader: {} },
+      { ...f.source, id: "other", reader: other },
     ],
   });
 

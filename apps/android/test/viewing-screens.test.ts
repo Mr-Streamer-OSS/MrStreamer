@@ -740,7 +740,10 @@ it("refreshes Home recommendations when metadata arrives after first render", as
   const shown = show(createElement(HomeScreen));
   expect(headers(shown)).toContain("Movies");
   act(() => signal.set(1));
-  expect(headers(shown)).toContain("Movies for you");
+  await vi.waitFor(async () => {
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(headers(shown)).toContain("Movies for you");
+  });
 });
 
 it("keeps Watchlist loading until provider accounts restore", async () => {

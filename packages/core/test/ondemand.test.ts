@@ -359,6 +359,58 @@ describe("one title per film", () => {
   });
 });
 
+it("sorts a collection's own order once, whether or not it is asked for by name", () => {
+  const titles = indexCatalogue(
+    [
+      {
+        subscriptionId: "a",
+        catalogue: {
+          movies: ["1", "2", "3"].map((id) => ({
+            id,
+            name: `Film ${id} 4K`,
+            tmdbId: id,
+            posterUrl: null,
+            backdropUrl: null,
+            adult: false,
+            rating: 5,
+            addedAt: Number(id),
+            releaseDate: null,
+            categoryIds: [],
+            container: "mp4",
+          })),
+          series: [],
+          movieCategories: [],
+          seriesCategories: [],
+        },
+      },
+    ],
+    "en",
+  ).movies.titles;
+
+  const made = collections({
+    kind: "movie",
+    titles,
+    language: "en",
+    metadata: () => null,
+    names: () => null,
+    services: [],
+    now: 5,
+  });
+
+  for (const [id, own] of [
+    ["all", "added"],
+    ["4k", "added"],
+    ["popular", "popular"],
+    ["top-rated", "rating"],
+  ] as const) {
+    expect(made.list(id, own)).toBe(made.list(id));
+    expect(made.size(id)).toBe(made.list(id).length);
+  }
+
+  expect(made.list("all").map((title) => title.id)).toEqual(["3", "2", "1"]);
+  expect(made.list("all", "title").map((title) => title.id)).toEqual(["1", "2", "3"]);
+});
+
 describe("one title per film across subscriptions", () => {
   const row = (id: string, name: string, tmdbId: string | null, addedAt = 1, adult = false) => ({
     id,

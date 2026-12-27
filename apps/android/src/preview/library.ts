@@ -3,6 +3,14 @@ import { collections } from "@mrstreamer/core/ondemand/collections";
 import { libraryModel, type LibraryModel } from "../library/model.ts";
 import { details, titles } from "./catalogue.ts";
 
+const search: LibraryModel["search"] = (kind, query) => {
+  const found = titles.filter(
+    (t) => t.kind === kind && t.title.toLowerCase().includes(query.toLowerCase()),
+  );
+
+  return { titles: found, total: found.length };
+};
+
 /** Screen read model only: no Provider, source, reader, URL or metadata port. */
 export const exampleLibrary: LibraryModel = {
   ...libraryModel({ sources: () => [], language: () => "en" }),
@@ -18,12 +26,12 @@ export const exampleLibrary: LibraryModel = {
     }),
   tabs: () => ["all"],
   title: (kind, key) => titles.find((t) => t.kind === kind && t.key === key),
-  search: (kind, query) => {
-    const found = titles.filter(
-      (t) => t.kind === kind && t.title.toLowerCase().includes(query.toLowerCase()),
-    );
+  search,
+  // The examples are few enough to search in one step.
+  *searchSteps(kind, query) {
+    yield;
 
-    return { titles: found, total: found.length };
+    return search(kind, query);
   },
   details: async (title) => ({
     value: details(title),

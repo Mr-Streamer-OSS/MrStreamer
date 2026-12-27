@@ -177,7 +177,10 @@ it("browses offline examples in real Movies, Search and series Details without r
     act(() => root?.unmount());
     route.params = { query: "orbit" };
     shown = show(createElement(SearchScreen, { model: exampleLibrary }));
-    expect(shown.textContent).toContain("Orbit Diaries · Example");
+    await vi.waitFor(async () => {
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+      expect(shown.textContent).toContain("Orbit Diaries · Example");
+    });
     const series = exampleLibrary.search("series", "orbit").titles[0]!;
     act(() => root?.unmount());
     route.params = { kind: "series", title: series.key, season: "2" };

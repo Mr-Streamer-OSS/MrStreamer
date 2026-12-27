@@ -522,6 +522,61 @@ describe("Android library version persistence (B004)", () => {
     expect(disk.files.get("library-versions.json")).toBe(initial);
   });
 
+  it("keeps a failed version save retryable while another provider is removed", async () => {
+    const { model, title, firstKey, setSecondActive } = await multiVersionModel();
+    disk.failWriteSync = true;
+    route.params = { kind: "movie", title: title.key };
+    const shown = show(createElement(DetailsScreen, { model }));
+    await act(async () => {});
+    openVersionSheet(shown);
+
+    const kept = Array.from(
+      shown.querySelectorAll<HTMLElement>('dialog button[role="radio"]'),
+    ).find((b) => b.getAttribute("aria-label")?.includes("Test provider"))!;
+
+    act(() => kept.click());
+    await act(async () => {});
+    expect(shown.textContent).toContain("Couldn't save version.");
+
+    setSecondActive(false);
+    await act(async () => {
+      await model.refresh();
+    });
+    expect(shown.textContent).toContain("Couldn't save version.");
+    disk.failWriteSync = false;
+    press(shown, "Try again");
+    await act(async () => {});
+    expect(shown.textContent).not.toContain("Couldn't save version.");
+    expect(JSON.parse(disk.files.get("library-versions.json")!)).toEqual({ [title.key]: firstKey });
+  });
+
+  it("forgets a failed version save once its title is gone from the lists", async () => {
+    const { model, title } = await multiVersionModel();
+    let gone = false;
+
+    const listed: typeof model = {
+      ...model,
+      title: (...asked) => (gone ? undefined : model.title(...asked)),
+    };
+
+    disk.failWriteSync = true;
+    route.params = { kind: "movie", title: title.key };
+    const shown = show(createElement(DetailsScreen, { model: listed }));
+    await act(async () => {});
+    openVersionSheet(shown);
+    act(() => shown.querySelectorAll<HTMLElement>('dialog button[role="radio"]')[1]!.click());
+    await act(async () => {});
+    expect(shown.textContent).toContain("Couldn't save version.");
+
+    for (gone of [true, false])
+      await act(async () => {
+        await model.refresh();
+      });
+
+    expect(shown.textContent).toContain("Version");
+    expect(shown.textContent).not.toContain("Couldn't save version.");
+  });
+
   it("clears a stale failed save in one DetailsScreen when another tab saves a newer version", async () => {
     const { model, title, secondKey } = await multiVersionModel();
     disk.files.set("library-versions.json", JSON.stringify({ "other:movie": "source:other" }));
