@@ -18,7 +18,7 @@ import { useKeyboardFocus } from "../ui/focus.ts";
 import { IconButton, type IconName } from "../ui/icon-button.tsx";
 import { Sheet } from "../ui/sheet.tsx";
 import { colors, useLargeText } from "../ui/theme.ts";
-import { useLocale } from "./catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { t } from "./copy.ts";
 import { discover } from "./discovery.ts";
 

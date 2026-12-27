@@ -5,7 +5,7 @@ import { Bar, Body, Frame, TextButton, useFrame } from "../live/chrome.tsx";
 import { t as liveText } from "../live/copy.ts";
 import { destinationIn } from "../navigation/open.ts";
 import { IconButton } from "../ui/icon-button.tsx";
-import { useLocale } from "./catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { Beside, CatalogueNotice, useCatalogueState, t } from "./grid.tsx";
 import { type FoundProgramme, type ProgrammeSearch, localDay } from "./guide.ts";
 import { useGuideStart, useListingRevision } from "./hooks.ts";

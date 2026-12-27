@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useLocale } from "../live/catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { SheetTitle } from "../live/chrome.tsx";
 import { useStore } from "../platform/store.ts";
 import { Note, Row, Section, SheetAction, type SnackbarMessage } from "../settings/parts.tsx";

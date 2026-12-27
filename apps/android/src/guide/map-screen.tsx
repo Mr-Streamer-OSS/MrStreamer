@@ -18,7 +18,7 @@ import { destinationIn } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
 import { useStore } from "../platform/store.ts";
 import { colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
-import { useLocale } from "./catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { guides, type GuideRefusal } from "./guide-sources.ts";
 import { useGuideStart, useListingRevision, useMapInput } from "./hooks.ts";
 import { describe, initials, labelOf, mapSections, refusalText, type Mappable } from "./present.ts";

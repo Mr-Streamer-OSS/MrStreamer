@@ -18,7 +18,7 @@ import { labelOf, refusalText } from "./present.ts";
 import { mapHref } from "./routes.ts";
 import { guide, useGuideStatus } from "./runtime.ts";
 import { statusLines } from "./status.ts";
-import { useLocale } from "./catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { t } from "./strings.ts";
 import { Field, guideColors, Press, text } from "./ui.tsx";
 

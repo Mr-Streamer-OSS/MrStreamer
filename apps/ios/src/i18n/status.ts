@@ -1,22 +1,16 @@
-import { catalogue } from "./catalogue.ts";
+import { fullCatalogue } from "@mrstreamer/mobile/language";
 
 /**
  * The status line over a tab's lists (loading.tsx), shared by Home, Live, Movies, Series and
  * Search: what loads or failed, by provider. {providers} is the providers' names as a list in
  * the interface language.
  */
-export const t = catalogue(
+export const t = fullCatalogue(
   {
     "Couldn't update channels from {providers}.": "Couldn't update channels from {providers}.",
-    "Couldn't update movies and series from {providers}.":
-      "Couldn't update movies and series from {providers}.",
     "Couldn't update channels, movies and series from {providers}.":
       "Couldn't update channels, movies and series from {providers}.",
-    "Showing the last list.": "Showing the last list.",
     "Showing the last lists.": "Showing the last lists.",
-    "Couldn't load channels from {providers}.": "Couldn't load channels from {providers}.",
-    "Couldn't load movies and series from {providers}.":
-      "Couldn't load movies and series from {providers}.",
     "Couldn't load channels, movies and series from {providers}.":
       "Couldn't load channels, movies and series from {providers}.",
     "Loading channels from {providers}.": "Loading channels from {providers}.",
@@ -37,25 +31,15 @@ export const t = catalogue(
       one: "{providers} needs a password",
       other: "{providers} need passwords",
     },
-    Retry: "Retry",
-    Settings: "Settings",
-    Details: "Details",
     "Dismiss provider notice": "Dismiss provider notice",
   },
   {
     "nl-NL": {
       "Couldn't update channels from {providers}.":
         "Zenders van {providers} konden niet worden bijgewerkt.",
-      "Couldn't update movies and series from {providers}.":
-        "Films en series van {providers} konden niet worden bijgewerkt.",
       "Couldn't update channels, movies and series from {providers}.":
         "Zenders, films en series van {providers} konden niet worden bijgewerkt.",
-      "Showing the last list.": "De laatste lijst wordt getoond.",
       "Showing the last lists.": "De laatste lijsten worden getoond.",
-      "Couldn't load channels from {providers}.":
-        "Zenders van {providers} konden niet worden geladen.",
-      "Couldn't load movies and series from {providers}.":
-        "Films en series van {providers} konden niet worden geladen.",
       "Couldn't load channels, movies and series from {providers}.":
         "Zenders, films en series van {providers} konden niet worden geladen.",
       "Loading channels from {providers}.": "Zenders van {providers} laden.",
@@ -76,24 +60,14 @@ export const t = catalogue(
         one: "{providers} heeft een wachtwoord nodig",
         other: "{providers} hebben wachtwoorden nodig",
       },
-      Retry: "Opnieuw",
-      Settings: "Instellingen",
-      Details: "Details",
       "Dismiss provider notice": "Providermelding sluiten",
     },
     "fr-FR": {
       "Couldn't update channels from {providers}.":
         "Impossible de mettre à jour les chaînes de {providers}.",
-      "Couldn't update movies and series from {providers}.":
-        "Impossible de mettre à jour les films et séries de {providers}.",
       "Couldn't update channels, movies and series from {providers}.":
         "Impossible de mettre à jour les chaînes, films et séries de {providers}.",
-      "Showing the last list.": "La dernière liste reste affichée.",
       "Showing the last lists.": "Les dernières listes restent affichées.",
-      "Couldn't load channels from {providers}.":
-        "Impossible de charger les chaînes de {providers}.",
-      "Couldn't load movies and series from {providers}.":
-        "Impossible de charger les films et séries de {providers}.",
       "Couldn't load channels, movies and series from {providers}.":
         "Impossible de charger les chaînes, films et séries de {providers}.",
       "Loading channels from {providers}.": "Chargement des chaînes de {providers}.",
@@ -115,24 +89,14 @@ export const t = catalogue(
         one: "{providers} demande un mot de passe",
         other: "{providers} demandent des mots de passe",
       },
-      Retry: "Réessayer",
-      Settings: "Réglages",
-      Details: "Détails",
       "Dismiss provider notice": "Fermer l’avis du fournisseur",
     },
     "de-DE": {
       "Couldn't update channels from {providers}.":
         "Sender von {providers} konnten nicht aktualisiert werden.",
-      "Couldn't update movies and series from {providers}.":
-        "Filme und Serien von {providers} konnten nicht aktualisiert werden.",
       "Couldn't update channels, movies and series from {providers}.":
         "Sender, Filme und Serien von {providers} konnten nicht aktualisiert werden.",
-      "Showing the last list.": "Die letzte Liste wird angezeigt.",
       "Showing the last lists.": "Die letzten Listen werden angezeigt.",
-      "Couldn't load channels from {providers}.":
-        "Sender von {providers} konnten nicht geladen werden.",
-      "Couldn't load movies and series from {providers}.":
-        "Filme und Serien von {providers} konnten nicht geladen werden.",
       "Couldn't load channels, movies and series from {providers}.":
         "Sender, Filme und Serien von {providers} konnten nicht geladen werden.",
       "Loading channels from {providers}.": "Sender von {providers} werden geladen.",
@@ -154,24 +118,14 @@ export const t = catalogue(
         one: "{providers} braucht ein Passwort",
         other: "{providers} brauchen Passwörter",
       },
-      Retry: "Erneut versuchen",
-      Settings: "Einstellungen",
-      Details: "Details",
       "Dismiss provider notice": "Anbieterhinweis schließen",
     },
     "es-ES": {
       "Couldn't update channels from {providers}.":
         "No se pudieron actualizar los canales de {providers}.",
-      "Couldn't update movies and series from {providers}.":
-        "No se pudieron actualizar las películas y series de {providers}.",
       "Couldn't update channels, movies and series from {providers}.":
         "No se pudieron actualizar los canales, películas y series de {providers}.",
-      "Showing the last list.": "Se muestra la última lista.",
       "Showing the last lists.": "Se muestran las últimas listas.",
-      "Couldn't load channels from {providers}.":
-        "No se pudieron cargar los canales de {providers}.",
-      "Couldn't load movies and series from {providers}.":
-        "No se pudieron cargar las películas y series de {providers}.",
       "Couldn't load channels, movies and series from {providers}.":
         "No se pudieron cargar los canales, películas y series de {providers}.",
       "Loading channels from {providers}.": "Cargando canales de {providers}.",
@@ -192,9 +146,6 @@ export const t = catalogue(
         one: "{providers} necesita una contraseña",
         other: "{providers} necesitan contraseñas",
       },
-      Retry: "Reintentar",
-      Settings: "Ajustes",
-      Details: "Detalles",
       "Dismiss provider notice": "Descartar aviso del proveedor",
     },
   },

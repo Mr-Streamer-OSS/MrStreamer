@@ -7,7 +7,7 @@ import { languageName } from "@mrstreamer/core/ondemand/tracks";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useLocale } from "../live/catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { SheetRow, TextButton } from "../live/chrome.tsx";
 import { useStore } from "../platform/store.ts";
 import { t as playerT } from "../player/copy.ts";

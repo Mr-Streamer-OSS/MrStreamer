@@ -15,7 +15,7 @@ import { useKeyboardFocus } from "../ui/focus.ts";
 import { IconButton, type IconName } from "../ui/icon-button.tsx";
 import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
-import { useLocale } from "./catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { Dialog, RAISED_RULE, RED, SheetRow, TextButton, useGaps } from "./chrome.tsx";
 import { t } from "./copy.ts";
 import { playIntent, resolve, same, type Entry, type Resolution } from "./model.ts";

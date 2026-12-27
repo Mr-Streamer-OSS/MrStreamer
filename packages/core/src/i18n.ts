@@ -111,10 +111,26 @@ export function translate<K extends MessageKey>(
   key: K,
   ...[params]: MessageArgs<K>
 ): string {
-  const message: string | Plural = catalogues[locale][key];
-  const values: Readonly<Record<string, string | number>> = params ?? {};
   const tag = locale === active.locale ? active.formats : locale;
 
+  return fillMessage(locale, catalogues[locale][key], params, tag);
+}
+
+/** Every message in `locale`, as written, for an app's own catalogue that falls back to it. */
+export function messagesIn(locale: Locale): Translation {
+  return catalogues[locale];
+}
+
+/**
+ * `message` with its form for `count` by `locale`'s plural rules and its {placeholders} filled,
+ * numbers written as counts in `tag`.
+ */
+export function fillMessage(
+  locale: Locale,
+  message: string | Plural,
+  values: Readonly<Record<string, string | number>> = {},
+  tag = active.formats,
+): string {
   const text = type.keywords.string.root.allows(message)
     ? message
     : pluralForm(locale, message, Number(values["count"] ?? 0));
