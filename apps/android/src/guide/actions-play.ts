@@ -15,28 +15,20 @@ import { inTasks } from "../platform/tasks.ts";
 import { colors, useLargeText } from "../ui/theme.ts";
 import { programmeEntry } from "../play-entry/programme.ts";
 import type { ChannelIdentity } from "./routes.ts";
-import { catalogue } from "./catalogue.ts";
+import { catalogue } from "@mrstreamer/mobile/language";
 import { Button } from "./ui.tsx";
 
 const t = catalogue(
   {
-    "Watch live": "Watch live",
-    "Play from start": "Play from start",
-    "Catch-up": "Catch-up",
     "No archive for this channel": "No archive for this channel",
     "Outside the provider's archive": "Outside the provider's archive",
-    "Channel unavailable": "Channel unavailable",
     "Couldn't check playback": "Couldn't check playback",
     "Restore the source login in Settings": "Restore the source login in Settings",
   },
   {
     "nl-NL": {
-      "Watch live": "Live kijken",
-      "Play from start": "Vanaf het begin",
-      "Catch-up": "Terugkijken",
       "No archive for this channel": "Geen archief voor deze zender",
       "Outside the provider's archive": "Buiten het archief van de provider",
-      "Channel unavailable": "Zender niet beschikbaar",
       "Couldn't check playback": "Afspelen kon niet worden gecontroleerd",
       "Restore the source login in Settings": "Herstel de login van de bron in Instellingen",
     },

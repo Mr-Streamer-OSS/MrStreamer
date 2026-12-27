@@ -1,7 +1,7 @@
-import { catalogue } from "./catalogue.ts";
+import { fullCatalogue } from "@mrstreamer/mobile/language";
 
 /** How a provider failed and what to do, as Connect, the provider form and Settings say it (errors.ts). */
-export const t = catalogue(
+export const t = fullCatalogue(
   {
     "Couldn't reach {host}": "Couldn't reach {host}",
     "Check the address and that your iPhone is online.":

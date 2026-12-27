@@ -34,7 +34,7 @@ import { destinationIn, useOpenShared } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
 import type { DestinationRoute } from "../navigation/destinations.ts";
 import { useStore } from "../platform/store.ts";
-import { useLocale } from "./catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { guides } from "./guide-sources.ts";
 import { localDay, type DayPage, type ScheduleItem } from "./guide.ts";
 import { useGuideStart, useListingRevision } from "./hooks.ts";
@@ -50,40 +50,22 @@ const QUARTER = HALF / 2;
 
 export const t = catalogue(
   {
-    Guide: "Guide",
-    Earlier: "Earlier",
-    Later: "Later",
-    Now: "Now",
     "More in Schedule": "More in Schedule",
-    "Nothing in this window": "Nothing in this window",
-    "No programme information": "No programme information",
     "Search programmes": "Search programmes",
     Programmes: "Programmes",
     "Schedule for {channel}": "Schedule for {channel}",
-    "Searching.": "Searching.",
     "Some programmes not searched.": "Some programmes not searched.",
     'Nothing named "{query}"': 'Nothing named "{query}"',
-    Guides: "Guides",
-    Retry: "Retry",
     "Some channels still loading…": "Some channels still loading…",
   },
   {
     "nl-NL": {
-      Guide: "Gids",
-      Earlier: "Eerder",
-      Later: "Later",
-      Now: "Nu",
       "More in Schedule": "Meer in het zendschema",
-      "Nothing in this window": "Niets in dit tijdvak",
-      "No programme information": "Geen programma-informatie",
       "Search programmes": "Programma’s zoeken",
       Programmes: "Programma’s",
       "Schedule for {channel}": "Zendschema voor {channel}",
-      "Searching.": "Zoeken.",
       "Some programmes not searched.": "Sommige programma’s zijn niet doorzocht.",
       'Nothing named "{query}"': 'Niets met de naam "{query}"',
-      Guides: "Gidsen",
-      Retry: "Opnieuw",
       "Some channels still loading…": "Sommige kanalen worden nog geladen…",
     },
   },

@@ -1,5 +1,5 @@
 import { t as sharedT } from "@mrstreamer/core/i18n";
-import { catalogue } from "../guide/catalogue.ts";
+import { catalogue } from "@mrstreamer/mobile/language";
 import { viewing } from "../home/index.ts";
 import { sources } from "../bootstrap/sources.ts";
 import { router } from "expo-router";
@@ -15,7 +15,6 @@ const t = catalogue(
     "File unavailable": "File unavailable",
     "Couldn't load details.": "Couldn't load details.",
     "Couldn't read viewing history": "Couldn't read viewing history",
-    "Try again": "Try again",
     "Play from beginning": "Play from beginning",
   },
   {
@@ -23,7 +22,6 @@ const t = catalogue(
       "File unavailable": "Bestand niet beschikbaar",
       "Couldn't load details.": "Details konden niet worden geladen.",
       "Couldn't read viewing history": "Kijkgeschiedenis kon niet worden gelezen",
-      "Try again": "Opnieuw proberen",
       "Play from beginning": "Vanaf het begin afspelen",
     },
   },

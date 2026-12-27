@@ -5,7 +5,7 @@ import { router } from "expo-router";
 import { describeRegistryFailure, t as connectT } from "../connect/copy.ts";
 import { t } from "../downloads/copy.ts";
 import { Icon, Press } from "../library/parts.tsx";
-import { useLocale } from "../live/catalogue.ts";
+import { useLocale } from "../platform/locale.ts";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { sources } from "../bootstrap/sources.ts";
 import { ConnectScreen } from "../connect/connect-screen.tsx";
