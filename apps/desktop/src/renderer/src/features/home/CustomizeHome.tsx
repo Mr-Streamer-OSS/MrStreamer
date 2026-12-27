@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Preferences } from "@mrstreamer/contracts/preferences";
 import { ArrowDown, ArrowUp } from "lucide-react";
@@ -31,16 +31,12 @@ export function CustomizeHome() {
   const client = useQueryClient();
   const [pendingHomeRows, setPendingHomeRows] = useState<Preferences["homeRows"]>();
   const rows = homeRows(pendingHomeRows ?? preferences.data?.homeRows);
-  const writing = useRef(false);
 
   const save = useMutation({
     mutationKey: HOME_ROW_WRITE,
     mutationFn: (homeRows: NonNullable<Preferences["homeRows"]>) =>
       updatePreferences({ homeRows }, client),
-    onSettled: () => {
-      writing.current = false;
-      setPendingHomeRows(undefined);
-    },
+    onSettled: () => setPendingHomeRows(undefined),
   });
 
   // Switching Settings tabs or closing Settings does not release an outstanding preference write.
@@ -54,12 +50,11 @@ export function CustomizeHome() {
     }),
   }).at(-1);
 
-  const busy = save.isPending || latest?.status === "pending";
+  const busy = latest?.status === "pending";
 
   const persist = (change: ((rows: HomeRow[]) => HomeRow[]) | null) => {
-    // The ref covers repeated presses; rendered pending state covers the completion/render gap.
-    if (writing.current || busy || client.isMutating({ mutationKey: HOME_ROW_WRITE, exact: true }))
-      return;
+    // `isMutating` covers repeated presses before render; `busy` covers the completion/render gap.
+    if (busy || client.isMutating({ mutationKey: HOME_ROW_WRITE, exact: true })) return;
     const saved = client.getQueryData(queries.preferences().queryKey)?.preferences;
 
     if (!saved) return;
@@ -74,7 +69,6 @@ export function CustomizeHome() {
     ];
 
     setPendingHomeRows(next);
-    writing.current = true;
     save.mutate(next);
   };
 
@@ -163,12 +157,10 @@ export function CustomizeHome() {
               if (
                 !latest.rows ||
                 busy ||
-                writing.current ||
                 client.isMutating({ mutationKey: HOME_ROW_WRITE, exact: true })
               )
                 return;
               focusSettingControl(event.currentTarget);
-              writing.current = true;
               save.mutate(latest.rows);
             }}
           >
