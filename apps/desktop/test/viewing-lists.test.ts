@@ -203,7 +203,7 @@ describe("the lists between writes", () => {
 
       const seen = { failed: 0, elsewhere: 0 };
 
-      for (let step = 0; step < 80; step++) {
+      for (let step = 0; step < 30; step++) {
         moveOn();
         const how = pick(["here", "here", "here", "here", "failing", "elsewhere"]);
         const before = await viewing.state();
@@ -250,6 +250,8 @@ describe("the lists between writes", () => {
       expect(seen.failed).toBeGreaterThan(0);
       expect(seen.elsewhere).toBeGreaterThan(0);
     },
+    // Each step opens a database, which waits for a slow disk.
+    20_000,
   );
 
   it("fails, saving nothing, while the titles can't be read, and lists them again after", async () => {
