@@ -64,6 +64,7 @@ import {
   type TitleLists,
 } from "../titles.ts";
 import { Artwork } from "../titles-ui.tsx";
+import { searchStyles } from "../search-styles.ts";
 import { ChannelLogo, ChannelRow, colors, TextButton, useRowHeight } from "../ui.tsx";
 import { defined } from "@mrstreamer/core/defined";
 
@@ -529,13 +530,14 @@ export default function Search() {
     openDetails(title);
   };
 
-  // Closes Search and opens Settings on the tab under it.
-  const settings = () => {
-    if (dismiss()) {
-      if (tabs) openOnTabs(tabs, "settings");
-      else back();
-    }
+  const leaveFor = (screen: "settings" | "downloads") => {
+    if (!dismiss()) return;
+
+    if (tabs) openOnTabs(tabs, screen);
+    else back();
   };
+
+  const settings = () => leaveFor("settings");
 
   const playing = channelStatus(phase);
   const searching = !session.current.closed && searched !== "";
@@ -625,12 +627,7 @@ export default function Search() {
         <DownloadStatusButton
           onlyActive
           testID="search-downloads"
-          onPress={() => {
-            if (dismiss()) {
-              if (tabs) openOnTabs(tabs, "downloads");
-              else back();
-            }
-          }}
+          onPress={() => leaveFor("downloads")}
         />
         <TextButton label={words("Cancel")} onPress={close} />
       </View>
@@ -931,32 +928,14 @@ function ProgrammeRow({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#000000" },
-  bar: { flexDirection: "row", alignItems: "center", gap: 12, paddingBottom: 8 },
-  field: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    minHeight: 40,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    backgroundColor: colors.fill,
-  },
-  input: { flex: 1, color: colors.text, fontSize: 17, paddingVertical: 8 },
+  ...searchStyles,
+  field: { ...searchStyles.field, paddingHorizontal: 10 },
   statusText: { color: colors.dim, fontSize: 15 },
   dock: { marginTop: 8 },
   lead: { marginTop: 8 },
   nothing: { padding: 16, gap: 4 },
   nothingText: { color: colors.text, fontSize: 17, fontWeight: "600" },
   more: { paddingHorizontal: 16 },
-  section: {
-    color: colors.text,
-    fontSize: 20,
-    fontWeight: "700",
-    marginHorizontal: 16,
-    marginTop: 16,
-    marginBottom: 4,
-  },
   row: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 12 },
   pressed: { opacity: 0.5 },
   poster: { width: 32, height: 48, borderRadius: 4 },

@@ -41,7 +41,10 @@ const SHARED: readonly string[] = [
 const BASE = { "(home)": "", live: "/live", films: "/films", series: "/series" } as const;
 
 /** Where `screen` opens on `tab`: Home's at the root, the others' under their tab. */
-export const tabHref = (tab: Tab, screen: TabScreen) => `${BASE[tab]}/${screen}` as const;
+export const tabHref = (
+  tab: Tab,
+  screen: TabScreen | "guides" | "guide-map" | "diagnostics" | "playlist",
+) => `${BASE[tab]}/${screen}` as const;
 
 /** Whether a route names a tab. */
 const isTab = (segment: string | undefined): segment is Tab => TABS.some((tab) => tab === segment);

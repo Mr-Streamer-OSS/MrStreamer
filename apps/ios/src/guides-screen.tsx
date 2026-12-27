@@ -27,7 +27,7 @@ import {
   type GuideRefusal,
 } from "./guide-sources.ts";
 import { guide, type GuideStatus } from "./guide.ts";
-import { tabHref, useTabs, type Tab } from "./header.tsx";
+import { tabHref, useTabs } from "./header.tsx";
 import { useLocale } from "./i18n/catalogue.ts";
 import { t } from "./i18n/pages.ts";
 import type { Library } from "./library.ts";
@@ -38,10 +38,6 @@ import { colors, largeText, Notice, TextButton } from "./ui.tsx";
 // programmes by a guide id of the viewer's choosing. Nothing here shows a saved link: a guide is
 // named by its name or its link's host, and the link field is masked. Words follow the interface
 // language (i18n/pages.ts); guide, channel and provider names and guide ids stay as they are.
-
-/** Where a Guides screen opens on `tab`, as the playlist's groups do: Home's at the root. */
-export const guidesHref = (tab: Tab, screen: "guides" | "guide-map") =>
-  tab === "(home)" ? `/${screen}` : `/${tab}/${screen}`;
 
 /** What a guide's row and sheet call it. */
 const labelOf = (link: GuideLink) => link.name ?? hostOf(link.origin);
@@ -205,7 +201,7 @@ export function GuidesScreen() {
             ? t("Map channels, {count} mapped", { count: mappings.size })
             : t("Map channels")
         }
-        onPress={() => router.push(guidesHref(tab, "guide-map"))}
+        onPress={() => router.push(tabHref(tab, "guide-map"))}
         style={({ pressed }) => [styles.line, pressed && styles.pressed]}
         testID="guides-map"
       >
@@ -480,7 +476,7 @@ export function GuideMapScreen() {
             .filter(Boolean)
             .join(", ")}
           onPress={() =>
-            router.push({ pathname: guidesHref(tab, "guide-map"), params: { channel: item.key } })
+            router.push({ pathname: tabHref(tab, "guide-map"), params: { channel: item.key } })
           }
           style={({ pressed }) => [
             styles.channel,

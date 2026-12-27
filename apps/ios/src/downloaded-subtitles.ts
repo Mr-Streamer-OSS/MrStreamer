@@ -1,3 +1,4 @@
+import { encoded } from "./cache-file.ts";
 import {
   DEFAULT_SUBTITLE_TIMING,
   SavedSubtitle,
@@ -245,10 +246,6 @@ export function showDownloaded(title: SubtitleTitle, subtitle: DownloadedSubtitl
 
 const FOLDER = "online-subtitles";
 const KEPT_FILES = 100;
-
-/** Letters, digits and "-" as they are; every other UTF-16 unit "_" and four hex digits. */
-const encoded = (text: string) =>
-  text.replace(/[^A-Za-z0-9-]/g, (unit) => `_${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 const nameOf = (title: SubtitleTitle) =>
   `${FOLDER}/${encoded(title.subscriptionId)}.${encoded(title.version)}.json`;

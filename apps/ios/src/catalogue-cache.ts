@@ -11,15 +11,9 @@ import type {
 import { pacer, type Steps } from "@mrstreamer/core/steps";
 import { type } from "arktype";
 import { Directory, File, Paths } from "expo-file-system";
+import { encoded, MaybeFinite, queued, Url } from "./cache-file.ts";
 import { inTasks } from "./library.ts";
-import {
-  holds,
-  loginFrom,
-  safeUrl,
-  URL_LENGTH,
-  type Login,
-  type SourceLogin,
-} from "./login-safety.ts";
+import { holds, loginFrom, safeUrl, type Login, type SourceLogin } from "./login-safety.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 // Each subscription's last channel list and movie and series lists, as its provider gave them,
@@ -71,25 +65,10 @@ const MAX_AHEAD = 10 * 60 * 1000;
 
 const folder = () => new Directory(Paths.cache, "catalogues");
 
-/** A file name per id: letters, digits and "-" as they are, every other UTF-16 unit as "_" and hex. */
-const nameOf = (id: string, kind: SavedKind) =>
-  `${id.replace(/[^A-Za-z0-9-]/g, (unit) => `_${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)}.${kind}.json`;
+const nameOf = (id: string, kind: SavedKind) => `${encoded(id)}.${kind}.json`;
 
 const fileOf = (id: string, kind: SavedKind) => new File(folder(), nameOf(id, kind));
 const pendingOf = (id: string, kind: SavedKind) => new File(folder(), `${nameOf(id, kind)}.next`);
-
-const Url = lazy(() => type(`string <= ${URL_LENGTH}`).or("null"));
-
-/**
- * A row's number, or none. JSON reads `1e400` as Infinity, which ArkType's "number" lets through,
- * while a copy this module writes never holds one (JSON writes it as null): a file that does was
- * changed since, and doesn't check out.
- */
-const Finite = lazy(() =>
-  type("number")
-    .narrow((value, ctx) => Number.isFinite(value) || ctx.mustBe("a finite number"))
-    .or("null"),
-);
 
 const Category = lazy(() => type({ "+": "reject", id: "string", name: "string" }));
 
@@ -98,12 +77,12 @@ const Channel = lazy(() =>
     "+": "reject",
     id: "string",
     name: "string",
-    number: Finite(),
+    number: MaybeFinite(),
     logoUrl: Url(),
     categoryIds: "string[]",
     guideId: "string | null",
     "adult?": "boolean",
-    catchupDays: Finite(),
+    catchupDays: MaybeFinite(),
   }),
 );
 
@@ -114,8 +93,8 @@ const Title = lazy(() =>
     name: "string",
     posterUrl: Url(),
     backdropUrl: Url(),
-    rating: Finite(),
-    addedAt: Finite(),
+    rating: MaybeFinite(),
+    addedAt: MaybeFinite(),
     releaseDate: "string | null",
     categoryIds: "string[]",
     adult: "boolean",
@@ -225,18 +204,6 @@ function* checked(
   return { kind: "titles", catalogue, fetchedAt: head.fetchedAt };
 }
 
-/** The last operation on each list's files, settled or not, by file name. */
-const queues = new Map<string, Promise<unknown>>();
-
-/** Runs `operation` once the list's earlier ones have finished; answers `fallback` when it fails. */
-function queued<A>(id: string, kind: SavedKind, fallback: A, operation: () => Promise<A>) {
-  const name = nameOf(id, kind);
-  const run = (queues.get(name) ?? Promise.resolve()).then(operation).catch(() => fallback);
-  queues.set(name, run);
-
-  return run;
-}
-
 /** Deletes the file if it is there, whatever stops it. */
 function discard(file: File) {
   try {
@@ -293,7 +260,7 @@ export function readList(
   mapping: string | null,
   stands: () => boolean,
 ) {
-  return queued(id, kind, null, async () => {
+  return queued(nameOf(id, kind), null, async () => {
     const pending = pendingOf(id, kind);
     const kept = await load(fileOf(id, kind), id, kind, mapping, stands);
 
@@ -339,7 +306,7 @@ export function writeList(
 ): Promise<void> {
   const { kind } = saved;
 
-  return queued(id, kind, undefined, async () => {
+  return queued(nameOf(id, kind), undefined, async () => {
     if (!stands()) return;
     // Stopped once `stands` fails, or not kept when the password is in the provider's text.
     const text = await inTasks(textOf(id, saved, login, mapping), stands);
@@ -371,7 +338,7 @@ export function writeList(
 export async function dropLists(id: string): Promise<boolean> {
   const gone = await Promise.all(
     (["live", "titles"] as const).map((kind) =>
-      queued(id, kind, false, async () => {
+      queued(nameOf(id, kind), false, async () => {
         const files = [fileOf(id, kind), pendingOf(id, kind)];
 
         for (const file of files) if (file.exists) file.delete();
