@@ -1,8 +1,9 @@
 import type { Json } from "@mrstreamer/contracts/json";
 // The live and catch-up addresses the Xtream adapter gives each app's player: MPEG-TS for the
 // desktop app's, HLS for AVPlayer on iOS. Panels serve both from the same login.
-import { describe, expect, it } from "vitest";
-import { xtreamProvider } from "../src/xtream.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLanguage } from "../src/i18n.ts";
+import { describeNetworkError, httpsUnavailable, xtreamProvider } from "../src/xtream.ts";
 import { defined } from "../src/defined.ts";
 
 const account = { server: "http://panel.test:8080", username: "fixture user", password: "p/w" };
@@ -128,5 +129,122 @@ describe("Xtream catalogue answers", () => {
     const titles = await answering(answer).onDemandCatalogue();
     expect(titles.movies).toEqual([]);
     expect(titles.series).toEqual([]);
+  });
+});
+
+describe("describeNetworkError and httpsUnavailable", () => {
+  afterEach(() => {
+    setLanguage({ locale: "en-US", formats: "en-US" });
+  });
+
+  const structured = (code: string) =>
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error(`getaddrinfo ${code} missing.example.invalid`), { code }),
+    });
+
+  it.each([
+    { name: "structured ENOTFOUND", cause: () => structured("ENOTFOUND") },
+    { name: "structured EAI_AGAIN", cause: () => structured("EAI_AGAIN") },
+    {
+      name: "direct EAI_AGAIN without wrapper",
+      cause: () =>
+        Object.assign(new Error("getaddrinfo EAI_AGAIN missing.example.invalid"), {
+          code: "EAI_AGAIN",
+        }),
+    },
+    {
+      name: "Android UnknownHostException",
+      cause: () =>
+        new TypeError(
+          'Fetch failed: java.net.UnknownHostException: Unable to resolve host "missing.example.invalid": No address associated with hostname',
+        ),
+    },
+    {
+      name: "Android GaiException EAI_NODATA",
+      cause: () =>
+        new TypeError(
+          "android.system.GaiException: android_getaddrinfo failed: EAI_NODATA (No address associated with hostname)",
+        ),
+    },
+    {
+      name: "Chromium ERR_NAME_NOT_RESOLVED",
+      cause: () => new TypeError("net::ERR_NAME_NOT_RESOLVED"),
+    },
+  ])("treats $name as host-not-found and suppresses HTTP fallback in EN and NL", ({ cause }) => {
+    for (const [locale, expected] of [
+      ["en-US", "The server name could not be found."],
+      ["nl-NL", "De servernaam kon niet worden gevonden."],
+    ] as const) {
+      setLanguage({ locale, formats: locale });
+      const detail = describeNetworkError(cause());
+      expect(detail).toBe(expected);
+      expect(
+        httpsUnavailable({
+          kind: "unreachable",
+          server: "https://missing.example.invalid",
+          detail,
+        }),
+      ).toBe(false);
+    }
+
+    // Switching languages after capturing the error still suppresses the HTTP fallback.
+    setLanguage({ locale: "en-US", formats: "en-US" });
+    expect(
+      httpsUnavailable({
+        kind: "unreachable",
+        server: "https://missing.example.invalid",
+        detail: "De servernaam kon niet worden gevonden.",
+      }),
+    ).toBe(false);
+  });
+
+  it.each([
+    {
+      name: "Android ConnectException on a hostname containing enotfound",
+      cause: () =>
+        new TypeError(
+          "fetch failed: java.net.ConnectException: Failed to connect to enotfound.example.invalid/192.0.2.1:443",
+        ),
+    },
+    {
+      name: "Android ConnectException on a hostname ending in unknownhostexception",
+      cause: () =>
+        new TypeError(
+          "fetch failed: java.net.ConnectException: Failed to connect to host.unknownhostexception/192.0.2.1:443",
+        ),
+    },
+    {
+      name: "TLS wrong version number",
+      cause: () =>
+        new TypeError("fetch failed", {
+          cause: Object.assign(new Error("wrong version number"), {
+            code: "ERR_SSL_WRONG_VERSION_NUMBER",
+          }),
+        }),
+    },
+    {
+      name: "Android certificate failure",
+      cause: () =>
+        new TypeError(
+          "javax.net.ssl.SSLHandshakeException: java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.",
+        ),
+    },
+    {
+      name: "Android socket timeout",
+      cause: () =>
+        new TypeError(
+          "Fetch failed: java.net.SocketTimeoutException: failed to connect to /192.0.2.1 (port 443) after 10000ms",
+        ),
+    },
+  ])("preserves HTTP fallback for $name", ({ cause }) => {
+    const detail = describeNetworkError(cause());
+    expect(
+      httpsUnavailable({ kind: "unreachable", server: "https://panel.example.invalid", detail }),
+    ).toBe(true);
+  });
+
+  it("keeps provider-error eligible for HTTP fallback and invalid-login ineligible", () => {
+    expect(httpsUnavailable({ kind: "provider-error", status: 503 })).toBe(true);
+    expect(httpsUnavailable({ kind: "invalid-login" })).toBe(false);
   });
 });

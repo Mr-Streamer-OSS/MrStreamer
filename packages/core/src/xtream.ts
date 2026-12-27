@@ -5,11 +5,12 @@ import { type, type Type } from "arktype";
 import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
 import type { Json } from "@mrstreamer/contracts/json";
 import type { LoginInput } from "@mrstreamer/contracts/ipc";
+import { LOCALES } from "@mrstreamer/contracts/language";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import type { StreamFormat } from "@mrstreamer/contracts/playback";
 import type { AccountState, AccountStatus } from "@mrstreamer/contracts/subscription";
 import { wallClock } from "./catchup.ts";
-import { t } from "./i18n.ts";
+import { t, translate } from "./i18n.ts";
 import {
   providerFetch,
   withoutAddresses,
@@ -109,8 +110,37 @@ export function parseLogin(input: LoginInput): ParsedLogin {
   };
 }
 
+const NAME_NOT_FOUND_KEY = "The server name could not be found." as const;
+
 /** What `describeNetworkError` says when the server's name doesn't resolve. */
-const nameNotFound = () => t("The server name could not be found.");
+const nameNotFound = () => t(NAME_NOT_FOUND_KEY);
+
+/** Localized `nameNotFound()` strings across all interface languages. */
+const NAME_NOT_FOUND_TEXTS: ReadonlySet<string> = new Set(
+  LOCALES.map((locale) => translate(locale, NAME_NOT_FOUND_KEY)),
+);
+
+/**
+ * Unstructured DNS failure signatures emitted by Android/Java OkHttp, bionic `getaddrinfo`, and
+ * Chromium/WebView when a host name does not resolve. Token matches guard against dots and hyphens
+ * so hostnames like `enotfound.example.invalid` in another error (such as connection refused) do
+ * not misclassify as DNS.
+ */
+const HOST_NOT_FOUND_TOKEN =
+  /(?:^|[\s:(]|\b(?:java\.net|android\.system)\.)(?:UnknownHostException|GaiException)(?![\w.-])|(?<![\w.-])(?:ENOTFOUND|EAI_AGAIN|EAI_NONAME|EAI_NODATA|ERR_NAME_NOT_RESOLVED)(?![\w.-])/;
+
+const HOST_NOT_FOUND_PHRASE =
+  /unable to resolve host|no address associated with hostname|\b(?:android_)?getaddrinfo failed\b/i;
+
+function isHostNotFoundDetail(detail: string): boolean {
+  const trimmed = detail.trim();
+
+  return (
+    NAME_NOT_FOUND_TEXTS.has(trimmed) ||
+    HOST_NOT_FOUND_TOKEN.test(trimmed) ||
+    HOST_NOT_FOUND_PHRASE.test(trimmed)
+  );
+}
 
 /**
  * Whether a failed https login says only that the address has no Xtream API over https, so http
@@ -121,7 +151,7 @@ const nameNotFound = () => t("The server name could not be found.");
 export function httpsUnavailable(error: AppError): boolean {
   return (
     error.kind === "provider-error" ||
-    (error.kind === "unreachable" && error.detail !== nameNotFound())
+    (error.kind === "unreachable" && !isHostNotFoundDetail(error.detail))
   );
 }
 
@@ -903,11 +933,26 @@ export function describeNetworkError(cause: unknown): string {
     return t("The server did not answer in time.");
   // fetch wraps the socket error: TypeError("fetch failed", { cause: Error { code } }).
   const inner = cause instanceof Error && cause.cause instanceof Error ? cause.cause : null;
-  const code = inner && "code" in inner ? inner.code : null;
+  let code: unknown = null;
+
+  for (
+    let current: unknown = inner ?? cause, depth = 0;
+    current instanceof Error && depth < 4;
+    current = current.cause, depth++
+  ) {
+    if ("code" in current && current.code !== undefined && current.code !== null) {
+      code = current.code;
+      break;
+    }
+  }
+
+  if (code === null && cause instanceof Error && "code" in cause) code = cause.code;
 
   switch (code) {
     case "ENOTFOUND":
     case "EAI_AGAIN":
+    case "EAI_NONAME":
+    case "EAI_NODATA":
       return nameNotFound();
     case "ECONNREFUSED":
       return t("The server refused the connection.");
@@ -927,9 +972,20 @@ export function describeNetworkError(cause: unknown): string {
     case "CERT_HAS_EXPIRED":
     case "ERR_TLS_CERT_ALTNAME_INVALID":
       return t("The server's certificate isn't valid for this address.");
-    default:
-      return withoutAddresses(
-        inner?.message ?? (cause instanceof Error ? cause.message : String(cause)),
-      );
+    default: {
+      for (
+        let current: unknown = cause, depth = 0;
+        current instanceof Error && depth < 4;
+        current = current.cause, depth++
+      ) {
+        if (isHostNotFoundDetail(current.message)) return nameNotFound();
+      }
+
+      const raw = inner?.message ?? (cause instanceof Error ? cause.message : String(cause));
+
+      if (!(cause instanceof Error) && isHostNotFoundDetail(raw)) return nameNotFound();
+
+      return withoutAddresses(raw);
+    }
   }
 }
