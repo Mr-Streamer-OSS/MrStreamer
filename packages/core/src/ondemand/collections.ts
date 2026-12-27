@@ -290,13 +290,13 @@ export function* collectionSteps(source: CollectionSource): Steps<Collections> {
   return {
     validAt: (now) => now >= source.now && now < until,
 
-    list(id, sort) {
-      const key = `${id}|${sort ?? ""}`;
+    list(id, sort = collectionSort(id)) {
+      const key = `${id}|${sort}`;
       let list = lists.get(key);
 
       if (!list) {
         list = members(id)
-          .toSorted(orders[sort ?? collectionSort(id)])
+          .toSorted(orders[sort])
           .map((entry) => entry.title);
         lists.set(key, list);
       }
@@ -305,7 +305,7 @@ export function* collectionSteps(source: CollectionSource): Steps<Collections> {
     },
 
     size(id) {
-      return lists.get(`${id}|`)?.length ?? members(id).length;
+      return lists.get(`${id}|${collectionSort(id)}`)?.length ?? members(id).length;
     },
 
     name(id) {
