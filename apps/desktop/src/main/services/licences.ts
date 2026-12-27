@@ -11,6 +11,7 @@ import { Failed, failedWith } from "@mrstreamer/core/failure";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { isMissing } from "../platform/json-file.ts";
 
 export interface NoticeFiles {
   /** third-party.json, as the build wrote it. */
@@ -174,8 +175,4 @@ function decoded(html: string): string {
 
 function unexpected(detail: string): Failed {
   return new Failed({ error: { kind: "unexpected", detail } });
-}
-
-function isMissing(cause: unknown): boolean {
-  return cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 }
