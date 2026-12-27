@@ -1,7 +1,7 @@
-// The viewing record's store held in memory as plain data, for an app without SQLite: iOS keeps
-// its snapshot in one file, written whole after every change. It runs the same projection as the
-// desktop's tables (./project.ts) and reads the same way, so the record service (./service.ts)
-// answers alike over either.
+// The viewing record's store held in memory as plain data, for an app without SQLite: the mobile
+// apps keep its snapshot in one file, written whole after every change. It runs the same
+// projection as the desktop's tables (./project.ts) and reads the same way, so the record service
+// (./service.ts) answers alike over either.
 //
 // It keeps state and recent command receipts, rather than an unbounded event log: a phone
 // records a checkpoint a minute while a title plays. Rows and marks stay as committed rather

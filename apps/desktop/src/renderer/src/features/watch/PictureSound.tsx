@@ -45,8 +45,6 @@ import { Menu, MenuNote } from "./TrackMenus.tsx";
 const SOUND_DELAY_STEP_MS = 50;
 const ZOOM_STEP = 25;
 
-const DEFAULT_SOUND_ADVANCE: SoundAdvanceSupport = { supported: true };
-
 const LEVELING = [
   { value: "off", short: "Leveling off", label: "Leveling off" },
   { value: "on", short: "Leveling on", label: "Leveling on" },
@@ -94,11 +92,7 @@ export function PictureSoundMenu({
 }
 
 /** The menu's rows, also Live TV's More page. */
-export function PictureSoundRows({
-  soundAdvance = DEFAULT_SOUND_ADVANCE,
-}: {
-  soundAdvance?: SoundAdvanceSupport;
-}) {
+export function PictureSoundRows({ soundAdvance }: { soundAdvance: SoundAdvanceSupport }) {
   const adjustments = usePlaybackAdjustments((state) => state.adjustments);
   const soundAdvanceMs = usePlaybackAdjustments((state) => state.soundAdvanceMs);
   const failed = usePlaybackAdjustments((state) => state.failed);

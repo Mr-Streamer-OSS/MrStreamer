@@ -1,17 +1,26 @@
-import { isCallable } from "../../../packages/contracts/src/callable.ts";
+import { AppFailure } from "@mrstreamer/contracts/errors";
 import type { Json } from "@mrstreamer/contracts/json";
-
-import { type } from "arktype";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import type { Title } from "@mrstreamer/contracts/ondemand";
+import type { FileRead } from "@mrstreamer/contracts/persisted-file";
 import { ownedId, sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
-import { readJson, writeJson } from "./files.ts";
+import { type } from "arktype";
+import {
+  isJsonObject,
+  isNewerVersion,
+  readJsonResult,
+  writeJson,
+  type StorageFailure,
+  type StorageStatus,
+} from "./files.ts";
 import { store, useStore } from "./store.ts";
 
 // What the app keeps between launches, apart from secrets and the saved subscriptions
 // (subscriptions.ts): one JSON file in the app's Documents folder, which iOS deletes with the app.
 // Its absence, with no subscriptions.json either, therefore also says this is the first launch
 // since installing, when the Keychain may still hold an earlier install's secrets (see secrets.ts).
+// An unreadable, malformed or newer state.json is kept untouched on disk, refuses writes, surfaces
+// a retryable status, and reloads cleanly once readable again.
 
 const State = lazy(() =>
   type({
@@ -52,66 +61,153 @@ const RECENT = 12;
 
 const FILE = "state.json";
 
-/** The file's state, read once, then kept as written. */
-const cached = store<SavedState | null>(null);
+type Loaded =
+  | { readonly kind: "ready"; readonly state: SavedState }
+  | { readonly kind: "failed"; readonly reason: StorageFailure };
 
-/** The saved state; an unreadable or unknown file counts as none. */
+/** The file's state, read once on first look, then kept as written or retried after a failure. */
+const cached = store<Loaded | null>(null);
+
+const READY: StorageStatus = { kind: "ready" };
+
+function migratedRecent(state: SavedState): SavedState {
+  if (state.recentChannels) return state;
+
+  return {
+    ...state,
+    recentChannels: state.subscription
+      ? state.recent.map((id) => `${state.subscription!.id}:${id}`)
+      : [],
+  };
+}
+
+function decodeState(
+  raw: Json,
+): Exclude<FileRead<SavedState, StorageFailure>, { readonly kind: "missing" }> {
+  if (!isJsonObject(raw)) return { kind: "unreadable", error: "unreadable" };
+
+  if (isNewerVersion(raw)) return { kind: "newer", error: "newer" };
+  const parsed = State()(raw);
+
+  if (parsed instanceof type.errors) return { kind: "unreadable", error: "unreadable" };
+
+  return { kind: "read", value: { ...raw, ...parsed } };
+}
+
+function loadFromDisk(): Loaded {
+  const result = readJsonResult(FILE, decodeState, () => "unreadable" as const);
+
+  const next: Loaded =
+    result.kind === "read"
+      ? { kind: "ready", state: result.value }
+      : result.kind === "missing"
+        ? { kind: "ready", state: EMPTY }
+        : { kind: "failed", reason: result.kind };
+
+  cached.set(next);
+
+  return next;
+}
+
+function ensureLoaded(): Loaded {
+  return cached.get() ?? loadFromDisk();
+}
+
+const stateUnavailable = (reason: StorageFailure) =>
+  new AppFailure({
+    kind: "unexpected",
+    detail:
+      reason === "newer"
+        ? "Your app state was saved by a newer version of Mr. Streamer. Nothing was changed."
+        : "Your saved state couldn't be read. Nothing was changed.",
+  });
+
+/** The saved state; an unreadable or newer file stays untouched and reads as empty until retried. */
 export function readState(): SavedState {
+  const known = ensureLoaded();
+
+  return known.kind === "ready" ? known.state : EMPTY;
+}
+
+/** Whether state.json read cleanly or failed and is holding writes back. */
+export function stateStatus(): StorageStatus {
+  const known = ensureLoaded();
+
+  return known.kind === "ready" ? READY : { kind: "failed", reason: known.reason };
+}
+
+/** Retries reading state.json after a read failure; loads the saved state once readable. */
+export function retryState(): boolean {
   const known = cached.get();
 
-  if (known) return known;
-  const data = readJson(FILE);
-  const parsed = State()(data);
+  if (known?.kind === "ready") return true;
+  const next = loadFromDisk();
 
-  const state =
-    parsed instanceof type.errors ||
-    data === null ||
-    !(type.keywords.object.root.allows(data) && !isCallable(data)) ||
-    Array.isArray(data)
-      ? EMPTY
-      : { ...data, ...parsed };
+  if (next.kind !== "ready") return false;
 
-  cached.set(state);
+  if (!next.state.recentChannels) {
+    try {
+      migrateRecentChannels();
+    } catch {
+      // Next writeState always migrates beta 2 recent entries before applying its change.
+    }
+  }
 
-  return state;
+  return true;
 }
 
 /** The saved state, once launch read it (see account.ts `restore`). */
 export function useSavedState(): SavedState {
-  return useStore(cached) ?? EMPTY;
+  const known = useStore(cached);
+
+  return known?.kind === "ready" ? known.state : EMPTY;
+}
+
+/** Whether state.json failed to read, re-rendering when retried or recovered. */
+export function useStateStatus(): StorageStatus {
+  const known = useStore(cached);
+
+  return known?.kind === "failed" ? { kind: "failed", reason: known.reason } : READY;
 }
 
 export function writeState(change: (state: SavedState) => SavedState): SavedState {
-  const next = change(readState());
+  let known = ensureLoaded();
+
+  if (known.kind !== "ready") known = loadFromDisk();
+
+  if (known.kind !== "ready") throw stateUnavailable(known.reason);
+  const next = change(migratedRecent(known.state));
   writeJson(FILE, next);
-  cached.set(next);
+  cached.set({ kind: "ready", state: next });
 
   return next;
 }
 
 /** Puts the channel `key` (`ownedKey`) first among the recently watched. */
 export function rememberChannel(key: string): void {
-  writeState((state) => ({
-    ...state,
-    recentChannels: [key, ...(state.recentChannels ?? []).filter((each) => each !== key)].slice(
-      0,
-      RECENT,
-    ),
-  }));
+  try {
+    writeState((state) => ({
+      ...state,
+      recentChannels: [key, ...(state.recentChannels ?? []).filter((each) => each !== key)].slice(
+        0,
+        RECENT,
+      ),
+    }));
+  } catch {
+    // Keep playback working while state.json is unreadable or disk refuses writes.
+  }
 }
 
 /**
  * Beta 2's recent channels as the channels of its subscription, once: a launch after that finds
- * `recentChannels` and changes nothing. `recent` stays as it was, for an older build.
+ * `recentChannels` and changes nothing. `recent` stays as it was, for an older build. Never
+ * writes over an unreadable or newer state.json.
  */
 export function migrateRecentChannels(): void {
-  const { subscription, recent, recentChannels } = readState();
+  const known = ensureLoaded();
 
-  if (recentChannels) return;
-  writeState((state) => ({
-    ...state,
-    recentChannels: subscription ? recent.map((id) => `${subscription.id}:${id}`) : [],
-  }));
+  if (known.kind !== "ready" || known.state.recentChannels) return;
+  writeState(migratedRecent);
 }
 
 /** The picks as saved, or none when they don't check out. */

@@ -1,4 +1,3 @@
-import { isCallable } from "../../../packages/contracts/src/callable.ts";
 import { type as arkType } from "arktype";
 import type { InterfaceLanguage, LanguageChoice } from "@mrstreamer/contracts/language";
 import { resolveLanguage, setLanguage } from "@mrstreamer/core/i18n";
@@ -19,11 +18,9 @@ const FILE = "language.json";
 function systemTags(): readonly string[] {
   const preferred: unknown = Settings.get("AppleLanguages");
 
-  const tags = Array.isArray(preferred)
+  return Array.isArray(preferred)
     ? preferred.filter((tag): tag is string => arkType.keywords.string.root.allows(tag))
     : [];
-
-  return tags;
 }
 
 /** What Settings saved: a locale, "system", or a later release's value, which shows English. */
@@ -31,9 +28,7 @@ function savedChoice(): string | undefined {
   const saved = readJson(FILE);
 
   const choice =
-    arkType.keywords.object.root.allows(saved) && !isCallable(saved) && "choice" in saved
-      ? saved.choice
-      : undefined;
+    arkType.keywords.object.root.allows(saved) && "choice" in saved ? saved.choice : undefined;
 
   return arkType.keywords.string.root.allows(choice) ? choice : undefined;
 }

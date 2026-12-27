@@ -77,12 +77,6 @@ export function createInspector() {
   const payloads = new Map<number, Uint8Array>();
   const videos = new Map<number, ReturnType<typeof videoInspector>>();
 
-  function inspection(): Inspection | null {
-    if (!table || pmtPid === null) return null;
-
-    return buildInspection(pmtPid, table);
-  }
-
   function packet(bytes: Uint8Array): void {
     const pid = ((bytes[1]! & 0x1f) << 8) | bytes[2]!;
     const start = (bytes[1]! & 0x40) !== 0;
@@ -165,7 +159,7 @@ export function createInspector() {
 
       carry = data.subarray(offset).slice();
 
-      return inspection();
+      return table && pmtPid !== null ? buildInspection(pmtPid, table) : null;
     },
     /** True once enough data has passed to be sure it is not MPEG-TS, such as a radio stream. */
     get notTransportStream(): boolean {

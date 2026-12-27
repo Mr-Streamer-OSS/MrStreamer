@@ -90,10 +90,9 @@ const sourceOf = (ref: TitleRef) => (signal: AbortSignal) => titleFile(ref, sign
 export function playMovie(title: Title, version: OwnedId, from: number, versions: ShowVersions) {
   const ref: TitleRef = { kind: "movie", ...ownedId(version) };
   const since = Date.now();
-  const key = ownedKey(version);
 
   const item: Playing = {
-    id: key,
+    id: ownedKey(version),
     subscriptionId: version.subscriptionId,
     title: title.title,
     place: title.year ? String(title.year) : "",
@@ -149,7 +148,6 @@ export function playEpisode(
 
   const demoSource = demo ? currentSource(DEMO_ID) : undefined;
   const since = Date.now();
-  const key = ownedKey(episode);
   const at = { id: episode.id, season: episode.season, episode: episode.number };
   /** The episode after this one in the series' order; null at the last. */
   const after = nextEpisode(details, at) ?? null;
@@ -186,7 +184,7 @@ export function playEpisode(
   };
 
   const item: Playing = {
-    id: key,
+    id: ownedKey(episode),
     subscriptionId: episode.subscriptionId,
     title: details.title.title,
     place: lineOf(episode),

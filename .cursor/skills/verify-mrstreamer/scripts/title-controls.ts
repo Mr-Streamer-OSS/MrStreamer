@@ -5,16 +5,10 @@
 // paused with the note said and the button off. Observations are decoded media, saved preferences
 // and the visible controls.
 import type { Preferences } from "../../../../packages/contracts/src/preferences.ts";
+import { byText, expect, typeAhead } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
-const named = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
-
 const query = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
-
-const expect = (condition: boolean, message: string) => {
-  if (!condition) throw new Error(message);
-};
 
 const SEEK_STEP = query('select[aria-label="Seek step"]');
 const SLEEP = query('[data-view=title] button[aria-label="Sleep timer"]');
@@ -43,24 +37,23 @@ export async function titleControlsScenario(d: Driver): Promise<void> {
 
   // Settings > Playback > Seek step: 30 seconds, by the select's own type-ahead.
   await d.click("Open Settings", query("header button[aria-label=Settings]"));
-  await d.click("Open Playback settings", named("nav button", "Playback"));
+  await d.click("Open Playback settings", byText("nav button", "Playback"));
   await d.wait(() => d.evaluate<boolean>(`!!${SEEK_STEP} && !${SEEK_STEP}.disabled`));
   d.action("Pick 30 seconds in Seek step");
   await d.evaluate(`${SEEK_STEP}.focus()`);
-  await d.send("Input.dispatchKeyEvent", { type: "keyDown", key: "3", text: "3" });
-  await d.send("Input.dispatchKeyEvent", { type: "keyUp", key: "3" });
+  await typeAhead(d, "3");
   await d.wait(async () => (await preferences()).seekStepSeconds === 30);
   await d.wait(() => d.evaluate<boolean>(`${SEEK_STEP}.value === "30"`));
   d.observed["seek-step-select"] = await d.evaluate(
     `[${SEEK_STEP}.value, [...${SEEK_STEP}.options].map(o => o.textContent)]`,
   );
   await d.capture("settings-seek-step");
-  await d.click("Close Settings", named('[data-view="settings"] header button', "Back"));
+  await d.click("Close Settings", byText('[data-view="settings"] header button', "Back"));
   await d.wait(async () => !(await d.exists(SEEK_STEP)));
 
   // A movie plays, its skip buttons name the step, and Right moves it.
-  await d.click("Open Movies", named("header button", "Movies"));
-  await d.click("Open All movies", named("nav button", "All movies"));
+  await d.click("Open Movies", byText("header button", "Movies"));
+  await d.click("Open All movies", byText("nav button", "All movies"));
   await d.click(
     "Open the long-subtitles movie",
     `[...document.querySelectorAll('button[title]')].find(b => b.title.includes('Long subtitles'))`,
@@ -119,7 +112,7 @@ export async function titleControlsScenario(d: Driver): Promise<void> {
     "[...document.querySelectorAll('[role=dialog] [data-item]')].map(e => e.textContent)",
   );
   await d.capture("sleep-menu");
-  await d.click("Choose 1 min", named("[role=dialog] [data-item]", "1 min"));
+  await d.click("Choose 1 min", byText("[role=dialog] [data-item]", "1 min"));
 
   const state = () =>
     d.evaluate<{ pressed: string | null; text: string | null; at: number; note: boolean }>(`({

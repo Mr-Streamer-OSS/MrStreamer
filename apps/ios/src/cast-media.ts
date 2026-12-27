@@ -5,9 +5,9 @@ import { languageCode } from "@mrstreamer/core/ondemand/tracks";
 // cast.ts, which serves them.
 //
 // The TV never sees a provider's address. Every URI a playlist names becomes an opaque path under
-// the relay's token for this load; tags whose URIs the first slice doesn't relay are dropped. A
+// the relay's token for this load; tags whose URIs the relay doesn't rewrite are dropped. A
 // stream with a key is refused, whenever its key appears, since the receiver would have to fetch
-// it from the provider. Subtitles are left out of the first slice, and of a title's sound tracks
+// it from the provider. Subtitles are left out, and of a title's sound tracks
 // only the chosen one goes, so the TV can't pick another the viewer didn't.
 
 /** Why a stream can't play on a TV, said before anything reaches it. */

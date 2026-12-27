@@ -21,7 +21,7 @@ let cleanup = () => {};
 beforeEach(() => {
   vi.useFakeTimers();
   ipc.reset();
-  useUi.setState({ settings: "general", settingsTarget: null, onlineSubtitles: false });
+  useUi.setState({ settings: "general", settingsTarget: null });
   vi.stubGlobal("__BUILD_COMMIT__", "abcdef");
   ipc.always("language.get", {
     choice: "system",
@@ -154,7 +154,6 @@ it("keeps the online subtitles opener as a focused destination", async () => {
   const { view } = await render();
   expect(useUi.getState().settings).toBe("subtitles");
   expect(document.activeElement).toBe(view.querySelector('[aria-label="Online subtitle search"]'));
-  expect(useUi.getState().onlineSubtitles).toBe(false);
 });
 
 it("keeps acknowledged quality after a failed reset and retries only at that row", async () => {

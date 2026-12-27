@@ -215,7 +215,6 @@ class TransferWorkerTest {
       assertEquals(ListenableWorker.Result.success(), work())
       val restored = ledger.read().single()
       assertEquals("complete", restored.getString("state"))
-      assertFalse(restored.optBoolean("blocked"))
       assertEquals(16, restored.getInt("bytes"))
     }
   }

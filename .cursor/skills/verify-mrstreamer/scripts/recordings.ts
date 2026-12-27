@@ -1,4 +1,3 @@
-import type { Json } from "../../../../packages/contracts/src/json.ts";
 // Record now through the built window, against the fake provider's one connection. A playable
 // channel previews in Live TV, so Record says the recording shares the connection playing here,
 // and starts it on Watch's own provider request while Watch plays on. Recordings, which stops the
@@ -20,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { FakeChannel } from "../../../../apps/desktop/test/fake-provider.ts";
+import { byText, expect, playChannel, searchChannel, size } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 /**
@@ -104,14 +104,7 @@ export function longStreams(
   signal.addEventListener("abort", () => clearInterval(timer), { once: true });
 }
 
-const named = (selector: string, text: string, within = "document") =>
-  `[...${within}.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
-
 const POPUP = "document.querySelector('[role=dialog][aria-label=Record]')";
-
-const expect = (value: boolean, message: string, seen?: Json) => {
-  if (!value) throw new Error(`${message}${seen === undefined ? "" : `: ${JSON.stringify(seen)}`}`);
-};
 
 /** The recordings as the main process lists them, read without changing anything. */
 const listed = (d: Driver) =>
@@ -138,15 +131,17 @@ async function playsOn(d: Driver) {
   );
 }
 
-async function size(d: Driver, width: number, height: number) {
-  d.action(`Size the page ${width} × ${height}`);
-  await d.send("Emulation.setDeviceMetricsOverride", {
-    width,
-    height,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  await d.wait(() => d.evaluate<boolean>(`innerWidth === ${width} && innerHeight === ${height}`));
+/** Stops a live recording from the strip's open Recording popover by keyboard. */
+async function stopFromStrip(d: Driver, record: string) {
+  await d.key("Tab", 9);
+  await d.key("Tab", 9);
+  await d.wait(() =>
+    d.evaluate<boolean>("document.activeElement?.textContent.trim() === 'Stop recording'"),
+  );
+  await d.key("Enter", 13);
+  // The keys go on from Record, which took Recording's place.
+  await d.wait(() => d.evaluate<boolean>(`document.activeElement === ${record}`));
+  await d.wait(async () => (await listed(d))[0]?.status.kind === "stopped");
 }
 
 /** What the fake provider was asked for. */
@@ -157,24 +152,11 @@ interface RecordingFixture {
 export async function recordingsScenario(d: Driver, fixture: RecordingFixture) {
   await size(d, 1280, 800);
   // The channel plays from Search, then previews behind Live TV.
-  await d.click("Open global Search", "document.querySelector('button[aria-label=Search]')");
-  d.action("Search TEST | H.264 + AAC");
-  await d.send("Input.insertText", { text: "TEST | H.264 + AAC" });
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "document.querySelector('[aria-label=\"Search results\"] [aria-selected=true]')?.textContent.includes('H.264 + AAC') ?? false",
-    ),
-  );
-  await d.key("Enter", 13);
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "!!document.querySelector('[data-view=watch]') && (document.querySelector('video')?.currentTime ?? 0) >= 1",
-    ),
-  );
+  await playChannel(d, "TEST | H.264 + AAC");
   await d.key("Escape", 27);
   await d.wait(async () => !(await d.exists("document.querySelector('[data-view=watch]')")));
-  await d.click("Open Live TV", named("header button", "Live TV"));
-  const record = named("button", "Record");
+  await d.click("Open Live TV", byText("header button", "Live TV"));
+  const record = byText("button", "Record");
   await d.wait(() => d.exists(record));
   await d.wait(() =>
     d.evaluate<boolean>("(document.querySelector('video')?.currentTime ?? 0) > 1"),
@@ -191,8 +173,8 @@ export async function recordingsScenario(d: Driver, fixture: RecordingFixture) {
   d.observed["popover"] = await d.evaluate<string>(`${POPUP}.innerText`);
   await d.capture("record-popover");
 
-  await d.click("Start recording", named("button", "Start recording", POPUP));
-  const recordingButton = named("button", "Recording");
+  await d.click("Start recording", byText("button", "Start recording", POPUP));
+  const recordingButton = byText("button", "Recording");
   await d.wait(() => d.exists(recordingButton), 60_000);
   // The keys go on from Recording, which took Record's place.
   await d.wait(() => d.evaluate<boolean>(`document.activeElement === ${recordingButton}`));
@@ -210,8 +192,8 @@ export async function recordingsScenario(d: Driver, fixture: RecordingFixture) {
   await d.capture("live-recording");
 
   // Recordings stops the preview: the recording goes on, on the same request.
-  await d.click("Open Recordings", named("header button", "Recordings"));
-  await d.wait(() => d.exists(named("h1", "Recordings")));
+  await d.click("Open Recordings", byText("header button", "Recordings"));
+  await d.wait(() => d.exists(byText("h1", "Recordings")));
   const bytes = (await listed(d))[0]!.bytes;
   // A few seconds of it, to play back.
   await new Promise((resolve) => setTimeout(resolve, 8_000));
@@ -223,8 +205,8 @@ export async function recordingsScenario(d: Driver, fixture: RecordingFixture) {
   await growingJourney(d, fixture);
 
   // Watch again joins the recording's request, though it holds the only connection.
-  await d.click("Back to Live TV", named("header button", "Live TV"));
-  await d.wait(() => d.exists(named("button", "Recording")));
+  await d.click("Back to Live TV", byText("header button", "Live TV"));
+  await d.wait(() => d.exists(byText("button", "Recording")));
   await playsOn(d);
   expect(
     fixture.streams().requests === before.requests,
@@ -233,19 +215,11 @@ export async function recordingsScenario(d: Driver, fixture: RecordingFixture) {
   );
   // The recording stops from the strip's Recording, by keyboard: Watch plays on.
   const RECORDING = "document.querySelector('[role=dialog][aria-label=Recording]')";
-  await d.click("Open Recording", named("button", "Recording"));
+  await d.click("Open Recording", byText("button", "Recording"));
   await d.wait(() => d.exists(RECORDING));
   d.observed["recordingPopover"] = await d.evaluate<string>(`${RECORDING}.innerText`);
   await d.capture("recording-popover");
-  await d.key("Tab", 9);
-  await d.key("Tab", 9);
-  await d.wait(() =>
-    d.evaluate<boolean>("document.activeElement?.textContent.trim() === 'Stop recording'"),
-  );
-  await d.key("Enter", 13);
-  // The keys go on from Record, which took Recording's place.
-  await d.wait(() => d.evaluate<boolean>(`document.activeElement === ${record}`));
-  await d.wait(async () => (await listed(d))[0]?.status.kind === "stopped");
+  await stopFromStrip(d, record);
   await playsOn(d);
   const after = fixture.streams();
   expect(after.requests === before.requests && after.active === 1, "Watch stopped too", after);
@@ -255,9 +229,9 @@ export async function recordingsScenario(d: Driver, fixture: RecordingFixture) {
   // A second recording takes Now while the first waits under Recorded.
   await d.click("Open Record again", record);
   await d.wait(() => d.exists(POPUP));
-  await d.click("Start recording again", named("button", "Start recording", POPUP));
-  await d.wait(() => d.exists(named("button", "Recording")), 60_000);
-  await d.click("Open Recordings again", named("header button", "Recordings"));
+  await d.click("Start recording again", byText("button", "Start recording", POPUP));
+  await d.wait(() => d.exists(byText("button", "Recording")), 60_000);
+  await d.click("Open Recordings again", byText("header button", "Recordings"));
   await d.wait(() =>
     d.evaluate<boolean>(
       "document.querySelectorAll('section[aria-label=Now] li, section[aria-label=Recorded] li').length === 2",
@@ -268,13 +242,13 @@ export async function recordingsScenario(d: Driver, fixture: RecordingFixture) {
   await searchJourney(d);
   await size(d, 960, 600);
   await d.capture("recordings-960");
-  await d.click("Back to Live TV at 960", named("header button", "Live TV"));
+  await d.click("Back to Live TV at 960", byText("header button", "Live TV"));
   // The strip's Recording opens its popover, whose Recordings opens the page.
-  await d.click("Open Recording at 960", named("button", "Recording"));
+  await d.click("Open Recording at 960", byText("button", "Recording"));
   await d.wait(() => d.exists(RECORDING));
   await d.capture("recording-popover-960");
-  await d.click("Open Recordings from it", named("button", "Recordings", RECORDING));
-  await d.wait(() => d.exists(named("h1", "Recordings")));
+  await d.click("Open Recordings from it", byText("button", "Recordings", RECORDING));
+  await d.wait(() => d.exists(byText("h1", "Recordings")));
   await size(d, 1280, 800);
 
   // The stopped one goes on from this computer where this viewer left it while it recorded: that
@@ -318,9 +292,9 @@ export async function recordingsScenario(d: Driver, fixture: RecordingFixture) {
   expect(playing.width > 0 && playing.audio > 0, "No picture or sound", playing);
   d.observed["playing"] = playing;
   await d.capture("recording-playing");
-  await d.click("Leave the recording", named("header button", "Back"));
+  await d.click("Leave the recording", byText("header button", "Back"));
   await d.wait(() =>
-    d.evaluate<boolean>(`getComputedStyle(${named("h1", "Recordings")}).visibility === 'visible'`),
+    d.evaluate<boolean>(`getComputedStyle(${byText("h1", "Recordings")}).visibility === 'visible'`),
   );
 
   // Its menu deletes it, with its file.
@@ -328,9 +302,9 @@ export async function recordingsScenario(d: Driver, fixture: RecordingFixture) {
     "Open the stopped recording's menu",
     "document.querySelector('section[aria-label=Recorded] button[aria-label^=\"More for\"]')",
   );
-  await d.click("Delete it", named("[role=menuitem]", "Delete"));
+  await d.click("Delete it", byText("[role=menuitem]", "Delete"));
   await d.wait(async () => !(await listed(d)).some((each) => each.id === stoppedId));
-  await d.click("Stop the second recording", named("li button", "Stop"));
+  await d.click("Stop the second recording", byText("li button", "Stop"));
   await d.wait(async () => (await listed(d)).every((each) => each.status.kind !== "recording"));
   await d.wait(async () => fixture.streams().active === 0);
   d.observed["end"] = { list: await listed(d), streams: fixture.streams() };
@@ -361,26 +335,11 @@ export async function recordingsHlsScenario(d: Driver, fixture: HlsFixture, qual
   const name = qualities ? "qualities" : "compatible";
   const shot = (what: string) => (qualities ? `hls-qualities-${what}` : `hls-${what}`);
   await size(d, 1280, 800);
-  await d.click("Open global Search", "document.querySelector('button[aria-label=Search]')");
-  d.action(`Search TEST | HLS ${name}`);
-  await d.send("Input.insertText", { text: `TEST | HLS ${name}` });
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      `document.querySelector('[aria-label="Search results"] [aria-selected=true]')?.textContent.includes('HLS ${name}') ?? false`,
-    ),
-  );
-  await d.key("Enter", 13);
-  await d.wait(
-    () =>
-      d.evaluate<boolean>(
-        "!!document.querySelector('[data-view=watch]') && (document.querySelector('video')?.currentTime ?? 0) >= 1",
-      ),
-    60_000,
-  );
+  await playChannel(d, `TEST | HLS ${name}`, 60_000);
   await d.key("Escape", 27);
   await d.wait(async () => !(await d.exists("document.querySelector('[data-view=watch]')")));
-  await d.click("Open Live TV", named("header button", "Live TV"));
-  const record = named("button", "Record");
+  await d.click("Open Live TV", byText("header button", "Live TV"));
+  const record = byText("button", "Record");
   await d.wait(() => d.exists(record));
   await playsOn(d);
 
@@ -394,8 +353,8 @@ export async function recordingsHlsScenario(d: Driver, fixture: HlsFixture, qual
   d.observed["hlsPopover"] = await d.evaluate<string>(`${POPUP}.innerText`);
   await d.capture(shot("record-popover"));
   const shared = fixture.requests().length;
-  await d.click("Start recording", named("button", "Start recording", POPUP));
-  const recordingButton = named("button", "Recording");
+  await d.click("Start recording", byText("button", "Start recording", POPUP));
+  const recordingButton = byText("button", "Recording");
   await d.wait(() => d.exists(recordingButton), 60_000);
   const first = await listed(d);
   expect(first.length === 1 && first[0]!.status.kind === "recording", "Not recording", first);
@@ -440,14 +399,7 @@ export async function recordingsHlsScenario(d: Driver, fixture: HlsFixture, qual
     );
   }
 
-  await d.key("Tab", 9);
-  await d.key("Tab", 9);
-  await d.wait(() =>
-    d.evaluate<boolean>("document.activeElement?.textContent.trim() === 'Stop recording'"),
-  );
-  await d.key("Enter", 13);
-  await d.wait(() => d.evaluate<boolean>(`document.activeElement === ${record}`));
-  await d.wait(async () => (await listed(d))[0]?.status.kind === "stopped");
+  await stopFromStrip(d, record);
   await playsOn(d);
   await playsOn(d);
   d.observed["hlsStopped"] = { list: await listed(d), segments: segmentsSent(fixture) };
@@ -507,7 +459,7 @@ async function growingJourney(d: Driver, fixture: RecordingFixture) {
     "The player doesn't say closing keeps recording",
     opened.text,
   );
-  const latest = named("[data-view=title] button", "Go to latest");
+  const latest = byText("[data-view=title] button", "Go to latest");
   await d.wait(() => d.evaluate<boolean>(`${latest}?.disabled === false`), 30_000);
   d.observed["growingOpened"] = { ...opened, streams: fixture.streams() };
   await d.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 640, y: 420 });
@@ -536,9 +488,9 @@ async function growingJourney(d: Driver, fixture: RecordingFixture) {
   await d.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 660, y: 430 });
   await d.capture("growing-latest");
 
-  await d.click("Leave the recording", named("header button", "Back"));
+  await d.click("Leave the recording", byText("header button", "Back"));
   await d.wait(() =>
-    d.evaluate<boolean>(`getComputedStyle(${named("h1", "Recordings")}).visibility === 'visible'`),
+    d.evaluate<boolean>(`getComputedStyle(${byText("h1", "Recordings")}).visibility === 'visible'`),
   );
   // Its row now offers Resume from this viewer's place in it, where they left.
   await d.wait(() =>
@@ -560,7 +512,7 @@ async function growingJourney(d: Driver, fixture: RecordingFixture) {
   );
   await d.capture("recordings-resume");
 
-  await d.click("Open Home", named("header button", "Home"));
+  await d.click("Open Home", byText("header button", "Home"));
   await d.wait(() =>
     d.evaluate<boolean>(
       `[...document.querySelectorAll('section')].some(e => e.innerText.includes('Continue watching') && e.innerText.includes(${JSON.stringify(title)}))`,
@@ -579,8 +531,8 @@ async function growingJourney(d: Driver, fixture: RecordingFixture) {
   );
   d.observed["homeContinue"] = row;
   await d.capture("home-continue");
-  await d.click("Back to Recordings", named("header button", "Recordings"));
-  await d.wait(() => d.exists(named("h1", "Recordings")));
+  await d.click("Back to Recordings", byText("header button", "Recordings"));
+  await d.wait(() => d.exists(byText("h1", "Recordings")));
 }
 
 /**
@@ -613,7 +565,7 @@ async function searchJourney(d: Driver) {
   for (let i = 0; i < 5; i++) await d.key("Backspace", 8);
   await d.wait(() =>
     d.evaluate<boolean>(
-      `${named("nav button", "Overview")}?.getAttribute('aria-current') === 'page'`,
+      `${byText("nav button", "Overview")}?.getAttribute('aria-current') === 'page'`,
     ),
   );
 }
@@ -627,14 +579,7 @@ const PANEL = "document.querySelector('[role=grid] [role=group]')";
  * named by its day, the heading saying what the rule follows where.
  */
 async function groupJourney(d: Driver) {
-  await d.click("Open global Search", "document.querySelector('button[aria-label=Search]')");
-  await d.send("Input.insertText", { text: "TEST | H.264 + AAC" });
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "document.querySelector('[aria-label=\"Search results\"] [aria-selected=true]')?.textContent.includes('H.264 + AAC') ?? false",
-    ),
-  );
-  await d.key("Enter", 13);
+  await searchChannel(d, "TEST | H.264 + AAC");
   await d.wait(() =>
     d.exists("document.querySelector('[data-view=watch] button[aria-label=Stop]')"),
   );
@@ -645,10 +590,10 @@ async function groupJourney(d: Driver) {
   );
   await d.key("Escape", 27);
   await d.wait(async () => !(await d.exists("document.querySelector('[data-view=watch]')")));
-  await d.click("Open Live TV", named("header button", "Live TV"));
+  await d.click("Open Live TV", byText("header button", "Live TV"));
 
   if (!(await d.exists(GRID))) {
-    await d.wait(() => d.exists(named("button", "Record")));
+    await d.wait(() => d.exists(byText("button", "Record")));
     await d.key("g", 71);
   }
 
@@ -658,13 +603,13 @@ async function groupJourney(d: Driver) {
   // The programme on air, its details open.
   await d.key("ArrowRight", 39);
   await d.key("ArrowLeft", 37);
-  const record = named("[role=grid] [role=region] button", "Record");
+  const record = byText("[role=grid] [role=region] button", "Record");
   await d.wait(() => d.exists(record));
   await d.click("Record the programme on air", record);
   await d.wait(() => d.exists(PANEL));
   await d.click("Follow programme", `${PANEL}.querySelector('[data-repeat=follow]')`);
-  await d.wait(() => d.exists(named("button", "Turn on rule", PANEL)));
-  await d.click("Turn on rule", named("button", "Turn on rule", PANEL));
+  await d.wait(() => d.exists(byText("button", "Turn on rule", PANEL)));
+  await d.click("Turn on rule", byText("button", "Turn on rule", PANEL));
   await d.wait(async () => !(await d.exists(PANEL)));
 
   // The rule records the programme on air at once.
@@ -680,11 +625,11 @@ async function groupJourney(d: Driver) {
   const name = made!.title;
   // A shelf's button holds its name, then its count.
   const shelf = `[...document.querySelectorAll('nav button')].find(e => e.firstElementChild?.textContent === ${JSON.stringify(name)})`;
-  await d.click("Open Recordings", named("header button", "Recordings"));
+  await d.click("Open Recordings", byText("header button", "Recordings"));
   await d.wait(() => d.exists(shelf));
   await d.click("Open the rule's group", shelf);
   await d.wait(() => d.evaluate<boolean>(`${shelf}?.getAttribute('aria-current') === 'page'`));
-  await d.wait(() => d.exists(named("h1", name)));
+  await d.wait(() => d.exists(byText("h1", name)));
   const page = await d.evaluate<string>("document.querySelector('#root').innerText");
   expect(page.includes(`Follows ${name} on`), "The group doesn't say what it follows", page);
 
@@ -695,7 +640,7 @@ async function groupJourney(d: Driver) {
   expect(!row.startsWith(name), "A group's row isn't named by its day", row);
   d.observed["group"] = { page, row };
   await d.capture("recordings-group");
-  await d.click("Stop the rule's recording", named("li button", "Stop"));
+  await d.click("Stop the rule's recording", byText("li button", "Stop"));
   await d.wait(async () => !(await d.exists("document.querySelector('section[aria-label=Now]')")));
 
   // The side, Overview and the group in each language at the smallest window, then with
@@ -710,12 +655,12 @@ async function groupJourney(d: Driver) {
     await d.quit();
     await d.launch(locale);
     await size(d, 960, 600);
-    await d.click(recordings, named("header button", recordings));
-    await d.wait(() => d.exists(named("nav button", overview)));
+    await d.click(recordings, byText("header button", recordings));
+    await d.wait(() => d.exists(byText("nav button", overview)));
     await d.wait(() => d.exists("document.querySelector('section li')"));
     await d.capture(`recordings-${locale}`);
     await d.click("Open the rule's group", shelf);
-    await d.wait(() => d.exists(named("h1", name)));
+    await d.wait(() => d.exists(byText("h1", name)));
     d.observed[`group-${locale}`] = await d.evaluate<string>(
       "document.querySelector('#root').innerText",
     );

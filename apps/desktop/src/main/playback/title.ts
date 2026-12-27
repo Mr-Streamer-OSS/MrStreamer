@@ -367,12 +367,8 @@ export interface TitlePlan {
 
 /**
  * How ffmpeg reads the file: over the loopback proxy, which answers byte ranges, so seeking reads
- * only the parts it needs. A dropped connection picks up where it was.
- *
- * ffmpeg 6 keeps one packet between the thread that reads its only input and the thread that
- * writes, and switches between the two for every packet. With room for 64, about a second of
- * film, it reads a file several times as fast when nothing holds it back. ffmpeg 7 and later
- * queue packets by themselves and take no notice of the option.
+ * only the parts it needs. A dropped connection picks up where it was. `-thread_queue_size`
+ * matters only for an ffmpeg 6 on PATH in development; ffmpeg 7 and later ignore it.
  */
 const QUEUE = ["-thread_queue_size", "64"];
 
@@ -433,7 +429,7 @@ export function titlePlan(
       : [
           ...INPUT,
           // Seeking to zero skips the first seconds of some AVI and FLV files, so zero doesn't seek.
-          ...(run.start > 0 ? ["-ss", seconds(run.start)] : []),
+          ...(run.start > 0 ? ["-ss", run.start.toFixed(3)] : []),
           ...["-copyts", "-i", urls.source],
         ]),
   ];
@@ -676,8 +672,4 @@ export function firstPacketTime(report: string): number | null {
   if (!base || !packet) return null;
 
   return (Number(packet[1]) * Number(base[1])) / Number(base[2]);
-}
-
-function seconds(value: number): string {
-  return Math.max(0, value).toFixed(3);
 }

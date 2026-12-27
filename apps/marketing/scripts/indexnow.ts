@@ -29,17 +29,10 @@ export function readIndexNowBuild(text: string, revision: string, sitemap: strin
   } = Object(value);
 
   const urls = fields.urlList;
-  let buildId: string;
-
-  try {
-    buildId = String.prototype.valueOf.call(fields.buildId);
-
-    if (buildId !== fields.buildId) throw invalid;
-  } catch {
-    throw invalid;
-  }
+  const buildId = fields.buildId;
 
   if (
+    !isString(buildId) ||
     fields.site !== SITE ||
     fields.revision !== revision ||
     !/^[a-f0-9]{40}$/.test(revision) ||
@@ -83,14 +76,12 @@ export function readIndexNowBuild(text: string, revision: string, sitemap: strin
   };
 }
 
+function isString(value: unknown): value is string {
+  return value !== Object(value) && value === String(value);
+}
+
 function isStrings(value: unknown): value is string[] {
-  try {
-    return (
-      Array.isArray(value) && value.every((entry) => entry === String.prototype.valueOf.call(entry))
-    );
-  } catch {
-    return false;
-  }
+  return Array.isArray(value) && value.every(isString);
 }
 
 interface NotificationOptions {
@@ -157,17 +148,15 @@ export async function notifyIndexNow(
     ...(options.signal ? [options.signal] : []),
   ]);
 
-  const request = async (url: string, init?: RequestInit) => {
+  const request = (url: string, init?: RequestInit) => {
     signal.throwIfAborted();
 
-    const response = await fetch(url, {
+    return fetch(url, {
       ...init,
       redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
       headers: { "Cache-Control": "no-cache", ...init?.headers },
     });
-
-    return response;
   };
 
   const readPublic = async (file: string) => {
@@ -203,8 +192,6 @@ export async function notifyIndexNow(
     }
   };
 
-  let ready = false;
-
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     try {
       if ((await readPublic(`${build.key}.txt`)) !== build.key)
@@ -214,7 +201,6 @@ export async function notifyIndexNow(
         throw new Error(
           "Public domain does not serve the expected build. Check propagation or rollback pinning.",
         );
-      ready = true;
       break;
     } catch (error) {
       signal.throwIfAborted();
@@ -224,7 +210,6 @@ export async function notifyIndexNow(
     }
   }
 
-  if (!ready) throw new Error("Public build could not be verified.");
   signal.throwIfAborted();
 
   const response = await request(endpoint, {

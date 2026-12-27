@@ -105,7 +105,7 @@ export class PlaybackObservation {
     const generation = this.generation;
     const measurement = this.control;
     this.binding = (async () => {
-      if (!measurement || generation !== this.generation) return null;
+      if (!measurement) return null;
       const token = measurement.control;
 
       const binding = await call("analytics.playbackBind", {
@@ -165,10 +165,9 @@ export class PlaybackObservation {
 
   setEligible(eligible: boolean): void {
     this.eligible = eligible;
-    const generation = this.generation;
     const token = this.control?.control;
 
-    if (token && generation === this.generation && !this.onRemote)
+    if (token && !this.onRemote)
       void call("analytics.playbackEligible", { token, eligible }).catch(() => {});
   }
 

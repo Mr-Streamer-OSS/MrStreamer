@@ -21,7 +21,6 @@ const scenario = vi.hoisted(() => ({
   redirects: {} as Record<string, string | undefined>,
   width: 412,
   fontScale: 1,
-  android: false,
   preferences: 0,
   segments: ["(tabs)", "(live)"] as string[],
   asked: [] as string[],
@@ -178,9 +177,7 @@ vi.mock("react-native", async () => {
 
   return {
     Platform: {
-      get OS() {
-        return scenario.android ? "android" : "test";
-      },
+      OS: "android",
       Version: 34,
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
@@ -509,7 +506,9 @@ describe("the destinations", () => {
         const rail = show(createElement(DestinationsLayout));
 
         // Keep Paper A's 88dp rail width so the mini-player's 88dp left offset never overlaps it.
-        const railBox = JSON.parse(rail.firstElementChild?.getAttribute("data-style") ?? "{}") as {
+        const railBox = JSON.parse(
+          rail.querySelector('[role="tablist"]')?.parentElement?.getAttribute("data-style") ?? "{}",
+        ) as {
           width?: number;
         };
 
@@ -693,7 +692,6 @@ it("exits preview when real sources arrive but preserves a stale-link form on la
 
 it("keeps the consent component unmounted in preview and mounts it after leaving", async () => {
   const { enterPreview, exitPreview } = await import("../src/preview/session.ts");
-  scenario.android = true;
   scenario.preferences = 0;
 
   try {
@@ -706,7 +704,6 @@ it("keeps the consent component unmounted in preview and mounts it after leaving
     expect(scenario.preferences).toBe(1);
     expect(shown.textContent).toContain("Statistics consent");
   } finally {
-    scenario.android = false;
     act(exitPreview);
   }
 });

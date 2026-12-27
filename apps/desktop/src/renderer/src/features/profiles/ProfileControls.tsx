@@ -125,13 +125,11 @@ export function PicturePicker({
   name,
   value,
   onChange,
-  disabled = false,
 }: {
   profile: LocalProfile | undefined;
   name: string;
   value: ProfilePicture | null;
   onChange: (picture: ProfilePicture | null) => void;
-  disabled?: boolean;
 }) {
   const choices: readonly (ProfilePicture | null)[] = [null, ...PROFILE_PICTURES];
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
@@ -172,11 +170,10 @@ export function PicturePicker({
             role="radio"
             aria-checked={checked}
             aria-label={label}
-            disabled={disabled}
             tabIndex={checked ? 0 : -1}
             onClick={() => onChange(picture)}
             onKeyDown={(event) => move(event, index)}
-            className="flex w-14 flex-col items-center gap-1.5 rounded-xl px-0.5 pt-1 pb-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+            className="flex w-14 flex-col items-center gap-1.5 rounded-xl px-0.5 pt-1 pb-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span
               className={cn(

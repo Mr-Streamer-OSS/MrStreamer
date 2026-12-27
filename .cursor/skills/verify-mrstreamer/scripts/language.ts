@@ -21,6 +21,7 @@ import {
   type InterfaceLanguage,
 } from "../../../../packages/contracts/src/language.ts";
 import { translate } from "../../../../packages/core/src/i18n.ts";
+import { byText, expect, size, typeAhead } from "./helpers.ts";
 
 type LanguageView = {
   lang: string;
@@ -109,13 +110,7 @@ export async function languageScenario(d: Driver): Promise<void> {
   };
 
   const shown = () =>
-    d.evaluate<{
-      lang: string;
-      heading: string;
-      tabs: string[];
-      select: { value: string; options: string[]; label: string | null };
-      sections: string[];
-    }>(`(() => {
+    d.evaluate<LanguageView>(`(() => {
       const select = ${LANGUAGE};
       return {
         lang: document.documentElement.lang,
@@ -128,7 +123,7 @@ export async function languageScenario(d: Driver): Promise<void> {
     })()`);
 
   const header = () =>
-    d.evaluate<{ nav: string[]; labels: string[] }>(`(() => ({
+    d.evaluate<LanguageVisit["bar"]>(`(() => ({
       nav: ${NAV}.map(b => b.textContent.trim()).filter(Boolean),
       labels: [...document.querySelectorAll('header [aria-label]')].map(b => b.getAttribute('aria-label')),
     }))()`);
@@ -172,11 +167,7 @@ export async function languageScenario(d: Driver): Promise<void> {
     // A closed select takes a typed name as a choice: "De" is Deutsch, "Es" Español, and
     // System default goes by its own name in the language shown.
     const typed = name ?? (await d.evaluate<string>(`${LANGUAGE}.options[0].textContent`));
-
-    for (const char of typed.slice(0, 2)) {
-      await d.send("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char });
-      await d.send("Input.dispatchKeyEvent", { type: "keyUp", key: char });
-    }
+    await typeAhead(d, typed.slice(0, 2));
   };
 
   const visits: Record<string, LanguageVisit> = {};
@@ -334,9 +325,6 @@ const texts = (selector: string) =>
 const labels = (selector: string) =>
   `[...document.querySelectorAll(${JSON.stringify(selector)})].map(e => e.getAttribute('aria-label'))`;
 
-const byText = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
-
 /** Plays a channel from global search, by the keyboard, and waits for Watch. */
 async function watchFromSearch(d: Driver, locale: Locale, name: string) {
   await d.click(
@@ -384,20 +372,7 @@ async function liveTv(d: Driver, locale: Locale) {
   // More opens from the keyboard, Space on its focused button, and Down walks its rows.
   const moreButton = `document.querySelector('[data-view=watch] button[aria-label=${JSON.stringify(translate(locale, "More"))}]')`;
   await d.evaluate(`${moreButton}.focus()`);
-  d.action("Press Space on More");
-  await d.send("Input.dispatchKeyEvent", {
-    type: "keyDown",
-    key: " ",
-    code: "Space",
-    windowsVirtualKeyCode: 32,
-    text: " ",
-  });
-  await d.send("Input.dispatchKeyEvent", {
-    type: "keyUp",
-    key: " ",
-    code: "Space",
-    windowsVirtualKeyCode: 32,
-  });
+  await d.key(" ", 32);
   const channelUp = translate(locale, "Channel up");
   await d.wait(() =>
     d.exists(`document.querySelector('[data-item][aria-label=${JSON.stringify(channelUp)}]')`),
@@ -481,20 +456,7 @@ async function liveTv(d: Driver, locale: Locale) {
     `The message is in its place in ${locale}`,
     open,
   );
-  d.action("Press Enter on the cross");
-  await d.send("Input.dispatchKeyEvent", {
-    type: "keyDown",
-    key: "Enter",
-    code: "Enter",
-    windowsVirtualKeyCode: 13,
-    text: "\r",
-  });
-  await d.send("Input.dispatchKeyEvent", {
-    type: "keyUp",
-    key: "Enter",
-    code: "Enter",
-    windowsVirtualKeyCode: 13,
-  });
+  await d.key("Enter", 13);
 
   const closedState = {
     message: await message(),
@@ -735,22 +697,10 @@ async function downloads(d: Driver, locale: Locale) {
  * resize the window, so the page's size is set instead.
  */
 async function smallestWindow(d: Driver) {
-  d.action("Size the page as the smallest window, 960 × 600");
-  await d.send("Emulation.setDeviceMetricsOverride", {
-    width: 960,
-    height: 600,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  await d.wait(() => d.evaluate<boolean>("innerWidth === 960 && innerHeight === 600"));
+  await size(d, 960, 600);
   d.observed["viewport"] = await d.evaluate<{ width: number; height: number }>(
     "({ width: innerWidth, height: innerHeight })",
   );
-}
-
-function expect(condition: boolean, what: string, seen?: Json): asserts condition {
-  if (!condition)
-    throw new Error(`Expected: ${what}${seen ? `, saw ${JSON.stringify(seen)}` : ""}`);
 }
 
 async function homeControls(d: Driver, locale: Locale) {

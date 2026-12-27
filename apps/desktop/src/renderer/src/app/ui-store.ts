@@ -286,8 +286,6 @@ interface UiState {
   /** What Settings > Subscriptions opens on, once; null leaves its list as it is. */
   readonly subscription: SubscriptionTarget | null;
   readonly settingsTarget: SettingsControl | null;
-  /** Settings opens on Online subtitles, once, rather than at its top. */
-  readonly onlineSubtitles: boolean;
   /** The list the guide and Watch's channel list show. */
   readonly list: ChannelList;
   readonly updateDialog: UpdateDialog | null;
@@ -315,7 +313,6 @@ export const useUi = create<UiState>(() => ({
   settings: null,
   subscription: null,
   settingsTarget: null,
-  onlineSubtitles: false,
   list: { kind: "all" },
   updateDialog: null,
   updateReminder: null,
@@ -420,7 +417,6 @@ export function openOnlineSubtitleSettings(): void {
   useUi.setState({
     settings: "subtitles",
     settingsTarget: "online-subtitles",
-    onlineSubtitles: true,
     searchOpen: false,
   });
 }
@@ -640,7 +636,6 @@ export function resetForProfile(): void {
     settings: null,
     subscription: null,
     settingsTarget: null,
-    onlineSubtitles: false,
     searchFrom: "",
   });
 }

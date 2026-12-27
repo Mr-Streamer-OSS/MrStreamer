@@ -115,7 +115,7 @@ export function createTimestampShift(advanceMs: number, initial?: InitialShiftPi
         const flags = (data[pStart + 7]! >> 6) & 0x03;
         const headerLen = data[pStart + 8]!;
 
-        if (flags === 2 && headerLen >= 5 && pStart + 14 <= packetEnd) {
+        if (flags === 2 && headerLen >= 5) {
           const copy = ensureCopy();
           write33(copy, pStart + 9, read33(copy, pStart + 9) + ticks, 0x2);
         } else if (flags === 3 && headerLen >= 10 && pStart + 19 <= packetEnd) {

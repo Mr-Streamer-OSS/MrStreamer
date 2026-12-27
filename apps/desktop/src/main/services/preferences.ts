@@ -96,7 +96,6 @@ async function readStored(path: string): Promise<Stored | null> {
 
   if (
     parsed instanceof type.errors ||
-    data === null ||
     !type.keywords.object.root.allows(data) ||
     Array.isArray(data)
   )

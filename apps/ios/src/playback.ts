@@ -513,7 +513,6 @@ interface Resource {
   sequence: number;
   timeControl: Extract<PlaybackObservation, { kind: "state" }>["timeControl"] | null;
   retired: boolean;
-  detach: ReturnType<VideoPlayer["detachObservedAsync"]> | null;
   settlement: Promise<void> | null;
   session: FormatSession | null;
   tracks: ObservedTrackSnapshot | null;
@@ -527,7 +526,6 @@ interface Resource {
   confirmedSound: string | null | undefined;
   subtitleSound: string | null | undefined;
   selections: Promise<void>;
-  viaSession: boolean;
   observed: Source["observed"] | null;
   admit: Source["admit"] | null;
   facts: ObservedFileTracks | null;
@@ -571,12 +569,7 @@ export function playbackReaders(key: string): readonly Promise<void>[] {
 }
 
 function stands(resource: Resource): boolean {
-  return (
-    current?.resource === resource &&
-    !resource.retired &&
-    !resource.controller.signal.aborted &&
-    resource.sourceStands()
-  );
+  return current?.resource === resource && !resource.retired && resource.sourceStands();
 }
 
 onSignedIn(() => {
@@ -627,10 +620,12 @@ function retire(resource: Resource) {
 
   if (!resource.submitted) giveBack(resource);
   const { tv } = resource;
+
   // A TV's stream never reached the player here: its readers are the relay's.
-  resource.detach = tv
+  const detach = tv
     ? null
     : Promise.resolve().then(() => player().detachObservedAsync(resource.id));
+
   resource.settlement = (async () => {
     if (tv) {
       await resource.opening;
@@ -638,7 +633,7 @@ function retire(resource: Resource) {
       await tv.loaded?.stop();
       await tv.relay?.revoke();
     } else {
-      const receipt = await resource.detach;
+      const receipt = await detach;
 
       if (
         receipt?.kind !== "detached" ||
@@ -781,17 +776,19 @@ async function acquireBeforeLookup(resource: Resource, subscriptionId: string) {
 function report(): Promise<Saved> {
   const save = current?.options.progress;
   const duration = streamLength();
+  const time = streamTime();
 
   if (
     !current?.loaded ||
     current.item.live ||
     !save ||
-    !(duration > 0 && Number.isFinite(duration))
+    !(duration > 0 && Number.isFinite(duration)) ||
+    !Number.isFinite(time)
   ) {
     return saving.then(() => KEPT);
   }
 
-  const position = Math.min(streamTime(), duration);
+  const position = Math.min(time, duration);
   saving = saving.then(async (): Promise<Saved> => {
     try {
       await save(position, duration);
@@ -1141,7 +1138,7 @@ function onSnapshot(resource: Resource) {
 
   if (tracks.revision > resource.factsRevision) {
     resource.factsRevision = tracks.revision;
-    const facts = resource.observed && !resource.viaSession ? observedFileTracks(tracks) : null;
+    const facts = resource.observed && !resource.session ? observedFileTracks(tracks) : null;
 
     if (
       facts &&
@@ -1356,8 +1353,6 @@ function schedule(resource: Resource, group: Group) {
       }
 
       await readbackAfterRequest(resource);
-
-      if (!stands(resource) || state.op !== op) return;
     } catch {
       // A refused bridge call changes no authority, hold or accepted preference.
     } finally {
@@ -1421,8 +1416,6 @@ function chooseManually(resource: Resource, revision: number, selection: Observe
       };
       tryConfirm(resource, group);
       await readbackAfterRequest(resource);
-
-      if (!stands(resource) || state.op !== op) return;
     } catch {
       // Rejection never confirms a pick.
     } finally {
@@ -1782,7 +1775,6 @@ function makeResource(choice: Choice, epoch: Epoch, automatic: boolean): Resourc
     sequence: 0,
     timeControl: null,
     retired: false,
-    detach: null,
     settlement: null,
     session: null,
     tracks: null,
@@ -1795,7 +1787,6 @@ function makeResource(choice: Choice, epoch: Epoch, automatic: boolean): Resourc
     confirmedSound: undefined,
     subtitleSound: undefined,
     selections: Promise.resolve(),
-    viaSession: false,
     observed: null,
     admit: null,
     facts: null,
@@ -1917,7 +1908,6 @@ async function runAttempt(owned: NonNullable<typeof current>, resource: Resource
       if (opened.kind === "session") {
         const { session } = opened;
         resource.session = session;
-        resource.viaSession = true;
         void session.failed.then((failure) => {
           if (stands(resource)) fail({ kind: "format", failure });
         });
@@ -2031,7 +2021,6 @@ async function attachTv(owned: NonNullable<typeof current>, resource: Resource, 
 
       if (opened.kind === "session") {
         resource.session = opened.session;
-        resource.viaSession = true;
         void opened.session.failed.then((failure) => {
           if (stands(resource)) fail({ kind: "format", failure });
         });

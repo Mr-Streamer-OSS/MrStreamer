@@ -23,25 +23,15 @@ export const en = {
   "A channel can't be its own fallback.": "A channel can't be its own fallback.",
   "This channel can't keep more fallback channels, counting those you can't see now.":
     "This channel can't keep more fallback channels, counting those you can't see now.",
-  "Kids · allowed titles only": "Kids · allowed titles only",
   "Manage profiles": "Manage profiles",
   PIN: "PIN",
   Switch: "Switch",
-  "Enter the PIN to switch to {name}.": "Enter the PIN to switch to {name}.",
-  "Enter the PIN to add {name}.": "Enter the PIN to add {name}.",
-  "Enter the PIN to delete {name}.": "Enter the PIN to delete {name}.",
   "Enter the PIN to manage profiles.": "Enter the PIN to manage profiles.",
   Unlock: "Unlock",
-  "Kids profiles": "Kids profiles",
-  "Kids profile: {name}": "Kids profile: {name}",
-  "{count} approved": { one: "{count} approved", other: "{count} approved" },
-  "Add a profile first, then make it a kids profile.":
-    "Add a profile first, then make it a kids profile.",
   "What {name} can open": "What {name} can open",
   "Search channels, movies and series": "Search channels, movies and series",
   "Approved online": "Approved online",
   None: "None",
-  "Set a PIN": "Set a PIN",
   "Change PIN": "Change PIN",
   "New PIN": "New PIN",
   "Confirm PIN": "Confirm PIN",
@@ -74,7 +64,6 @@ export const en = {
   Default: "Default",
   Profiles: "Profiles",
   "Profile: {name}": "Profile: {name}",
-  "Profile name": "Profile name",
   "New profile": "New profile",
   "Adding…": "Adding…",
   "Switching…": "Switching…",
@@ -82,10 +71,6 @@ export const en = {
   "Delete {name}": "Delete {name}",
   "Retry deleting {name}": "Retry deleting {name}",
   "Deleting didn't finish": "Deleting didn't finish",
-  "Delete {name}? Their lists, progress and settings go. Recordings and downloads stay.":
-    "Delete {name}? Their lists, progress and settings go. Recordings and downloads stay.",
-  "Recordings and downloads are shared. Lists, progress and favourites stay with each profile.":
-    "Recordings and downloads are shared. Lists, progress and favourites stay with each profile.",
   "Update to {version}": "Update to {version}",
   "You have {version}": "You have {version}",
   "Find a setting": "Find a setting",
@@ -133,7 +118,6 @@ export const en = {
   "Channel filters": "Channel filters",
   "Back to topics": "Back to topics",
 
-  Customize: "Customize",
   "Customize Home": "Customize Home",
   Rows: "Rows",
   Recommendations: "Recommendations",
@@ -187,7 +171,6 @@ export const en = {
   "This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.":
     "This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.",
   "Where titles stream comes from {justWatch}.": "Where titles stream comes from {justWatch}.",
-  App: "App",
   "Interface language": "Interface language",
   "System default ({language})": "System default ({language})",
   "Channel categories": "Channel categories",
@@ -854,10 +837,7 @@ export const en = {
     other: "Tracks read from {count} current files on this device. Filtering opens no files.",
   },
   "{shown} of {total}": "{shown} of {total}",
-  "{count} files": { one: "{count} file", other: "{count} files" },
   Any: "Any",
-  "More: {choice}": "More: {choice}",
-  "More…": "More…",
   "No titles match these filters.": "No titles match these filters.",
   "Verified tracks come from files played on this device. Filtering opens no files.":
     "Verified tracks come from files played on this device. Filtering opens no files.",
@@ -1337,7 +1317,6 @@ export const en = {
   "Save diagnostics": "Save diagnostics",
   "Playlist exceeds the {size} MiB mapping limit.":
     "Playlist exceeds the {size} MiB mapping limit.",
-  // Downloads.
   "Nothing downloaded yet. Download a movie or an episode from its details.":
     "Nothing downloaded yet. Download a movie or an episode from its details.",
   "File missing": "File missing",
@@ -1401,7 +1380,6 @@ export const en = {
   "Waiting while {subscription} plays": "Waiting while {subscription} plays",
   Starting: "Starting",
   "{received} of {size}": "{received} of {size}",
-  "started again": "started again",
   "started again, the file changed": "started again, the file changed",
   "The file is no longer on this computer.": "The file is no longer on this computer.",
   "Download missing": "Download missing",
@@ -1436,7 +1414,6 @@ export const en = {
   "Resume download of {title}": "Resume download of {title}",
   // The close button on a playback error.
   "Close message": "Close message",
-  // Whole-series downloads.
   "Downloading {percent}": "Downloading {percent}",
   "{done} of {count}": "{done} of {count}",
   "{done} of {total} · {count} failed": {
@@ -1498,7 +1475,6 @@ export const en = {
   },
   "No channels yet.": "No channels yet.",
   "{list}, in the order to save": "{list}, in the order to save",
-  // Programme reminders.
   "{channel} · now": "{channel} · now",
   "{channel} · started {time} ago": "{channel} · started {time} ago",
   "Remind me": "Remind me",
@@ -1844,7 +1820,6 @@ export const en = {
     one: "{count} programme so far",
     other: "{count} programmes so far",
   },
-  // Live rewind.
   "Live rewind": "Live rewind",
   Live: "Live",
   "{time} behind live": "{time} behind live",
@@ -1854,7 +1829,6 @@ export const en = {
     "Paused moment expired. Play resumes from {time}.",
   "Rewind plays here only": "Rewind plays here only",
   "This stream can't rewind": "This stream can't rewind",
-  // Recording rules.
   "Follow programme": "Follow programme",
   "Follow {title}": "Follow {title}",
   "Every match": "Every match",
@@ -1876,7 +1850,6 @@ export const en = {
   "Turn on rule": "Turn on rule",
   "Stop following": "Stop following",
   "{count} more": { one: "{count} more", other: "{count} more" },
-  // Recording priority.
   Priority: "Priority",
   "Priority {priority}": "Priority {priority}",
   "The only rule": "The only rule",
@@ -1908,7 +1881,6 @@ export const en = {
   "The recording rule limit was reached.": "The recording rule limit was reached.",
   "A rule sets this schedule. Change the rule instead.":
     "A rule sets this schedule. Change the rule instead.",
-  // Smart collections and discovery rules
   "rules.source": "Source",
   Genre: "Genre",
   Year: "Year",
@@ -1980,7 +1952,6 @@ export const en = {
     "Titles appear here when your sources add them.",
   "Couldn't refresh your sources. Showing matches from {time}.":
     "Couldn't refresh your sources. Showing matches from {time}.",
-  // Multiview.
   Multiview: "Multiview",
   "Add channel": "Add channel",
   "In view": "In view",

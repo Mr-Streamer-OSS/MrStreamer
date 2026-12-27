@@ -15,7 +15,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { menuSurface } from "../../components/ui/menu.ts";
 import { cn } from "../../lib/utils.ts";
 import { noteItems } from "./notes.ts";
-import { useUpdates, waitText } from "./use-updates.ts";
+import { showUpdateSettings, useUpdates, waitText } from "./use-updates.ts";
 import { SaveFeedback } from "../settings/SaveFeedback.tsx";
 
 /** How many lines of the notes the panel and the reminder show before pointing to Settings. */
@@ -238,13 +238,7 @@ function UpdatePanel({ status }: { status: UpdateStatus }) {
         )}
         <button
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() =>
-            useUi.setState({
-              settings: "updates",
-              settingsTarget: "update-check",
-              updateDialog: null,
-            })
-          }
+          onClick={showUpdateSettings}
           className="ml-auto text-[0.8125rem] text-muted-foreground hover:text-white"
         >
           {t("Release notes")} ›

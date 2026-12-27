@@ -195,7 +195,6 @@ const Row = memo(function Row({ reminder }: { reminder: Reminder }) {
         </Pressable>
         <Pressable
           accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
           onPress={() => void cancel(reminder)}
           style={({ pressed }) => [styles.cross, pressed && styles.pressed]}
           testID={`reminder-${reminder.id}-cancel`}

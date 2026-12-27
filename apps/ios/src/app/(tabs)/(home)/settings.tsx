@@ -64,13 +64,8 @@ import { ChannelLogo, colors, TextButton } from "../../../ui.tsx";
 const PRIVACY_POLICY = "https://mrstreamer.app/privacy";
 
 /**
- * Settings as one list: the interface language first, then the providers, each a row with Add
- * provider and Guides, the XMLTV guides added apart from theirs, under them, then Downloads, a
- * row with what they take that opens them, Media policies, Subtitles, TMDB with the viewer's key
- * and how it answers, Privacy with its policy in the browser and Diagnostics, and About with
- * Licences. TMDB's terms ask for its logo and notice, as the desktop's Settings show them. It
- * opens on whichever tab's top bar asked for it, and what it opens goes on that tab too. All of
- * it, its title too, shows in the interface language, and again at once in the one chosen here.
+ * Settings opens on whichever tab's top bar asked for it, and what it pushes stays on that tab.
+ * TMDB's terms require its logo and notice, as on desktop.
  */
 export default function Settings() {
   const roster = useRoster();

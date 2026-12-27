@@ -31,7 +31,6 @@ const elsewhere = new Set([
   // Files in Electron's tree.
   "docs/maintainers/licences.md docs/development/build-instructions-gn.md",
   "docs/maintainers/licences.md patches/ffmpeg",
-  "docs/maintainers/licences.md patches/ffmpeg/link_with_loader_path.patch",
 ]);
 
 /** The document's folder and every folder above it, ending at the root. */

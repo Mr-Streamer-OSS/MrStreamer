@@ -490,7 +490,7 @@ try {
         sharedAudioHash &&
         (sharedAudioHash !== audioHash ||
           programmeEdges?.first !== edges.first ||
-          programmeEdges?.last !== edges.last)
+          programmeEdges.last !== edges.last)
       ) {
         throw new Error("Renditions do not mux identical shared AAC access units/timestamps");
       }

@@ -1,9 +1,6 @@
 import { catalogue } from "./catalogue.ts";
 
-/**
- * Live's copy, the iOS Live and status catalogues' English and Dutch for the same messages, on
- * core language state until the mobile language facade is merged.
- */
+/** Live's copy, iOS's English and Dutch for the same messages. */
 export const t = catalogue(
   {
     Reminders: "Reminders",

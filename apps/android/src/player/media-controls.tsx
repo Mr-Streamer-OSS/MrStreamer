@@ -71,7 +71,9 @@ export function MediaRow({
       {now.live ? null : (
         <TextControl
           icon="speed"
-          label={now.speed === 1 ? t("Speed") : t("Speed {speed}×", { speed: times(now.speed) })}
+          label={
+            now.speed === 1 ? t("Speed") : t("Speed {speed}×", { speed: formatNumber(now.speed) })
+          }
           onPress={() => onOpen("speed")}
         />
       )}
@@ -318,7 +320,7 @@ function Rows({
             role="radio"
             icon={now.speed === speed ? "check" : undefined}
             selected={now.speed === speed}
-            label={`${times(speed)}×`}
+            label={`${formatNumber(speed)}×`}
             onPress={choose(() => player.media.speed(speed))}
           />
         ))}
@@ -507,11 +509,6 @@ function playable(tracks: readonly Track[], type: Track["type"]) {
 /** The track of `type` the player reports playing, if it plays one this phone decodes. */
 function selected(now: Playing, type: Track["type"]) {
   return now.tracks.find((track) => track.type === type && track.selected && track.supported);
-}
-
-/** "1.25" for 1.25, "1,25" in Dutch. */
-function times(speed: number) {
-  return formatNumber(speed);
 }
 
 /**

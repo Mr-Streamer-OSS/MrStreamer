@@ -1,7 +1,7 @@
 import type { CollectionId, CollectionSort, Title } from "@mrstreamer/contracts/ondemand";
 import type { TitleFilters } from "@mrstreamer/contracts/title-filters";
 import { collectionSort, type Collections } from "@mrstreamer/core/ondemand/collections";
-import { filterOptions, filterTitles, type FilterFiles } from "@mrstreamer/core/ondemand/filters";
+import { filterCounts, filterTitles, type FilterFiles } from "@mrstreamer/core/ondemand/filters";
 
 /** Collection choices live for this route's session, never in saved preferences. */
 export interface BrowseChoices {
@@ -65,38 +65,12 @@ function buildCollection(
   const eligible = (version: Title["versions"][number]) =>
     id !== "4k" || version.tags.some((tag) => tag === "4K" || tag === "UHD");
 
-  const options = filterOptions(
-    id === "4k"
-      ? titles.map((title) => ({ ...title, versions: title.versions.filter(eligible) }))
-      : titles,
-    files,
-  );
-
-  const matching = (filters: BrowseChoices["filters"]) =>
-    filterTitles(titles, filters, files, eligible);
-
-  const value = {
-    titles: matching(choices.filters),
+  return {
+    titles: filterTitles(titles, choices.filters, files, eligible),
     total: titles.length,
     sort: choices.sort ?? collectionSort(id),
-    qualities: options.qualities.map((value) => ({
-      value,
-      count: matching({ ...choices.filters, quality: value }).length,
-    })),
-    languages: options.languages.map((value) => ({
-      value,
-      count: matching({ ...choices.filters, language: value }).length,
-    })),
-    /** Languages of tracks found in a file, with how many titles have one that matches. */
-    verified: options.verified.map((value) => ({
-      value,
-      count: matching({ ...choices.filters, verified: value }).length,
-    })),
-    /** Listed files whose tracks were found, not titles or episodes. */
-    files: options.files,
+    ...filterCounts(titles, choices.filters, files, eligible),
   };
-
-  return value;
 }
 
 export type BrowsedCollection = ReturnType<typeof buildCollection>;

@@ -4,7 +4,6 @@
 import { type } from "arktype";
 import { lazy } from "./lazy.ts";
 
-/** The id of the Default profile. */
 export const DEFAULT_PROFILE_ID = "default";
 
 /** The profile whose viewing the app shows now. */

@@ -38,7 +38,7 @@ export function rowPlays(
 export function searchChannelRows(
   groups: readonly LiveSearchGroup[],
   expanded: ReadonlySet<string>,
-  matches: Readonly<Record<string, ListingMatch>> = {},
+  matches: Readonly<Record<string, ListingMatch>>,
 ): readonly SearchChannelRow[] {
   return groups.flatMap((group) => {
     const channel = group.copies.find((copy) => matches[ownedKey(copy)]) ?? group.copies[0]!;

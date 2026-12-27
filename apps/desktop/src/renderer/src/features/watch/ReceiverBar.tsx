@@ -27,10 +27,10 @@ import { failureLine } from "./problems.ts";
 const HEIGHT = "3.5rem";
 
 /**
- * Whether the bar shows: a receiver is connected, or was until its connection broke. While it
- * does, `--receiver-bar` is its height, which pages and sheets leave free at their foot.
+ * Keeps `--receiver-bar` set to the bar's height while a receiver is connected (or lost), which
+ * pages and sheets leave free at their foot.
  */
-export function useReceiverBar(): boolean {
+export function useReceiverBar(): void {
   const shows = useOutput(
     (state) => state.status.output.kind === "receiver" || state.status.output.kind === "lost",
   );
@@ -38,8 +38,6 @@ export function useReceiverBar(): boolean {
   useEffect(() => {
     document.documentElement.style.setProperty("--receiver-bar", shows ? HEIGHT : "0px");
   }, [shows]);
-
-  return shows;
 }
 
 /** Opens the playing title's view again, over whatever page or sheet shows. */

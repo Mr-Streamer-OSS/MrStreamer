@@ -321,12 +321,9 @@ function ChannelMap({
   useEffect(() => {
     if (!wanted) return;
     const controller = new AbortController();
-    guide
-      .preview(channelKey, wanted, { signal: controller.signal })
-      .catch(() => "failed" as const)
-      .then((read) => {
-        if (!controller.signal.aborted) setAnswered({ id: wanted, read });
-      });
+    guide.preview(channelKey, wanted, { signal: controller.signal }).then((read) => {
+      if (!controller.signal.aborted) setAnswered({ id: wanted, read });
+    });
 
     return () => controller.abort();
   }, [channelKey, wanted, revision]);

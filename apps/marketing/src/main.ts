@@ -1,14 +1,7 @@
 import type { Json } from "../../../packages/contracts/src/json.ts";
-// Every page runs website analytics (analytics.ts). Home moves; download and about keep release
-// links current:
-// - Each part comes in once as it scrolls into view. Nothing runs while the page sits still.
-//   styles.css holds the keyframes and switches them off for reduced motion.
-// - The five tricks light the row in the middle of the screen; the screens become tabs. Without
-//   scripts every trick is lit and every screen shows.
-// - One request for the update feed points the download and about pages' links at a stable
-//   release published since the site was built (downloads.ts). Home links /download and holds no
-//   installer, so it doesn't ask. Without an answer the built links stand.
-// - A link into a document page's collapsed section opens that section.
+// Every page runs website analytics (analytics.ts); the rest runs only where its markup exists.
+// styles.css holds the keyframes and switches them off for reduced motion.
+// Without scripts the screenshots show and the built links stand.
 import { startSiteAnalytics, type SiteCapture } from "./analytics.ts";
 import { FEED, showFeedDownloads } from "./downloads.ts";
 

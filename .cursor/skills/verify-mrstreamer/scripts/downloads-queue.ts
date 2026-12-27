@@ -17,23 +17,26 @@ import type { preflight } from "./control.ts";
 // either build resolves no host but loopback. Proof stays in `.local/verification/`.
 import { createHash } from "node:crypto";
 import { access, readFile, readdir, stat } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "../../../../apps/desktop/test/e2e/app.ts";
 import { fixture } from "../../../../apps/desktop/test/fake-provider.ts";
 import { SOURCE_LOCALE } from "../../../../packages/contracts/src/language.ts";
 import { setLanguage, t } from "../../../../packages/core/src/i18n.ts";
-import { now, ownedRun, type BaseDriver, type Run } from "./downloads-run.ts";
+import {
+  connectFixture,
+  inRow,
+  now,
+  openDownloads,
+  ownedRun,
+  pictureServer,
+  row,
+  type BaseDriver,
+  type Run,
+} from "./downloads-run.ts";
+import { byText } from "./helpers.ts";
+import { poster } from "./journey.ts";
 import { injectedFailure } from "./session.ts";
-
-/** A download as main lists it to the window: read as an observation, never changed. */
-interface Listed {
-  readonly id: string;
-  readonly status: { readonly kind: string; readonly received?: number };
-  readonly progress: { readonly position: number } | null;
-  readonly title: { readonly kind: string; readonly id: string };
-}
 
 /** Window driving for this scenario; observations read the DOM or main's list. */
 const driver = (page: Page, base: BaseDriver) => {
@@ -43,11 +46,6 @@ const driver = (page: Page, base: BaseDriver) => {
         return { time: v?.currentTime ?? 0, width: v?.videoWidth ?? 0, paused: v?.paused ?? true,
           title: !!document.querySelector('[data-view=title]') };
       })()`);
-
-  const listed = () =>
-    page.evaluate<Listed[]>(
-      "window.mrStreamer.invoke('downloads.list').then(r => r.ok ? r.value.items : [])",
-    );
 
   /** The download rows in the order the page draws them. */
   const rows = () =>
@@ -61,7 +59,7 @@ const driver = (page: Page, base: BaseDriver) => {
       "document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.trim() ?? null",
     );
 
-  return { ...base, video, listed, rows, focused };
+  return { ...base, video, rows, focused };
 };
 
 type Driver = ReturnType<typeof driver>;
@@ -82,18 +80,6 @@ export async function runDownloadsQueue(
     abort,
   }: Run<Driver>) => {
     const ownedProvider = provider;
-
-    const button = (selector: string, words: string) =>
-      `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(words)})`;
-
-    const poster = (words: string) =>
-      `[...document.querySelectorAll('button[title]')].find(b => b.title.includes(${JSON.stringify(words)}))`;
-
-    const row = (id: string) => `document.querySelector('[data-download="${id}"]')`;
-
-    const inRow = (id: string, words: string) =>
-      `[...(${row(id)})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim() === ${JSON.stringify(words)})`;
-
     const hold = (id: string) => `(${row(id)})?.querySelector('[data-hold]')`;
     const arrow = (id: string, by: -1 | 1) => `(${row(id)})?.querySelector('[data-move="${by}"]')`;
 
@@ -105,13 +91,6 @@ export async function runDownloadsQueue(
 
     const statusOf = async (d: Driver, id: string) =>
       (await d.listed()).find((item) => item.id === id)?.status;
-
-    const openDownloads = async (d: Driver) => {
-      await d.click("Open Downloads", button("header button", t("Downloads")));
-      await d.wait(() =>
-        d.exists(`document.querySelector('h1')?.textContent === ${JSON.stringify(t("Downloads"))}`),
-      );
-    };
 
     const movies = ownedProvider.titles.movies;
 
@@ -159,30 +138,17 @@ export async function runDownloadsQueue(
     ownedProvider.stallMovieFile(second.id, 30_000, 120_000);
     ownedProvider.stallMovieFile(third.id, 30_000, 120_000);
     const online = await start("online", { kind: "candidate" });
-    await online.wait(() =>
-      online.page.evaluate<boolean>("document.querySelectorAll('form input').length >= 3"),
-    );
-
-    for (const [index, value] of [ownedProvider.url, "demo", "demo"].entries()) {
-      await online.click(
-        `Fill Connect field ${index + 1}`,
-        `document.querySelectorAll('form input')[${index}]`,
-      );
-      await online.page.send("Input.insertText", { text: value });
-    }
-
-    await online.click("Submit Connect", "document.querySelector('form button[type=submit]')");
-    await online.wait(() => online.exists("document.querySelector('header')"));
+    await connectFixture(online, ownedProvider.url);
     injectedFailure("downloads-queue");
 
     const queue = async (movie: { readonly name: string }, words: string, until: string) => {
-      await online.click("Open Movies", button("header button", t("Movies")));
-      await online.click("Open All movies", button("nav button", t("All movies")));
+      await online.click("Open Movies", byText("header button", t("Movies")));
+      await online.click("Open All movies", byText("nav button", t("All movies")));
       await online.click(
         `Open ${words}`,
         poster(movie.name.replace(/^TEST \| /, "").replace(/ \(.*$/, "")),
       );
-      await online.click(`Download ${words}`, button('[role="dialog"] button', t("Download")));
+      await online.click(`Download ${words}`, byText('[role="dialog"] button', t("Download")));
       await online.wait(async () => (await online.text('[role="dialog"]')).includes(until), 60_000);
       await online.key("Escape", 27);
     };
@@ -276,17 +242,17 @@ export async function runDownloadsQueue(
 
     // 4. Pause all with the pointer: the transfer stops too, the heading offers Resume all, and
     // the top bar on another page says Paused, quietly.
-    await online.click("Pause all", button("button", t("Pause all")));
+    await online.click("Pause all", byText("button", t("Pause all")));
     await online.wait(async () => {
       const now = await statuses(online);
 
       return [a, b, c].every((id) => now[id]?.kind === "paused") && now[d]?.kind === "failed";
     });
     await online.wait(async () => ownedProvider.activeStreams() === 0, 5000);
-    await online.wait(() => online.exists(button("button", t("Resume all"))));
+    await online.wait(() => online.exists(byText("button", t("Resume all"))));
     observed["allPaused"] = { statuses: await statuses(online), rows: await online.rows() };
     await online.capture("all-paused");
-    await online.click("Open Movies", button("header button", t("Movies")));
+    await online.click("Open Movies", byText("header button", t("Movies")));
     await online.wait(
       async () =>
         (await online.page.evaluate<string | null>(`(${notice()})?.textContent.trim() ?? null`)) ===
@@ -304,12 +270,12 @@ export async function runDownloadsQueue(
     // playback, while the paused ones stay paused, and only one file is sent at a time.
     await online.click("Resume the one moved first", hold(c));
     await online.wait(async () => (await statusOf(online, c))?.received === 30_000);
-    await online.click("Open Movies", button("header button", t("Movies")));
-    await online.click("Open All movies", button("nav button", t("All movies")));
+    await online.click("Open Movies", byText("header button", t("Movies")));
+    await online.click("Open All movies", byText("nav button", t("All movies")));
     await online.click("Open the index-at-the-end movie", poster("Index at the end"));
     await online.click(
       "Play it from the same subscription",
-      button('[role="dialog"] button', t("Play")),
+      byText('[role="dialog"] button', t("Play")),
     );
     await online.wait(async () => {
       const v = await online.video();
@@ -533,20 +499,4 @@ export async function runDownloadsQueue(
     },
     steps,
   );
-}
-
-/** Answers every path with the same small picture, as an artwork CDN would. */
-export async function pictureServer(): Promise<Server> {
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk2PH/PwAFTgKWx2D3tQAAAABJRU5ErkJggg==",
-    "base64",
-  );
-
-  const server = createServer((_request, response) =>
-    response.writeHead(200, { "Content-Type": "image/png" }).end(png),
-  );
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-
-  return server;
 }

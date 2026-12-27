@@ -28,14 +28,11 @@ export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 export type Speed = (typeof SPEEDS)[number];
 
-/** Global media policies. Native track and Live variant consumers apply these on a later item. */
+/** Global media policies. */
 interface MediaPreferences {
   /** null keeps the device's language, including languages outside the offered choices. */
   readonly titleLanguage: TitleLanguage | null;
-  /**
-   * Follow-title targets effective title language; original targets originalLanguage.
-   * The later consumer falls back to the native playable default when unavailable.
-   */
+  /** Follow-title targets effective title language; original targets originalLanguage. */
   readonly audio: Audio;
   /** Forced-only needs actual native track facts, never provider name hints. */
   readonly subtitles: Subtitles;

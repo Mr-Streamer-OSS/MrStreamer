@@ -331,18 +331,10 @@ function searchStatus(
 let kept = "";
 
 /**
- * Search, over the tab it opened from, which stays as it was under it: movies, series
- * and live channels by name, and the guide's programmes on now or later by title, matched as the
- * desktop's search matches words, titles by any of their names, TMDB's translations included, the
- * best first. Movies and series show 20 each, and
- * each has its own Show more for the next 20, or the few left, until every match shows; new text
- * starts both at 20 again. It comes down a little as it fades in, or only fades under Reduce
- * Motion, with the keyboard up. Cancel or a swipe back closes it onto that screen. A title closes
- * it and opens its details in Movies or Series; a channel closes it and plays in Watch, which
- * closes onto that screen too. A programme opens its detail inside Search, over the results, whose
- * Back shows them again as they were, scrolled where they were. Searching, and what hasn't loaded
- * or failed, is the status line at the bottom, above the keyboard, or at the top of the results
- * where the bottom has too little room for a line of it.
+ * Search over the tab it opened from: movies, series, live channels and current/upcoming
+ * programmes, matched as desktop search matches words (titles across all names including TMDB
+ * translations), best first. Movies and series page by 20 per kind and reset to 20 on new text.
+ * A programme opens its detail inside Search, whose Back restores the results as they were.
  */
 export default function Search() {
   // The status line's words are made here, so a new language makes them again; the query, the
@@ -472,22 +464,19 @@ export default function Search() {
         ) ?? detail.found)
       : null;
 
-  const showMore = useCallback(
-    (section: Found) => {
-      if (!section.more) return;
-      const { kind } = section.more;
+  const showMore = (section: Found) => {
+    if (!section.more) return;
+    const { kind } = section.more;
 
-      if (!(kind === "movie" ? movies : series).current()) return;
-      setAsked((current) => ({
-        query: searched,
-        limits: {
-          ...(current.query === searched ? current.limits : firstPage(searched).limits),
-          [kind]: section.data.length + PAGE,
-        },
-      }));
-    },
-    [searched, movies, series],
-  );
+    if (!(kind === "movie" ? movies : series).current()) return;
+    setAsked((current) => ({
+      query: searched,
+      limits: {
+        ...(current.query === searched ? current.limits : firstPage(searched).limits),
+        [kind]: section.data.length + PAGE,
+      },
+    }));
+  };
 
   const change = useCallback((text: string) => {
     if (session.current.closed || text === input.current) return;

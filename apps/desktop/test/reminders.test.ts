@@ -10,6 +10,7 @@ import { Guide } from "@mrstreamer/core/guide/service";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it, vi } from "vitest";
+import { readReminders } from "../src/main/platform/reminders-file.ts";
 import { mainLayer } from "../src/main/runtime.ts";
 import { Library } from "../src/main/services/library.ts";
 import { Settings } from "../src/main/services/preferences.ts";
@@ -863,4 +864,30 @@ describe("programme reminders", () => {
       }
     },
   );
+
+  it("handles missing, array, null, and malformed subscriptions in reminders.json", async () => {
+    const dir = await tempDir();
+    const path = join(dir, "reminders.json");
+
+    for (const payload of [
+      { version: 1 },
+      { version: 1, subscriptions: [] },
+      { version: 1, subscriptions: [[{ kind: "later" }]] },
+    ]) {
+      await writeFile(path, JSON.stringify(payload));
+      expect(await readReminders(path)).toEqual({
+        kind: "read",
+        file: { reminders: [], unread: new Map() },
+      });
+    }
+
+    for (const payload of [
+      { version: 1, subscriptions: null },
+      { version: 1, subscriptions: ["x"] },
+      { version: 1, subscriptions: { sub: "bad" } },
+    ]) {
+      await writeFile(path, JSON.stringify(payload));
+      expect(await readReminders(path)).toEqual({ kind: "refused", reason: "unreadable" });
+    }
+  });
 });

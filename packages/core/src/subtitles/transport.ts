@@ -13,9 +13,9 @@ export interface PesPacket {
 
 /**
  * Feed it a transport stream in chunks of any size; it returns each PES packet once the next one
- * on its PID starts, and the rest with `end`. Packets of `skip` PIDs are not gathered.
+ * on its PID starts, and the rest with `end`.
  */
-export function pesReader(skip: (pid: number) => boolean = () => false) {
+export function pesReader() {
   let carry = new Uint8Array(0);
   const open = new Map<number, Uint8Array[]>();
 
@@ -58,7 +58,7 @@ export function pesReader(skip: (pid: number) => boolean = () => false) {
         const packet = data.subarray(offset, offset + PACKET);
         const pid = ((packet[1]! & 0x1f) << 8) | packet[2]!;
 
-        if (pid < 0x20 || pid === 0x1fff || skip(pid)) continue;
+        if (pid < 0x20 || pid === 0x1fff) continue;
         const adaptation = (packet[3]! >> 4) & 0x03;
 
         if (adaptation === 0 || adaptation === 2) continue;

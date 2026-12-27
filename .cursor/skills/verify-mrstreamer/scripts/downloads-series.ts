@@ -26,21 +26,25 @@ import type { Page } from "../../../../apps/desktop/test/e2e/app.ts";
 import { SOURCE_LOCALE } from "../../../../packages/contracts/src/language.ts";
 import { setLanguage, t } from "../../../../packages/core/src/i18n.ts";
 import { episodeLabel } from "../../../../packages/core/src/ondemand/names.ts";
-import { pictureServer } from "./downloads-queue.ts";
-import { ownedRun, readLines, type BaseDriver, type Run } from "./downloads-run.ts";
+import {
+  connectFixture,
+  during,
+  inRow,
+  labelled,
+  openDownloads,
+  ownedRun,
+  pictureServer,
+  removeSubscription,
+  type BaseDriver,
+  type NetworkObservation,
+  type Run,
+} from "./downloads-run.ts";
+import { byText, replaceText } from "./helpers.ts";
+import { poster } from "./journey.ts";
 import { injectedFailure } from "./session.ts";
 
 /** The next-episode delay the run saves through Settings: short, yet long enough to act in. */
 const DELAY = 4;
-
-/** A download as main lists it to the window: read as an observation, never changed. */
-interface Listed {
-  readonly id: string;
-  readonly title: { readonly kind: string; readonly id: string };
-  readonly status: { readonly kind: string };
-  readonly progress: { readonly position: number; readonly duration: number } | null;
-  readonly series?: string | null;
-}
 
 /** Window driving for this scenario; observations read the DOM or main's list. */
 const driver = (page: Page, base: BaseDriver) => {
@@ -59,12 +63,7 @@ const driver = (page: Page, base: BaseDriver) => {
           title: document.querySelector('[data-view=title]')?.innerText ?? null };
       })()`);
 
-  const listed = () =>
-    page.evaluate<Listed[]>(
-      "window.mrStreamer.invoke('downloads.list').then(r => r.ok ? r.value.items : [])",
-    );
-
-  return { ...base, video, listed };
+  return { ...base, video };
 };
 
 type Driver = ReturnType<typeof driver>;
@@ -92,17 +91,6 @@ export async function runDownloadsSeries(
     windowRequests,
   }: Run<Driver>) => {
     const ownedProvider = provider;
-
-    const button = (selector: string, words: string) =>
-      `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(words)})`;
-
-    const labelled = (label: string) =>
-      `document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)})`;
-
-    const row = (id: string) => `document.querySelector('[data-download="${id}"]')`;
-
-    const inRow = (id: string, words: string) =>
-      `[...(${row(id)})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim() === ${JSON.stringify(words)})`;
 
     const formats = ownedProvider.titles.series.find((each) => each.name === "TEST | Formats (NL)");
 
@@ -144,16 +132,9 @@ export async function runDownloadsSeries(
           : { copy: child.dataset.download ?? null, text: child.innerText });
       })()`);
 
-    const openDownloads = async (d: Driver) => {
-      await d.click("Open Downloads", button("header button", t("Downloads")));
-      await d.wait(() =>
-        d.exists(`document.querySelector('h1')?.textContent === ${JSON.stringify(t("Downloads"))}`),
-      );
-    };
-
     const openSettings = async (d: Driver) => {
       await d.key(",", 188, process.platform === "darwin" ? 4 : 2);
-      await d.click("Open Playback settings", button("nav button", t("Playback")));
+      await d.click("Open Playback settings", byText("nav button", t("Playback")));
       await d.wait(() => d.exists(labelled(t("Next episode delay"))));
     };
 
@@ -164,7 +145,7 @@ export async function runDownloadsSeries(
       if (await d.exists(labelled(t("Next episode delay"))))
         await d.click(
           "Close Settings with Back",
-          button('[data-view="settings"] header button', t("Back")),
+          byText('[data-view="settings"] header button', t("Back")),
         );
       await d.wait(async () => !(await d.exists(labelled(t("Next episode delay")))));
     };
@@ -212,62 +193,16 @@ export async function runDownloadsSeries(
       await d.wait(async () => (await d.video()).title === null);
     };
 
-    /** What main and the window asked of the network between two moments, but the proxy's own. */
-    const during = (from: number, until: number, requestsFrom: number) => {
-      const local = (url: string) =>
-        /^(mrstreamer:|data:|blob:|file:|devtools:|http:\/\/127\.0\.0\.1:\d+\/(title|source)\/)/.test(
-          url,
-        );
-
-      const main = readLines(networkLog).filter(
-        (line) => line.at >= from && line.at <= until && line.kind !== "ipc",
-      );
-
-      const seen = windowRequests.slice(requestsFrom).filter((request) => request.at <= until);
-
-      return {
-        main,
-        window: seen.filter((request) => !local(request.url)),
-        windowRequests: seen.length,
-      };
-    };
-
     // 1. Online: connect, save a short delay, and download S1 E2, S1 E3 and S2 E2 of the Dutch
     // version from its rows. S2 E2 is held by the provider when the earlier build follows.
     const online = await start("online", { kind: "candidate" });
-    await online.wait(() =>
-      online.page.evaluate<boolean>("document.querySelectorAll('form input').length >= 3"),
-    );
-
-    for (const [index, value] of [ownedProvider.url, "demo", "demo"].entries()) {
-      await online.click(
-        `Fill Connect field ${index + 1}`,
-        `document.querySelectorAll('form input')[${index}]`,
-      );
-      await online.page.send("Input.insertText", { text: value });
-    }
-
-    await online.click("Submit Connect", "document.querySelector('form button[type=submit]')");
-    await online.wait(() => online.exists("document.querySelector('header')"));
+    await connectFixture(online, ownedProvider.url);
     injectedFailure("downloads-series");
     await openSettings(online);
     const delayField = labelled(t("Next episode delay"));
     await online.click(`Edit the delay to ${DELAY}`, delayField);
     await online.wait(() => online.exists(`document.activeElement === ${delayField}`));
-    await online.page.send("Input.dispatchKeyEvent", {
-      type: "rawKeyDown",
-      key: "a",
-      windowsVirtualKeyCode: 65,
-      modifiers: process.platform === "darwin" ? 4 : 2,
-      commands: ["selectAll"],
-    });
-    await online.page.send("Input.dispatchKeyEvent", {
-      type: "keyUp",
-      key: "a",
-      windowsVirtualKeyCode: 65,
-      modifiers: process.platform === "darwin" ? 4 : 2,
-    });
-    await online.page.send("Input.insertText", { text: String(DELAY) });
+    await replaceText(online.page.send, String(DELAY));
     await online.key("Enter", 13);
     await online.wait(() =>
       online.page.evaluate<boolean>(
@@ -275,12 +210,9 @@ export async function runDownloadsSeries(
       ),
     );
     await closeSettings(online);
-    await online.click("Open Series", button("header button", t("Series")));
-    await online.click("Open All series", button("nav button", t("All series")));
-    await online.click(
-      "Open the Formats series",
-      `[...document.querySelectorAll('button[title]')].find(b => b.title.includes('Formats'))`,
-    );
+    await online.click("Open Series", byText("header button", t("Series")));
+    await online.click("Open All series", byText("nav button", t("All series")));
+    await online.click("Open the Formats series", poster("Formats"));
     // Automatic prefers the English version, which has one season: the viewer picks the Dutch one.
     await online.click(
       "Open its versions",
@@ -308,14 +240,14 @@ export async function runDownloadsSeries(
         60_000,
       );
 
-    await online.click("Open season 1", button("[role=dialog] button", "Season 1"));
+    await online.click("Open season 1", byText("[role=dialog] button", "Season 1"));
     await downloadEpisode(1, 2);
     await downloadEpisode(1, 3);
     await downloaded(1, 2);
     await downloaded(1, 3);
 
     if (previous) ownedProvider.stallEpisodeFile(fileOf(2, 2).id, 30_000, 120_000);
-    await online.click("Open season 2", button("[role=dialog] button", "Season 2"));
+    await online.click("Open season 2", byText("[role=dialog] button", "Season 2"));
     await downloadEpisode(2, 2);
 
     if (previous)
@@ -364,12 +296,9 @@ export async function runDownloadsSeries(
           ((await older.listed()).find((item) => item.id === ids.s1e2)?.progress?.position ?? 0) >
           0,
       );
-      await older.click("Open Series", button("header button", t("Series")));
-      await older.click("Open All series", button("nav button", t("All series")));
-      await older.click(
-        "Open the Formats series",
-        `[...document.querySelectorAll('button[title]')].find(b => b.title.includes('Formats'))`,
-      );
+      await older.click("Open Series", byText("header button", t("Series")));
+      await older.click("Open All series", byText("nav button", t("All series")));
+      await older.click("Open the Formats series", poster("Formats"));
       await older.click(
         "Open its versions",
         `document.querySelector('[role=dialog] button[aria-label=${JSON.stringify(t("Versions"))}]')`,
@@ -379,7 +308,7 @@ export async function runDownloadsSeries(
         `[...document.querySelectorAll('[role=menuitemradio]')].find(e => e.getAttribute('aria-label')?.includes('Formats (NL)'))`,
       );
       // Earlier builds show the provider's Dutch name for season 1.
-      await older.click("Open season 1", button("[role=dialog] button", "Seizoen 1"));
+      await older.click("Open season 1", byText("[role=dialog] button", "Seizoen 1"));
       await older.click(
         "Download S1 E1 in the earlier build",
         labelled(t("Download {title}", { title: episodeLabel(1, 1) })),
@@ -462,7 +391,7 @@ export async function runDownloadsSeries(
         `Autoplay off still counted down or moved on: ${JSON.stringify(autoplayOff)}`,
       );
     await stopped.capture("autoplay-off-offers-next");
-    await stopped.click("Next episode", button("[data-view=title] button", t("Next episode")));
+    await stopped.click("Next episode", byText("[data-view=title] button", t("Next episode")));
     await playing(stopped, episodeLabel(1, 3));
     await stopped.capture("next-copy-from-button");
     await leave(stopped);
@@ -492,38 +421,7 @@ export async function runDownloadsSeries(
     await leave(stopped);
 
     // Remove the subscription through Settings: its copies stay.
-    await stopped.click("Open Settings", labelled(t("Settings")));
-    await stopped.click("Open Subscriptions", button("nav button", t("Subscriptions")));
-    const subscriptionRow = `[...document.querySelectorAll('li')].find(r => r.querySelector('button')?.textContent.includes(' · '))`;
-
-    for (let attempt = 1; ; attempt++) {
-      await stopped.click(
-        `Open the subscription (attempt ${attempt})`,
-        `(${subscriptionRow})?.querySelector('button')`,
-      );
-
-      const opened = await stopped
-        .wait(() => stopped.exists(`(${subscriptionRow})?.querySelector('[role=region]')`), 3000)
-        .then(
-          () => true,
-          () => false,
-        );
-
-      if (opened) break;
-
-      if (attempt === 3) throw new Error("The subscription's row didn't open.");
-    }
-
-    const [removeBefore, removeAfter] = t("Remove {name}", { name: "\n" }).split("\n");
-    await stopped.click(
-      "Ask to remove it",
-      `[...(${subscriptionRow})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim().startsWith(${JSON.stringify(removeBefore?.trim() ?? "")}) && b.textContent.trim().endsWith(${JSON.stringify(removeAfter?.trim() ?? "")}))`,
-    );
-    await stopped.click(
-      "Confirm removal",
-      `[...(${subscriptionRow})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim() === ${JSON.stringify(t("Remove"))})`,
-    );
-    await stopped.wait(() => stopped.exists("document.querySelector('form input')"), 30_000);
+    await removeSubscription(stopped);
     await quit("provider stopped");
 
     // 4. With no subscription saved: the countdown opens the next copy, which stops at S2 E1, not
@@ -531,7 +429,7 @@ export async function runDownloadsSeries(
     // file removed during the countdown stops it. Neither main nor the window reaches beyond the
     // app's loopback proxy meanwhile.
     const alone = await start("no subscription", { kind: "candidate" });
-    await alone.click("Open Downloads from Connect", button("button", t("Downloads")));
+    await alone.click("Open Downloads from Connect", byText("button", t("Downloads")));
     await alone.wait(async () => (await alone.listed()).length === (previous ? 4 : 3));
     await alone.wait(async () =>
       (await alone.text("[data-series]")).includes(t("Subscription removed, copy kept")),
@@ -571,13 +469,13 @@ export async function runDownloadsSeries(
     )
       throw new Error(`Something played past the gap: ${JSON.stringify(stoppedAtGap)}`);
     await alone.capture("stopped-at-gap");
-    await alone.click("Back from the end", button("[data-view=title] button", t("Back")));
+    await alone.click("Back from the end", byText("[data-view=title] button", t("Back")));
     await alone.wait(async () => (await alone.video()).title === null);
 
     await watch(alone, ids.s1e2, "Watch S1 E2, to cancel its countdown");
     await seekEnd(alone);
     await alone.wait(async () => (await remaining(alone)) !== null);
-    await alone.click("Cancel the countdown", button("[data-view=title] button", t("Cancel")));
+    await alone.click("Cancel the countdown", byText("[data-view=title] button", t("Cancel")));
     await delay((DELAY + 2) * 1000, undefined, { signal: abort.signal });
 
     const cancelled = {
@@ -598,7 +496,7 @@ export async function runDownloadsSeries(
     await alone.capture("countdown-cancelled");
     await alone.click(
       "Next episode after Cancel",
-      button("[data-view=title] button", t("Next episode")),
+      byText("[data-view=title] button", t("Next episode")),
     );
     await playing(alone, episodeLabel(1, 3));
     await leave(alone);
@@ -722,7 +620,7 @@ export async function runDownloadsSeries(
     unlock();
     await alone.click(
       "Next episode once the lock went",
-      button("[data-view=title] button", t("Next episode")),
+      byText("[data-view=title] button", t("Next episode")),
     );
     await playing(alone, episodeLabel(1, 3));
     const keptAtEnd = (await standing(alone)).find((item) => item.id === ids.s1e2)?.progress;
@@ -759,7 +657,7 @@ export async function runDownloadsSeries(
     )
       throw new Error(`A missing next file moved off the copy: ${JSON.stringify(missingNext)}`);
     await alone.capture("next-file-gone");
-    await alone.click("Back from the end", button("[data-view=title] button", t("Back")));
+    await alone.click("Back from the end", byText("[data-view=title] button", t("Back")));
     await alone.wait(async () => (await alone.video()).title === null);
 
     if (legacy !== null) {
@@ -778,17 +676,23 @@ export async function runDownloadsSeries(
         throw new Error(`0.0.19's copy offered something next: ${JSON.stringify(legacyEnd)}`);
       await alone.capture("previous-copy-ends-alone");
       // Its end keeps the controls, the Position thumb holding the keyboard: Back leaves.
-      await alone.click("Back from 0.0.19's copy", button("[data-view=title] button", t("Back")));
+      await alone.click("Back from 0.0.19's copy", byText("[data-view=title] button", t("Back")));
       await alone.wait(async () => (await alone.video()).title === null);
     }
 
-    observed["offlinePlayback"] = during(offlineFrom, Date.now(), offlineRequests);
+    observed["offlinePlayback"] = during(
+      networkLog,
+      windowRequests,
+      offlineFrom,
+      Date.now(),
+      offlineRequests,
+    );
     observed["standaloneAfter"] = { standing: await standing(alone) };
     await quit("no subscription");
 
     // 5. A last start: progress and the gone file are as left, and the copies still play.
     const last = await start("restart", { kind: "candidate" });
-    await last.click("Open Downloads from Connect", button("button", t("Downloads")));
+    await last.click("Open Downloads from Connect", byText("button", t("Downloads")));
     await last.wait(async () => (await last.listed()).length === (previous ? 4 : 3));
     const restartFrom = Date.now();
     const restartRequests = windowRequests.length;
@@ -811,11 +715,17 @@ export async function runDownloadsSeries(
     await last.wait(async () => (await last.text()).includes(t("That was the last episode")));
     await last.capture("last-episode");
     await leave(last);
-    observed["restartPlayback"] = during(restartFrom, Date.now(), restartRequests);
+    observed["restartPlayback"] = during(
+      networkLog,
+      windowRequests,
+      restartFrom,
+      Date.now(),
+      restartRequests,
+    );
     await quit("restart");
 
     for (const name of ["offlinePlayback", "restartPlayback"]) {
-      const seen = observed[name] as ReturnType<typeof during>;
+      const seen = observed[name] as NetworkObservation;
 
       if (seen.main.length > 0 || seen.window.length > 0)
         throw new Error(`${name} reached beyond the app's loopback proxy: ${JSON.stringify(seen)}`);

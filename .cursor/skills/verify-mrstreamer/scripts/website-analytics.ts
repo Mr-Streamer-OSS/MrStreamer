@@ -1,24 +1,34 @@
 #!/usr/bin/env -S node
-import { isCallable } from "../../../../packages/contracts/src/callable.ts";
 import { type as arkType } from "arktype";
-import type { Json, JsonObject } from "../../../../packages/contracts/src/json.ts";
+import type { Json } from "../../../../packages/contracts/src/json.ts";
 // Website analytics in a production-configured build, against an isolated loopback capture.
 // The browser reaches the site's own route, mrstreamer.app/ingest, only through a loopback proxy
 // that hands it to a local TLS fixture with a certificate this run made; every other external
 // request is blocked. The fixture resolves each request through the routes the package gives
 // Vercel and records where Vercel would send it, without sending it on. Nothing reaches
 // mrstreamer.app or PostHog. Build first with the EU host and a verification key, as --help says.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
-import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { connect, type Page } from "../../../../apps/desktop/test/e2e/app.ts";
-import { electronExecutable, freePort, record, stop } from "./session.ts";
+import {
+  assertOwnedBrowser,
+  cdpSend,
+  electronExecutable,
+  freePort,
+  launch,
+  record,
+  saveFailureShot,
+  startPreview,
+  stop,
+  teardownWebsite,
+} from "./session.ts";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const marketing = join(root, "apps/marketing");
@@ -176,26 +186,7 @@ async function run() {
     ),
   );
 
-  const launch = (
-    binary: string,
-    args: string[],
-    cwd: string,
-    extra: Record<string, string> = {},
-  ) => {
-    const child = spawn(binary, args, {
-      cwd,
-      env: { ...env, ...extra },
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    child.on("error", (error) => logs.push(String(error)));
-
-    for (const stream of [child.stdout, child.stderr])
-      stream?.on("data", (chunk: Buffer) => logs.push(chunk.toString()));
-
-    return child;
-  };
+  const runChild = launch(logs, env);
 
   const wait = async (check: () => Promise<boolean> | boolean, what: string, tries = 100) => {
     for (let attempt = 0; attempt < tries; attempt++) {
@@ -292,19 +283,7 @@ async function run() {
 
     const serverPort = await freePort();
     const origin = `http://127.0.0.1:${serverPort}`;
-    server = launch(
-      process.execPath,
-      [
-        join(marketing, "node_modules/vite/bin/vite.js"),
-        "preview",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        String(serverPort),
-        "--strictPort",
-      ],
-      marketing,
-    );
+    server = startPreview(runChild, marketing, serverPort);
     await wait(
       async () => (await fetch(origin, { signal: AbortSignal.timeout(1000) })).ok,
       "preview",
@@ -342,8 +321,16 @@ app.on('window-all-closed', () => app.quit());
     );
     const browserPort = await freePort();
 
+    const live = () => {
+      if (!page) throw new Error("No page.");
+
+      return page;
+    };
+
+    const send = cdpSend(live);
+
     const open = async (start: string) => {
-      browser = launch(
+      browser = runChild(
         executable,
         [
           `--remote-debugging-port=${browserPort}`,
@@ -357,39 +344,20 @@ app.on('window-all-closed', () => app.quit());
         { VERIFY_START: start },
       );
       page = await connect(browserPort);
-      const live = page;
+      const livePage = page;
       await wait(
         () =>
-          live.evaluate<boolean>(
+          livePage.evaluate<boolean>(
             `location.origin === ${JSON.stringify(origin)} && document.readyState === 'complete'`,
           ),
         "page load",
       );
       await send("Page.enable");
-      const identity = await send("Browser.getBrowserCommandLine");
-      const args = record(identity) ? identity["arguments"] : undefined;
-
-      if (
-        !Array.isArray(args) ||
-        ![shell, `--user-data-dir=${profile}`, `--remote-debugging-port=${browserPort}`].every(
-          (arg) => args.includes(arg),
-        )
-      )
-        throw new Error("CDP belongs to another browser.");
-    };
-
-    const live = () => {
-      if (!page) throw new Error("No page.");
-
-      return page;
-    };
-
-    const send = async (method: string, params: Record<string, Json | undefined> = {}) => {
-      const reply = await live().send(method, params);
-
-      if (reply.error) throw new Error(`${method}: ${JSON.stringify(reply.error)}`);
-
-      return reply.result;
+      await assertOwnedBrowser(send, [
+        shell,
+        `--user-data-dir=${profile}`,
+        `--remote-debugging-port=${browserPort}`,
+      ]);
     };
 
     const evaluate = <T>(expression: string) => live().evaluate<T>(expression);
@@ -585,19 +553,11 @@ app.on('window-all-closed', () => app.quit());
         if (!c.raw.includes('"feature_section_viewed"')) return [];
         const body: Json = JSON.parse(c.raw);
 
-        if (
-          !(arkType.keywords.object.root.allows(body) && !isCallable(body)) ||
-          !("properties" in body)
-        )
-          return [undefined];
+        if (!record(body) || !("properties" in body)) return [undefined];
         const properties = body.properties;
 
         return [
-          arkType.keywords.object.root.allows(properties) &&
-          !isCallable(properties) &&
-          "feature_name" in properties
-            ? properties.feature_name
-            : undefined,
+          record(properties) && "feature_name" in properties ? properties.feature_name : undefined,
         ];
       });
 
@@ -1080,13 +1040,10 @@ app.on('window-all-closed', () => app.quit());
         throw new Error("A private query or fragment leaked.");
       const body: Json = JSON.parse(entry.raw);
 
-      const jsonObject = (value: Json | undefined): value is JsonObject =>
-        arkType.keywords.object.root.allows(value) && !isCallable(value) && !Array.isArray(value);
-
-      if (!jsonObject(body)) throw new Error("Malformed body.");
+      if (!record(body)) throw new Error("Malformed body.");
       const { api_key, event, distinct_id, properties, ...rest } = body;
 
-      if (!jsonObject(properties)) throw new Error("Malformed body.");
+      if (!record(properties)) throw new Error("Malformed body.");
 
       if (
         Object.keys(rest).length ||
@@ -1252,39 +1209,19 @@ app.on('window-all-closed', () => app.quit());
     ];
   } catch (error) {
     failure = error;
-
-    const image = await page
-      ?.send("Page.captureScreenshot", { format: "png" })
-      .catch(() => undefined);
-
-    if (record(image?.result) && arkType.keywords.string.root.allows(image.result["data"]))
-      await writeFile(join(evidence, "failure.png"), Buffer.from(image.result["data"], "base64"));
+    await saveFailureShot(page, evidence);
   } finally {
-    const errors: string[] = [];
+    const cleanup = await teardownWebsite({
+      browser,
+      server,
+      page,
+      scratch,
+      closeExtra: () => {
+        for (const owned of servers) owned.close();
+      },
+    });
 
-    for (const child of [browser, server]) {
-      if (!child) continue;
-
-      try {
-        await stop(child, child === browser ? page : undefined);
-      } catch (error) {
-        errors.push(String(error));
-      }
-    }
-
-    page?.close();
-
-    for (const owned of servers) owned.close();
-
-    const exited = (child: ChildProcess | undefined) =>
-      !child || child.exitCode !== null || child.signalCode !== null;
-
-    if (exited(browser) && exited(server))
-      await rm(scratch, { recursive: true, force: true, maxRetries: 5 }).catch((error) =>
-        errors.push(String(error)),
-      );
-
-    if (errors.length) failure ??= new Error(errors.join("\n"));
+    if (cleanup.errors.length) failure ??= new Error(cleanup.errors.join("\n"));
     await writeFile(join(evidence, "session.log"), logs.join(""));
     await writeFile(
       join(evidence, "proof.json"),
@@ -1294,15 +1231,7 @@ app.on('window-all-closed', () => app.quit());
           actions,
           observed,
           error: failure ? String(failure) : null,
-          cleanup: {
-            browserExited: exited(browser),
-            serverExited: exited(server),
-            scratchRemoved: await access(scratch).then(
-              () => false,
-              () => true,
-            ),
-            errors,
-          },
+          cleanup,
           limits: [
             "Production-configured local build; mrstreamer.app/ingest answered by a loopback fixture, never Vercel or PostHog",
             "The fixture resolves each request through the packaged Vercel routes; Vercel's own forwarding, including the visitor's IP address as x-forwarded-for, and PostHog's hash and proxy health check are not observed",

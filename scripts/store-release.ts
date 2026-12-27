@@ -9,18 +9,10 @@ import type { Json, JsonObject } from "../packages/contracts/src/json.ts";
 //   node scripts/store-release.ts release --version <0.0.5> --out <file> [--sha <commit>] [--run <id>] [--package]
 //   node scripts/store-release.ts verify --release <file> --dir <folder> [--sha256 <checksum>]
 //
-// - package: the release run's MSIX job checks the manifest it unpacked from the package it built
-//   against STORE_APP and STORE_NAME, and writes the record that travels with the package.
 // - gate: submitting needs the repository variable STORE_AUTOMATION_ENABLED to be "true", and every
 //   action needs the microsoft-store environment to exist for main alone. It runs before any job
 //   names that environment, because GitHub creates a missing one, unprotected, for the first job
 //   that does.
-// - release: the version must be a published stable release whose tag is on main. With --package
-//   it also names the release run whose artifact holds the package: the one given, or the newest
-//   that still has it.
-// - verify: the downloaded package must be that release's: its record, its checksum, and the
-//   identity and version in its own manifest. It adds the package to the file release wrote, with
-//   the name the manifest gives the app.
 //
 // Reads GitHub with gh, prints GitHub Actions outputs, and fails with the reason. The Store job
 // runs it with plain node and installs no packages, so it imports only node: modules and
@@ -69,9 +61,6 @@ export const STORE_ENVIRONMENT = "microsoft-store";
 const RELEASE_WORKFLOW = ".github/workflows/release.yml";
 
 const ACTIONS = ["preflight", "status", "submit"] as const;
-
-/** What the Store job can do: the first two only read. */
-export type StoreAction = (typeof ACTIONS)[number];
 
 /** A release as GitHub lists it under its tag. */
 export interface TaggedRelease {

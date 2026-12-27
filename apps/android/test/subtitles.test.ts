@@ -30,7 +30,6 @@ function setup() {
   const files = {
     read: vi.fn<() => SavedSubtitle | null>(() => saved),
     write: vi.fn(),
-    remove: vi.fn(),
   };
 
   const secrets = {
@@ -87,14 +86,11 @@ describe("Android subtitles", () => {
     await vi.waitFor(() => expect(s.model.state.get().title?.key).toBe("two"));
     expect(s.model.state.get().saved).toBeNull();
   });
-  it("keeps active text when the key or retained data is removed", async () => {
+  it("keeps active text when the key is removed", async () => {
     const s = setup();
     s.play();
     await vi.waitFor(() => expect(s.setSidecar).toHaveBeenCalledOnce());
     expect(await s.model.removeKey()).toBe(true);
-    expect(s.files.remove).not.toHaveBeenCalled();
-    expect(await s.model.removeRetained()).toBe(true);
-    expect(s.files.remove).toHaveBeenCalledWith("one");
     expect(s.text).not.toHaveBeenCalled();
     expect(s.setSidecar).toHaveBeenCalledOnce();
   });

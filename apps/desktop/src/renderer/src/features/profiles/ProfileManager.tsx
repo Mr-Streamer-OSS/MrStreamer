@@ -571,12 +571,7 @@ function Person({
       </div>
       {kids && (
         <div className="mt-6">
-          <Approvals
-            name={name}
-            approved={approved}
-            isApproved={(approval) => approved.some((each) => sameApproval(each, approval))}
-            onToggle={toggle}
-          />
+          <Approvals name={name} approved={approved} onToggle={toggle} />
           <p className="pt-4 text-muted-foreground">
             {t(
               "Each approval is one source. Approving a channel's HD stream doesn't approve its SD stream, another provider or a downloaded copy.",
@@ -684,12 +679,7 @@ function NewPerson({
               </p>
             )}
             <div className="mt-2 flex flex-wrap items-center gap-3">
-              <Button
-                type="submit"
-                size="sm"
-                variant="primary"
-                aria-busy={create.isPending || undefined}
-              >
+              <Button type="submit" size="sm" variant="primary">
                 {t("Retry")}
               </Button>
               <span className="text-muted-foreground">{describeProfileError(create.error)}</span>
@@ -907,8 +897,8 @@ function HouseholdPin({
 
 /**
  * Deleting a person, deliberately (A5): what goes with them and what stays, then Delete. A refused
- * deletion closes and the list shows the person as deleting with Retry, since main keeps the
- * tombstone.
+ * deletion stays open with the error; after closing it, the list shows the person as deleting with
+ * Retry, since main keeps the tombstone.
  */
 function DeleteDialog({
   profile,
@@ -977,12 +967,10 @@ function DeleteDialog({
 function Approvals({
   name,
   approved,
-  isApproved,
   onToggle,
 }: {
   name: string;
   approved: readonly KidsApproval[];
-  isApproved: (approval: KidsApproval) => boolean;
   onToggle: (approval: KidsApproval, on: boolean) => void;
 }) {
   const [text, setText] = useState("");
@@ -1027,7 +1015,7 @@ function Approvals({
       key={`${approval.kind}:${"subscriptionId" in approval ? approval.subscriptionId : ""}:${approval.id}`}
       label={label}
       detail={detail}
-      checked={isApproved(approval)}
+      checked={approved.some((each) => sameApproval(each, approval))}
       onChange={(on) => onToggle(approval, on)}
     />
   );

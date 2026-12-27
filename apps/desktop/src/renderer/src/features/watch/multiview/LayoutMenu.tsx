@@ -23,8 +23,6 @@ import { capacityQuery, closePane, SLOTS, useVanished, type MultiviewMenu } from
 
 type MultiviewLayout = NonNullable<Preferences["multiviewLayouts"]>[number];
 
-const NO_LAYOUTS: readonly MultiviewLayout[] = [];
-
 interface MenuProps {
   menu: MultiviewMenu | null;
   onMenu: (menu: MultiviewMenu | null) => void;
@@ -45,7 +43,7 @@ function usePaneChannels(): readonly OwnedId[] {
 function useLayouts() {
   const preferences = useQuery(queries.preferences());
   const channels = usePaneChannels();
-  const layouts = preferences.data?.multiviewLayouts ?? NO_LAYOUTS;
+  const layouts = preferences.data?.multiviewLayouts ?? [];
 
   const shown = layouts.find(
     (layout) =>
@@ -53,7 +51,7 @@ function useLayouts() {
       layout.channels.every((channel, index) => sameOwned(channel, channels[index])),
   );
 
-  return { preferences, layouts, channels, shown: shown ?? null };
+  return { preferences, layouts, channels, shown };
 }
 
 /** The bar's Layout picker and stream meter, while the multiview shows. */
@@ -301,7 +299,6 @@ export function SaveLayout({ menu, onMenu }: MenuProps) {
   const { preferences, layouts, channels, shown } = useLayouts();
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
-  const attempt = useRef(0);
   const field = useRef<HTMLInputElement>(null);
   const open = menu === "save-layout";
 
@@ -313,7 +310,6 @@ export function SaveLayout({ menu, onMenu }: MenuProps) {
     event.preventDefault();
 
     if (!typed || saving || channels.length < 2) return;
-    const mine = ++attempt.current;
     const layout = { name: typed, channels: [...channels] };
 
     const next = replaces
@@ -324,12 +320,11 @@ export function SaveLayout({ menu, onMenu }: MenuProps) {
 
     try {
       await updatePreferences({ multiviewLayouts: next }, client, profileOwner());
-
-      if (mine === attempt.current) onMenu(null);
+      onMenu(null);
     } catch {
-      if (mine === attempt.current) flash(t("Couldn't save. Try again."));
+      flash(t("Couldn't save. Try again."));
     } finally {
-      if (mine === attempt.current) setSaving(false);
+      setSaving(false);
     }
   };
 

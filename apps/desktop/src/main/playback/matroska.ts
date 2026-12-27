@@ -181,7 +181,7 @@ export async function readLayout(read: ReadFile): Promise<Layout | null> {
   const places = new Map<number, number>();
   let firstCluster: number | null = null;
 
-  for (let offset = base; firstCluster === null;) {
+  for (let offset = base; ;) {
     const at = await read(offset, HEADER_BYTES);
     const found = at && header(at, 0);
 

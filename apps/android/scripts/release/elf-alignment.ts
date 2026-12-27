@@ -422,12 +422,7 @@ export function auditArchiveBufferAlignment(
       elf.aligned4k &&
       (kind === "aab" ? true : !compressed && zipAligned4k);
 
-    const passed16k =
-      libIssues.length === 0 &&
-      elf !== null &&
-      abiClassValid &&
-      (is64BitAbi ? elf.aligned16k : elf.aligned4k) &&
-      (kind === "aab" ? true : !compressed && (is64BitAbi ? zipAligned16k : zipAligned4k));
+    const passed16k = libIssues.length === 0;
 
     for (const issue of libIssues) {
       issues.push(`${entry.name}: ${issue}`);

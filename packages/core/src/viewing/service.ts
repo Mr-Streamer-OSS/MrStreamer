@@ -15,26 +15,12 @@
 // record, so removing a subscription takes its entries out of the lists and nothing else, and
 // what another build wrote for one account still reads as it wrote it.
 //
-// A film's mark is kept by each version marked, and an episode's by its series and its numbers,
-// both apart from how far any file played (see ./marks.ts and ./episodes.ts). Which series that is,
-// and which versions of it a subscription lists, the lists say when the mark is made and each time
-// it is read: the UI names a version and never says what it belongs to. Where a marked series goes
-// on is worked out each time the record is read, from how it stands then and the episodes the
-// series listed when it was last marked, so it follows what a play saves afterwards and asks no
-// provider. When the app reads those episodes again for its own ends, it tells the record what they
-// are now.
+// Manual marks follow ./marks.ts and ./episodes.ts, and reading the record asks no provider.
 //
-// The app supplies five ports: which subscriptions are saved, the store, the lists kept in
-// preferences.json before the record, which the first start imports once, the catalogues'
-// channels, and what the lists and a series' details say of a series. The record keeps the
-// provider's stream ids, as builds before channels with several
-// streams did, and shows them by channel: a list holding two streams of one channel shows it once,
-// by the channel's id. Nothing stored is rewritten, so those builds still read every list. A new
-// order of the favourites is no exception: it is the same favourites, removed and added again.
-// Which streams are one favourite is the channels port's `favourite` where the app gives one, as
-// an app that remembers a channel's streams after its list drops some does; else the channel the
-// catalogue lists now. Starring, unstarring, showing and ordering favourites all go by that one
-// answer. Recent channels and watching go by the catalogue alone.
+// The record keeps the provider's stream ids, as builds before channels with several streams did,
+// and shows them by channel: a list holding two streams of one channel shows it once, by the
+// channel's id. Nothing stored is rewritten, so those builds still read every list. A new order of
+// the favourites is no exception: it is the same favourites, removed and added again.
 import type { ActiveProfile } from "@mrstreamer/contracts/profiles";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { seriesOf, type TitleRef } from "@mrstreamer/contracts/ondemand";
@@ -158,7 +144,10 @@ export class ViewingSeries extends Context.Service<
   {
     /** What a series version is as the lists have it now. Asks no provider. */
     readonly identity: (series: OwnedId) => Effect.Effect<SeriesIdentity, Failed>;
-    /** Current identities in input order, from one catalogue read. Older adapters use identity. */
+    /**
+     * Current identities in input order, from one catalogue read. Adapters without it are asked
+     * one by one through `identity`.
+     */
     readonly identities?: (
       series: readonly OwnedId[],
     ) => Effect.Effect<readonly SeriesIdentity[], Failed>;
@@ -178,7 +167,7 @@ export interface StoredViewing {
     readonly account: string;
     readonly progress: RawProgress;
   }[];
-  readonly recentTitles?: StoredViewing["continueWatching"];
+  readonly recentTitles: StoredViewing["continueWatching"];
   /**
    * For each marked series, its latest mark and where it goes on as its record stands (`goesOn`
    * in ./marks.ts), unless the series left Continue watching since. Most recent first.
@@ -222,7 +211,6 @@ export interface RawTitleFilter {
   readonly seriesIds?: readonly string[];
 }
 
-/** Where the events and the state they add up to are kept. */
 /** Immutable desktop owner; native/default callers keep the ordinary changes stream. */
 export class ViewingProfile extends Context.Service<ViewingProfile, ActiveProfile>()(
   "mrstreamer/ViewingProfile",
@@ -236,6 +224,7 @@ export class ViewingErasure extends Context.Service<
   }
 >()("mrstreamer/ViewingErasure") {}
 
+/** Where the events and the state they add up to are kept. */
 export class ViewingStore extends Context.Service<
   ViewingStore,
   {
@@ -861,7 +850,7 @@ function make() {
             return [{ series, kept: mark.series, at: mark.at, next }];
           })
           .slice(0, CONTINUE_OFFERED),
-        recentTitles: (stored.recentTitles ?? [])
+        recentTitles: stored.recentTitles
           .flatMap(({ account, progress }) => {
             const owner = found.ofAccount.get(account);
 
