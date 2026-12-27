@@ -51,6 +51,7 @@ import { Progress } from "../../components/Progress.tsx";
 import { Sheet } from "../../components/Sheet.tsx";
 import { Artwork } from "../../components/TitleArt.tsx";
 import { Button } from "../../components/ui/button.tsx";
+import { ReadFailure } from "../../components/ui/read-failure.tsx";
 import { appError, describeError } from "../../lib/errors.ts";
 import {
   queries,
@@ -301,18 +302,13 @@ export function DetailsView({
     <Sheet onClose={closeDetails} bar={bar} scroller={scroller}>
       {/* Inside the content's side padding and clear of Close, above whatever the sheet shows. */}
       {backError && (
-        <p
-          role="alert"
+        <ReadFailure
+          plain
           className="sticky top-0 z-10 border-b border-white/10 bg-black py-4 pr-16 pl-10 text-sm text-destructive"
+          onRetry={() => void backDetails()}
         >
           {t("Couldn't go back.")} {describeError(backError)}{" "}
-          <button
-            onClick={() => void backDetails()}
-            className="text-white underline underline-offset-4"
-          >
-            {t("Try again")}
-          </button>
-        </p>
+        </ReadFailure>
       )}
       {listed.error && (
         <p role="alert" className="py-6 pr-16 pl-10 text-sm text-destructive">
@@ -722,18 +718,16 @@ function MovieActions({
         <>
           <TitleMarkNotice marks={marking} className="mt-3" />
           {readError && (
-            <p role="alert" className="mt-3 text-sm text-destructive">
+            <ReadFailure
+              plain
+              className="mt-3 text-sm text-destructive"
+              onRetry={() => {
+                void filmMarks.refetch();
+                void progress.refetch();
+              }}
+            >
               {t("Couldn't read what you watched.")} {describeError(appError(readError))}{" "}
-              <button
-                onClick={() => {
-                  void filmMarks.refetch();
-                  void progress.refetch();
-                }}
-                className="text-white underline underline-offset-4"
-              >
-                {t("Try again")}
-              </button>
-            </p>
+            </ReadFailure>
           )}
         </>
       }
@@ -857,12 +851,9 @@ function SeriesActions({
         </div>
         <SaveError state={saving} />
         {error && (
-          <p role="alert" className="mt-6 text-[0.9375rem] text-destructive">
+          <ReadFailure plain className="mt-6 text-[0.9375rem] text-destructive" onRetry={retry}>
             {t("Couldn't read what you watched.")} {describeError(error)}{" "}
-            <button onClick={retry} className="text-white underline underline-offset-4">
-              {t("Try again")}
-            </button>
-          </p>
+          </ReadFailure>
         )}
       </div>
     );

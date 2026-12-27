@@ -2,7 +2,7 @@
 // its own text and the sentences that differ between them.
 import type { AppError } from "@mrstreamer/contracts/errors";
 import type { Download, DownloadFailure } from "@mrstreamer/contracts/downloads";
-import { formatBytes, formatPercent } from "../i18n.ts";
+import { formatBytes, percentOf } from "../i18n.ts";
 import { minutesLeft } from "../viewing/continue.ts";
 
 /** The messages without parameters that both apps' catalogues have for a download. */
@@ -77,7 +77,7 @@ export function downloadSentences(words: DownloadWords) {
           status.rate && status.rate > 0 ? (status.size - status.received) / status.rate : null;
 
         return [
-          formatPercent(Math.floor((status.received / status.size) * 100) / 100),
+          percentOf(status.received / status.size),
           amount(status.received, status.size),
           left !== null ? minutesLeft(Math.max(1, Math.round(left / 60))) : null,
           status.restarted ? words.restarted() : null,

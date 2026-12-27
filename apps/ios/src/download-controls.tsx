@@ -1,7 +1,7 @@
 import type { Download } from "@mrstreamer/contracts/downloads";
 import type { TitleRef } from "@mrstreamer/contracts/ondemand";
 import { downloadSentences } from "@mrstreamer/core/downloads/status";
-import { formatBytes, formatPercent } from "@mrstreamer/core/i18n";
+import { formatBytes, percentOf } from "@mrstreamer/core/i18n";
 import { episodeLabel } from "@mrstreamer/core/ondemand/names";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import {
@@ -88,8 +88,6 @@ export function transferred(download: Download): number | null {
 
   return status.kind === "transferring" && status.size ? status.received / status.size : null;
 }
-
-const percentOf = (done: number) => formatPercent(Math.floor(done * 100) / 100);
 
 /** The state in a word or two, as the details' facts and episode lines add it. */
 export function stateWord(download: Download): string {

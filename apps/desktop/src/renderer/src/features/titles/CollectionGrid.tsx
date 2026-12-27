@@ -7,7 +7,7 @@
 //   while pages arrive, the list is read again or the width changes, and closing what a poster
 //   opened gives the focus back to that title. The pointer only hovers; a poster it opens becomes
 //   the selection.
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, type QueryKey, type UseQueryOptions } from "@tanstack/react-query";
 import { usePresentationVisible } from "../../lib/presentation.ts";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import {
@@ -49,20 +49,22 @@ const POSTER_REM = 9;
 const GAP_REM = 1.25;
 
 /**
- * Which pages of the list `listKey` names to fetch: the first, and those the grid asked for
- * since. Another list starts again from its first. `load` asks for the pages around the positions
- * in view.
+ * The list `listKey` names, read a page at a time with `query`: its first page, and those the grid
+ * asked for since. Another list starts again from its first. `load` asks for the pages around the
+ * positions in view; `byPage` holds each page's answer once it is in.
  */
-export function usePages(listKey: string): {
-  readonly pages: readonly number[];
-  readonly load: (first: number, last: number) => void;
-} {
+export function usePages<A, K extends QueryKey>(
+  listKey: string,
+  query: (page: number) => UseQueryOptions<A, Error, A, K>,
+) {
   const [asked, setAsked] = useState<{ key: string; pages: ReadonlySet<number> }>(() => ({
     key: listKey,
     pages: FIRST_PAGE,
   }));
 
-  const pages = asked.key === listKey ? asked.pages : FIRST_PAGE;
+  const pages = [...(asked.key === listKey ? asked.pages : FIRST_PAGE)];
+  const loaded = useQueries({ queries: pages.map(query) });
+  const byPage = new Map(pages.map((page, index) => [page, loaded[index]?.data]));
 
   const load = useCallback(
     (first: number, last: number) => {
@@ -81,7 +83,7 @@ export function usePages(listKey: string): {
     [listKey],
   );
 
-  return { pages: [...pages], load };
+  return { loaded, byPage, load };
 }
 
 /**
@@ -96,19 +98,17 @@ export function useCollection(
   filters?: TitleFilters,
 ) {
   const visible = usePresentationVisible();
-  const { pages, load } = usePages(`${kind}:${id}:${sort ?? ""}:${JSON.stringify(filters ?? {})}`);
+  const listKey = `${kind}:${id}:${sort ?? ""}:${JSON.stringify(filters ?? {})}`;
 
-  const loaded = useQueries({
-    queries: pages.map((page) => ({
-      ...queries.collection(kind, id, sort, page * PAGE, PAGE, filters),
-      enabled: visible,
-    })),
-  });
+  const { loaded, byPage, load } = usePages(listKey, (page) => ({
+    ...queries.collection(kind, id, sort, page * PAGE, PAGE, filters),
+    enabled: visible,
+  }));
 
-  const byPage = new Map(pages.map((page, index) => [page, loaded[index]?.data]));
   const first = byPage.get(0);
 
   return {
+    listKey,
     name: first?.name ?? null,
     total: first ? first.total : null,
     unfiltered: first ? (first.unfiltered ?? first.total) : null,
@@ -149,7 +149,7 @@ export function CollectionGrid({
   kept?: KeptSpot;
 } & Partial<TitleFilterControls>) {
   const listed = useCollection(kind, id, sort, filters);
-  const listKey = `${kind}:${id}:${sort ?? ""}:${JSON.stringify(filters ?? {})}`;
+  const { listKey } = listed;
   const [mounted, setMounted] = useState<string | null>(null);
 
   if (listed.total !== null && listed.total > 0 && mounted !== listKey) setMounted(listKey);

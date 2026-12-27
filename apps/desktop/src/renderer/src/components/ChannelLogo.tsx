@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
+import { hueOf } from "@mrstreamer/core/artwork";
 import { cn } from "../lib/utils.ts";
 
 /**
@@ -57,13 +58,4 @@ export function initials(title: string): string {
   const [first = title, second] = words;
 
   return (second ? `${first[0] ?? ""}${second[0] ?? ""}` : first.slice(0, 2)).toUpperCase();
-}
-
-/** A stable hue for a name, used to tint tiles when there is no artwork. */
-export function hueOf(text: string): number {
-  let hash = 0;
-
-  for (const char of text) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) % 360;
-
-  return hash;
 }

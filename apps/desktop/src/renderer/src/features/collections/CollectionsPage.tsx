@@ -27,6 +27,7 @@ import { openDetails } from "../../app/ui-store.ts";
 import { PosterContent } from "../../components/TitleArt.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { menuItem, menuSurface } from "../../components/ui/menu.ts";
+import { ReadFailure } from "../../components/ui/read-failure.tsx";
 import { appError, describeError } from "../../lib/errors.ts";
 import { profileOwner } from "../../lib/ipc.ts";
 import { titlePrivacyGeneration } from "../../lib/preferences.ts";
@@ -158,12 +159,9 @@ function OwnedCollections({ kind, active }: { kind: TitleKind; active: boolean }
 /** Why a read failed, with Try again. Nothing is shown as empty in its place. */
 function Failure({ error, onRetry }: { error: Error; onRetry: () => void }) {
   return (
-    <p role="alert" className="px-3 text-[0.8125rem]">
+    <ReadFailure plain className="px-3 text-[0.8125rem]" onRetry={onRetry}>
       <span className="text-destructive">{describeError(appError(error))}</span>{" "}
-      <button onClick={onRetry} className="text-white underline underline-offset-4">
-        {t("Try again")}
-      </button>
-    </p>
+    </ReadFailure>
   );
 }
 
@@ -184,13 +182,10 @@ function Members({
     onApplied?: (change: CollectionChange) => void,
   ) => Promise<void>;
 }) {
-  const { pages, load } = usePages(id);
+  const { loaded, byPage, load } = usePages(id, (page) =>
+    collectionQueries.page(id, page * PAGE, PAGE),
+  );
 
-  const loaded = useQueries({
-    queries: pages.map((page) => collectionQueries.page(id, page * PAGE, PAGE)),
-  });
-
-  const byPage = new Map(pages.map((page, index) => [page, loaded[index]?.data]));
   const total = byPage.get(0)?.total ?? null;
   const error = loaded.find((each) => each.error)?.error ?? null;
 
@@ -379,19 +374,17 @@ function Members({
         notes={
           stale &&
           first && (
-            <p role="alert" className="text-[0.8125rem]">
+            <ReadFailure
+              plain
+              className="text-[0.8125rem]"
+              onRetry={() => loaded.forEach((each) => void each.refetch())}
+            >
               <span className="text-destructive">
                 {t("Couldn't refresh your sources. Showing matches from {time}.", {
                   time: formatDate(first.dataUpdatedAt, "time"),
                 })}
               </span>{" "}
-              <button
-                onClick={() => loaded.forEach((each) => void each.refetch())}
-                className="text-white underline underline-offset-4"
-              >
-                {t("Try again")}
-              </button>
-            </p>
+            </ReadFailure>
           )
         }
       >

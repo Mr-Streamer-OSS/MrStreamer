@@ -7,14 +7,16 @@ import { seriesOf, type Title, type TitleKind } from "@mrstreamer/contracts/onde
 import type { Recording } from "@mrstreamer/contracts/recordings";
 import type { Viewing } from "@mrstreamer/contracts/viewing";
 import { hasTitles, ownedId, ownedKey, sameOwned } from "@mrstreamer/contracts/subscription";
+import { hueOf } from "@mrstreamer/core/artwork";
 import { formatNumber, t } from "@mrstreamer/core/i18n";
 import { openDetails, openView, type ChannelList } from "../../app/ui-store.ts";
 import { CatalogueNotice, catalogueState } from "../../components/CatalogueNotice.tsx";
-import { ChannelLogo, hueOf } from "../../components/ChannelLogo.tsx";
+import { ChannelLogo } from "../../components/ChannelLogo.tsx";
 import { Progress } from "../../components/Progress.tsx";
 import { PosterTile, StillTile } from "../../components/TitleArt.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { WindowBar } from "../../components/WindowBar.tsx";
+import { ReadFailure } from "../../components/ui/read-failure.tsx";
 import { useNow } from "../../lib/clock.ts";
 import { usePresentationVisible } from "../../lib/presentation.ts";
 import { appError, describeError } from "../../lib/errors.ts";
@@ -348,26 +350,20 @@ function Home({ active, onHistory }: { active: boolean; onHistory: () => void })
           <p className="mt-3 text-sm text-destructive">{describeError(appError(removal.error))}</p>
         )}
         {viewingUnread && continuing.error && (
-          <p role="alert" className="mt-3 flex items-baseline gap-3 text-sm text-destructive">
+          <ReadFailure
+            className="mt-3 flex items-baseline gap-3 text-sm text-destructive"
+            onRetry={continuing.retry}
+          >
             {t("Couldn't read what you watched.")} {describeError(appError(continuing.error))}
-            <button
-              onClick={continuing.retry}
-              className="text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {t("Try again")}
-            </button>
-          </p>
+          </ReadFailure>
         )}
         {recordingsUnread && (
-          <p role="alert" className="mt-3 flex items-baseline gap-3 text-sm text-destructive">
+          <ReadFailure
+            className="mt-3 flex items-baseline gap-3 text-sm text-destructive"
+            onRetry={() => void recordingPlaces.refetch()}
+          >
             {t("Your place in some recordings couldn't be read.")}
-            <button
-              onClick={() => void recordingPlaces.refetch()}
-              className="text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {t("Try again")}
-            </button>
-          </p>
+          </ReadFailure>
         )}
       </div>
     ),
@@ -415,15 +411,12 @@ function Home({ active, onHistory }: { active: boolean; onHistory: () => void })
             )}
         </Section>
         {watchlistUnread && (
-          <p role="alert" className="mt-3 flex items-baseline gap-3 text-sm text-destructive">
+          <ReadFailure
+            className="mt-3 flex items-baseline gap-3 text-sm text-destructive"
+            onRetry={() => void watchlist.refetch()}
+          >
             {t("Watchlist couldn't be read.")} {describeError(appError(watchlist.error))}
-            <button
-              onClick={() => void watchlist.refetch()}
-              className="text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {t("Try again")}
-            </button>
-          </p>
+          </ReadFailure>
         )}
       </div>
     ),
@@ -582,15 +575,12 @@ function Home({ active, onHistory }: { active: boolean; onHistory: () => void })
       )}
       <div ref={grid} className="space-y-7 px-10 pt-2 pb-16">
         {viewingBanner && viewing.error && (
-          <p role="alert" className="flex items-baseline gap-3 text-sm text-destructive">
+          <ReadFailure
+            className="flex items-baseline gap-3 text-sm text-destructive"
+            onRetry={() => void viewing.refetch()}
+          >
             {t("Couldn't read what you watched.")} {describeError(appError(viewing.error))}
-            <button
-              onClick={() => void viewing.refetch()}
-              className="text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {t("Try again")}
-            </button>
-          </p>
+          </ReadFailure>
         )}
         {alerts.isError ? (
           <NewEpisodesError error={alerts.error} retry={() => void alerts.refetch()} />

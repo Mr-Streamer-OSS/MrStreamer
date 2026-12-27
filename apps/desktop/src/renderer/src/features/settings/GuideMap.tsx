@@ -13,7 +13,7 @@
 // is. The arrow keys move through either list; Enter goes from a channel to its guide channels,
 // and maps there.
 import { Dialog } from "@base-ui/react/dialog";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   useCallback,
@@ -77,15 +77,11 @@ export function GuideMap({
   const [text, setText] = useState("");
   const query = useDebounced(text.trim(), SEARCH_DELAY_MS);
   const listKey = `${subscriptionId}:${filter}:${query}`;
-  const { pages, load } = usePages(listKey);
 
-  const loaded = useQueries({
-    queries: pages.map((page) =>
-      queries.mapChannels(subscriptionId, filter, query, page * PAGE, PAGE),
-    ),
-  });
+  const { loaded, byPage, load } = usePages(listKey, (page) =>
+    queries.mapChannels(subscriptionId, filter, query, page * PAGE, PAGE),
+  );
 
-  const byPage = new Map(pages.map((page, index) => [page, loaded[index]?.data]));
   const first = byPage.get(0);
   const total = first?.total ?? 0;
   const channelAt = (index: number) => byPage.get(Math.floor(index / PAGE))?.channels[index % PAGE];
@@ -347,13 +343,11 @@ function Picker({
   const [text, setText] = useState(channel.listed ? channel.title : "");
   const query = useDebounced(text.trim(), SEARCH_DELAY_MS);
   const listKey = `${subscriptionId}:${query}`;
-  const { pages, load } = usePages(listKey);
 
-  const loaded = useQueries({
-    queries: pages.map((page) => queries.mapOptions(subscriptionId, query, page * PAGE, PAGE)),
-  });
+  const { loaded, byPage, load } = usePages(listKey, (page) =>
+    queries.mapOptions(subscriptionId, query, page * PAGE, PAGE),
+  );
 
-  const byPage = new Map(pages.map((page, index) => [page, loaded[index]?.data]));
   const first = byPage.get(0);
   const total = first?.total ?? 0;
   const failed = loaded.find((each) => each.error)?.error;

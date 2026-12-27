@@ -44,7 +44,6 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
-  type SyntheticEvent,
 } from "react";
 import {
   GUIDE_SCHEDULE,
@@ -67,7 +66,7 @@ import { matchRanges } from "@mrstreamer/core/text";
 import { t } from "@mrstreamer/core/i18n";
 import { ChannelLogo } from "../../components/ChannelLogo.tsx";
 import { Input } from "../../components/ui/input.tsx";
-import { menuSurface } from "../../components/ui/menu.ts";
+import { keep, menuSurface } from "../../components/ui/menu.ts";
 import { Tooltip } from "../../components/ui/tooltip.tsx";
 import { Progress } from "../../components/Progress.tsx";
 import { useNow } from "../../lib/clock.ts";
@@ -91,6 +90,7 @@ import { useVisibleListings } from "./lists.ts";
 import { rowPlays, searchQualities, type SearchChannelRow } from "./search-rows.ts";
 import type { RowPart } from "./reorder.ts";
 import { holds } from "./custom-lists.ts";
+import { RowMenu } from "./RowMenu.tsx";
 import { ListMenu, UnlistedRows, type UnlistedChannel } from "./CustomListControls.tsx";
 import { defined } from "@mrstreamer/core/defined";
 import { useKeptScroll, type KeptSpot } from "../../lib/use-kept-scroll.ts";
@@ -1269,8 +1269,6 @@ export function choiceFailure(cause: unknown): { readonly text: string; readonly
   }
 }
 
-const keep = (event: SyntheticEvent) => event.stopPropagation();
-
 /**
  * A row's options button and its popover. Its keys stay its own, so typing a name or a number
  * never jumps to a channel.
@@ -1285,98 +1283,42 @@ function ChannelOptions({
   shown: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const [engaged, setEngaged] = useState(false);
-  const [open, setOpen] = useState(false);
-  const opened = useRef(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
-
-  const changeOpen = (next: boolean) => {
-    if (opened.current === next) return;
-    opened.current = next;
-    setOpen(next);
-    onOpenChange(next);
-  };
-
-  useEffect(
-    () => () => {
-      if (opened.current) onOpenChange(false);
-    },
-    [onOpenChange],
-  );
-  useLayoutEffect(() => {
-    if (!engaged || !restoreFocus.current) return;
-    restoreFocus.current = false;
-    triggerRef.current?.focus({ preventScroll: true });
-  }, [engaged]);
-
   const label = t("Options for {name}", { name: channel.title });
 
-  const triggerClass = cn(
-    "grid size-8 place-items-center rounded-full text-muted-foreground outline-none hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-white/10 data-popup-open:text-white data-popup-open:opacity-100",
-    !shown && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-  );
-
-  if (!engaged) {
-    return (
-      <span onClick={keep} onKeyDown={keep}>
-        <button
-          type="button"
-          aria-label={label}
-          title={t("Channel options")}
-          aria-haspopup="dialog"
-          aria-expanded={false}
-          onMouseDown={(event) => event.preventDefault()}
-          onPointerEnter={(event) => {
-            if (document.activeElement !== event.currentTarget) setEngaged(true);
-          }}
-          onFocus={() => {
-            restoreFocus.current = true;
-            setEngaged(true);
-          }}
-          onClick={() => {
-            setEngaged(true);
-            changeOpen(true);
-          }}
-          className={triggerClass}
-        >
-          <SlidersHorizontal className="size-4" />
-        </button>
-      </span>
-    );
-  }
-
   return (
-    <span onClick={keep} onKeyDown={keep}>
-      <Popover.Root open={open} onOpenChange={changeOpen}>
-        <Popover.Trigger
-          ref={triggerRef}
-          aria-label={label}
-          title={t("Channel options")}
-          onMouseDown={(event) => event.preventDefault()}
-          className={triggerClass}
-        >
-          <SlidersHorizontal className="size-4" />
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-[60]">
-            <Popover.Popup
-              aria-label={label}
-              className={cn(
-                menuSurface,
-                "flex max-h-[min(70vh,var(--available-height))] w-[20rem] flex-col gap-3 overflow-y-auto p-3 text-[0.875rem] text-white",
-              )}
-              onKeyDown={keep}
-              onClick={keep}
-              onMouseDown={keep}
-            >
-              {/* A fresh draft each time it opens. */}
-              {open && <ChoicesForm channel={channel} onDone={() => changeOpen(false)} />}
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
-    </span>
+    <RowMenu
+      label={label}
+      title={t("Channel options")}
+      icon={SlidersHorizontal}
+      popup="dialog"
+      shown={shown}
+      onOpenChange={onOpenChange}
+    >
+      {(menu, trigger) => (
+        <Popover.Root {...menu}>
+          <Popover.Trigger {...trigger} />
+          <Popover.Portal>
+            <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-[60]">
+              <Popover.Popup
+                aria-label={label}
+                className={cn(
+                  menuSurface,
+                  "flex max-h-[min(70vh,var(--available-height))] w-[20rem] flex-col gap-3 overflow-y-auto p-3 text-[0.875rem] text-white",
+                )}
+                onKeyDown={keep}
+                onClick={keep}
+                onMouseDown={keep}
+              >
+                {/* A fresh draft each time it opens. */}
+                {menu.open && (
+                  <ChoicesForm channel={channel} onDone={() => menu.onOpenChange(false)} />
+                )}
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
+    </RowMenu>
   );
 }
 

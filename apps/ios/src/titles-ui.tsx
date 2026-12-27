@@ -1,4 +1,5 @@
 import type { Title } from "@mrstreamer/contracts/ondemand";
+import { hueOf, tmdbSized } from "@mrstreamer/core/artwork";
 import { memo, type ReactNode } from "react";
 import {
   FlatList,
@@ -23,20 +24,6 @@ import { colors } from "./ui.tsx";
 // one, or whose picture doesn't load, shows its name on a tint worked out from it, as the desktop
 // does.
 
-/** A hue from a name, the desktop's `hueOf`, so a title has the same tint everywhere. */
-function hueOf(text: string): number {
-  let hash = 0;
-
-  for (const char of text) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) % 360;
-
-  return hash;
-}
-
-/** TMDB's links at a width fit for the phone; any other link as it is. */
-function sized(url: string, width: 154 | 342 | 780): string {
-  return url.replace(/^(https?:\/\/image\.tmdb\.org\/t\/p\/)[^/]+\//, `$1w${width}/`);
-}
-
 /** A picture, or the name on a tint when there is none or it doesn't load; the tint while fetched. */
 export function Artwork({
   url,
@@ -52,7 +39,7 @@ export function Artwork({
   /** Only the tint, where the name shows beside it. */
   plain?: boolean;
 }) {
-  const picture = useArtwork(url === null ? null : sized(url, width));
+  const picture = useArtwork(url === null ? null : tmdbSized(url, width));
   const hue = hueOf(name);
 
   return (

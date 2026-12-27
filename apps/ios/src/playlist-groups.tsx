@@ -3,10 +3,10 @@ import type {
   PlaylistGroup,
   PlaylistMode,
   PlaylistOmission,
-  PlaylistOmissionReason,
   PlaylistSample,
 } from "@mrstreamer/contracts/playlist";
 import { formatNumber } from "@mrstreamer/core/i18n";
+import { PLAYLIST_MODES, PLAYLIST_OMISSIONS } from "@mrstreamer/core/playlist/groups";
 import { router, useIsFocused } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -41,23 +41,6 @@ import { colors, largeText, Message, Notice, TextButton, useListWidth } from "./
 // list sits beside the selected group, which starts as the first needing mapping, and Left out
 // takes the group's place until a group is picked again or Escape closes it. Words follow the
 // interface language (i18n/pages.ts); group and entry names stay as the playlist gives them.
-
-const MODES = [
-  { mode: "live", label: "Live TV" },
-  { mode: "movie", label: "Movies" },
-  { mode: "series", label: "Series" },
-  { mode: "skip", label: "Skip" },
-] as const satisfies readonly { mode: PlaylistMode; label: string }[];
-
-/** Why an entry stays out of the lists, in the desktop's words, as catalogue keys. */
-const OMISSIONS = {
-  unmapped: "Group needs mapping",
-  "conflicting-groups": "Groups have different mappings",
-  "unsupported-address": "Unsupported stream address",
-  "missing-name": "No title name",
-  "invalid-episode": "No unambiguous episode number",
-  skip: "Skipped by mapping",
-} as const satisfies Record<PlaylistOmissionReason, string>;
 
 /** Left out entries shown at a time; Show more adds as many again. */
 const PAGE = 50;
@@ -400,7 +383,7 @@ const groupName = (group: string) => group || t("Ungrouped");
 const entries = (count: number) => t("{count} entries", { count });
 
 const modeLabel = (mode: PlaylistMode | null) => {
-  const label = MODES.find((each) => each.mode === mode)?.label;
+  const label = PLAYLIST_MODES.find((each) => each.mode === mode)?.label;
 
   return label ? t(label) : t("Needs mapping");
 };
@@ -467,7 +450,7 @@ function GroupDetail({ group, saving, refused, pick }: Detail & { group: Playlis
       <Text style={styles.section} accessibilityRole="header">
         {t("Import as")}
       </Text>
-      {MODES.map(({ mode, label }) => {
+      {PLAYLIST_MODES.map(({ mode, label }) => {
         const current = here ? here.mode === mode : group.mode === mode;
         const waiting = saving !== null && here?.mode !== mode;
 
@@ -523,8 +506,11 @@ function sampleReason({ reason, groups }: PlaylistSample, here: string): string 
   const others = groups.map(groupName).filter((name) => name !== here);
 
   return reason === "conflicting-groups" && others.length > 0
-    ? t("{reason} · also in {groups}", { reason: t(OMISSIONS[reason]), groups: others.join(", ") })
-    : t(OMISSIONS[reason]);
+    ? t("{reason} · also in {groups}", {
+        reason: t(PLAYLIST_OMISSIONS[reason]),
+        groups: others.join(", "),
+      })
+    : t(PLAYLIST_OMISSIONS[reason]);
 }
 
 /** Every entry left out of the lists, a page at a time. */
@@ -544,9 +530,10 @@ function LeftOutEntries({ omissions }: { omissions: readonly PlaylistOmission[] 
           <Entry
             key={index}
             name={omission.name}
-            why={[t(OMISSIONS[omission.reason]), omission.groups.map(groupName).join(", ")].join(
-              " · ",
-            )}
+            why={[
+              t(PLAYLIST_OMISSIONS[omission.reason]),
+              omission.groups.map(groupName).join(", "),
+            ].join(" · ")}
           />
         ))}
       </View>

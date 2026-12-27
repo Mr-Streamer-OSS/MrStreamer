@@ -10,6 +10,7 @@ import type { Title } from "@mrstreamer/contracts/ondemand";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import { t } from "@mrstreamer/core/i18n";
 import { Button } from "../../components/ui/button.tsx";
+import { ReadFailure } from "../../components/ui/read-failure.tsx";
 import { appError, describeError } from "../../lib/errors.ts";
 import { CollectionMembership } from "./CollectionControls.tsx";
 import { profileOwner } from "../../lib/ipc.ts";
@@ -71,19 +72,17 @@ function Membership({ title, identity }: { title: Title | null; identity: Collec
   const error = title ? (list.error ?? memberOf.error) : null;
 
   const failure = error ? (
-    <p role="alert" className="text-sm">
-      <span className="text-destructive">{describeError(appError(error))}</span>{" "}
-      <button
-        onClick={() => {
-          if (list.error) void list.refetch();
+    <ReadFailure
+      plain
+      className="text-sm"
+      onRetry={() => {
+        if (list.error) void list.refetch();
 
-          if (memberOf.error) void memberOf.refetch();
-        }}
-        className="text-white underline underline-offset-4"
-      >
-        {t("Try again")}
-      </button>
-    </p>
+        if (memberOf.error) void memberOf.refetch();
+      }}
+    >
+      <span className="text-destructive">{describeError(appError(error))}</span>{" "}
+    </ReadFailure>
   ) : null;
 
   return (

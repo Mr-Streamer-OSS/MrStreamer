@@ -1,6 +1,6 @@
 import { type as arkType } from "arktype";
 import type { DownloadList } from "@mrstreamer/contracts/downloads";
-import { formatBytes, formatNumber, formatPercent } from "@mrstreamer/core/i18n";
+import { formatBytes, formatNumber, percentOf } from "@mrstreamer/core/i18n";
 import { SymbolView } from "expo-symbols";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ring, transferred } from "./download-controls.tsx";
@@ -21,11 +21,12 @@ function downloadStatus({
   const transferring = items.find((item) => item.status.kind === "transferring");
 
   if (transferring?.status.kind === "transferring") {
-    const { received, size } = transferring.status;
+    const { received } = transferring.status;
+    const done = transferred(transferring);
 
     const progress =
-      size !== null && size > 0
-        ? formatPercent(Math.min(1, Math.max(0, Math.floor((received / size) * 100) / 100)))
+      done !== null
+        ? percentOf(Math.min(1, Math.max(0, done)))
         : received < 1000
           ? `${received} B`
           : formatBytes(received);
@@ -33,7 +34,7 @@ function downloadStatus({
     return {
       short: progress,
       text: t("{name}, {progress} downloaded", { name: transferring.name, progress }),
-      mark: transferred(transferring) ?? "unknown",
+      mark: done ?? "unknown",
     };
   }
 

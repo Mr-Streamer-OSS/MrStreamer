@@ -262,6 +262,11 @@ export function formatPercent(fraction: number): string {
   return numbers("percent", { style: "percent", maximumFractionDigits: 0 }).format(fraction);
 }
 
+/** How far something unfinished is, from 0 to 1, rounded down so it never reads 100% early. */
+export function percentOf(fraction: number): string {
+  return formatPercent(Math.floor(fraction * 100) / 100);
+}
+
 /** A size on disk: "812 MB", "4.1 GB", in decimal units as file managers show them. */
 export function formatBytes(bytes: number): string {
   if (bytes >= 1e9) {
