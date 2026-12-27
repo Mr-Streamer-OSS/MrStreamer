@@ -308,7 +308,83 @@ function liveSoundAdvance(
   return SUPPORTED_ADVANCE;
 }
 
+type SoundPreference = Pick<Preferences, "volume" | "muted">;
+
+const DEFAULT_SOUND: SoundPreference = { volume: 1, muted: false };
+
+let nextControllerId = 0;
+
+let volumeSave: {
+  readonly timer: ReturnType<typeof setTimeout>;
+  readonly owner: number;
+  readonly flush: () => void;
+} | null = null;
+
+/** Immediate local sound choices survive unrelated committed snapshots and older save replies. */
+let pendingVolume: SoundPreference | null = null;
+let savedSound: SoundPreference = DEFAULT_SOUND;
+
+function currentSound(): SoundPreference {
+  return pendingVolume ?? savedSound;
+}
+
+function cancelVolumeSave(): void {
+  if (!volumeSave) return;
+  clearTimeout(volumeSave.timer);
+  volumeSave = null;
+}
+
+function flushVolumeSave(owner: number): void {
+  if (!volumeSave || volumeSave.owner !== owner) return;
+  const pending = volumeSave;
+  volumeSave = null;
+  clearTimeout(pending.timer);
+  pending.flush();
+}
+
+function resetSoundForProfile(): void {
+  cancelVolumeSave();
+  pendingVolume = null;
+  savedSound = DEFAULT_SOUND;
+}
+
+function scheduleVolumeSave(controllerOwner: number, draft: SoundPreference): void {
+  const owner = profileOwner();
+  pendingVolume = draft;
+  cancelVolumeSave();
+
+  const flush = () => {
+    void updatePreferences(draft, undefined, owner)
+      .then((preferences) => {
+        if (pendingVolume === draft)
+          savedSound = { volume: preferences.volume, muted: preferences.muted };
+      })
+      .catch((cause: unknown) => {
+        if (pendingVolume === draft)
+          flashNote(`${t("Volume")}: ${describeError(appError(cause))}`, true);
+      })
+      .finally(() => {
+        if (pendingVolume !== draft) return;
+        pendingVolume = null;
+        selected.syncSound(savedSound);
+      });
+  };
+
+  volumeSave = {
+    owner: controllerOwner,
+    flush,
+    timer: setTimeout(() => {
+      if (volumeSave?.flush !== flush) return;
+      volumeSave = null;
+      flush();
+    }, VOLUME_SAVE_DELAY_MS),
+  };
+}
+
 function createLiveController(video: HTMLVideoElement) {
+  const soundOwner = ++nextControllerId;
+  const initialSound = currentSound();
+  video.volume = initialSound.volume;
   let unsubscribeGroup = () => {};
   let recoveryStopped = false;
   let recoveryGeneration = 0;
@@ -357,8 +433,8 @@ function createLiveController(video: HTMLVideoElement) {
     archive: null,
     phase: { kind: "idle" },
     previous: null,
-    volume: 1,
-    muted: false,
+    volume: initialSound.volume,
+    muted: initialSound.muted,
     audible: false,
     stopped: false,
     tracks: null,
@@ -441,11 +517,6 @@ function createLiveController(video: HTMLVideoElement) {
     hasVideo: boolean;
   } | null = null;
 
-  let volumeSave: ReturnType<typeof setTimeout> | null = null;
-
-  /** Immediate local sound choices survive unrelated committed snapshots and older save replies. */
-  let pendingVolume: Pick<Preferences, "volume" | "muted"> | null = null;
-  let savedSound: Pick<Preferences, "volume" | "muted"> = { volume: 1, muted: false };
   let zapTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** The channel the last stream was opened for. It becomes `previous` when another channel tunes. */
@@ -1727,29 +1798,7 @@ function createLiveController(video: HTMLVideoElement) {
 
   function saveVolume(): void {
     const { volume, muted } = store.getState();
-    const draft = { volume, muted };
-    const owner = profileOwner();
-    pendingVolume = draft;
-
-    if (volumeSave) clearTimeout(volumeSave);
-    volumeSave = setTimeout(() => {
-      volumeSave = null;
-      void updatePreferences(draft, undefined, owner)
-        .then((preferences) => {
-          if (pendingVolume === draft)
-            savedSound = { volume: preferences.volume, muted: preferences.muted };
-        })
-        .catch((cause: unknown) => {
-          if (pendingVolume === draft)
-            flashNote(`${t("Volume")}: ${describeError(appError(cause))}`, true);
-        })
-        .finally(() => {
-          if (pendingVolume !== draft) return;
-          pendingVolume = null;
-          store.setState(savedSound);
-          applyVolume();
-        });
-    }, VOLUME_SAVE_DELAY_MS);
+    scheduleVolumeSave(soundOwner, { volume, muted });
   }
 
   const player = {
@@ -2151,13 +2200,11 @@ function createLiveController(video: HTMLVideoElement) {
 
     /** Ends the old viewer's selection, rewind view, timers and unsaved local sound intent. */
     clearForProfile(): void {
-      if (volumeSave) clearTimeout(volumeSave);
-      volumeSave = null;
-      pendingVolume = null;
-      savedSound = { volume: 1, muted: false };
+      resetSoundForProfile();
       player.reset();
       selectedOwner = null;
-      store.setState(store.getInitialState(), true);
+      store.setState({ ...store.getInitialState(), ...DEFAULT_SOUND }, true);
+      applyVolume();
       flashNote(null);
     },
 
@@ -2331,6 +2378,13 @@ function createLiveController(video: HTMLVideoElement) {
       unsubscribeGroup();
       refreshSoundAdvance();
     },
+    syncSound(sound: SoundPreference) {
+      store.setState(sound);
+      applyVolume();
+    },
+    flushVolume() {
+      flushVolumeSave(soundOwner);
+    },
     dispose() {
       disposed = true;
       selection++;
@@ -2339,7 +2393,7 @@ function createLiveController(video: HTMLVideoElement) {
 
       cancelRecovery();
 
-      if (volumeSave) clearTimeout(volumeSave);
+      flushVolumeSave(soundOwner);
       unsubscribeGroup();
       observation.end();
       current?.engine.destroy();
@@ -2402,6 +2456,7 @@ function publishPanes() {
 }
 
 function abandonGroup() {
+  const audible = selected.player.state().audible;
   groupLifetime++;
   entering = null;
 
@@ -2423,6 +2478,8 @@ function abandonGroup() {
 
   if (single !== selected || single.player.state().channel)
     single = createLiveController(sharedVideo);
+
+  if (audible) single.player.setAudible(true);
   selectController(single);
 }
 
@@ -2431,8 +2488,11 @@ const liveClaim = mediaClaim(() => {
   single.player.makeWay();
 
   if (single.player.element !== sharedVideo) {
+    const audible = single.player.state().audible;
     single.dispose();
     single = createLiveController(sharedVideo);
+
+    if (audible) single.player.setAudible(true);
     selectController(single);
   }
 });
@@ -2445,9 +2505,7 @@ outputs.subscribe((now, before) => {
   if (!controllers.size || now.output.kind !== "receiver" || before.output.kind === "receiver")
     return;
   const channel = selected.player.current();
-  const sound = selected.player.state();
   abandonGroup();
-  single.store.setState({ volume: sound.volume, muted: sound.muted, audible: sound.audible });
 
   if (channel) single.player.watch(channel);
 });
@@ -2473,6 +2531,8 @@ export const player: LiveController["player"] = new Proxy(single.player, {
     )
       return () => {
         if (key !== "makeWay") void callForProfile(groupOwner, "playback.closeAll").catch(() => {});
+
+        if (key === "clearForProfile") resetSoundForProfile();
         abandonGroup();
         single.player[key]();
       };
@@ -2609,12 +2669,15 @@ export const paneGroup = {
         if (next) paneGroup.select(next);
       }
 
+      const audible = controller.player.state().audible;
       controllers.delete(id);
       controller.dispose();
       publishPanes();
 
       if (!controllers.size) {
         single = createLiveController(sharedVideo);
+
+        if (audible) single.player.setAudible(true);
         selectController(single);
         groupStore.setState({ selected: null });
         single.player.stop();
@@ -2787,6 +2850,7 @@ export const paneGroup = {
       paneGroup.select(id);
 
       for (const peer of controllers.values()) if (peer !== controller) peer.dispose();
+      controller.flushVolume();
       groupLifetime++;
       controllers.clear();
       controller.detach();
