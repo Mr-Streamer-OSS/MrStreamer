@@ -1,9 +1,11 @@
 import { createRoot, document, Event } from "./dom.ts";
 import * as React from "react";
 import type { Download } from "@mrstreamer/contracts/downloads";
+import { AppFailure } from "@mrstreamer/contracts/errors";
 import type { TitleRef } from "@mrstreamer/contracts/ondemand";
-import type { TitleProgress } from "@mrstreamer/contracts/viewing";
+import type { EpisodeMark, SeriesViewing, TitleProgress } from "@mrstreamer/contracts/viewing";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
+import { setLanguage } from "@mrstreamer/core/i18n";
 import { byIds, indexCatalogue, type IndexedCatalogue } from "@mrstreamer/core/ondemand/catalogue";
 import type { OnDemandCatalogue } from "@mrstreamer/core/provider";
 import { writeFileSync } from "node:fs";
@@ -40,6 +42,21 @@ const scenario = vi.hoisted(() => ({
   played: [] as OwnedId[],
   /** How far each version got, as the viewing record answers. */
   progress: [] as TitleProgress[],
+  viewing: null as { readonly sequence: number } | null,
+  seriesViewing: { progress: [], marks: [], undoable: null } as SeriesViewing,
+  markEpisode: (async () => null) as (
+    episode: {
+      readonly kind: "episode";
+      readonly subscriptionId: string;
+      readonly id: string;
+      readonly seriesId: string;
+      readonly season: number;
+      readonly episode: number;
+    },
+    watched: boolean,
+  ) => Promise<EpisodeMark | null>,
+  undoMark: (async () => undefined) as (series: OwnedId, revision: number) => Promise<void>,
+  longPress: new Map<string, () => void>(),
   /** The film's download as the owner has it, and what it was asked to do. */
   download: undefined as Download | undefined,
   asked: [] as string[],
@@ -65,24 +82,36 @@ const scenario = vi.hoisted(() => ({
   ): ReturnType<typeof import("../src/titles.ts").detailsOf> => new Promise(() => undefined),
 }));
 
-vi.mock("react-native", async () => ({
-  ...(await import("./react-native.ts")).reactNative,
-  Alert: {
-    alert: (
-      title: string,
-      message?: string,
-      buttons: readonly { text: string; onPress?: () => void }[] = [],
-    ) => scenario.alerts.push({ title, message, buttons }),
-  },
-  ActionSheetIOS: {
-    showActionSheetWithOptions: (
-      { title, message, options }: { title?: string; message?: string; options: string[] },
-      pick: (index: number) => void,
+vi.mock("react-native", async () => {
+  const { reactNative } = await import("./react-native.ts");
+
+  return {
+    ...reactNative,
+    Pressable: (
+      props: Parameters<typeof reactNative.Pressable>[0] & { onLongPress?: () => void },
     ) => {
-      scenario.menu = { title, message, options, pick };
+      if (props.testID && props.onLongPress)
+        scenario.longPress.set(props.testID, props.onLongPress);
+
+      return reactNative.Pressable(props);
     },
-  },
-}));
+    Alert: {
+      alert: (
+        title: string,
+        message?: string,
+        buttons: readonly { text: string; onPress?: () => void }[] = [],
+      ) => scenario.alerts.push({ title, message, buttons }),
+    },
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (
+        { title, message, options }: { title?: string; message?: string; options: string[] },
+        pick: (index: number) => void,
+      ) => {
+        scenario.menu = { title, message, options, pick };
+      },
+    },
+  };
+});
 
 vi.mock("expo-symbols", () => ({ SymbolView: () => null }));
 
@@ -162,7 +191,10 @@ vi.mock("../src/titles.ts", () => ({
   detailsOf: (title: OwnedId, show: (facts: import("../src/titles.ts").ShownDetails) => void) =>
     scenario.details(`${title.subscriptionId}:${title.id}`, show),
   useCollections: () => null,
-  episodesOf: async () => [],
+  episodesOf: async (
+    _title: import("@mrstreamer/contracts/ondemand").Title,
+    season: import("@mrstreamer/contracts/ondemand").Season,
+  ) => season.episodes,
 }));
 
 vi.mock("../src/play-title.ts", () => ({
@@ -182,13 +214,23 @@ vi.mock("../src/play-title.ts", () => ({
 vi.mock("../src/playback.ts", () => ({ request: () => ({ stands: () => true }) }));
 
 vi.mock("../src/viewing.ts", () => ({
-  useViewing: () => null,
+  useViewing: () => scenario.viewing,
   useViewingStatus: () => ({ kind: "ready" }),
   progressOf: async () => scenario.progress,
-  markEpisode: async () => null,
+  markEpisode: (
+    episode: {
+      readonly kind: "episode";
+      readonly subscriptionId: string;
+      readonly id: string;
+      readonly seriesId: string;
+      readonly season: number;
+      readonly episode: number;
+    },
+    watched: boolean,
+  ) => scenario.markEpisode(episode, watched),
   relist: async () => undefined,
-  seriesViewing: async () => ({ progress: [], marks: [] }),
-  undoMark: async () => undefined,
+  seriesViewing: async () => scenario.seriesViewing,
+  undoMark: (series: OwnedId, revision: number) => scenario.undoMark(series, revision),
 }));
 
 vi.mock("../src/sources.ts", () => ({
@@ -413,6 +455,12 @@ afterEach(() => {
   scenario.asked.length = 0;
   scenario.details = () => new Promise(() => undefined);
   scenario.progress = [];
+  scenario.viewing = null;
+  scenario.seriesViewing = { progress: [], marks: [], undoable: null };
+  scenario.markEpisode = async () => null;
+  scenario.undoMark = async () => undefined;
+  scenario.longPress.clear();
+  setLanguage({ locale: "en-US", formats: "en-US" });
   storage.writeState(() => ({ subscription: null, recent: [], region: null }));
 });
 
@@ -1322,5 +1370,118 @@ describe("a series' bulk download", () => {
     expect(scenario.alerts.at(-1)?.title).toBe("All 3 episodes are saved or queued.");
     answer("Open Downloads");
     expect(scenario.opened).toEqual(["series/downloads"]);
+  });
+});
+
+describe("marking an episode watched or unwatched", () => {
+  it("shows a localized alert when marking watched or unwatched fails", async () => {
+    providers("a");
+    setLanguage({ locale: "nl-NL", formats: "nl-NL" });
+    scenario.markEpisode = async () => {
+      throw new AppFailure({
+        kind: "unexpected",
+        detail: "Your viewing history couldn't be read. Nothing was changed.",
+      });
+    };
+
+    const page = await mountSeries();
+    React.act(() => scenario.longPress.get("episode-101")!());
+    choose("Markeren als bekeken");
+    await settled();
+
+    expect(scenario.alerts).toEqual([
+      {
+        title: "Kon S1 A1 niet als bekeken markeren",
+        message: "Je kijkgeschiedenis kon niet worden gelezen. Er is niets gewijzigd.",
+        buttons: [],
+      },
+    ]);
+    expect(page.has("episode-undo")).toBe(false);
+
+    // Also covers marking an already-watched episode unwatched failing.
+    scenario.alerts.length = 0;
+    scenario.seriesViewing = {
+      progress: [],
+      marks: [{ season: 1, episode: 1, watched: true, at: 100, revision: 1 }],
+      undoable: null,
+    };
+    scenario.viewing = { sequence: 1 };
+    page.render();
+    await settled();
+
+    scenario.markEpisode = async () => {
+      throw new AppFailure({
+        kind: "unexpected",
+        detail:
+          "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed.",
+      });
+    };
+
+    React.act(() => scenario.longPress.get("episode-101")!());
+    choose("Markeren als niet bekeken");
+    await settled();
+
+    expect(scenario.alerts).toEqual([
+      {
+        title: "Kon S1 A1 niet als niet bekeken markeren",
+        message:
+          "Je kijkgeschiedenis is bewaard door een nieuwere versie van Mr. Streamer. Er is niets gewijzigd.",
+        buttons: [],
+      },
+    ]);
+  });
+
+  it("alerts on failed Undo, keeps Undo visible, and succeeds when retried", async () => {
+    providers("a");
+    const made: EpisodeMark = { season: 1, episode: 1, watched: true, at: 100, revision: 7 };
+    scenario.viewing = { sequence: 1 };
+    scenario.markEpisode = async () => {
+      scenario.seriesViewing = { progress: [], marks: [made], undoable: made.revision };
+      scenario.viewing = { sequence: 2 };
+
+      return made;
+    };
+
+    let failUndo = true;
+    const undoCalls: number[] = [];
+    scenario.undoMark = async (_series, revision) => {
+      undoCalls.push(revision);
+
+      if (failUndo) throw new Error("Disk full");
+      scenario.seriesViewing = { progress: [], marks: [], undoable: null };
+      scenario.viewing = { sequence: 3 };
+    };
+
+    const page = await mountSeries();
+    React.act(() => scenario.longPress.get("episode-101")!());
+    choose("Mark watched");
+    await settled();
+    page.render();
+    await settled();
+
+    expect(page.has("episode-undo")).toBe(true);
+    expect(page.text()).toContain("S1 E1 marked watched");
+
+    // First Undo fails: alert is shown and the Undo button remains available to retry.
+    page.press("episode-undo");
+    await settled();
+    expect(undoCalls).toEqual([7]);
+    expect(scenario.alerts).toEqual([
+      {
+        title: "Couldn't undo S1 E1",
+        message: "Disk full",
+        buttons: [],
+      },
+    ]);
+    expect(page.has("episode-undo")).toBe(true);
+
+    // Once writes work again, tapping Undo a second time succeeds and dismisses Undo.
+    failUndo = false;
+    page.press("episode-undo");
+    await settled();
+    page.render();
+    await settled();
+    expect(undoCalls).toEqual([7, 7]);
+    expect(page.has("episode-undo")).toBe(false);
   });
 });

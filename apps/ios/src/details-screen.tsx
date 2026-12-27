@@ -719,6 +719,8 @@ function Seasons({
     watched: boolean;
   } | null>(null);
 
+  const [undoing, setUndoing] = useState<number | null>(null);
+
   // The record goes by the episodes these details list.
   useEffect(() => {
     void relist(version, title).catch(() => undefined);
@@ -763,7 +765,13 @@ function Seasons({
       watched,
     ).then(
       (made) => made && setUndo({ mark: made, episode, watched }),
-      () => undefined,
+      (cause: unknown) =>
+        Alert.alert(
+          t(watched ? "Couldn't mark {episode} watched" : "Couldn't mark {episode} unwatched", {
+            episode: episodeLabel(episode.season, episode.number),
+          }),
+          describeError(inLanguage(appError(cause))),
+        ),
     );
 
   return (
@@ -794,9 +802,29 @@ function Seasons({
           </Text>
           <Pressable
             accessibilityRole="button"
+            disabled={undoing === undoable.mark.revision}
             onPress={() => {
-              setUndo(null);
-              void undoMark(version, undoable.mark.revision).catch(() => undefined);
+              const { mark: target, episode } = undoable;
+
+              if (undoing === target.revision) return;
+              setUndoing(target.revision);
+              void undoMark(version, target.revision).then(
+                () => {
+                  setUndoing((current) => (current === target.revision ? null : current));
+                  setUndo((current) =>
+                    current?.mark.revision === target.revision ? null : current,
+                  );
+                },
+                (cause: unknown) => {
+                  setUndoing((current) => (current === target.revision ? null : current));
+                  Alert.alert(
+                    t("Couldn't undo {episode}", {
+                      episode: episodeLabel(episode.season, episode.number),
+                    }),
+                    describeError(inLanguage(appError(cause))),
+                  );
+                },
+              );
             }}
             style={styles.undoButton}
             testID="episode-undo"

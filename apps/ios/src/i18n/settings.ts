@@ -119,6 +119,10 @@ export const t = catalogue(
       "From your account settings on themoviedb.org.",
     "{state} until {date}": "{state} until {date}",
     "{account}, {active} of {max} streams": "{account}, {active} of {max} streams",
+    "{account}, up to {count} streams": {
+      one: "{account}, up to {count} stream",
+      other: "{account}, up to {count} streams",
+    },
     "This provider was removed.": "This provider was removed.",
     "The password stays in this iPhone's Keychain.":
       "The password stays in this iPhone's Keychain.",
@@ -260,6 +264,10 @@ export const t = catalogue(
         "Uit je accountinstellingen op themoviedb.org.",
       "{state} until {date}": "{state} tot {date}",
       "{account}, {active} of {max} streams": "{account}, {active} van {max} streams",
+      "{account}, up to {count} streams": {
+        one: "{account}, tot {count} stream",
+        other: "{account}, tot {count} streams",
+      },
       "This provider was removed.": "Deze provider is verwijderd.",
       "The password stays in this iPhone's Keychain.":
         "Het wachtwoord blijft in de sleutelhanger van deze iPhone.",
@@ -404,6 +412,11 @@ export const t = catalogue(
         "Depuis les paramètres de votre compte sur themoviedb.org.",
       "{state} until {date}": "{state} jusqu’au {date}",
       "{account}, {active} of {max} streams": "{account}, {active} flux sur {max}",
+      "{account}, up to {count} streams": {
+        one: "{account}, jusqu’à {count} flux",
+        many: "{account}, jusqu’à {count} de flux",
+        other: "{account}, jusqu’à {count} flux",
+      },
       "This provider was removed.": "Ce fournisseur a été supprimé.",
       "The password stays in this iPhone's Keychain.":
         "Le mot de passe reste dans le trousseau de cet iPhone.",
@@ -545,6 +558,10 @@ export const t = catalogue(
         "Aus deinen Kontoeinstellungen auf themoviedb.org.",
       "{state} until {date}": "{state} bis {date}",
       "{account}, {active} of {max} streams": "{account}, {active} von {max} Streams",
+      "{account}, up to {count} streams": {
+        one: "{account}, bis zu {count} Stream",
+        other: "{account}, bis zu {count} Streams",
+      },
       "This provider was removed.": "Dieser Anbieter wurde entfernt.",
       "The password stays in this iPhone's Keychain.":
         "Das Passwort bleibt im Schlüsselbund dieses iPhone.",
@@ -690,6 +707,11 @@ export const t = catalogue(
         "De los ajustes de tu cuenta en themoviedb.org.",
       "{state} until {date}": "{state} hasta el {date}",
       "{account}, {active} of {max} streams": "{account}, {active} de {max} emisiones",
+      "{account}, up to {count} streams": {
+        one: "{account}, hasta {count} emisión",
+        many: "{account}, hasta {count} de emisiones",
+        other: "{account}, hasta {count} emisiones",
+      },
       "This provider was removed.": "Este proveedor se ha quitado.",
       "The password stays in this iPhone's Keychain.":
         "La contraseña se queda en el llavero de este iPhone.",

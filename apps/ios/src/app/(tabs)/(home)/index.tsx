@@ -100,13 +100,21 @@ export default function Home() {
   const titlesShown = continuing.length > 0 || saved.length > 0;
   const library = catalogue.kind === "ready" ? catalogue.library : null;
 
-  const recentChannels = library
-    ? recent.flatMap((key) => {
-        const channel = library.byKey.get(key);
+  const recentChannels = useMemo(() => {
+    if (!library) return [];
+    const seen = new Set<string>();
+    const found: Channel[] = [];
 
-        return channel ? [channel] : [];
-      })
-    : [];
+    for (const key of recent) {
+      const channel = library.byKey.get(key);
+
+      if (!channel || seen.has(channel.key)) continue;
+      seen.add(channel.key);
+      found.push(channel);
+    }
+
+    return found;
+  }, [library, recent]);
 
   const listed =
     recentChannels.length > 0
