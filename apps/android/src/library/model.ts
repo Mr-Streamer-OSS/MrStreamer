@@ -4,7 +4,7 @@ import {
   indexCatalogue,
   indexSteps,
   kindOf,
-  searchPage,
+  searchPageSteps,
   type CatalogueSource,
   type IndexedCatalogue,
 } from "@mrstreamer/core/ondemand/catalogue";
@@ -22,7 +22,7 @@ import { movieDetails, seriesDetails } from "@mrstreamer/core/ondemand/details";
 import type { TitleAbout, TitleMetadata } from "@mrstreamer/core/metadata/tmdb";
 import type { metadataStore, Wanted } from "@mrstreamer/core/metadata/store";
 import { TMDB_EXPIRE_MS } from "@mrstreamer/core/metadata/policy";
-import type { Steps } from "@mrstreamer/core/steps";
+import { finish, type Steps } from "@mrstreamer/core/steps";
 import { store } from "../platform/store.ts";
 import { inTasks } from "../platform/tasks.ts";
 
@@ -312,6 +312,9 @@ export function libraryModel(options: {
   const catalogue = () => showing().index;
   const made = (kind: TitleKind) => showing()[kind].value;
 
+  const searchSteps = (kind: TitleKind, query: string, pages = 1) =>
+    searchPageSteps(catalogue(), kind, query, undefined, Math.max(1, pages) * 20);
+
   return {
     state,
     metadata: options.metadata,
@@ -432,8 +435,15 @@ export function libraryModel(options: {
     title(kind: TitleKind, key: string) {
       return kindOf(catalogue(), kind).titles.find((t) => t.key === key);
     },
-    search(kind: TitleKind, query: string, pages = 1) {
-      return searchPage(catalogue(), kind, query, undefined, Math.max(1, pages) * 20);
+    search: (kind: TitleKind, query: string, pages = 1) => finish(searchSteps(kind, query, pages)),
+    /** What `search` finds, in steps a newer query can stop. */
+    searchSteps,
+    /** Reads the names a first search needs, which that search goes on from where this stopped. */
+    *searchNamesSteps(): Steps<void> {
+      const { movies, series } = catalogue();
+
+      yield* movies.searchNamesSteps();
+      yield* series.searchNamesSteps();
     },
     async details(
       title: Title,

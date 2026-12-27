@@ -223,10 +223,10 @@ it("renders Search pages and stale-list recovery from the real model", async () 
   await f.model.refresh();
   route.params = { query: "Movie" };
   const shown = show(createElement(SearchScreen, { model: f.model }));
-  expect(shown.textContent).toContain("Show 20 more movies");
+  await until(() => expect(shown.textContent).toContain("Show 20 more movies"));
   press(shown, "Show 20 more movies");
   act(() => root?.render(createElement(SearchScreen, { model: f.model })));
-  expect(shown.textContent).toContain("Show 3 more movies");
+  await until(() => expect(shown.textContent).toContain("Show 3 more movies"));
   f.fail(true);
   await act(async () => {
     await f.model.refresh();
@@ -237,6 +237,115 @@ it("renders Search pages and stale-list recovery from the real model", async () 
     press(shown, "Retry");
   });
   await until(() => expect(shown.textContent).not.toContain("Showing the last list."));
+});
+
+/** The model with each search held open until its query is released; `held` counts its slices. */
+function heldSearch(model: ReturnType<typeof libraryModel>) {
+  const open = new Set<string>();
+  const slices = new Map<string, number>();
+
+  return {
+    release: (query: string) => open.add(query),
+    slices: (query: string) => slices.get(query) ?? 0,
+    model: {
+      ...model,
+      *searchSteps(...asked: Parameters<typeof model.searchSteps>) {
+        const [, query] = asked;
+
+        while (!open.has(query)) {
+          slices.set(query, (slices.get(query) ?? 0) + 1);
+          yield;
+        }
+
+        return yield* model.searchSteps(...asked);
+      },
+    },
+  };
+}
+
+const turn = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+
+it("keeps Search's last results while newer text is searched, and never shows older text's", async () => {
+  const f = fixture(undefined, true);
+  await f.model.refresh();
+  const { model, release, slices } = heldSearch(f.model);
+  const draw = () => act(() => root?.render(createElement(SearchScreen, { model })));
+  route.params = { query: "" };
+  const shown = show(createElement(SearchScreen, { model }));
+  const empty = shown.textContent;
+  route.params.query = "Movie 41";
+  draw();
+  await turn();
+  expect(slices("Movie 41")).toBeGreaterThan(0);
+  expect(shown.textContent).toBe(empty);
+  release("Movie 41");
+  await until(() => expect(shown.textContent).toContain("Movie 41"));
+  const last = shown.textContent;
+
+  route.params.query = "Movie 4";
+  draw();
+  await turn();
+  route.params.query = "Movie 42";
+  draw();
+  await turn();
+  expect(shown.textContent).toBe(last);
+  const stopped = slices("Movie 4");
+  expect(stopped).toBeGreaterThan(0);
+  release("Movie 4");
+  await turn();
+  expect(slices("Movie 4")).toBe(stopped);
+  expect(shown.textContent).toBe(last);
+  release("Movie 42");
+  await until(() => expect(shown.textContent).toContain("Movie 42"));
+  expect(shown.textContent).not.toContain("Movie 41");
+
+  route.params.query = "";
+  draw();
+  expect(shown.textContent).toBe(empty);
+});
+
+it("says a search found nothing only once it has looked", async () => {
+  const f = fixture(undefined, true);
+  await f.model.refresh();
+  const { model, release } = heldSearch(f.model);
+  route.params = { query: "Nowhere" };
+  const shown = show(createElement(SearchScreen, { model }));
+  await turn();
+  expect(shown.textContent).toContain("Loading…");
+  expect(shown.textContent).not.toContain("Nothing here.");
+  release("Nowhere");
+  await until(() => expect(shown.textContent).toContain("Nothing here."));
+});
+
+it("restores a paged search once the lists load, without calling it empty before", async () => {
+  const f = fixture(undefined, true);
+  const { model } = f;
+  route.params = { query: "Movie", moviesPage: "2", seriesPage: "1" };
+  const shown = show(createElement(SearchScreen, { model }));
+  await turn();
+  expect(shown.textContent).toContain("Loading…");
+  await act(() => model.refresh());
+  expect(shown.textContent).not.toContain("Nothing here.");
+  await until(() => expect(shown.textContent).toContain("Show 3 more movies"));
+  expect(shown.textContent).toContain("Show 20 more series");
+});
+
+it("pages the results it shows, not newer text still being searched", async () => {
+  const f = fixture(undefined, true);
+  await f.model.refresh();
+  const { model, release } = heldSearch(f.model);
+  release("Movie");
+  route.params = { query: "Movie", moviesPage: "1", seriesPage: "1" };
+  const shown = show(createElement(SearchScreen, { model }));
+  await until(() => expect(shown.textContent).toContain("Show 20 more movies"));
+  route.params.query = "Movie (EN)";
+  act(() => root?.render(createElement(SearchScreen, { model })));
+  press(shown, "Show 20 more movies");
+  expect(route.params.moviesPage).toBe("1");
+  release("Movie (EN)");
+  await turn();
+  await until(() => press(shown, "Show 20 more movies"));
+  expect(route.params.moviesPage).toBe("2");
 });
 
 it("shows seasons and translated copy, and only exposes actions while their owner handles them", async () => {
@@ -653,11 +762,14 @@ it.each(["(live)", "home", "movies", "series"] as const)(
       input.dispatchEvent(new window.Event("input", { bubbles: true }));
     });
     act(() => root?.render(createElement(SearchScreen, { model })));
+    await until(() => expect(shown.textContent).toContain("Show 20 more series"));
     press(shown, "Show 20 more movies");
     press(shown, "Show 20 more series");
     act(() => root?.render(createElement(SearchScreen, { model })));
-    expect(shown.textContent).toContain("Show 3 more movies");
-    expect(shown.textContent).toContain("Show 3 more series");
+    await until(() => {
+      expect(shown.textContent).toContain("Show 3 more movies");
+      expect(shown.textContent).toContain("Show 3 more series");
+    });
 
     // Both kinds use the same alias even on the opposite media tab.
     for (const kind of ["movie", "series"] as const) {
@@ -691,8 +803,10 @@ it.each(["(live)", "home", "movies", "series"] as const)(
       expect(route.params).toEqual({ query: "Movie", moviesPage: "2", seriesPage: "2" });
       act(() => root?.render(createElement(SearchScreen, { model })));
       expect(shown.querySelector("input")?.value).toBe("Movie");
-      expect(shown.textContent).toContain("Show 3 more movies");
-      expect(shown.textContent).toContain("Show 3 more series");
+      await until(() => {
+        expect(shown.textContent).toContain("Show 3 more movies");
+        expect(shown.textContent).toContain("Show 3 more series");
+      });
     }
   },
 );

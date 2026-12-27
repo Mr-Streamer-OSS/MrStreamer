@@ -30,6 +30,7 @@ import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { formatDecimal, formatList, formatNumber } from "@mrstreamer/core/i18n";
 import { collectionRows } from "@mrstreamer/core/ondemand/collections";
 import { versionOptions } from "@mrstreamer/core/ondemand/version-options";
+import type { Steps } from "@mrstreamer/core/steps";
 import { TITLE_LANGUAGES } from "@mrstreamer/core/ondemand/languages";
 import { languageName } from "@mrstreamer/core/ondemand/tracks";
 import { runtime } from "@mrstreamer/core/viewing/continue";
@@ -41,6 +42,7 @@ import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
 import { useStore } from "../platform/store.ts";
 import { readJsonResult, writeJson } from "../platform/storage.ts";
+import { inTasks } from "../platform/tasks.ts";
 import { browseCollection, type BrowseChoices, type BrowsedCollection } from "./browse.ts";
 import { useLocale } from "./catalogue.ts";
 import { t } from "./i18n.ts";
@@ -1639,6 +1641,72 @@ function ResultRow({
   );
 }
 
+/** How many pages of 20 the route asks for. */
+function pagesOf(param: string | undefined) {
+  const parsed = Number(param);
+
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 1;
+}
+
+interface Found {
+  readonly query: string;
+  readonly results: readonly {
+    readonly kind: TitleKind;
+    readonly pages: number;
+    readonly titles: readonly Title[];
+    readonly total: number;
+  }[];
+}
+
+const unasked: Found = { query: "", results: [] };
+
+/**
+ * What the last finished search found, worked out in tasks so typing never waits for it: newer
+ * text, pages or lists stop a search under way, and what it would replace shows until then. Null
+ * before the first of the lists there are. Without text, the names every search reads are prepared.
+ */
+function useFound(
+  model: LibraryModel,
+  listed: boolean,
+  query: string,
+  { movie, series }: Readonly<Record<TitleKind, number>>,
+): Found | null {
+  const { revision } = useStore(model.state);
+  const [found, setFound] = useState<Found | null>(query ? null : unasked);
+  useEffect(() => {
+    let wanted = true;
+
+    // Both kinds in one piece of work, which waits for its turn once.
+    function* search(): Steps<Found> {
+      const results: Found["results"][number][] = [];
+
+      for (const [kind, pages] of [
+        ["movie", movie],
+        ["series", series],
+      ] as const)
+        results.push({ kind, pages, ...(yield* model.searchSteps(kind, query, pages)) });
+
+      return { query, results };
+    }
+
+    if (!listed) setFound(null);
+    else if (query)
+      void inTasks(search(), () => wanted).then((next) => {
+        if (next && wanted) setFound(next);
+      });
+    else {
+      setFound(unasked);
+      void inTasks(model.searchNamesSteps(), () => wanted);
+    }
+
+    return () => {
+      wanted = false;
+    };
+  }, [model, revision, listed, query, movie, series]);
+
+  return query ? found : unasked;
+}
+
 export function SearchScreen({ model: injected }: { model?: LibraryModel }) {
   const model = useLibraryModel(injected);
   useLocale();
@@ -1658,23 +1726,12 @@ export function SearchScreen({ model: injected }: { model?: LibraryModel }) {
   const listed = hasTitles(model);
   const setQuery = (query: string) => router.setParams({ query, moviesPage: "1", seriesPage: "1" });
 
-  const results = query
-    ? (["movie", "series"] as const).map((kind) => {
-        const pageKey = kind === "movie" ? "moviesPage" : "seriesPage";
-        const parsed = Number(params[pageKey]);
-        const pages = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 1;
+  const found = useFound(model, listed, query, {
+    movie: pagesOf(params.moviesPage),
+    series: pagesOf(params.seriesPage),
+  });
 
-        const result = model.search(kind, query, pages);
-
-        const more = t(kind === "movie" ? "Show {count} more movies" : "Show {count} more series", {
-          count: Math.min(20, result.total - result.titles.length),
-        });
-
-        return { kind, pageKey, pages, result, more };
-      })
-    : [];
-
-  const found = results.filter(({ result }) => result.total > 0);
+  const results = found?.results.filter(({ total }) => total > 0) ?? [];
 
   return (
     <Screen title={t("Search")} pushed>
@@ -1713,58 +1770,73 @@ export function SearchScreen({ model: injected }: { model?: LibraryModel }) {
       </View>
       {!listed ? (
         <ListRecovery model={model} empty={t("Nothing here.")} />
-      ) : query && !found.length ? (
+      ) : !found ? (
+        <Recovery message={t("Loading…")} />
+      ) : found.query && !results.length ? (
         <Recovery message={t("Nothing here.")} />
       ) : (
         <ScrollView
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
         >
-          {found.map(({ kind, pageKey, pages, result, more }, at) => (
-            <View key={kind}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "baseline",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  paddingTop: at ? 20 : 12,
-                  paddingBottom: 8,
-                  paddingHorizontal: inset,
-                }}
-              >
-                <Text accessibilityRole="header" style={typeScale.section}>
-                  {t(kind === "movie" ? "Movies" : "Series")}
-                </Text>
-                <Text style={typeScale.meta}>
-                  {t("{shown} of {count}", { shown: result.titles.length, count: result.total })}
-                </Text>
-              </View>
-              {result.titles.map((title) => (
-                <ResultRow
-                  key={title.key}
-                  title={title}
-                  inset={inset}
-                  onPress={() => openTitle(destination, title)}
-                />
-              ))}
-              {result.total > result.titles.length ? (
-                <Press
-                  label={more}
-                  onPress={() => router.setParams({ [pageKey]: String(pages + 1) })}
+          {results.map(({ kind, pages, titles, total }, at) => {
+            const more = t(
+              kind === "movie" ? "Show {count} more movies" : "Show {count} more series",
+              { count: Math.min(20, total - titles.length) },
+            );
+
+            return (
+              <View key={kind}>
+                <View
                   style={{
-                    justifyContent: "center",
-                    minHeight: 56,
+                    flexDirection: "row",
+                    alignItems: "baseline",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    paddingTop: at ? 20 : 12,
+                    paddingBottom: 8,
                     paddingHorizontal: inset,
-                    borderBottomWidth: 1,
-                    borderColor: colors.hairline,
                   }}
                 >
-                  <Text style={{ ...typeScale.label, fontSize: 15 }}>{more}</Text>
-                </Press>
-              ) : null}
-            </View>
-          ))}
+                  <Text accessibilityRole="header" style={typeScale.section}>
+                    {t(kind === "movie" ? "Movies" : "Series")}
+                  </Text>
+                  <Text style={typeScale.meta}>
+                    {t("{shown} of {count}", { shown: titles.length, count: total })}
+                  </Text>
+                </View>
+                {titles.map((title) => (
+                  <ResultRow
+                    key={title.key}
+                    title={title}
+                    inset={inset}
+                    onPress={() => openTitle(destination, title)}
+                  />
+                ))}
+                {total > titles.length ? (
+                  <Press
+                    label={more}
+                    onPress={() => {
+                      // The next page of what shows, not of a query still being searched.
+                      if (found.query === query)
+                        router.setParams({
+                          [kind === "movie" ? "moviesPage" : "seriesPage"]: String(pages + 1),
+                        });
+                    }}
+                    style={{
+                      justifyContent: "center",
+                      minHeight: 56,
+                      paddingHorizontal: inset,
+                      borderBottomWidth: 1,
+                      borderColor: colors.hairline,
+                    }}
+                  >
+                    <Text style={{ ...typeScale.label, fontSize: 15 }}>{more}</Text>
+                  </Press>
+                ) : null}
+              </View>
+            );
+          })}
         </ScrollView>
       )}
       <StaleStatus model={model} />
