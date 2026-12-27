@@ -395,12 +395,13 @@ export function createGuide(
         if (request.kind === "none") {
           // Only an authoritative provider answer clears availability.
           if (entry.generation !== null || entry.noneAt === -Infinity) {
+            pendingForget.add(key);
             native.revoke(key);
             const forgotten = await native.forget(key).catch(() => false);
 
-            if (!stands(key, entry)) return;
+            if (forgotten) pendingForget.delete(key);
 
-            if (!forgotten) pendingForget.add(key);
+            if (!stands(key, entry)) return;
 
             try {
               entry.activation = await native.attach(key, source.revision);
