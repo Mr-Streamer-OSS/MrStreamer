@@ -248,10 +248,10 @@ export function xtreamProvider(account: XtreamAccount, options: XtreamOptions): 
     ));
 
   /**
-   * A long list, parsed in one go: one parse is several times faster than reading row by row.
-   * The desktop's catalogue worker reads these off the main thread and checks every row at once;
-   * with `options.inTasks`, rows are checked a few slices per task, and an abort stops that. A
-   * refused login is an error, never an empty list that could replace the lists the app has.
+   * A long list. The desktop's catalogue worker reads these off the main thread, parses each in
+   * one go and checks every row at once; with `options.inTasks`, the text is parsed a piece at a
+   * time and rows are checked a few slices per task, and an abort stops that. A refused login is
+   * an error, never an empty list that could replace the lists the app has.
    */
   const getRows = <R, A>(
     params: string,
@@ -260,19 +260,23 @@ export function xtreamProvider(account: XtreamAccount, options: XtreamOptions): 
     map: (row: Type<R>["infer"]) => A[],
   ) =>
     request(params, CATALOGUE_TIMEOUT_MS, signal, async (response) => {
-      const body: Json = JSON.parse(await response.text());
+      const text = await response.text();
 
-      if (isRejectedLogin(body)) throw new AppFailure({ kind: "invalid-login" });
+      function* reading(): Steps<A[]> {
+        const body = options.inTasks ? yield* parseSteps(text) : (JSON.parse(text) as Json);
 
-      // A malformed row is skipped on its own.
-      const mapping = mapSteps(rows(body), (raw) => {
-        const row = schema(raw);
+        if (isRejectedLogin(body)) throw new AppFailure({ kind: "invalid-login" });
 
-        return row instanceof type.errors ? [] : map(row);
-      });
+        // A malformed row is skipped on its own.
+        return yield* mapSteps(rows(body), (raw) => {
+          const row = schema(raw);
 
-      if (!options.inTasks) return finish(mapping);
-      const mapped = await options.inTasks(mapping, () => !signal?.aborted);
+          return row instanceof type.errors ? [] : map(row);
+        });
+      }
+
+      if (!options.inTasks) return finish(reading());
+      const mapped = await options.inTasks(reading(), () => !signal?.aborted);
 
       if (mapped !== null) return mapped;
 
@@ -874,6 +878,42 @@ function isRejectedLogin(body: Json): boolean {
   const info = fields(parsed.user_info);
 
   return info !== undefined && !isTruthy(info.auth);
+}
+
+/** How much of a list's text one step parses, in characters: a few milliseconds on a phone. */
+const PIECE = 256 * 1024;
+
+/**
+ * What `JSON.parse(text)` gives or throws, pausing between pieces of an array of objects, as
+ * panels write their lists. A piece ends at a `},{`. The first starts at a row, and one that
+ * parses, closed as an array, ends where a row does, so the next starts at one too. One that
+ * doesn't was cut inside a row, at a text or list of its own: the rest is parsed in one go.
+ */
+function* parseSteps(text: string): Steps<Json> {
+  if (!text.startsWith("[{")) return JSON.parse(text);
+  const parsed: Json[] = [];
+  let from = 1;
+
+  for (;;) {
+    const cut = text.indexOf("},{", from + PIECE);
+
+    if (cut === -1) break;
+
+    try {
+      for (const row of JSON.parse(`[${text.slice(from, cut + 1)}]`) as Json[]) parsed.push(row);
+    } catch {
+      break;
+    }
+
+    from = cut + 2;
+    yield;
+  }
+
+  if (from === 1) return JSON.parse(text);
+
+  for (const row of JSON.parse(`[${text.slice(from)}`) as Json[]) parsed.push(row);
+
+  return parsed;
 }
 
 /** Every row `map` reads, in order, pausing between slices of them. */
