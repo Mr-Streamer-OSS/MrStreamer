@@ -1,6 +1,7 @@
 // The collections Movies and Series show in their tabs, built from what every Xtream Codes
 // provider sends (dates, ratings, names) and from TMDB's metadata (genres, languages,
 // popularity, streaming services). Nothing here reads a provider's own category names.
+import { lazy } from "@mrstreamer/contracts/lazy";
 import type {
   CollectionId,
   CollectionRow,
@@ -325,7 +326,7 @@ export function* collectionSteps(source: CollectionSource): Steps<Collections> {
       return name === undefined ? null : t(name);
     },
 
-    genres: once(() => {
+    genres: lazy(() => {
       const byGenre = new Map<string, Ranked[]>();
 
       for (const entry of suiting) {
@@ -342,7 +343,7 @@ export function* collectionSteps(source: CollectionSource): Steps<Collections> {
         .sort((a, b) => b.count - a.count);
     }),
 
-    services: once(() =>
+    services: lazy(() =>
       source.services
         .map((service) => {
           const entries = suiting.filter(
@@ -402,12 +403,6 @@ export function rowIds(made: Collections, tab: RowTab, like: OwnedId | null): Co
       .slice(0, SERVICE_ROWS)
       .map((service) => `service:${service.id}` as const),
   ];
-}
-
-function once<A>(make: () => A): () => A {
-  let value: { readonly made: A } | null = null;
-
-  return () => (value ??= { made: make() }).made;
 }
 
 /** The fixed collections' names, in the interface language when they're asked for. */
