@@ -30,6 +30,7 @@ import {
   type ProviderNow,
 } from "../player/title-player.ts";
 import { call, profileOwner } from "./ipc.ts";
+import { titlePrivacyGeneration } from "./preferences.ts";
 import { queries, updateSubscriptionPreferences } from "./queries.ts";
 import { usePresentationVisible } from "./presentation.ts";
 
@@ -184,9 +185,11 @@ export function useContinueWatching(
   readonly error: Error | null;
   readonly retry: () => void;
 } {
+  const client = useQueryClient();
   const visible = usePresentationVisible();
   const account = useUi((state) => state.account);
-  const scope = `${account}:${JSON.stringify(profileOwner())}`;
+  const privacy = titlePrivacyGeneration();
+  const scope = `${account}:${privacy}:${JSON.stringify(profileOwner())}`;
   const viewing = useQuery(queries.viewing());
   // All the record offers: the limit applies to what is left to show.
   const items = enabled ? (viewing.data?.continueWatching ?? []) : [];
@@ -202,33 +205,58 @@ export function useContinueWatching(
   const movieVersions = versions("movie");
   const seriesVersions = [...versions("episode"), ...marks.map((mark) => mark.series)];
 
+  const moviesQuery = queries.continuing("movie", movieVersions);
+  const seriesQuery = queries.continuing("series", seriesVersions);
+
   const movies = useQuery({
-    ...queries.continuing("movie", movieVersions),
+    ...moviesQuery,
     enabled: visible && movieVersions.length > 0,
     placeholderData: keepPreviousData,
   });
 
   const series = useQuery({
-    ...queries.continuing("series", seriesVersions),
+    ...seriesQuery,
     enabled: visible && seriesVersions.length > 0,
     placeholderData: keepPreviousData,
   });
 
-  // Retain the last successful titles across key changes when a new key fails, while clearing
-  // immediately on scope changes or cache resets (such as adult-privacy resets).
+  // Retain the last successful titles across key changes when a new key fails, gated by both
+  // privacy generation and the previous query key's presence in cache so a fast rejection after an
+  // adult-visibility reset never restores stale artwork.
   const retained = useRef<{
     scope: string;
+    moviesKey: readonly unknown[] | null;
     movies: readonly Title[];
+    seriesKey: readonly unknown[] | null;
     series: readonly Title[];
-  }>({ scope, movies: [], series: [] });
+  }>({ scope, moviesKey: null, movies: [], seriesKey: null, series: [] });
 
-  if (retained.current.scope !== scope) retained.current = { scope, movies: [], series: [] };
+  if (retained.current.scope !== scope)
+    retained.current = { scope, moviesKey: null, movies: [], seriesKey: null, series: [] };
 
-  if (movies.isSuccess && !movies.isPlaceholderData) retained.current.movies = movies.data;
-  else if (!movies.isError && movies.data === undefined) retained.current.movies = [];
+  if (movies.isSuccess && !movies.isPlaceholderData) {
+    retained.current.moviesKey = moviesQuery.queryKey;
+    retained.current.movies = movies.data;
+  } else if (
+    (!movies.isError && movies.data === undefined) ||
+    (retained.current.moviesKey !== null &&
+      client.getQueryData(retained.current.moviesKey) === undefined)
+  ) {
+    retained.current.moviesKey = null;
+    retained.current.movies = [];
+  }
 
-  if (series.isSuccess && !series.isPlaceholderData) retained.current.series = series.data;
-  else if (!series.isError && series.data === undefined) retained.current.series = [];
+  if (series.isSuccess && !series.isPlaceholderData) {
+    retained.current.seriesKey = seriesQuery.queryKey;
+    retained.current.series = series.data;
+  } else if (
+    (!series.isError && series.data === undefined) ||
+    (retained.current.seriesKey !== null &&
+      client.getQueryData(retained.current.seriesKey) === undefined)
+  ) {
+    retained.current.seriesKey = null;
+    retained.current.series = [];
+  }
 
   const movieTitles = movies.data ?? (movies.isError ? retained.current.movies : []);
   const seriesTitles = series.data ?? (series.isError ? retained.current.series : []);

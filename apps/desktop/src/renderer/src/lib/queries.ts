@@ -49,7 +49,7 @@ import {
   currentProfile,
   currentProfileReply,
 } from "./ipc.ts";
-import { preferenceQuery } from "./preferences.ts";
+import { bumpTitlePrivacy, preferenceQuery } from "./preferences.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 /** Listings move on as programmes end; asking again each minute is enough for progress. */
@@ -915,6 +915,7 @@ export function syncOnDemand(client: QueryClient): () => void {
 
     // Privacy follows the query client even while collections and follow surfaces are closed.
     if (marked) {
+      bumpTitlePrivacy();
       forget(client, { queryKey: ["collections"] });
       forget(client, { queryKey: ["follows"] });
     } else {

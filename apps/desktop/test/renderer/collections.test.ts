@@ -1340,6 +1340,132 @@ it("keeps partial removal failure under StrictMode, blocks mid-save picking, and
   ).toEqual(["41", "s7", "19"]);
 });
 
+it("retains Retry when a partial removal shifts a picked item into an unloaded page", async () => {
+  const measuredWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1280);
+  ipc.reset();
+  ipc.always("subscription.list", [SAVED]);
+
+  // PAGE = 120: 276 items span page 0 (0..119), page 1 (120..239), and page 2 (240..275).
+  const items = Array.from({ length: 276 }, (_, index) =>
+    listedTitle("movie", `m${index}`, `Film ${index}`, 2020),
+  );
+
+  const main = mainCollections(
+    [{ name: "Big list", members: items.map((each) => member(each)) }],
+    items,
+  );
+
+  await mountTab();
+
+  const cleanup = unmount;
+  unmount = () => {
+    cleanup();
+    measuredWidth.mockRestore();
+  };
+
+  // Pick enough items on page 0 so removing them shifts the picked page-2 item onto unloaded page 1.
+  await poster("Film 0, Movie, 2020");
+
+  // Jump straight to the bottom (page 2: indices 240..287), leaving page 1 (120..239) unloaded.
+  const scroller = document.querySelector<HTMLElement>(".overflow-y-auto.overscroll-contain")!;
+  await act(async () => {
+    scroller.scrollTop = 100_000;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+
+  await poster("Film 275, Movie, 2020");
+  expect(ipc.argsOf("collections.page").map((each) => each.offset)).toEqual([0, 240]);
+
+  const firstVisibleOnPage2 = [
+    ...document.querySelectorAll<HTMLElement>("[data-index] button[aria-label]"),
+  ]
+    .flatMap((button) => {
+      const index = Number(button.getAttribute("aria-label")?.match(/^Film (\d+),/)?.[1]);
+
+      return Number.isFinite(index) && index >= 240 ? [index] : [];
+    })
+    .sort((a, b) => a - b)[0]!;
+
+  // Remove `shift` items from page 0 so `firstVisibleOnPage2` shifts to index 239 (unloaded page 1).
+  const shift = firstVisibleOnPage2 - 239;
+  expect(shift).toBeGreaterThan(0);
+
+  // Pick page-0 items first so they are removed before `firstVisibleOnPage2` is attempted and refused.
+  await act(async () => {
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await poster("Film 0, Movie, 2020");
+
+  for (let index = 0; index < shift; index++) {
+    while (!document.querySelector(`[role=checkbox][aria-label='Select Film ${index}']`)) {
+      await act(async () => {
+        scroller.scrollTop += 400;
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+    }
+
+    await pick(`Film ${index}`);
+  }
+
+  await act(async () => {
+    scroller.scrollTop = 100_000;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  await poster(`Film ${firstVisibleOnPage2}, Movie, 2020`);
+  await pick(`Film ${firstVisibleOnPage2}`);
+
+  expect(ipc.argsOf("collections.page").map((each) => each.offset)).toEqual([0, 240]);
+  expect(document.querySelector("[role=group]")?.getAttribute("aria-label")).toBe(
+    `${shift + 1} selected`,
+  );
+
+  // Page-0 removals succeed (shifting `firstVisibleOnPage2` to unloaded page 1); page-2 removal fails.
+  ipc.answer("collections.change", (change) => {
+    if (change.kind === "member" && change.title.titleId === `m${firstVisibleOnPage2}`)
+      throw new AppFailure({ kind: "unexpected", detail: "disk write failed" });
+
+    if (change.kind === "member") {
+      const collection = main.find(change.id);
+      const key = collectionKey(change.title);
+
+      if (collection)
+        collection.members = collection.members.filter((each) => collectionKey(each) !== key);
+    }
+
+    return null;
+  });
+
+  await act(async () => button("Remove from Big list").click());
+
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=group]")?.getAttribute("aria-label")).toBe("1 selected"),
+  );
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      `Removed ${shift} of ${shift + 1}. Couldn't remove the rest.`,
+    ),
+  );
+  expect(button("Retry")).toBeTruthy();
+
+  // Retrying removes the shifted item cleanly even though it now sits on unloaded page 1.
+  ipc.answer("collections.change", (change) => {
+    if (change.kind === "member") {
+      const collection = main.find(change.id);
+      const key = collectionKey(change.title);
+
+      if (collection)
+        collection.members = collection.members.filter((each) => collectionKey(each) !== key);
+    }
+
+    return null;
+  });
+  await act(async () => button("Retry").click());
+  await vi.waitFor(() => expect(main.find("c0")?.members).toHaveLength(276 - shift - 1));
+  expect(document.querySelector("[role=alert]")).toBeNull();
+  expect(document.querySelector("[role=group]")).toBeNull();
+});
+
 it.each([false, true])(
   "retains an allowed removal refusal across privacy loading: %s",
   async (marked) => {

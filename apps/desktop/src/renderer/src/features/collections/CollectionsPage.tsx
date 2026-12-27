@@ -192,12 +192,12 @@ function Members({
   const byPage = new Map(pages.map((page, index) => [page, loaded[index]?.data]));
   const total = byPage.get(0)?.total ?? null;
   const error = loaded.find((each) => each.error)?.error ?? null;
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [picked, setPicked] = useState<ReadonlyMap<string, CollectionMember>>(new Map());
   // Increments only on explicit user pick/unpick so partial removals keep the failure bar mounted.
   const [selectionRevision, setSelectionRevision] = useState(0);
   const [savingPicked, setSavingPicked] = useState(false);
 
-  const complete = !!collection && loaded.every((each) => each.isSuccess && !each.isFetching);
+  const completePages = !!collection && loaded.every((each) => each.isSuccess && !each.isFetching);
 
   // Keep only current admitted page members, including their latest display facts.
   const admitted = new Map(
@@ -206,25 +206,56 @@ function Members({
       .map((member) => [collectionKey(member), member]),
   );
 
-  const selected = [...picked].flatMap((key) => {
-    const member = admitted.get(key);
+  const pageCount = total === null ? 0 : Math.ceil(total / PAGE);
+
+  const allPagesLoaded =
+    total !== null &&
+    Array.from({ length: pageCount }, (_, index) => index).every(
+      (page) => byPage.get(page) !== undefined,
+    );
+
+  // When a collection has unloaded pages, verify any picked member missing from loaded pages
+  // authoritatively before pruning so items shifted onto an unloaded page stay retryable.
+  const missing =
+    completePages && !allPagesLoaded
+      ? [...picked.entries()].flatMap(([key, member]) =>
+          admitted.has(key) ? [] : [[key, member] as const],
+        )
+      : [];
+
+  const verified = useQueries({
+    queries: missing.map(([, member]) => collectionQueries.memberships(member)),
+  });
+
+  const verifiedMembers = new Map(
+    missing.flatMap(([key, member], index) =>
+      verified[index]?.isSuccess && verified[index]?.data.includes(id)
+        ? [[key, member] as const]
+        : [],
+    ),
+  );
+
+  const complete = completePages && verified.every((each) => each.isSuccess && !each.isFetching);
+
+  const selected = [...picked.keys()].flatMap((key) => {
+    const member = admitted.get(key) ?? verifiedMembers.get(key);
 
     return member ? [member] : [];
   });
 
   useEffect(() => {
     if (complete && selected.length !== picked.size)
-      setPicked(new Set(selected.map(collectionKey)));
+      setPicked(new Map(selected.map((member) => [collectionKey(member), member])));
   });
 
   const pick = (member: CollectionMember) => {
     if (savingPicked) return;
     setSelectionRevision((current) => current + 1);
     setPicked((now) => {
-      const next = new Set(now);
+      const next = new Map(now);
       const key = collectionKey(member);
 
-      if (!next.delete(key)) next.add(key);
+      if (!next.delete(key)) next.set(key, member);
 
       return next;
     });
@@ -279,7 +310,7 @@ function Members({
           onSaving={setSavingPicked}
           onDone={() => {
             setSavingPicked(false);
-            setPicked(new Set());
+            setPicked(new Map());
           }}
         />
       )}

@@ -451,16 +451,18 @@ export function useListOrder(
               viewingBefore = snapshot(viewingKey);
               continue;
             }
-          } else {
-            if (
-              browsed.key &&
-              browsed.result &&
-              browsed.before &&
-              !changedSince(browsed.key, browsed.before)
-            )
-              client.setQueryData(browsed.key, browsed.result);
-            client.setQueryData(viewingKey, viewing);
+
+            throw new Error("Reload interrupted by concurrent updates");
           }
+
+          if (
+            browsed.key &&
+            browsed.result &&
+            browsed.before &&
+            !changedSince(browsed.key, browsed.before)
+          )
+            client.setQueryData(browsed.key, browsed.result);
+          client.setQueryData(viewingKey, viewing);
 
           const latestViewing = client.getQueryData(viewingKey) ?? viewing;
           const listed = browsed.key ? client.getQueryData(browsed.key)?.channels : [];
@@ -471,7 +473,7 @@ export function useListOrder(
           return drafted(from.saved, ordered, listed, channel, asked + 1);
         }
 
-        return null;
+        throw new Error("Reload interrupted by concurrent updates");
       }
 
       let listsBefore = snapshot(listsKey);
@@ -509,16 +511,18 @@ export function useListOrder(
             listsBefore = snapshot(listsKey);
             continue;
           }
-        } else {
-          if (
-            browsed.key &&
-            browsed.result &&
-            browsed.before &&
-            !changedSince(browsed.key, browsed.before)
-          )
-            client.setQueryData(browsed.key, browsed.result);
-          client.setQueryData(listsKey, lists);
+
+          throw new Error("Reload interrupted by concurrent updates");
         }
+
+        if (
+          browsed.key &&
+          browsed.result &&
+          browsed.before &&
+          !changedSince(browsed.key, browsed.before)
+        )
+          client.setQueryData(browsed.key, browsed.result);
+        client.setQueryData(listsKey, lists);
 
         const latestLists = client.getQueryData(listsKey) ?? lists;
         const latestOwn = latestLists.find((each) => each.id === kept.list.id);
@@ -529,7 +533,7 @@ export function useListOrder(
         return drafted(from.saved, { kind: "custom", list: latestOwn }, listed, channel, asked + 1);
       }
 
-      return null;
+      throw new Error("Reload interrupted by concurrent updates");
     })().then(
       (fresh) => answer(token, () => fresh),
       () =>
