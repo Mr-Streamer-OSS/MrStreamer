@@ -11,6 +11,7 @@ import type { Title } from "@mrstreamer/contracts/ondemand";
 import { t } from "@mrstreamer/core/i18n";
 import { Failed } from "@mrstreamer/core/failure";
 import { sameProfile, type ActiveProfile } from "@mrstreamer/contracts/profiles";
+import { ownedKey } from "@mrstreamer/contracts/subscription";
 import {
   changedTitles,
   collectionKey,
@@ -339,8 +340,8 @@ export class Collections extends Context.Service<
           const adult = approved === null && ((yield* settings.get).adultTitles ?? false);
           const catalogue: (CollectionTitle & { readonly title: Title })[] = [];
 
-          // Resolve each exact saved version separately. The existing catalogue admission filters
-          // before grouping and artwork; a sibling version must never become this member's primary.
+          // Each exact saved version is read alone. The existing catalogue admission filters before
+          // grouping and artwork; a sibling version must never become this member's primary.
           const statuses = yield* onDemand.status;
 
           const loadedSources = statuses.lists
@@ -360,57 +361,49 @@ export class Collections extends Context.Service<
 
           catalogueCurrent = snapshot.current;
 
-          for (const identity of new Map(
-            permitted.map((item) => [collectionKey(item), item]),
-          ).values()) {
-            const status = statuses.lists.find(
-              (status) => status.subscriptionId === identity.sourceId,
+          const wanted = [
+            ...new Map(permitted.map((item) => [collectionKey(item), item])).values(),
+          ].map((identity) => ({
+            identity,
+            version: { subscriptionId: identity.sourceId, id: identity.titleId },
+          }));
+
+          if (wanted.some(({ version }) => !loadedSources.includes(version.subscriptionId)))
+            return yield* unavailable();
+
+          for (const kind of ["movie", "series"] as const) {
+            const asked = wanted.filter(({ identity }) => identity.kind === kind);
+            const versions = asked.map(({ version }) => version);
+
+            const titles = yield* onDemand.titles(kind, versions, true).pipe(
+              Effect.provideService(AdmittedKids, {
+                approved: versions.map((version) => ({ kind, ...version })),
+              }),
             );
 
-            if (!status || status.fetchedAt === null) return yield* unavailable();
-
-            const titles = yield* onDemand
-              .titles(identity.kind, [{ subscriptionId: identity.sourceId, id: identity.titleId }])
-              .pipe(
-                Effect.provideService(AdmittedKids, {
-                  approved: [
-                    {
-                      kind: identity.kind,
-                      subscriptionId: identity.sourceId,
-                      id: identity.titleId,
-                    },
-                  ],
-                }),
-              );
-
-            let title = titles.find(
-              (title) =>
-                title.id === identity.titleId && title.subscriptionId === identity.sourceId,
-            );
+            const found = new Map(titles.map((title) => [ownedKey(title), title]));
 
             // Exact adult rows stand alone in the unrestricted catalogue. Only a genuinely
             // admitted adult with adult titles enabled may read these otherwise filtered facts.
-            if (!title && adult) {
-              const unrestricted = yield* onDemand.titles(identity.kind, [
-                { subscriptionId: identity.sourceId, id: identity.titleId },
-              ]);
+            if (adult) {
+              const rest = versions.filter((version) => !found.has(ownedKey(version)));
 
-              title = unrestricted.find(
-                (title) =>
-                  title.adult &&
-                  title.id === identity.titleId &&
-                  title.subscriptionId === identity.sourceId,
-              );
+              for (const title of yield* onDemand.titles(kind, rest))
+                if (title.adult) found.set(ownedKey(title), title);
             }
 
-            if (title)
-              catalogue.push({
-                ...identity,
-                name: title.title,
-                year: title.year,
-                adult: title.adult,
-                title,
-              });
+            for (const { identity, version } of asked) {
+              const title = found.get(ownedKey(version));
+
+              if (title)
+                catalogue.push({
+                  ...identity,
+                  name: title.title,
+                  year: title.year,
+                  adult: title.adult,
+                  title,
+                });
+            }
           }
 
           const smart = new Map<string, CollectionTitle[]>();

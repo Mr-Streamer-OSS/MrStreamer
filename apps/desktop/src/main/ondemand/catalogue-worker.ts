@@ -34,7 +34,7 @@ import {
   type FilterFiles,
   type FilterFile,
 } from "@mrstreamer/core/ondemand/filters";
-import { ownedKey } from "@mrstreamer/contracts/subscription";
+import { ownedKey, type OwnedId } from "@mrstreamer/contracts/subscription";
 import { adultIn } from "@mrstreamer/core/adult";
 import { setLanguage, t } from "@mrstreamer/core/i18n";
 import type { OnDemandCatalogue, ProviderTitle } from "@mrstreamer/core/provider";
@@ -440,6 +440,41 @@ function current(owner: CatalogueOwner): Promise<Loaded | null> {
   return done;
 }
 
+/** What `positionsOf` found, by the list it is about: another list, or none, starts without it. */
+const positions = new WeakMap<readonly ProviderTitle[], ReadonlyMap<string, readonly number[]>>();
+
+/**
+ * Where a provider's list holds each id, for reads of a few titles out of many: every position,
+ * as a list can repeat an id. Adult marks and approvals aren't in it; each read checks those.
+ */
+function positionsOf(rows: readonly ProviderTitle[]): ReadonlyMap<string, readonly number[]> {
+  let found = positions.get(rows);
+
+  if (!found) {
+    found = Map.groupBy(rows.keys(), (at) => rows[at]?.id ?? "");
+    positions.set(rows, found);
+  }
+
+  return found;
+}
+
+/** The rows with an approved id, as the provider orders and repeats them, but none for adults. */
+function approvedRows(
+  rows: readonly ProviderTitle[],
+  categories: OnDemandCatalogue["movieCategories"],
+  approved: readonly string[] = [],
+): readonly ProviderTitle[] {
+  if (approved.length === 0) return [];
+  const byId = positionsOf(rows);
+  const isAdult = adultIn(categories);
+
+  return [...new Set(approved)]
+    .flatMap((id) => byId.get(id) ?? [])
+    .sort((a, b) => a - b)
+    .flatMap((at) => rows[at] ?? [])
+    .filter((row) => !isAdult(row));
+}
+
 /**
  * The catalogue the lists of `owners` make together, for a viewer of `language`: the one made
  * last while it is of the same lists, else made anew. Subscriptions without lists yet add
@@ -466,21 +501,14 @@ async function catalogueOf(
         (owner) => owner.subscriptionId === member.subscriptionId,
       )?.approved;
 
-      const movies = new Set(approval?.movies ?? []);
-      const series = new Set(approval?.series ?? []);
-      const movieAdult = adultIn(member.catalogue.movieCategories);
-      const seriesAdult = adultIn(member.catalogue.seriesCategories);
+      const { catalogue } = member;
 
       return {
         ...member,
         catalogue: {
-          ...member.catalogue,
-          movies: member.catalogue.movies.filter(
-            (item) => movies.has(item.id) && !movieAdult(item),
-          ),
-          series: member.catalogue.series.filter(
-            (item) => series.has(item.id) && !seriesAdult(item),
-          ),
+          ...catalogue,
+          movies: approvedRows(catalogue.movies, catalogue.movieCategories, approval?.movies),
+          series: approvedRows(catalogue.series, catalogue.seriesCategories, approval?.series),
         },
       };
     });
@@ -514,6 +542,47 @@ function shownOf(members: readonly Loaded[], language: string): Shown {
   }
 
   return shown;
+}
+
+const NO_TITLES: OnDemandCatalogue = {
+  movieCategories: [],
+  movies: [],
+  seriesCategories: [],
+  series: [],
+};
+
+/** What `byIds` finds, but each version as the title it makes when nothing else is listed. */
+function aloneByIds(
+  { members, index }: Shown,
+  kind: TitleKind,
+  versions: readonly OwnedId[],
+): Title[] {
+  const [list, categories] =
+    kind === "movie"
+      ? (["movies", "movieCategories"] as const)
+      : (["series", "seriesCategories"] as const);
+
+  const sources = new Map(
+    members.map(({ subscriptionId, catalogue }) => [
+      subscriptionId,
+      {
+        rows: catalogue[list],
+        positions: positionsOf(catalogue[list]),
+        isAdult: adultIn(catalogue[categories]),
+      },
+    ]),
+  );
+
+  return versions.flatMap(({ subscriptionId, id }) => {
+    const source = sources.get(subscriptionId);
+    // Of rows repeating an id the first shows, as in the whole catalogue.
+    const row = source?.rows[source.positions.get(id)?.[0] ?? -1];
+
+    if (!source || !row) return [];
+    const catalogue = { ...NO_TITLES, [list]: [{ ...row, adult: source.isAdult(row) }] };
+
+    return kindOf(indexCatalogue([{ subscriptionId, catalogue }], index.language), kind).titles;
+  });
 }
 
 /** TMDB's genre names for a title, once its metadata is loaded; null before. */
@@ -856,10 +925,13 @@ const handlers: {
   },
   refresh,
   finishRefresh,
-  byIds: async ({ language, kind, versions, owners, files }) => {
+  byIds: async ({ language, kind, versions, owners, files, alone }) => {
     speaking(language);
     const found = await catalogueOf(owners, language);
-    const selected = byIds(found.index, kind, versions).map((title) => named(title, language));
+
+    const titles = alone ? aloneByIds(found, kind, versions) : byIds(found.index, kind, versions);
+
+    const selected = titles.map((title) => named(title, language));
 
     if (!files?.some((file) => file.tracks)) return selected;
     const wanted = new Set(selected.flatMap((title) => title.versions.map(ownedKey)));

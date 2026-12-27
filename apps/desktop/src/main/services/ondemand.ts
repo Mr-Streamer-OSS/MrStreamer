@@ -276,8 +276,15 @@ export class OnDemand extends Context.Service<
     listedEpisodes(
       series: OwnedId,
     ): Effect.Effect<readonly Pick<Episode, "id" | "season" | "number" | "title">[], Failed>;
-    /** Titles by any of their versions, from the lists alone. */
-    titles(kind: TitleKind, versions: readonly OwnedId[]): Effect.Effect<readonly Title[], Failed>;
+    /**
+     * Titles by any of their versions, from the lists alone. With `alone` each version makes a
+     * title of its own, without the film's others.
+     */
+    titles(
+      kind: TitleKind,
+      versions: readonly OwnedId[],
+      alone?: boolean,
+    ): Effect.Effect<readonly Title[], Failed>;
     /** Trusted loaded catalogue currency; current is synchronous, including inside a transaction. */
     catalogueSnapshot(
       subscriptionIds: readonly string[],
@@ -2047,7 +2054,7 @@ function make(deps: OnDemandDeps) {
           return yield* observedEpisodes(seasonEpisodes(season, answers));
         }),
 
-      titles: (kind: TitleKind, versions: readonly OwnedId[]) =>
+      titles: (kind: TitleKind, versions: readonly OwnedId[], alone = false) =>
         versions.length === 0
           ? Effect.succeed([])
           : // Versions of a subscription that isn't saved are in no lists, whatever their ids.
@@ -2059,6 +2066,7 @@ function make(deps: OnDemandDeps) {
                     language,
                     kind,
                     versions,
+                    alone,
                     files: yield* knownFiles(kind, true),
                   });
                 }),
