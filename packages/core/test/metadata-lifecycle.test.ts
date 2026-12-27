@@ -729,3 +729,147 @@ it("restarts when language churn returns to the original run before cancellation
   expect(store.name("movie", "1", "en")?.name).toBe("Current");
   await store.close();
 });
+
+describe("TMDB HTTP 200 body read failures", () => {
+  const failingJsonResponse = (error: () => Error) =>
+    Object.assign(new Response("", { status: 200 }), {
+      json: async () => {
+        throw error();
+      },
+    });
+
+  it.each([
+    [
+      "invalid JSON (SyntaxError)",
+      () => new Response("<html>502 Bad Gateway</html>", { status: 200 }),
+    ],
+    [
+      "truncated body stream (TypeError)",
+      () => failingJsonResponse(() => new TypeError("terminated")),
+    ],
+    [
+      "body read timeout (TimeoutError)",
+      () =>
+        failingJsonResponse(
+          () => new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+        ),
+    ],
+  ])("wraps %s as an unavailable TmdbError across TMDB endpoints", async (_label, makeResponse) => {
+    const client = tmdb({
+      key: "fixture",
+      fetch: async () => makeResponse(),
+    });
+
+    const calls = [
+      () => client.details("movie", "1", "en"),
+      () => client.about("movie", "1", "en"),
+      () => client.person(1, "en"),
+      () => client.franchise(1, "en"),
+      () => client.season("1", 1, "en"),
+      () => client.services("movie", "NL"),
+      () => client.onService("movie", 8, "NL", 1),
+    ];
+
+    for (const call of calls) {
+      let caught: Error | null = null;
+
+      try {
+        await call();
+      } catch (cause) {
+        caught = cause instanceof Error ? cause : new Error(String(cause));
+      }
+
+      expect(caught).toBeInstanceOf(TmdbError);
+
+      if (caught instanceof TmdbError) {
+        expect(caught.failure.kind).toBe("unavailable");
+
+        if (caught.failure.kind === "unavailable") {
+          expect(caught.failure.detail.length).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
+
+  it("rethrows the caller abort reason when aborted while reading the response body", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("cancelled", "AbortError");
+
+    const client = tmdb({
+      key: "fixture",
+      fetch: async () =>
+        failingJsonResponse(() => {
+          controller.abort(reason);
+
+          return reason;
+        }),
+    });
+
+    await expect(client.details("movie", "1", "en", controller.signal)).rejects.toBe(reason);
+  });
+
+  it("retries a title whose HTTP 200 response body fails JSON parsing and recovers on retry", async () => {
+    vi.useFakeTimers();
+    let attempts = 0;
+
+    const recoveringFetch = vi.fn<typeof fetch>(async () => {
+      attempts++;
+
+      if (attempts < 3) {
+        return new Response("not-json", { status: 200 });
+      }
+
+      return Response.json({
+        title: "Recovered",
+        original_title: "Recovered",
+        original_language: "en",
+        genres: [{ id: 35 }],
+        popularity: 10,
+        vote_average: 7.5,
+        vote_count: 100,
+        belongs_to_collection: null,
+        backdrop_path: "/ok.jpg",
+      });
+    });
+
+    const client: Tmdb = {
+      ...tmdb({ key: "fixture", fetch: recoveringFetch }),
+      services: async () => [],
+    };
+
+    const { store } = open(client);
+    store.want([title("1")]);
+    await finish(store);
+    expect(attempts).toBe(3);
+    expect(store.status()).toMatchObject({ known: 1, refused: false });
+    expect(store.name("movie", "1", "en")?.name).toBe("Recovered");
+    await store.close();
+  });
+
+  it("counts persistent HTTP 200 body parse failures toward the 24-failure circuit breaker", async () => {
+    vi.useFakeTimers();
+    const attemptedIds = new Set<string>();
+
+    const brokenFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const match = /\/movie\/(\d+)/.exec(url);
+
+      if (match?.[1]) attemptedIds.add(match[1]);
+
+      return new Response("<html>gateway error</html>", { status: 200 });
+    });
+
+    const client: Tmdb = {
+      ...tmdb({ key: "fixture", fetch: brokenFetch }),
+      services: async () => [],
+    };
+
+    const { store } = open(client);
+    store.want(Array.from({ length: 40 }, (_, i) => title(String(i + 1))));
+    await finish(store);
+    expect(store.status()).toMatchObject({ known: 0, fetching: false, refused: false });
+    expect(brokenFetch.mock.calls.length).toBeGreaterThanOrEqual(24 * 3);
+    expect(attemptedIds.size).toBeLessThan(40);
+    await store.close();
+  });
+});

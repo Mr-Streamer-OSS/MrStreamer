@@ -357,9 +357,14 @@ export function tmdb(options: TmdbOptions) {
       throw new TmdbError({ kind: "unavailable", detail: `HTTP ${response.status}` });
     }
 
-    const body: unknown = await response.json();
+    try {
+      const body: unknown = await response.json();
 
-    return body;
+      return body;
+    } catch (cause) {
+      if (signal?.aborted) throw cause;
+      throw new TmdbError({ kind: "unavailable", detail: String(cause) });
+    }
   }
 
   return {

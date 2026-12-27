@@ -6,6 +6,7 @@ import {
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import type { ProviderCategory } from "../provider.ts";
 import { languageCode, languageName } from "../ondemand/tracks.ts";
+import { normalize } from "../text.ts";
 import { categorySubject, type NormalizedStream } from "./normalize.ts";
 import { isBroadRegion, regionForName } from "./regions.ts";
 
@@ -73,33 +74,35 @@ const CONTENT: Readonly<Partial<Record<BrowseTopic, readonly string[]>>> = {
 const words = BROWSE_TOPICS.flatMap((topic) => {
   const labels = CONTENT[topic];
 
-  return labels ? [{ topic, labels: new Set(labels) }] : [];
+  return labels ? [{ topic, labels: new Set(labels.map(normalize)) }] : [];
 });
 
 // Place-only subjects are deliberately finite. A country prefix with no subject is not Regional.
-const PLACES = new Set([
-  "vlaanderen",
-  "flanders",
-  "wallonie",
-  "wallonia",
-  "brussels",
-  "bruxelles",
-  "brussel",
-  "scotland",
-  "wales",
-  "northern ireland",
-  "bayern",
-  "bavaria",
-  "catalunya",
-  "catalonia",
-  "quebec",
-  "africa",
-  "asia",
-  "caribbean",
-  "europe",
-  "latin america",
-  "ex-yugoslavia",
-]);
+const PLACES = new Set(
+  [
+    "vlaanderen",
+    "flanders",
+    "wallonie",
+    "wallonia",
+    "brussels",
+    "bruxelles",
+    "brussel",
+    "scotland",
+    "wales",
+    "northern ireland",
+    "bayern",
+    "bavaria",
+    "catalunya",
+    "catalonia",
+    "quebec",
+    "africa",
+    "asia",
+    "caribbean",
+    "europe",
+    "latin america",
+    "ex-yugoslavia",
+  ].map(normalize),
+);
 
 export function categoryBrowseTopics(name: string): readonly BrowseTopic[] {
   const label = categorySubject(name);
