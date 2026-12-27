@@ -456,9 +456,20 @@ export function titlePlan(
     if (sound.codec === "aac") args.push("-bsf:a", "aac_adtstoasc");
   } else if (sound) args.push(...AAC_STEREO_ARGUMENTS);
   args.push(
+    // Shift both tracks by one shared offset so `tfdt` keeps their real relative start times under
+    // `frag_discont` while staying non-negative and bounded near 0. Without `frag_discont`, ffmpeg
+    // resets each track's `tfdt` to 0 and records start skew only in `moov/elst`, which Chromium
+    // MSE ignores. Scoped to this MP4 output so the `-copyts` subtitle and `framecrc` outputs keep
+    // the file's original clock.
+    ...["-avoid_negative_ts", "make_zero"],
     // delay_moov waits for the first packets before describing the tracks, which copied AC-3 and
     // E-AC-3 need.
-    ...["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+delay_moov+default_base_moof"],
+    ...[
+      "-f",
+      "mp4",
+      "-movflags",
+      "frag_keyframe+empty_moov+delay_moov+default_base_moof+frag_discont",
+    ],
     // Short fragments reach the player sooner, and let it hold back reading while paused.
     ...["-frag_duration", "1000000", "pipe:1"],
   );
