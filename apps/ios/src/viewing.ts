@@ -160,11 +160,30 @@ const StoredFilmMarkSchema = lazy(() =>
   }),
 );
 
+const MovieMarkedEventSchema = lazy(() =>
+  arkType({
+    type: "'movie-marked'",
+    title: { kind: "'movie'", id: "string" },
+    watched: "boolean",
+  }),
+);
+
+const EpisodesMarkedEventSchema = lazy(() =>
+  arkType({
+    type: "'episodes-marked'",
+    series: "string",
+    titles: EpisodeTitleSchema().array(),
+    watched: "boolean",
+    versions: "string[]",
+    listing: SeriesListingSchema(),
+  }),
+);
+
 const ReceiptEventSchema = lazy(() =>
   arkType({
     account: "string",
     sequence: "number",
-    event: { type: "string" },
+    event: MovieMarkedEventSchema().or(EpisodesMarkedEventSchema()),
   }),
 );
 

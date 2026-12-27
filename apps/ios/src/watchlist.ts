@@ -222,11 +222,22 @@ function load() {
   readFromDisk();
 }
 
-function ensureReady(): void {
-  if (!loaded || status.get().kind !== "ready") readFromDisk();
-  const current = status.get();
+function recoverWatchlist(): boolean {
+  if (loaded && status.get().kind === "ready") return true;
 
-  if (current.kind !== "ready") throw watchlistUnavailable(current.reason);
+  if (readFromDisk().kind !== "ready") return false;
+
+  if (lastAlignment) alignWatchlist(lastAlignment.index, lastAlignment.listed);
+
+  return true;
+}
+
+function ensureReady(): void {
+  if (!recoverWatchlist()) {
+    const current = status.get();
+
+    if (current.kind !== "ready") throw watchlistUnavailable(current.reason);
+  }
 }
 
 /** Whether watchlists.json read cleanly or failed and is holding writes back. */
@@ -241,13 +252,7 @@ export function watchlistStatus(): StorageStatus {
 
 /** Retries reading watchlists.json after a read failure; loads saved entries once readable. */
 export function retryWatchlist(): boolean {
-  if (loaded && status.get().kind === "ready") return true;
-
-  if (readFromDisk().kind !== "ready") return false;
-
-  if (lastAlignment) alignWatchlist(lastAlignment.index, lastAlignment.listed);
-
-  return true;
+  return recoverWatchlist();
 }
 
 function write(accounts: Accounts["accounts"]) {

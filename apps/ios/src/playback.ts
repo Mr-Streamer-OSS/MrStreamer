@@ -781,17 +781,19 @@ async function acquireBeforeLookup(resource: Resource, subscriptionId: string) {
 function report(): Promise<Saved> {
   const save = current?.options.progress;
   const duration = streamLength();
+  const time = streamTime();
 
   if (
     !current?.loaded ||
     current.item.live ||
     !save ||
-    !(duration > 0 && Number.isFinite(duration))
+    !(duration > 0 && Number.isFinite(duration)) ||
+    !Number.isFinite(time)
   ) {
     return saving.then(() => KEPT);
   }
 
-  const position = Math.min(streamTime(), duration);
+  const position = Math.min(time, duration);
   saving = saving.then(async (): Promise<Saved> => {
     try {
       await save(position, duration);

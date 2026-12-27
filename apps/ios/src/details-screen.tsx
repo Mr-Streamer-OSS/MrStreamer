@@ -68,7 +68,15 @@ import {
 } from "./titles.ts";
 import { Artwork, ProgressLine, Shelf, TextTabs } from "./titles-ui.tsx";
 import { colors, Message, TextButton } from "./ui.tsx";
-import { markEpisode, progressOf, relist, seriesViewing, undoMark, useViewing } from "./viewing.ts";
+import {
+  markEpisode,
+  progressOf,
+  relist,
+  seriesViewing,
+  undoMark,
+  useViewing,
+  useViewingStatus,
+} from "./viewing.ts";
 import { removeTitle, saveTitle, savedEntry, useWatchlist } from "./watchlist.ts";
 
 // A movie's or series' details, pushed on the Movies or Series tab: the backdrop with one glass
@@ -629,6 +637,7 @@ function SeriesPlay({
   onVersions: () => void;
 }) {
   const viewing = useViewing();
+  const viewingStatus = useViewingStatus();
   const pressed = usePressed(ownedKey(version));
 
   const standing = useRead(
@@ -640,7 +649,8 @@ function SeriesPlay({
   // When viewing.json couldn't be read, fall back to the first episode so playback still works
   // while writes remain refused and the storage error stays visible.
   const goesOn =
-    details && standing.kind !== "loading"
+    details &&
+    (standing.kind === "ready" || (standing.kind === "failed" && viewingStatus.kind === "failed"))
       ? continuation(
           details,
           standing.kind === "ready" ? standing.value.progress : [],

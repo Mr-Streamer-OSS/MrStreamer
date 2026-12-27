@@ -94,6 +94,14 @@ export const t = catalogue(
     "Nothing was moved: the list was closed.": "Nothing was moved: the list was closed.",
     "Nothing was moved.": "Nothing was moved.",
     "Couldn't save the order": "Couldn't save the order",
+    "Couldn't add {name}": "Couldn't add {name}",
+    "Couldn't remove {name}": "Couldn't remove {name}",
+    "Its provider no longer lists it. Nothing was changed.":
+      "Its provider no longer lists it. Nothing was changed.",
+    "Its provider lists it as more than one channel now. Nothing was changed: star the one you want.":
+      "Its provider lists it as more than one channel now. Nothing was changed: star the one you want.",
+    "Its provider was removed. Nothing was changed.":
+      "Its provider was removed. Nothing was changed.",
     Save: "Save",
     Edit: "Edit",
     "No favourites yet.": "No favourites yet.",
@@ -290,6 +298,14 @@ export const t = catalogue(
       "Nothing was moved: the list was closed.": "Er is niets verplaatst: de lijst was gesloten.",
       "Nothing was moved.": "Er is niets verplaatst.",
       "Couldn't save the order": "De volgorde kon niet worden bewaard",
+      "Couldn't add {name}": "{name} kon niet worden toegevoegd",
+      "Couldn't remove {name}": "{name} kon niet worden verwijderd",
+      "Its provider no longer lists it. Nothing was changed.":
+        "De provider heeft de zender niet meer. Er is niets gewijzigd.",
+      "Its provider lists it as more than one channel now. Nothing was changed: star the one you want.":
+        "De provider toont de zender nu als meer dan één zender. Er is niets gewijzigd: geef de gewenste zender een ster.",
+      "Its provider was removed. Nothing was changed.":
+        "De provider is verwijderd. Er is niets gewijzigd.",
       Save: "Bewaren",
       Edit: "Bewerken",
       "No favourites yet.": "Nog geen favorieten.",
@@ -491,6 +507,14 @@ export const t = catalogue(
       "Nothing was moved: the list was closed.": "Rien n’a été déplacé : la liste a été fermée.",
       "Nothing was moved.": "Rien n’a été déplacé.",
       "Couldn't save the order": "Impossible d’enregistrer l’ordre",
+      "Couldn't add {name}": "Impossible d’ajouter {name}",
+      "Couldn't remove {name}": "Impossible de retirer {name}",
+      "Its provider no longer lists it. Nothing was changed.":
+        "Son fournisseur ne la propose plus. Rien n’a été modifié.",
+      "Its provider lists it as more than one channel now. Nothing was changed: star the one you want.":
+        "Son fournisseur la propose désormais comme plusieurs chaînes. Rien n’a été modifié : ajoutez une étoile à celle que vous voulez.",
+      "Its provider was removed. Nothing was changed.":
+        "Son fournisseur a été supprimé. Rien n’a été modifié.",
       Save: "Enregistrer",
       Edit: "Modifier",
       "No favourites yet.": "Pas encore de favoris.",
@@ -687,6 +711,14 @@ export const t = catalogue(
         "Nichts wurde verschoben: Die Liste wurde geschlossen.",
       "Nothing was moved.": "Nichts wurde verschoben.",
       "Couldn't save the order": "Die Reihenfolge konnte nicht gespeichert werden",
+      "Couldn't add {name}": "{name} konnte nicht hinzugefügt werden",
+      "Couldn't remove {name}": "{name} konnte nicht entfernt werden",
+      "Its provider no longer lists it. Nothing was changed.":
+        "Sein Anbieter führt ihn nicht mehr. Es wurde nichts geändert.",
+      "Its provider lists it as more than one channel now. Nothing was changed: star the one you want.":
+        "Sein Anbieter führt ihn jetzt als mehrere Sender. Es wurde nichts geändert: Markiere den gewünschten Sender mit einem Stern.",
+      "Its provider was removed. Nothing was changed.":
+        "Sein Anbieter wurde entfernt. Es wurde nichts geändert.",
       Save: "Speichern",
       Edit: "Bearbeiten",
       "No favourites yet.": "Noch keine Favoriten.",
@@ -882,6 +914,14 @@ export const t = catalogue(
       "Nothing was moved: the list was closed.": "No se movió nada: la lista se cerró.",
       "Nothing was moved.": "No se movió nada.",
       "Couldn't save the order": "No se pudo guardar el orden",
+      "Couldn't add {name}": "No se pudo añadir {name}",
+      "Couldn't remove {name}": "No se pudo quitar {name}",
+      "Its provider no longer lists it. Nothing was changed.":
+        "Su proveedor ya no lo ofrece. No se ha cambiado nada.",
+      "Its provider lists it as more than one channel now. Nothing was changed: star the one you want.":
+        "Su proveedor ahora lo ofrece como más de un canal. No se ha cambiado nada: marca con una estrella el que quieras.",
+      "Its provider was removed. Nothing was changed.":
+        "Se quitó su proveedor. No se ha cambiado nada.",
       Save: "Guardar",
       Edit: "Editar",
       "No favourites yet.": "Aún no hay favoritos.",

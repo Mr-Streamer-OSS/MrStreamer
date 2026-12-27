@@ -11,7 +11,7 @@ import {
   type Member,
 } from "./account.ts";
 import { appError, describeError } from "./errors.ts";
-import { inLanguage } from "./i18n/live.ts";
+import { inLanguage, t } from "./i18n/live.ts";
 import type { Channel } from "./library.ts";
 import { currentViewing, setFavourite, useViewing } from "./viewing.ts";
 
@@ -226,12 +226,12 @@ export function listedNow(
 }
 
 /** Why a star changed nothing, when its channel isn't one channel Live lists now. */
-const UNLISTED: Record<Exclude<Listed["kind"], "listed">, string> = {
+const UNLISTED = {
   gone: "Its provider no longer lists it. Nothing was changed.",
   split:
     "Its provider lists it as more than one channel now. Nothing was changed: star the one you want.",
   removed: "Its provider was removed. Nothing was changed.",
-};
+} as const satisfies Record<Exclude<Listed["kind"], "listed">, Parameters<typeof t>[0]>;
 
 /**
  * Stars or unstars `channel`, playing nothing, as the channel Live lists now for it, at the press
@@ -239,14 +239,17 @@ const UNLISTED: Record<Exclude<Listed["kind"], "listed">, string> = {
  * when viewing.json won't take the change.
  */
 export function starChannel(channel: Channel, favourite: boolean) {
-  const title = favourite ? `Couldn't add ${channel.title}` : `Couldn't remove ${channel.title}`;
+  const title = favourite
+    ? t("Couldn't add {name}", { name: channel.title })
+    : t("Couldn't remove {name}", { name: channel.title });
+
   const now = listedNow(channel, currentCatalogue(), members());
 
-  if (now.kind !== "listed") return Alert.alert(title, UNLISTED[now.kind]);
+  if (now.kind !== "listed") return Alert.alert(title, t(UNLISTED[now.kind]));
   setFavourite(now.channel, favourite).catch((cause: unknown) =>
     Alert.alert(title, describeError(inLanguage(appError(cause))), [
-      { text: "Cancel", style: "cancel" },
-      { text: "Try again", onPress: () => starChannel(channel, favourite) },
+      { text: t("Cancel"), style: "cancel" },
+      { text: t("Try again"), onPress: () => starChannel(channel, favourite) },
     ]),
   );
 }

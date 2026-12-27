@@ -36,6 +36,9 @@ const scenario = vi.hoisted(() => ({
     standing: null as Promise<SeriesViewing> | null,
   },
   failStanding: false,
+  viewingStatus: { kind: "ready" } as
+    | { readonly kind: "ready" }
+    | { readonly kind: "failed"; readonly reason: "unreadable" | "newer" },
   details: (_version: OwnedId): ReturnType<typeof import("../src/titles.ts").detailsOf> =>
     new Promise(() => undefined),
   download: undefined,
@@ -143,6 +146,7 @@ vi.mock("../src/titles.ts", () => ({
 
 vi.mock("../src/viewing.ts", () => ({
   useViewing: () => null,
+  useViewingStatus: () => scenario.viewingStatus,
   progressOf: async () => {
     const held = scenario.next.progress;
     scenario.next.progress = null;
@@ -498,10 +502,22 @@ describe("a series' Play or an episode, then another version", () => {
     expect(scenario.opened).toEqual(["episode a:e1"]);
   });
 
-  it("keeps series Play enabled from the first episode when viewing history cannot be read", async () => {
+  it("keeps series Play enabled from the first episode only when viewing history failed to read", async () => {
     scenario.failStanding = true;
 
     try {
+      // Unrelated seriesViewing failure while viewing storage is healthy keeps Play disabled.
+      scenario.viewingStatus = { kind: "ready" };
+      const healthy = await mount("series");
+      await settled();
+      healthy.press("details-play");
+      await settled();
+      expect(scenario.opened).toEqual([]);
+      unmount();
+      unmount = () => {};
+
+      // When viewing.json failed to read, Play falls back to the first episode.
+      scenario.viewingStatus = { kind: "failed", reason: "unreadable" };
       const page = await mount("series");
       await settled();
       page.press("details-play");
@@ -509,6 +525,7 @@ describe("a series' Play or an episode, then another version", () => {
       expect(scenario.opened).toEqual(["episode a:e1"]);
     } finally {
       scenario.failStanding = false;
+      scenario.viewingStatus = { kind: "ready" };
     }
   });
 });

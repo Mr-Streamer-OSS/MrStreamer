@@ -125,14 +125,17 @@ export function writeJson(name: string, value: Json): void {
 
   // If the primary is absent and a valid `.next` is the sole surviving copy (e.g. an earlier
   // `moveSync` failed after deleting `file`), promote it to `file` before overwriting `.next`.
+  // Rethrow non-SyntaxError read failures so an unreadable sole `.next` is never overwritten.
   if (!file.exists && existingPending.exists) {
+    const text = existingPending.textSync();
     let validPending = false;
 
     try {
-      JSON.parse(existingPending.textSync());
+      JSON.parse(text);
       validPending = true;
-    } catch {
-      // Partial or unreadable `.next`: not a valid surviving copy to promote.
+    } catch (cause) {
+      if (!(cause instanceof SyntaxError)) throw cause;
+      // Cut-short first-save `.next`: not a valid surviving copy to promote.
     }
 
     if (validPending) {
@@ -159,10 +162,10 @@ export function writeJson(name: string, value: Json): void {
   try {
     pending.moveSync(file, { overwrite: true });
   } catch (cause) {
-    // Keep `.next` only when `moveSync` deleted a previously existing `file`. If `file` still
-    // exists, or never existed before this write, remove `.next` so a failed save never leaves an
-    // uncommitted temp file behind.
-    if (file.exists || !hadPrimary) {
+    // If no primary existed before this write, remove `.next` so a failed first save never reads
+    // back as committed state. When a primary already existed, keep `.next` in place so staged
+    // updates (such as analytics opt-out recovery) and move-after-delete survivors stay intact.
+    if (!hadPrimary && !file.exists) {
       try {
         const leftover = pendingOf(name);
 

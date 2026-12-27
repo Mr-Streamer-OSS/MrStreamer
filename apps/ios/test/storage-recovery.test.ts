@@ -27,9 +27,10 @@ const scenario = vi.hoisted(() => ({
   catalogue: { kind: "loading" } as Catalogue,
   refuseRead: null as ((path: string) => boolean) | null,
   refuseList: false,
-  alerts: [] as { title: string; message?: string }[],
+  alerts: [] as { title: string; message?: string; buttons?: readonly string[] }[],
   appState: "active" as string,
   appListeners: [] as ((state: string) => void)[],
+  downloadsReady: null as Promise<void> | null,
   sourceRev: 1,
 }));
 
@@ -120,8 +121,13 @@ vi.mock("react-native", async () => {
     },
     PanResponder: { create: () => ({ panHandlers: {} }) },
     Alert: {
-      alert: (title: string, message?: string) => {
-        scenario.alerts.push(message === undefined ? { title } : { title, message });
+      alert: (title: string, message?: string, buttons?: readonly { text?: string }[]) => {
+        const entry: { title: string; message?: string; buttons?: readonly string[] } = { title };
+
+        if (message !== undefined) entry.message = message;
+
+        if (buttons !== undefined) entry.buttons = buttons.map((button) => button.text ?? "");
+        scenario.alerts.push(entry);
       },
     },
     ActionSheetIOS: { showActionSheetWithOptions: () => undefined },
@@ -199,7 +205,9 @@ vi.mock("../src/account.ts", () => ({
   retry: () => undefined,
   retryChannels: () => undefined,
   bindDownloadSource: async () => undefined,
-  connectDemoDownloads: () => undefined,
+  connectDemoDownloads: (hooks?: { ready?: Promise<void> }) => {
+    scenario.downloadsReady = hooks?.ready ?? null;
+  },
   downloadGeneration: () => null,
   launchSignIns: async () => undefined,
   savable: () => true,
@@ -416,6 +424,7 @@ beforeEach(() => {
   scenario.alerts = [];
   scenario.appState = "active";
   scenario.appListeners = [];
+  scenario.downloadsReady = null;
   scenario.members = [
     {
       entry: {
@@ -576,6 +585,23 @@ describe("B021: state.json strict read and recovery", () => {
       "sub-a:10",
       "sub-a:11",
     ]);
+
+    // Case 3: initial beta 2 read succeeds, migration write fails, then rememberChannel preserves recent.
+    writeFileSync(docPath("state.json"), JSON.stringify(beta2));
+    vi.resetModules();
+    const storage3 = await import("../src/storage.ts");
+    native.sync = (op, path) => {
+      if (op === "write" && path.endsWith("/state.json.next")) throw new Error("Disk full");
+    };
+
+    expect(() => storage3.migrateRecentChannels()).toThrow("Disk full");
+    native.sync = null;
+    storage3.rememberChannel("sub-a:30");
+    expect(JSON.parse(readFileSync(docPath("state.json"), "utf8")).recentChannels).toEqual([
+      "sub-a:30",
+      "sub-a:10",
+      "sub-a:11",
+    ]);
   });
 });
 
@@ -675,26 +701,56 @@ describe("B055: viewing.json strict read and recovery", () => {
     },
   );
 
-  it("rejects malformed nested viewing rows and series without crashing core", async () => {
-    const malformed = JSON.stringify({
-      ...validViewing,
-      accounts: {
-        "sub-a": {
-          ...validViewing.accounts["sub-a"],
-          rows: [{}],
+  it("rejects malformed nested viewing rows, series, and receiptEvents without crashing core", async () => {
+    const payloads = [
+      {
+        ...validViewing,
+        accounts: {
+          "sub-a": {
+            ...validViewing.accounts["sub-a"],
+            rows: [{}],
+          },
         },
       },
-    });
+      {
+        ...validViewing,
+        receiptEvents: {
+          "cmd-1": [{ account: "sub-a", sequence: 1, event: { type: "movie-marked" } }],
+        },
+      },
+      {
+        ...validViewing,
+        receiptEvents: {
+          "cmd-1": [
+            {
+              account: "sub-a",
+              sequence: 1,
+              event: {
+                type: "episodes-marked",
+                series: "s1",
+                titles: [{}],
+                watched: true,
+                versions: [],
+                listing: [],
+              },
+            },
+          ],
+        },
+      },
+    ];
 
-    writeFileSync(docPath("viewing.json"), malformed);
-    vi.resetModules();
-    const viewing = await import("../src/viewing.ts");
+    for (const payload of payloads) {
+      const malformed = JSON.stringify(payload);
+      writeFileSync(docPath("viewing.json"), malformed);
+      vi.resetModules();
+      const viewing = await import("../src/viewing.ts");
 
-    expect(viewing.viewingStatus()).toEqual({ kind: "failed", reason: "unreadable" });
-    await expect(
-      viewing.setFavourite({ subscriptionId: "sub-a", id: "20" }, true),
-    ).rejects.toThrow();
-    expect(readFileSync(docPath("viewing.json"), "utf8")).toBe(malformed);
+      expect(viewing.viewingStatus()).toEqual({ kind: "failed", reason: "unreadable" });
+      await expect(
+        viewing.setFavourite({ subscriptionId: "sub-a", id: "20" }, true),
+      ).rejects.toThrow();
+      expect(readFileSync(docPath("viewing.json"), "utf8")).toBe(malformed);
+    }
   });
 
   it("refreshes screens immediately when auto-recovering through progressOf", async () => {
@@ -740,9 +796,11 @@ describe("B055: viewing.json strict read and recovery", () => {
     await vi.waitFor(() => {
       expect(scenario.alerts).toHaveLength(1);
     });
-    expect(scenario.alerts[0]?.message).toBe(
-      "Je kijkgeschiedenis kon niet worden gelezen. Er is niets gewijzigd.",
-    );
+    expect(scenario.alerts[0]).toEqual({
+      title: "NOS Journaal kon niet worden toegevoegd",
+      message: "Je kijkgeschiedenis kon niet worden gelezen. Er is niets gewijzigd.",
+      buttons: ["Annuleren", "Opnieuw proberen"],
+    });
   });
 });
 
@@ -931,6 +989,22 @@ describe("B084: watchlists.json strict read and recovery", () => {
     scenario.refuseRead = null;
     expect(watchlist.retryWatchlist()).toBe(true);
     expect(watchlist.currentWatchlist().flat()[0]?.name).toBe("Paper Harbor (Director's Cut)");
+
+    // Automatic recovery via saveTitle also replays cached catalogue alignment.
+    writeFileSync(docPath("watchlists.json"), JSON.stringify(validWatchlists));
+    scenario.refuseRead = (path) => path.endsWith("/watchlists.json");
+    vi.resetModules();
+    const watchlist2 = await import("../src/watchlist.ts");
+    watchlist2.setWatchlistOwners(["sub-a"]);
+    watchlist2.alignWatchlist(index, [{ subscriptionId: "sub-a", catalogue }]);
+    scenario.refuseRead = null;
+    watchlist2.saveTitle(secondTitle);
+    expect(
+      watchlist2
+        .currentWatchlist()
+        .flat()
+        .map((entry) => entry.name),
+    ).toContain("Paper Harbor (Director's Cut)");
   });
 });
 
@@ -1042,7 +1116,7 @@ describe("B007: downloads.json strict read and recovery", () => {
     },
   );
 
-  it("refuses malformed download items without folder ids, skips sweep when unreadable, and sweeps orphans when healthy", async () => {
+  it("refuses malformed download items without folder ids, skips sweep when untrusted, and sweeps orphans when healthy", async () => {
     const copyFolder = seedExistingCopyFolder();
     const orphanFolder = join(docsDir(), "downloads", "d-orphan-1");
     mkdirSync(orphanFolder, { recursive: true });
@@ -1055,8 +1129,26 @@ describe("B007: downloads.json strict read and recovery", () => {
     vi.resetModules();
     const blocked = await import("../src/downloads.ts");
     blocked.startDownloads();
-    await new Promise((done) => setTimeout(done, 30));
     expect(blocked.downloadsStorageStatus()).toEqual({ kind: "failed", reason: "unreadable" });
+    expect((await blocked.eraseDownloads("sub-a", "demo-reset")).trusted).toBe(false);
+    expect(existsSync(copyFolder)).toBe(true);
+    expect(existsSync(orphanFolder)).toBe(true);
+
+    // A valid entry beside an unidentified `{}` entry remains readable, but marks sweep untrusted
+    // so existing unnamed folders stay intact.
+    const mixedPayload = JSON.stringify({
+      version: 1,
+      items: [validDownloads.items[0], {}],
+      forgetting: [],
+    });
+
+    writeFileSync(docPath("downloads.json"), mixedPayload);
+    vi.resetModules();
+    const mixed = await import("../src/downloads.ts");
+    mixed.startDownloads();
+    await scenario.downloadsReady;
+    expect(mixed.downloadsStorageStatus()).toEqual({ kind: "ready" });
+    expect(mixed.downloadList().items.map((item) => item.id)).toEqual([savedDownloadId]);
     expect(existsSync(copyFolder)).toBe(true);
     expect(existsSync(orphanFolder)).toBe(true);
 
@@ -1065,9 +1157,8 @@ describe("B007: downloads.json strict read and recovery", () => {
     vi.resetModules();
     const healthy = await import("../src/downloads.ts");
     healthy.startDownloads();
-    await vi.waitFor(() => {
-      expect(existsSync(orphanFolder)).toBe(false);
-    });
+    await scenario.downloadsReady;
+    expect(existsSync(orphanFolder)).toBe(false);
     expect(existsSync(join(copyFolder, "media.mp4"))).toBe(true);
   });
 
@@ -1221,5 +1312,20 @@ describe("files.ts readJsonResult and writeJson safety", () => {
       kind: "read",
       value: { version: 1, step: "sole" },
     });
+
+    // When a sole `.next` cannot be read (I/O error, not SyntaxError), writeJson rethrows without
+    // overwriting or deleting `.next`.
+    rmSync(docPath("first.json"));
+    const soleBytes = JSON.stringify({ version: 1, step: "locked-sole" });
+    writeFileSync(docPath("first.json.next"), soleBytes);
+    scenario.refuseRead = (path) => path.endsWith("/first.json.next");
+
+    expect(() => writeJson("first.json", { version: 1, step: "overwrite" })).toThrow(
+      "Operation not permitted",
+    );
+    scenario.refuseRead = null;
+
+    expect(existsSync(docPath("first.json"))).toBe(false);
+    expect(readFileSync(docPath("first.json.next"), "utf8")).toBe(soleBytes);
   });
 });

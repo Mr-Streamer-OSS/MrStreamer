@@ -68,9 +68,6 @@ type Loaded =
 /** The file's state, read once on first look, then kept as written or retried after a failure. */
 const cached = store<Loaded | null>(null);
 
-/** Set when launch's beta 2 migration couldn't run yet due to a read or write failure. */
-let pendingRecentMigration = false;
-
 const READY: StorageStatus = { kind: "ready" };
 
 function migratedRecent(state: SavedState): SavedState {
@@ -152,7 +149,7 @@ export function retryState(): boolean {
     try {
       migrateRecentChannels();
     } catch {
-      pendingRecentMigration = true;
+      // Next writeState always migrates beta 2 recent entries before applying its change.
     }
   }
 
@@ -175,16 +172,12 @@ export function useStateStatus(): StorageStatus {
 
 export function writeState(change: (state: SavedState) => SavedState): SavedState {
   let known = ensureLoaded();
-  const recovered = known.kind !== "ready";
 
-  if (recovered) known = loadFromDisk();
+  if (known.kind !== "ready") known = loadFromDisk();
 
   if (known.kind !== "ready") throw stateUnavailable(known.reason);
-  const base = recovered || pendingRecentMigration ? migratedRecent(known.state) : known.state;
-  const next = change(base);
+  const next = change(migratedRecent(known.state));
   writeJson(FILE, next);
-
-  if (next.recentChannels !== undefined) pendingRecentMigration = false;
   cached.set({ kind: "ready", state: next });
 
   return next;
@@ -213,18 +206,7 @@ export function rememberChannel(key: string): void {
 export function migrateRecentChannels(): void {
   const known = ensureLoaded();
 
-  if (known.kind !== "ready") {
-    pendingRecentMigration = true;
-
-    return;
-  }
-
-  if (known.state.recentChannels) {
-    pendingRecentMigration = false;
-
-    return;
-  }
-
+  if (known.kind !== "ready" || known.state.recentChannels) return;
   writeState(migratedRecent);
 }
 
