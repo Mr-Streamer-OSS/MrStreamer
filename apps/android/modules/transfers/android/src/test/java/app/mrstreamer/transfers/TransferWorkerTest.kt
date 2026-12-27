@@ -496,4 +496,77 @@ class TransferWorkerTest {
     }
   }
 
+  private fun runNotificationAction(action: String, id: String, attempt: String): Throwable? {
+    val uncaught = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+    val group = object : ThreadGroup("transfer-action-$action") {
+      override fun uncaughtException(t: Thread, e: Throwable) {
+        uncaught.compareAndSet(null, e)
+      }
+    }
+    val receiver = TransferAction()
+    val pending: android.content.BroadcastReceiver.PendingResult =
+      org.robolectric.util.ReflectionHelpers.callStaticMethod(
+        org.robolectric.shadows.ShadowBroadcastPendingResult::class.java,
+        "create",
+        org.robolectric.util.ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+        org.robolectric.util.ReflectionHelpers.ClassParameter.from(String::class.java, null),
+        org.robolectric.util.ReflectionHelpers.ClassParameter.from(android.os.Bundle::class.java, null),
+        org.robolectric.util.ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+      )
+    org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(
+      receiver,
+      "setPendingResult",
+      org.robolectric.util.ReflectionHelpers.ClassParameter.from(
+        android.content.BroadcastReceiver.PendingResult::class.java,
+        pending,
+      ),
+    )
+    val intent = android.content.Intent(context, TransferAction::class.java)
+      .setAction(action).putExtra("id", id).putExtra("attempt", attempt)
+    val starter = Thread(group) { receiver.onReceive(context, intent) }
+    starter.start()
+    starter.join(5000)
+    assertFalse(starter.isAlive)
+    org.robolectric.Shadows.shadowOf(pending).future.get(5, TimeUnit.SECONDS)
+    observed { group.activeCount() == 0 }
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    return uncaught.get()
+  }
+
+  @Test fun notificationActionCatchesLedgerSaveAndReadFailuresWithoutCrashing() {
+    for (action in listOf("pause", "cancel")) {
+      val row = row().put("state", "running").put("attempt", "active-attempt")
+      val id = row.getString("id")
+      ledger.save(listOf(row))
+      // AtomicFile staging path blocked simulates an unwriteable/full disk during ledger.save().
+      val staging = java.io.File(ledger.root, "ledger.json.new")
+      staging.mkdirs()
+      java.io.File(staging, "child").writeText("keep")
+      try {
+        val escaped = runNotificationAction(action, id, "active-attempt")
+        assertNull("Uncaught exception on notification $action when save fails: $escaped", escaped)
+        assertEquals("running", ledger.read().single().getString("state"))
+      } finally { staging.deleteRecursively() }
+    }
+
+    for (action in listOf("pause", "cancel")) {
+      val ledgerFile = java.io.File(ledger.root, "ledger.json")
+      ledgerFile.writeText("{corrupt")
+      val escaped = runNotificationAction(action, UUID.randomUUID().toString(), "active-attempt")
+      assertNull("Uncaught exception on notification $action when ledger is unreadable: $escaped", escaped)
+      assertEquals("{corrupt", ledgerFile.readText())
+    }
+
+    // Normal notification pause and cancel still update the ledger cleanly.
+    val paused = row().put("state", "running").put("attempt", "run-1")
+    ledger.save(listOf(paused))
+    assertNull(runNotificationAction("pause", paused.getString("id"), "run-1"))
+    assertEquals("paused", ledger.read().single().getString("state"))
+
+    val cancelled = row().put("state", "running").put("attempt", "run-2")
+    ledger.save(listOf(cancelled))
+    assertNull(runNotificationAction("cancel", cancelled.getString("id"), "run-2"))
+    assertTrue(ledger.read().isEmpty())
+  }
+
 }

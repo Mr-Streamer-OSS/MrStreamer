@@ -247,6 +247,8 @@ class TransferAction : BroadcastReceiver() {
         val row = Ledger(context).read().firstOrNull { it.getString("id") == id }
         if (row != null && row.optString("attempt") == intent.getStringExtra("attempt") && row.optString("state") in listOf("queued", "running")) Transfers.command(context, id, action)
       }
-    } finally { pending.finish() } }.start()
+    } catch (_: Exception) {
+      // Unreadable or unwritable storage must not crash the process from a notification action.
+    } finally { pending?.finish() } }.start()
   }
 }

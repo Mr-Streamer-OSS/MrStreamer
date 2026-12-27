@@ -29,7 +29,7 @@ function createRuntime() {
   const model = downloadState(native);
 
   let askedNotifications = false;
-  const tapErrors = new Map<string, () => Promise<void>>();
+  const tapErrors = new Map<string, () => void>();
   const identity = (media: DownloadIntent["media"]) => JSON.stringify(media);
   const presentation = store(0);
   const prompt = store<ReplacePrompt | null>(null);
@@ -59,7 +59,7 @@ function createRuntime() {
         await operation();
         tapErrors.delete(identity(media));
       } catch {
-        tapErrors.set(identity(media), operation);
+        tapErrors.set(identity(media), () => tapAction(media, operation));
         throw new Error("write");
       } finally {
         presentation.set((value) => value + 1);
@@ -251,6 +251,69 @@ function createRuntime() {
   }
 
   const removing = new Set<string>();
+
+  async function runCommand(
+    row: DownloadRow,
+    action: Action,
+    media?: DownloadIntent["media"],
+  ): Promise<"playing" | "closing" | null> {
+    if (providerRequired("download", row.sourceId)) return null;
+
+    if (removing.has(row.id)) return null;
+    removing.add(row.id);
+
+    let refusal: "playing" | "closing" | null = null;
+
+    const retry = async () => {
+      const reason = await runCommand(row, action, media);
+
+      if (reason)
+        Alert.alert(
+          t(
+            reason === "playing"
+              ? "Stop playing this copy first."
+              : "The old copy is still closing. Try again.",
+          ),
+        );
+    };
+
+    try {
+      await model.change(
+        async () => {
+          try {
+            // Retry repeats the reader checks too, because playback may have changed.
+            if (action === "remove" || action === "cancel") {
+              const inUse = await fileInUse(row.id);
+
+              if (inUse) {
+                refusal = inUse;
+
+                if (media) tapErrors.delete(identity(media));
+
+                return;
+              }
+            }
+
+            await native.command(row.id, action);
+
+            if (media) tapErrors.delete(identity(media));
+          } catch (cause) {
+            if (media) tapErrors.set(identity(media), () => void retry());
+            throw cause;
+          } finally {
+            if (media) presentation.set((value) => value + 1);
+          }
+        },
+        `${row.id}:${action}`,
+        retry,
+      );
+
+      return refusal;
+    } finally {
+      removing.delete(row.id);
+    }
+  }
+
   let stop: (() => void) | undefined;
   let leases = 0;
   let visible = 0;
@@ -318,19 +381,20 @@ function createRuntime() {
         },
         read: (media) => {
           const shown = libraryDownload(model.state.get().rows, media, (row, action) => {
-            tapAction(media, async () => {
-              if (action === "open") {
+            if (action === "open") {
+              void (async () => {
                 try {
                   await downloads().playCopy(row);
                   router.push("/offline/play");
                 } catch {
                   // playCopy refreshes the native missing-file state before refusing.
                 }
-              } else if (action === "replace") {
-                askReplace(downloads(), row);
-              } else {
-                const reason = await downloads().command(row, action);
-
+              })();
+            } else if (action === "replace") {
+              if (providerRequired("download", row.sourceId)) return;
+              askReplace(downloads(), row);
+            } else {
+              void runCommand(row, action, media).then((reason) => {
                 if (reason)
                   Alert.alert(
                     t(
@@ -339,8 +403,8 @@ function createRuntime() {
                         : "The old copy is still closing. Try again.",
                     ),
                   );
-              }
-            });
+              });
+            }
           });
 
           if (!tapErrors.has(identity(media))) return shown;
@@ -351,9 +415,7 @@ function createRuntime() {
             icon: "retry",
             progress: 0,
             activate: () => {
-              const retry = tapErrors.get(identity(media));
-
-              if (retry) tapAction(media, retry);
+              tapErrors.get(identity(media))?.();
             },
           };
         },
@@ -444,49 +506,8 @@ function createRuntime() {
       if (removing.has(row.id)) throw new Error("removing");
       player.play({ kind: "file", path, title: row.title });
     },
-    async command(row: DownloadRow, action: Action) {
-      if (providerRequired("download", row.sourceId)) return null;
-
-      if (removing.has(row.id)) return null;
-      removing.add(row.id);
-
-      let refusal: "playing" | "closing" | null = null;
-
-      try {
-        await model.change(
-          async () => {
-            // Retry repeats the reader checks too, because playback may have changed.
-            if (action === "remove" || action === "cancel") {
-              const inUse = await fileInUse(row.id);
-
-              if (inUse) {
-                refusal = inUse;
-
-                return;
-              }
-            }
-
-            await native.command(row.id, action);
-          },
-          `${row.id}:${action}`,
-          async () => {
-            const reason = await downloads().command(row, action);
-
-            if (reason)
-              Alert.alert(
-                t(
-                  reason === "playing"
-                    ? "Stop playing this copy first."
-                    : "The old copy is still closing. Try again.",
-                ),
-              );
-          },
-        );
-
-        return refusal;
-      } finally {
-        removing.delete(row.id);
-      }
+    command(row: DownloadRow, action: Action) {
+      return runCommand(row, action);
     },
   };
 }

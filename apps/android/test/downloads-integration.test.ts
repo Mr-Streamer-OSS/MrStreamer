@@ -23,10 +23,16 @@ const mocks = vi.hoisted(() => ({
   },
   enqueue: vi.fn(async (_json: string) => "copy"),
   artwork: vi.fn(async () => {}),
+  command: vi.fn(async (_id: string, _action: string) => {}),
+  path: vi.fn(async (_id: string) => "/private/copy"),
+  filePath: vi.fn(async (_id: string) => "/private/copy"),
   request: vi.fn(async () => "granted"),
   restore: vi.fn(async (): Promise<string> => JSON.stringify({ rows: [], free: 1 })),
   snapshot: vi.fn(async (): Promise<string> => ""),
   block: vi.fn(async (_source: string, _blocked: boolean) => {}),
+  play: vi.fn(),
+  push: vi.fn(),
+  alert: vi.fn(),
   state: { kind: "idle", phase: "playing", intent: { kind: "movie", sourceId: "source" } },
   app: { currentState: "active" },
   listener: (_state: string) => {},
@@ -38,16 +44,19 @@ vi.mock("expo", () => ({
   requireNativeModule: () => ({
     enqueue: mocks.enqueue,
     cacheArtwork: mocks.artwork,
+    command: mocks.command,
+    path: mocks.path,
+    filePath: mocks.filePath,
     restore: mocks.restore,
     snapshot: mocks.snapshot,
     blockSource: mocks.block,
   }),
 }));
 
-vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
+vi.mock("expo-router", () => ({ router: { push: mocks.push } }));
 
 vi.mock("react-native", () => ({
-  Alert: { alert: vi.fn() },
+  Alert: { alert: mocks.alert },
   Platform: { OS: "android", Version: 34 },
   PermissionsAndroid: {
     request: mocks.request,
@@ -77,6 +86,7 @@ vi.mock("../src/player/instance.ts", () => ({
   player: {
     state: { get: () => mocks.state, subscribe: () => mocks.unsubscribe },
     release: async () => [],
+    play: mocks.play,
   },
 }));
 
@@ -96,6 +106,9 @@ beforeEach(() => {
   mocks.state.kind = "idle";
   mocks.enqueue.mockResolvedValue("copy");
   mocks.artwork.mockResolvedValue(undefined);
+  mocks.command.mockResolvedValue(undefined);
+  mocks.path.mockResolvedValue("/private/copy");
+  mocks.filePath.mockResolvedValue("/private/copy");
   mocks.restore.mockImplementation(async () => JSON.stringify({ rows: mocks.rows, free: 1 }));
   mocks.snapshot.mockImplementation(async () => JSON.stringify({ rows: mocks.rows, free: 1 }));
   mocks.block.mockResolvedValue(undefined);
@@ -281,4 +294,144 @@ it("retries source holds independently of idle polling and does not reacquire af
   await vi.advanceTimersByTimeAsync(0);
   expect(owner.state.get().loading).toBe(false);
   expect(mocks.block).not.toHaveBeenCalledWith("source", true);
+});
+
+it("runs Details pause, resume, retry and failed-removal commands without deadlocking the download queue", async () => {
+  const base: DownloadRow = {
+    id: "copy",
+    key: JSON.stringify(["source", "movie", "movie", "avi"]),
+    sourceId: "source",
+    sourceLabel: "Saved source",
+    title: "Saved title",
+    kind: "movie",
+    mediaId: "movie",
+    container: "avi",
+    state: "running",
+    bytes: 4,
+    total: 8,
+    reason: "",
+  };
+
+  mocks.rows = [{ ...base }];
+  const { owner, presentation } = await start();
+
+  mocks.command.mockImplementation(async (_id, action) => {
+    if (action === "pause") mocks.rows = [{ ...base, state: "paused" }];
+    else if (action === "resume" || action === "retry")
+      mocks.rows = [{ ...base, state: "queued", reason: "" }];
+    else if (action === "remove") mocks.rows = [];
+  });
+
+  // Pause a running copy from Details
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("copy", "pause"), {
+    timeout: 500,
+  });
+  await vi.waitFor(() => expect(presentation.state.get()?.read(movie)?.label).toBe("Resume"), {
+    timeout: 500,
+  });
+
+  // Resume the paused copy from Details
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("copy", "resume"), {
+    timeout: 500,
+  });
+  await vi.waitFor(() => expect(owner.state.get().rows[0]?.state).toBe("queued"), {
+    timeout: 500,
+  });
+
+  // Retry a failed copy from Details, including tap-local retry after a write failure
+  mocks.rows = [{ ...base, state: "failed", reason: "network" }];
+  await owner.refresh();
+  mocks.command.mockRejectedValueOnce(new Error("write"));
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() => expect(presentation.state.get()?.read(movie)?.label).toBe("Try again"), {
+    timeout: 500,
+  });
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() => expect(owner.state.get().rows[0]?.state).toBe("queued"), {
+    timeout: 500,
+  });
+  expect(owner.state.get().error).toBeNull();
+
+  // Retry a failed removal from Details
+  mocks.rows = [{ ...base, state: "failed", reason: "remove" }];
+  await owner.refresh();
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("copy", "remove"), {
+    timeout: 500,
+  });
+  await vi.waitFor(() => expect(owner.state.get().rows).toEqual([]), { timeout: 500 });
+
+  // Later queue operations and offline playback remain unblocked
+  mocks.rows = [{ ...base, state: "complete", bytes: 8 }];
+  await owner.refresh();
+  await owner.playCopy(owner.state.get().rows[0]!);
+  expect(mocks.play).toHaveBeenCalledWith({
+    kind: "file",
+    path: "/private/copy",
+    title: "Saved title",
+  });
+});
+
+it("refreshes missing or changed copies from Details Play offline without deadlocking the download queue", async () => {
+  const complete: DownloadRow = {
+    id: "copy",
+    key: JSON.stringify(["source", "movie", "movie", "avi"]),
+    sourceId: "source",
+    sourceLabel: "Saved source",
+    title: "Saved title",
+    kind: "movie",
+    mediaId: "movie",
+    container: "avi",
+    state: "complete",
+    bytes: 8,
+    total: 8,
+    reason: "",
+  };
+
+  for (const reason of ["missing", "file-changed"] as const) {
+    mocks.rows = [{ ...complete }];
+    mocks.play.mockClear();
+    mocks.push.mockClear();
+    mocks.path.mockClear();
+    const { owner, presentation } = await start();
+
+    mocks.path.mockImplementationOnce(async () => {
+      mocks.rows = [{ ...complete, state: "failed", reason }];
+      throw new Error("missing");
+    });
+
+    presentation.state.get()?.read(movie)?.activate();
+    await vi.waitFor(() => expect(owner.state.get().rows[0]?.reason).toBe(reason), {
+      timeout: 500,
+    });
+    expect(presentation.state.get()?.read(movie)?.label).toBe("Replace");
+    expect(mocks.play).not.toHaveBeenCalled();
+    expect(mocks.push).not.toHaveBeenCalled();
+
+    // Queue remains usable for later refreshes and actions
+    mocks.rows = [{ ...complete }];
+    await expect(
+      Promise.race([
+        owner.refresh().then(() => "ok"),
+        new Promise((resolve) => setTimeout(() => resolve("deadlock"), 500)),
+      ]),
+    ).resolves.toBe("ok");
+
+    // Happy-path Play offline from Details still opens playback
+    presentation.state.get()?.read(movie)?.activate();
+    await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/offline/play"), {
+      timeout: 500,
+    });
+    expect(mocks.play).toHaveBeenCalledWith({
+      kind: "file",
+      path: "/private/copy",
+      title: "Saved title",
+    });
+
+    stop?.();
+    stop = undefined;
+    vi.resetModules();
+  }
 });
