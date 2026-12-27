@@ -1690,6 +1690,7 @@
   "/src/navigation/screen.tsx",
   "/src/navigation/stack.tsx",
   "/src/platform/credentials.ts",
+  "/src/platform/fetch.ts",
   "/src/platform/preferences.ts",
   "/src/platform/storage.ts",
   "/src/platform/store.ts",

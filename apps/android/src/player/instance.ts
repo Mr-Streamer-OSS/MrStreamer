@@ -1,25 +1,17 @@
 import { startSubtitles, readSubtitleTextSize, subtitleTextSize } from "../subtitles/runtime.ts";
 import { sources } from "../bootstrap/sources.ts";
 import { nativeCredentials } from "../platform/credentials.ts";
+import { safeFetch, USER_AGENT } from "../platform/fetch.ts";
 import { listedFirst } from "./listed.ts";
 import { nativePlayer } from "./native.ts";
 import { playerOwner, type PlayerOwner } from "./player.ts";
 import { mediaPersistence } from "./preferences.ts";
 import { sourceStreams } from "./resolve.ts";
 
-/** What the providers see the app as, as src/bootstrap/sources.ts names it. */
-const USER_AGENT = "MrStreamer-Android/0.1.0";
-
 const streams = listedFirst(
   sourceStreams({
     credentials: nativeCredentials(),
-    // As the sources' reads: no HTTP cache and no cookies, where a login would outlive Remove.
-    fetch: (input, init) => {
-      const headers = new Headers(init?.headers);
-      headers.set("Cache-Control", "no-store");
-
-      return fetch(input, { ...init, headers, credentials: "omit" });
-    },
+    fetch: safeFetch,
     userAgent: USER_AGENT,
     now: Date.now,
   }),

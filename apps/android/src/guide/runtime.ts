@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { store } from "../platform/store.ts";
 import { sources } from "../bootstrap/sources.ts";
 import { nativeCredentials } from "../platform/credentials.ts";
+import { safeFetch, USER_AGENT } from "../platform/fetch.ts";
 import { inTasks } from "../platform/tasks.ts";
 import { xtreamProvider } from "@mrstreamer/core/xtream";
 import {
@@ -23,21 +24,12 @@ import { GuideFault } from "@mrstreamer/mobile/guide/native";
 import { guides } from "./guide-sources.ts";
 import { playlistSecrets, playlistUncertain } from "./secrets.ts";
 
-const userAgent = "MrStreamer-Android/0.1.0";
-
-const safeFetch: typeof fetch = (input, init) =>
-  fetch(input, {
-    ...init,
-    credentials: "omit",
-    headers: { ...Object.fromEntries(new Headers(init?.headers)), "Cache-Control": "no-store" },
-  });
-
 async function playlistGuide(link: string, signal?: AbortSignal): Promise<GuideRequest> {
   const login = { secrets: playlistSecrets(link), uncertain: playlistUncertain(link) };
 
   const response = await providerFetch(safeFetch, login)(link, {
     signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15000)]),
-    headers: { "User-Agent": userAgent },
+    headers: { "User-Agent": USER_AGENT },
   });
 
   if (!response.ok || !response.body) throw new Error("network");
@@ -79,7 +71,7 @@ async function playlistGuide(link: string, signal?: AbortSignal): Promise<GuideR
     login,
   });
 
-  return { kind: "request", url, from: link, headers: { "User-Agent": userAgent } };
+  return { kind: "request", url, from: link, headers: { "User-Agent": USER_AGENT } };
 }
 
 /** Canonical channels and trusted ids use the same normalization as the mobile catalogue. */
@@ -178,7 +170,12 @@ export function startGuide(): Promise<void> {
           let reader: CatalogueReader;
 
           if (authority.kind === "xtream") {
-            const provider = xtreamProvider(authority, { fetch: safeFetch, userAgent, inTasks });
+            const provider = xtreamProvider(authority, {
+              fetch: safeFetch,
+              userAgent: USER_AGENT,
+              inTasks,
+            });
+
             reader = provider;
             origins.set(source.id, {
               revision: ++revision,
@@ -187,7 +184,7 @@ export function startGuide(): Promise<void> {
             });
           } else {
             const { link } = authority;
-            reader = playlistReader(link, { fetch: safeFetch, userAgent });
+            reader = playlistReader(link, { fetch: safeFetch, userAgent: USER_AGENT });
             origins.set(source.id, {
               revision: ++revision,
               login: [...playlistSecrets(link), link],

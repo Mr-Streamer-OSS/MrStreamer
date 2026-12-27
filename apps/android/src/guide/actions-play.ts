@@ -10,6 +10,7 @@ import { sources } from "../bootstrap/sources.ts";
 import { playlistReader } from "../connect/playlist.ts";
 import { libraryIntents } from "../library/intents.ts";
 import { nativeCredentials } from "../platform/credentials.ts";
+import { safeFetch, USER_AGENT } from "../platform/fetch.ts";
 import { useStore } from "../platform/store.ts";
 import { inTasks } from "../platform/tasks.ts";
 import { colors, useLargeText } from "../ui/theme.ts";
@@ -49,19 +50,7 @@ function archiveCatalogue(key: ArchiveAuthority, sourceId: string) {
 
     if (!authority) throw new Error("login");
 
-    const platform = {
-      userAgent: "MrStreamer-Android/0.1.0",
-      inTasks,
-      fetch: ((input, init) =>
-        fetch(input, {
-          ...init,
-          credentials: "omit",
-          headers: {
-            ...Object.fromEntries(new Headers(init?.headers)),
-            "Cache-Control": "no-store",
-          },
-        })) satisfies typeof fetch,
-    };
+    const platform = { userAgent: USER_AGENT, inTasks, fetch: safeFetch };
 
     const reader =
       authority.kind === "xtream"
