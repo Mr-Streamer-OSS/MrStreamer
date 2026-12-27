@@ -417,10 +417,21 @@ function serveSubdl() {
 
     if (url.hostname === "api.subdl.com") {
       requests++;
+      const filmName = url.searchParams.get("film_name");
+      const year = url.searchParams.get("year");
+
+      const result: { tmdb_id: number; type: string; name?: string; year?: number } = {
+        tmdb_id: Number(url.searchParams.get("tmdb_id")),
+        type: "movie",
+      };
+
+      if (filmName) result.name = filmName;
+
+      if (year) result.year = Number(year);
 
       return Response.json({
         status: true,
-        results: [{ tmdb_id: Number(url.searchParams.get("tmdb_id")), type: "movie" }],
+        results: [result],
         subtitles: [
           {
             language: "English",
