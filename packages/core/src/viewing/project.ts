@@ -1,9 +1,11 @@
 // What the viewing record's events add up to, as one set of functions any store runs: a title or
-// mark event on an account's rows and marks (`project`), and where channels stand among several
-// accounts' (`place`, `merged`). The desktop's SQLite store runs them on its tables as a change
-// commits and on a rebuild's memory, and the in-memory store (./memory-store.ts) on plain data, so
-// every store reads as the events committed to it say.
+// mark event on an account's rows and marks (`project`), where channels stand among several
+// accounts' (`place`, `merged`), and several accounts' records read as one (`joined`). The
+// desktop's SQLite store runs them on its tables as a change commits and on a rebuild's memory,
+// and the in-memory store (./memory-store.ts) on plain data, so every store reads as the events
+// committed to it say.
 import { titleKey, type RawTitleRef } from "@mrstreamer/contracts/ondemand";
+import { CONTINUE_OFFERED } from "@mrstreamer/contracts/viewing";
 import { filmMarked, left, marked, noMarks, sameEpisode, type SeriesMarks } from "./marks.ts";
 import {
   isFilmMarkEvent,
@@ -13,8 +15,23 @@ import {
   type StoredChannel,
   type StoredFilmMark,
   type TitleEvent,
+  type ViewingState,
 } from "./record.ts";
-import { accepted, progressed, removalScope, removedKeys, type TitleRow } from "./titles.ts";
+import type { StoredViewing } from "./service.ts";
+import {
+  accepted,
+  progressed,
+  removalScope,
+  removedKeys,
+  type RawProgress,
+  type TitleRow,
+} from "./titles.ts";
+
+/** How many of an account's most recent titles Continue watching looks at. */
+export const CONTINUE_WINDOW = 2000;
+
+/** How many recent titles a record gives, of one account and of several as one. */
+export const RECENT_TITLES = 32;
 
 /**
  * One account's title rows and marks, as `project` reads and changes them: in the tables as a
@@ -163,6 +180,66 @@ export function merged(
   return entries
     .sort((a, b) => direction * (a.at - b.at) || a.rank - b.rank)
     .map(({ channel }) => channel);
+}
+
+/** One account's record as its store reads it, for `joined`. */
+export interface AccountViewing {
+  readonly account: string;
+  readonly state: ViewingState;
+  readonly sequence: number;
+  /** Where its channels stand, asked only when several accounts are joined. */
+  readonly placed: () => Placed;
+  /** Most recent first, as the marks below are, each cut to what one account gives. */
+  readonly continueWatching: readonly RawProgress[];
+  readonly recentTitles: readonly RawProgress[];
+  /** Each marked series' latest mark and where the series goes on. */
+  readonly marked: readonly Omit<StoredViewing["marked"][number], "account">[];
+}
+
+/**
+ * The records of several accounts as one. A single account's lists stay as its store gives them.
+ * Titles or marks saved at the same moment stay in the order the accounts are given.
+ */
+export function joined(records: readonly AccountViewing[]): StoredViewing {
+  const several = records.length > 1;
+
+  const list = (of: "favourites" | "recent"): StoredChannel[] =>
+    several
+      ? merged(
+          records.map(({ account, state, placed }) => ({
+            account,
+            ids: state[of],
+            placed: placed()[of],
+          })),
+          of === "favourites" ? 1 : -1,
+        )
+      : records.flatMap(({ account, state }) => state[of].map((id) => ({ account, id })));
+
+  const continuing = records.flatMap(({ account, continueWatching }) =>
+    continueWatching.map((progress) => ({ account, progress })),
+  );
+
+  const marks = records.flatMap(({ account, marked }) =>
+    marked.map((each) => ({ account, ...each })),
+  );
+
+  return {
+    favourites: list("favourites"),
+    recent: list("recent"),
+    continueWatching: several
+      ? continuing.sort((a, b) => b.progress.at - a.progress.at).slice(0, CONTINUE_OFFERED)
+      : continuing,
+    marked: several
+      ? marks.sort((a, b) => b.mark.at - a.mark.at).slice(0, CONTINUE_OFFERED)
+      : marks,
+    recentTitles: records
+      .flatMap(({ account, recentTitles }) =>
+        recentTitles.map((progress) => ({ account, progress })),
+      )
+      .sort((a, b) => b.progress.at - a.progress.at)
+      .slice(0, RECENT_TITLES),
+    sequence: Math.max(0, ...records.map(({ sequence }) => sequence)),
+  };
 }
 
 /** An account's title rows, removals and marks held in memory: what `remembered` projects onto. */
