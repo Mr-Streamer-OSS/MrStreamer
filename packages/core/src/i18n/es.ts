@@ -2275,8 +2275,10 @@ export const es: Translation = {
   "You're {name} · Default is Main": "Eres {name} · Predeterminado es el principal",
   "settings.search.profiles": "personas persona espectador niños pin imagen avatar principal hogar",
   "Couldn't go back.": "No se pudo volver atrás.",
-  "Removed {removed} of {total}. Couldn't remove the rest.":
-    "Se quitaron {removed} de {total}. No se pudo quitar el resto.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "Se quitó {count} de {total}. No se pudo quitar el resto.",
+    other: "Se quitaron {count} de {total}. No se pudo quitar el resto.",
+  },
   "Watchlist couldn't be read.": "No se pudo leer Mi lista.",
   "Later programmes couldn't be read.": "No se pudieron leer los programas posteriores.",
   "Couldn't reload your favourites.": "No se pudieron recargar tus favoritos.",

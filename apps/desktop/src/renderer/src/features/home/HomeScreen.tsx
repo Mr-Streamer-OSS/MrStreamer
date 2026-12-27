@@ -280,8 +280,15 @@ function Home({ active, onHistory }: { active: boolean; onHistory: () => void })
 
   const entries = continued.slice(0, columns);
   const recordingsUnread = recordingPlaces.isError;
-  const viewingUnread = onDemand && allowed("continue") && Boolean(continuing.error);
-  const watchlistUnread = watchlist.isError;
+  const viewingInContinue = onDemand && allowed("continue");
+  const viewingUnread = viewingInContinue && Boolean(continuing.error);
+
+  const viewingBanner =
+    viewing.isError &&
+    !viewingInContinue &&
+    (allowed("favourites") || allowed("recent") || (onDemand && allowed("recommendations")));
+
+  const watchlistUnread = onDemand && allowed("watchlist") && watchlist.isError;
   const compact = (count: number) => (count <= 3 ? Math.min(3, posters) : undefined);
 
   const channelSections = {
@@ -577,6 +584,17 @@ function Home({ active, onHistory }: { active: boolean; onHistory: () => void })
         )
       )}
       <div ref={grid} className="space-y-7 px-10 pt-2 pb-16">
+        {viewingBanner && viewing.error && (
+          <p role="alert" className="flex items-baseline gap-3 text-sm text-destructive">
+            {t("Couldn't read what you watched.")} {describeError(appError(viewing.error))}
+            <button
+              onClick={() => void viewing.refetch()}
+              className="text-foreground underline underline-offset-4 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {t("Try again")}
+            </button>
+          </p>
+        )}
         {alerts.isError ? (
           <NewEpisodesError error={alerts.error} retry={() => void alerts.refetch()} />
         ) : (

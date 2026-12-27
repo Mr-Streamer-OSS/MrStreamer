@@ -368,8 +368,9 @@ export function useListOrder(
   /**
    * Starts over from the favourites or the list as the main process has them, which refused the
    * order: what this page holds of them may be as old as the draft. Reads go directly to IPC first
-   * and only update the cache once both the list and its channels succeed, so a failed reload keeps
-   * the existing list data and leaves the editor open for Retry/Reload.
+   * and only update the cache once both the list and its channels succeed without newer cache
+   * updates arriving in flight, so a failed reload keeps the existing list data and leaves the
+   * editor open for Retry/Reload.
    */
   const reload = (from: Draft) => {
     const token = crypto.randomUUID();
@@ -377,6 +378,23 @@ export function useListOrder(
     void (async (): Promise<Draft | null> => {
       const { channel, asked } = from.focus;
       const kept = from.ordered;
+      const viewingKey = queries.viewing().queryKey;
+      const listsKey = queries.customLists().queryKey;
+
+      const snapshot = (queryKey: readonly unknown[]) => {
+        const state = client.getQueryState(queryKey);
+
+        return { data: state?.data, updatedAt: state?.dataUpdatedAt ?? 0 };
+      };
+
+      const changedSince = (
+        queryKey: readonly unknown[],
+        before: { readonly data: unknown; readonly updatedAt: number },
+      ) => {
+        const now = client.getQueryState(queryKey);
+
+        return now?.data !== before.data || (now?.dataUpdatedAt ?? 0) !== before.updatedAt;
+      };
 
       const browseFor = async (
         viewing: Viewing | undefined,
@@ -391,66 +409,138 @@ export function useListOrder(
         );
 
         if (request.scope.kind === "channels" && request.scope.channels.length === 0)
-          return { key: null, result: null };
+          return { key: null, result: null, before: null };
+
+        const queryKey = queries.browse(request).queryKey;
+        const before = snapshot(queryKey);
 
         return {
-          key: queries.browse(request).queryKey,
+          key: queryKey,
+          before,
           result: await call("library.browse", request),
         };
       };
 
-      // Only what the draft orders is read again, then the channels it shows.
+      // Only what the draft orders is read again, then the channels it shows. If a newer update
+      // lands in the cache while channels are in flight, preserve it and reread its channels once.
       if (kept.kind === "favourites") {
-        const viewing = await call("viewing.get");
+        let viewingBefore = snapshot(viewingKey);
+        let viewing = await call("viewing.get");
 
         if (!connected(from.saved)) return null;
 
-        const browsed = await browseFor(
-          viewing,
-          client.getQueryData(queries.customLists().queryKey),
-        );
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (changedSince(viewingKey, viewingBefore)) {
+            const newer = client.getQueryData(viewingKey);
 
-        if (!connected(from.saved)) return null;
+            if (newer) {
+              viewing = newer;
+              viewingBefore = snapshot(viewingKey);
+            }
+          }
 
-        if (browsed.key && browsed.result) client.setQueryData(browsed.key, browsed.result);
-        client.setQueryData(queries.viewing().queryKey, viewing);
+          const browsed = await browseFor(viewing, client.getQueryData(listsKey));
 
-        const listed = browsed.key ? client.getQueryData(browsed.key)?.channels : [];
+          if (!connected(from.saved)) return null;
 
-        if (!listed) return null;
-        const ordered = { kind: "favourites", original: viewing.favourites } as const;
+          if (changedSince(viewingKey, viewingBefore)) {
+            const newer = client.getQueryData(viewingKey);
 
-        return drafted(from.saved, ordered, listed, channel, asked + 1);
-      }
+            if (newer && attempt < 2) {
+              viewing = newer;
+              viewingBefore = snapshot(viewingKey);
+              continue;
+            }
+          } else {
+            if (
+              browsed.key &&
+              browsed.result &&
+              browsed.before &&
+              !changedSince(browsed.key, browsed.before)
+            )
+              client.setQueryData(browsed.key, browsed.result);
+            client.setQueryData(viewingKey, viewing);
+          }
 
-      const lists = await call("customLists.get");
+          const latestViewing = client.getQueryData(viewingKey) ?? viewing;
+          const listed = browsed.key ? client.getQueryData(browsed.key)?.channels : [];
 
-      if (!connected(from.saved)) return null;
-      const own = lists.find((each) => each.id === kept.list.id);
+          if (!listed) return null;
+          const ordered = { kind: "favourites", original: latestViewing.favourites } as const;
 
-      if (!own) {
-        client.setQueryData(queries.customLists().queryKey, lists);
+          return drafted(from.saved, ordered, listed, channel, asked + 1);
+        }
 
         return null;
       }
 
-      const browsed = await browseFor(client.getQueryData(queries.viewing().queryKey), lists);
+      let listsBefore = snapshot(listsKey);
+      let lists = await call("customLists.get");
 
       if (!connected(from.saved)) return null;
 
-      if (browsed.key && browsed.result) client.setQueryData(browsed.key, browsed.result);
-      client.setQueryData(queries.customLists().queryKey, lists);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (changedSince(listsKey, listsBefore)) {
+          const newer = client.getQueryData(listsKey);
 
-      const listed = browsed.key ? client.getQueryData(browsed.key)?.channels : [];
+          if (newer) {
+            lists = newer;
+            listsBefore = snapshot(listsKey);
+          }
+        }
 
-      if (!listed) return null;
+        const own = lists.find((each) => each.id === kept.list.id);
 
-      return drafted(from.saved, { kind: "custom", list: own }, listed, channel, asked + 1);
+        if (!own) {
+          if (!changedSince(listsKey, listsBefore)) client.setQueryData(listsKey, lists);
+
+          return null;
+        }
+
+        const browsed = await browseFor(client.getQueryData(viewingKey), lists);
+
+        if (!connected(from.saved)) return null;
+
+        if (changedSince(listsKey, listsBefore)) {
+          const newer = client.getQueryData(listsKey);
+
+          if (newer && attempt < 2) {
+            lists = newer;
+            listsBefore = snapshot(listsKey);
+            continue;
+          }
+        } else {
+          if (
+            browsed.key &&
+            browsed.result &&
+            browsed.before &&
+            !changedSince(browsed.key, browsed.before)
+          )
+            client.setQueryData(browsed.key, browsed.result);
+          client.setQueryData(listsKey, lists);
+        }
+
+        const latestLists = client.getQueryData(listsKey) ?? lists;
+        const latestOwn = latestLists.find((each) => each.id === kept.list.id);
+        const listed = browsed.key ? client.getQueryData(browsed.key)?.channels : [];
+
+        if (!latestOwn || !listed) return null;
+
+        return drafted(from.saved, { kind: "custom", list: latestOwn }, listed, channel, asked + 1);
+      }
+
+      return null;
     })().then(
       (fresh) => answer(token, () => fresh),
       () =>
         answer(token, (sent) =>
-          connected(sent.saved) ? { ...sent, status: "reload-failed" } : null,
+          connected(sent.saved)
+            ? {
+                ...sent,
+                status: "reload-failed",
+                focus: { ...sent.focus, asked: sent.focus.asked + 1 },
+              }
+            : null,
         ),
     );
   };

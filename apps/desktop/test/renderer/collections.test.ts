@@ -8,7 +8,7 @@ import { defaultPreferences } from "@mrstreamer/contracts/preferences";
 import { syncViewing, syncOnDemand } from "../../src/renderer/src/lib/queries.ts";
 import { acceptPreferences } from "../../src/renderer/src/lib/preferences.ts";
 import { QueryClient } from "@tanstack/react-query";
-import { act, createElement, useState } from "react";
+import { act, createElement, StrictMode, useState } from "react";
 import { bareView, queryView } from "./mount.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppFailure } from "@mrstreamer/contracts/errors";
@@ -1274,6 +1274,70 @@ it("surfaces a partial removal failure with Retry and keeps the remaining select
       .argsOf("collections.change")
       .map((each) => (each.kind === "member" ? each.title.titleId : null)),
   ).toEqual(["41", "s7", "s7", "19"]);
+});
+
+it("keeps partial removal failure under StrictMode, blocks mid-save picking, and drops only an independently missing target", async () => {
+  ipc.reset();
+  ipc.always("subscription.list", [SAVED]);
+
+  const main = mainCollections([{ name: "Films", members: [member(kite), member(canyon), gone] }]);
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = queryView(client);
+  await view.render(
+    createElement(
+      StrictMode,
+      null,
+      createElement(CollectionsPage, { kind: "movie", active: true }),
+    ),
+  );
+  const stop = syncOnDemand(client);
+  unmount = () => {
+    stop();
+    view.unmount();
+  };
+
+  await poster("Kite Season, Movie, 2022");
+  await pick("Kite Season");
+  await pick("Canyon Hours");
+  await pick("Blue Hour");
+
+  const first = ipc.hold("collections.change");
+  const second = ipc.hold("collections.change");
+  await act(async () => button("Remove from Films").click());
+  // Picking or Done while saving must not drop the in-flight operation.
+  expect(button("Done").hasAttribute("disabled")).toBe(true);
+  await pick("Blue Hour");
+  expect(document.querySelector("[role=group]")?.getAttribute("aria-label")).toBe("3 selected");
+
+  // First succeeds (removes Kite); second fails.
+  main.find("c0")!.members = [member(canyon), gone];
+  await act(async () => first.resolve(null));
+  await act(async () => second.reject({ kind: "unexpected", detail: "disk write failed" }));
+
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "Removed 1 of 3. Couldn't remove the rest.",
+    ),
+  );
+  expect(button("Retry")).toBeTruthy();
+
+  // Canyon disappears independently (e.g. another device); Blue Hour still keeps its alert & Retry.
+  main.find("c0")!.members = [gone];
+  await act(async () => ipc.emit("ondemand.updated", { lists: [], metadata: null }));
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=group]")?.getAttribute("aria-label")).toBe("1 selected"),
+  );
+  expect(document.querySelector("[role=alert]")).not.toBeNull();
+  expect(button("Retry")).toBeTruthy();
+
+  await act(async () => button("Retry").click());
+  await vi.waitFor(() => expect(document.body.textContent).toContain("0 titles"));
+  expect(
+    ipc
+      .argsOf("collections.change")
+      .map((each) => (each.kind === "member" ? each.title.titleId : null)),
+  ).toEqual(["41", "s7", "19"]);
 });
 
 it.each([false, true])(

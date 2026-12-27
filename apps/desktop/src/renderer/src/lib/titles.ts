@@ -2,6 +2,7 @@
 // plays, and playing one. The player itself is in ../player/title-player.ts. A version is named
 // with its subscription throughout, and so is what plays. A title can gather versions of several
 // subscriptions: one of them plays, and how far it got is that version's subscription's alone.
+import { useRef } from "react";
 import {
   isCancelledError,
   keepPreviousData,
@@ -28,7 +29,7 @@ import {
   type NowPlaying,
   type ProviderNow,
 } from "../player/title-player.ts";
-import { call } from "./ipc.ts";
+import { call, profileOwner } from "./ipc.ts";
 import { queries, updateSubscriptionPreferences } from "./queries.ts";
 import { usePresentationVisible } from "./presentation.ts";
 
@@ -184,6 +185,8 @@ export function useContinueWatching(
   readonly retry: () => void;
 } {
   const visible = usePresentationVisible();
+  const account = useUi((state) => state.account);
+  const scope = `${account}:${JSON.stringify(profileOwner())}`;
   const viewing = useQuery(queries.viewing());
   // All the record offers: the limit applies to what is left to show.
   const items = enabled ? (viewing.data?.continueWatching ?? []) : [];
@@ -211,8 +214,27 @@ export function useContinueWatching(
     placeholderData: keepPreviousData,
   });
 
+  // Retain the last successful titles across key changes when a new key fails, while clearing
+  // immediately on scope changes or cache resets (such as adult-privacy resets).
+  const retained = useRef<{
+    scope: string;
+    movies: readonly Title[];
+    series: readonly Title[];
+  }>({ scope, movies: [], series: [] });
+
+  if (retained.current.scope !== scope) retained.current = { scope, movies: [], series: [] };
+
+  if (movies.isSuccess && !movies.isPlaceholderData) retained.current.movies = movies.data;
+  else if (!movies.isError && movies.data === undefined) retained.current.movies = [];
+
+  if (series.isSuccess && !series.isPlaceholderData) retained.current.series = series.data;
+  else if (!series.isError && series.data === undefined) retained.current.series = [];
+
+  const movieTitles = movies.data ?? (movies.isError ? retained.current.movies : []);
+  const seriesTitles = series.data ?? (series.isError ? retained.current.series : []);
+
   const byVersion = new Map(
-    [...(movies.data ?? []), ...(series.data ?? [])].flatMap((title) =>
+    [...movieTitles, ...seriesTitles].flatMap((title) =>
       title.versions.map((version) => [`${title.kind}:${ownedKey(version)}`, title] as const),
     ),
   );

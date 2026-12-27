@@ -262,8 +262,10 @@ describe("catch-up in the rest of the day", () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Later programmes"]')!.click();
     });
 
+    const schedulePanel = () => container.querySelector("[data-index] .rounded-b-lg");
+
     await ready(() => {
-      const alert = container.querySelector('[role="alert"]');
+      const alert = schedulePanel()?.querySelector('[role="alert"]');
       expect(alert?.textContent).toContain("Later programmes couldn't be read.");
       expect(alert?.textContent).toContain("guide index damaged");
       expect(alert?.querySelector("button")?.textContent).toBe("Try again");
@@ -271,25 +273,25 @@ describe("catch-up in the rest of the day", () => {
 
     ipc.always("guide.schedule", day);
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[role="alert"] button')?.click();
+      schedulePanel()?.querySelector<HTMLButtonElement>('[role="alert"] button')?.click();
     });
     await ready(() => {
-      expect(container.querySelector('[role="alert"]')).toBeNull();
-      expect(container.textContent).toContain("Afternoon");
-      expect(container.textContent).toContain("Evening");
+      expect(schedulePanel()?.querySelector('[role="alert"]')).toBeNull();
+      expect(schedulePanel()?.textContent).toContain("Breakfast");
+      expect(schedulePanel()?.textContent).toContain("Lunch");
     });
 
-    // A later refresh failure keeps cached programmes visible alongside the error and Try again.
+    // A later refresh failure keeps cached schedule-only programmes visible inside the expanded panel.
     ipc.refuse("guide.schedule", { kind: "unexpected", detail: "damaged programme page" });
     await act(async () => {
       await client.invalidateQueries({ queryKey: ["guide", "schedule"] });
     });
     await ready(() => {
-      const alert = container.querySelector('[role="alert"]');
+      const alert = schedulePanel()?.querySelector('[role="alert"]');
       expect(alert?.textContent).toContain("damaged programme page");
       expect(alert?.querySelector("button")?.textContent).toBe("Try again");
-      expect(container.textContent).toContain("Afternoon");
-      expect(container.textContent).toContain("Evening");
+      expect(schedulePanel()?.textContent).toContain("Breakfast");
+      expect(schedulePanel()?.textContent).toContain("Lunch");
     });
   });
 });

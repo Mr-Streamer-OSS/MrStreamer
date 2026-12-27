@@ -147,6 +147,7 @@ async function sameChannelsPage(shown: ChannelList) {
     });
 
   return {
+    client,
     lists,
     viewing,
     button,
@@ -295,6 +296,36 @@ describe("a new order and the list it was made in", () => {
     await page.click("Reload");
     await act(async () => okLists.resolve(freshLists));
     await settled();
+    expect(page.button("Save")).toBeDefined();
+    expect(page.rows()).toEqual(titles(["2", "1"]));
+  });
+
+  it("preserves a newer custom-list update that arrives while Reload's browse is in flight", async () => {
+    const page = await sameChannelsPage({ kind: "custom", id: "alpha" });
+    await page.click("Reorder");
+    await page.click("Move Channel 1 down");
+    const refused = ipc.hold("customLists.arrange");
+    await page.click("Save");
+    await act(async () => refused.reject({ kind: "list-changed" }));
+    await settled();
+
+    const reloadLists = ipc.hold("customLists.get");
+    const olderBrowse = ipc.hold("library.browse", (query) => query.scope.kind === "channels");
+    await page.click("Reload");
+
+    const older = [list("alpha", "Alpha", ["1", "2"], 3), list("beta", "Beta", ["1", "2"])];
+    const newer = [list("alpha", "Alpha", ["2", "1"], 4), list("beta", "Beta", ["1", "2"])];
+    await act(async () => reloadLists.resolve(older));
+
+    const newerBrowse = ipc.hold("library.browse", (query) => query.scope.kind === "channels");
+    await act(async () => {
+      page.client.setQueryData(queries.customLists().queryKey, newer);
+    });
+    await act(async () => olderBrowse.resolve(browseResult(["1", "2"].map(channel))));
+    await act(async () => newerBrowse.resolve(browseResult(["2", "1"].map(channel))));
+    await settled();
+
+    expect(page.client.getQueryData(queries.customLists().queryKey)).toEqual(newer);
     expect(page.button("Save")).toBeDefined();
     expect(page.rows()).toEqual(titles(["2", "1"]));
   });

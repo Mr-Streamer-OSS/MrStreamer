@@ -2286,8 +2286,10 @@ export const fr: Translation = {
   "settings.search.profiles":
     "personnes personne spectateur enfants code pin image avatar principal foyer",
   "Couldn't go back.": "Impossible de revenir en arrière.",
-  "Removed {removed} of {total}. Couldn't remove the rest.":
-    "{removed} sur {total} retirés. Impossible de retirer le reste.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "{count} sur {total} retiré. Impossible de retirer le reste.",
+    other: "{count} sur {total} retirés. Impossible de retirer le reste.",
+  },
   "Watchlist couldn't be read.": "Impossible de lire la liste À voir.",
   "Later programmes couldn't be read.": "Impossible de lire les programmes suivants.",
   "Couldn't reload your favourites.": "Impossible de recharger vos favoris.",

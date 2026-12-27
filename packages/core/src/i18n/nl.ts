@@ -2179,8 +2179,10 @@ export const nl: Translation = {
   "You're {name} · Default is Main": "Je bent {name} · Standaard is het hoofdprofiel",
   "settings.search.profiles": "mensen persoon kijker kinderen pincode foto avatar hoofd gezin",
   "Couldn't go back.": "Kon niet teruggaan.",
-  "Removed {removed} of {total}. Couldn't remove the rest.":
-    "{removed} van {total} verwijderd. De rest kon niet worden verwijderd.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "{count} van {total} verwijderd. De rest kon niet worden verwijderd.",
+    other: "{count} van {total} verwijderd. De rest kon niet worden verwijderd.",
+  },
   "Watchlist couldn't be read.": "De kijklijst kon niet worden gelezen.",
   "Later programmes couldn't be read.": "Latere programma's konden niet worden gelezen.",
   "Couldn't reload your favourites.": "Je favorieten konden niet opnieuw worden geladen.",

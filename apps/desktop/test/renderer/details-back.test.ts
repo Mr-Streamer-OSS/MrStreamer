@@ -584,6 +584,30 @@ describe("Back after the lists or the sheet changed", () => {
     expect(sheet()?.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("keeps the full back stack intact when an earlier step fails after a hidden step", async () => {
+    await threeDeep();
+    forAdults.add("b");
+
+    const failedHarbour = ipc.hold("ondemand.titles", ({ versions }) =>
+      versions.some((version) => version.id === "a"),
+    );
+
+    await press(back());
+    await act(async () =>
+      failedHarbour.reject({ kind: "unexpected", detail: "catalogue worker failed" }),
+    );
+    await settle();
+
+    // Neither step is dropped before Back succeeds.
+    expect(shown()).toBe("Meridian Dawn");
+    expect(useUi.getState().trail.map((step) => step.target.id)).toEqual(["a", "b"]);
+    expect(sheet()?.querySelector('[role="alert"]')?.textContent).toContain("Couldn't go back.");
+
+    await press(inSheet("Try again"));
+    await showing("Night Harbour");
+    expect(useUi.getState().trail).toEqual([]);
+  });
+
   it("restores an earlier visit of the same title at once, and nothing restores it again later", async () => {
     related = { ...related, c: [field, canyon] };
     const client = await window_();

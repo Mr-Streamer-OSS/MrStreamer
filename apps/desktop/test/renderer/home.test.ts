@@ -609,3 +609,226 @@ it("shows Watchlist and Continue watching read errors with Try again and keeps e
     "viewing refresh failed",
   );
 });
+
+it("shows the viewing read error with Try again for live-only viewers and when Continue watching is hidden", async () => {
+  const { HomeScreen } = await import("../../src/renderer/src/features/home/HomeScreen.tsx");
+  const { SAVED, SUBSCRIPTION } = await import("./support.ts");
+  const { queries } = await import("../../src/renderer/src/lib/queries.ts");
+
+  const channel = {
+    subscriptionId: SUBSCRIPTION,
+    id: "one",
+    name: "Channel one",
+    title: "Channel one",
+    tags: [],
+    number: 1,
+    logoUrl: null,
+    categoryIds: ["all"],
+    catchupDays: null,
+    variants: [{ id: "one", name: "Channel one", tags: [], quality: null }],
+  };
+
+  const liveOnly = {
+    ...SAVED,
+    kind: "m3u" as const,
+    name: "Live list",
+    username: "",
+  };
+
+  // Case 1: live-only subscription (no on-demand titles) with viewing.get failure.
+  ipc.reset();
+  ipc.always("subscription.list", [liveOnly]);
+  ipc.always("library.categories", [
+    {
+      subscriptionId: SUBSCRIPTION,
+      id: "all",
+      name: "Channels",
+      title: "Channels",
+      group: null,
+      channelCount: 1,
+      members: [{ subscriptionId: SUBSCRIPTION, id: "all" }],
+    },
+  ]);
+  ipc.always("library.browse", browseResult([channel]));
+  ipc.always("library.status", []);
+  ipc.always("guide.listings", {});
+  ipc.refuse("viewing.get", { kind: "unexpected", detail: "live viewing unreadable" });
+
+  let client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(queries.subscriptions().queryKey, [liveOnly]);
+  let mounted = queryView(client);
+  unmount = mounted.unmount;
+
+  await mounted.render(
+    createElement(TooltipProvider, null, createElement(HomeScreen, { active: true })),
+  );
+  await settle();
+
+  expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain(
+    "Couldn't read what you watched.",
+  );
+  expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain(
+    "live viewing unreadable",
+  );
+  expect(mounted.container.querySelector("[data-home-row=watchlist]")).toBeNull();
+
+  ipc.always("viewing.get", {
+    favourites: [channel],
+    recent: [],
+    continueWatching: [],
+    marked: [],
+    sequence: 1,
+  });
+  await act(async () =>
+    mounted.container.querySelector<HTMLButtonElement>('[role="alert"] button')?.click(),
+  );
+  await settle();
+  expect(mounted.container.querySelector('[role="alert"]')).toBeNull();
+  expect(mounted.container.querySelector("[data-home-row=favourites]")).not.toBeNull();
+  mounted.unmount();
+
+  // Case 2: on-demand subscription with Continue watching hidden in Home preferences.
+  ipc.reset();
+  ipc.prefer({
+    homeRows: [
+      { id: "continue", visible: false },
+      { id: "favourites", visible: true },
+    ],
+  });
+  ipc.always("subscription.list", [SAVED]);
+  ipc.always("library.categories", []);
+  ipc.always("library.browse", browseResult([]));
+  ipc.always("library.status", []);
+  ipc.always("ondemand.collection", { name: "All", total: 0, titles: [] });
+  ipc.always("watchlist.list", { total: 0, entries: [] });
+  ipc.refuse("viewing.get", { kind: "unexpected", detail: "hidden continue viewing error" });
+
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(queries.subscriptions().queryKey, [SAVED]);
+  mounted = queryView(client);
+  unmount = mounted.unmount;
+
+  await mounted.render(
+    createElement(TooltipProvider, null, createElement(HomeScreen, { active: true })),
+  );
+  await settle();
+
+  expect(mounted.container.querySelector("[data-home-row=continue]")).toBeNull();
+  expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain(
+    "hidden continue viewing error",
+  );
+});
+
+it("keeps loaded Continue watching titles when a new continuing-titles query key fails", async () => {
+  const measuredWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1280);
+  const { HomeScreen } = await import("../../src/renderer/src/features/home/HomeScreen.tsx");
+  const { SAVED, SUBSCRIPTION } = await import("./support.ts");
+  const { queries } = await import("../../src/renderer/src/lib/queries.ts");
+
+  const film = (id: string, title: string) => ({
+    kind: "movie" as const,
+    key: `movie:${id}`,
+    subscriptionId: SUBSCRIPTION,
+    id,
+    name: title,
+    title,
+    originalTitle: null,
+    originalLanguage: null,
+    tags: [],
+    year: 2024,
+    posterUrl: null,
+    backdropUrl: null,
+    rating: null,
+    addedAt: null,
+    adult: false,
+    tmdbId: null,
+    genres: [],
+    versions: [{ subscriptionId: SUBSCRIPTION, id, tags: [] }],
+  });
+
+  const first = film("f1", "First film");
+  const second = film("f2", "Second film");
+
+  ipc.reset();
+  ipc.always("subscription.list", [SAVED]);
+  ipc.always("library.categories", []);
+  ipc.always("library.browse", browseResult([]));
+  ipc.always("library.status", []);
+  ipc.always("ondemand.collection", { name: "All", total: 0, titles: [] });
+  ipc.always("watchlist.list", { total: 0, entries: [] });
+  ipc.always("viewing.get", {
+    favourites: [],
+    recent: [],
+    continueWatching: [
+      {
+        title: { kind: "movie", subscriptionId: SUBSCRIPTION, id: "f1" },
+        position: 500,
+        duration: 1000,
+        finished: false,
+        at: 1,
+        since: 1,
+      },
+    ],
+    marked: [],
+    sequence: 1,
+  });
+  ipc.always("ondemand.titles", [first]);
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(queries.subscriptions().queryKey, [SAVED]);
+  const mounted = queryView(client);
+  unmount = () => {
+    mounted.unmount();
+    measuredWidth.mockRestore();
+  };
+
+  await mounted.render(
+    createElement(TooltipProvider, null, createElement(HomeScreen, { active: true })),
+  );
+  await settle();
+
+  const continueRow = () => mounted.container.querySelector("[data-home-row=continue]");
+  expect(continueRow()?.textContent).toContain("First film");
+
+  // Watching a second movie introduces a new continuing query key that fails.
+  ipc.refuse("ondemand.titles", { kind: "unexpected", detail: "catalogue busy" });
+  await act(async () => {
+    client.setQueryData(queries.viewing().queryKey, {
+      favourites: [],
+      recent: [],
+      continueWatching: [
+        {
+          title: { kind: "movie", subscriptionId: SUBSCRIPTION, id: "f2" },
+          position: 300,
+          duration: 1000,
+          finished: false,
+          at: 2,
+          since: 2,
+        },
+        {
+          title: { kind: "movie", subscriptionId: SUBSCRIPTION, id: "f1" },
+          position: 500,
+          duration: 1000,
+          finished: false,
+          at: 1,
+          since: 1,
+        },
+      ],
+      marked: [],
+      sequence: 2,
+    });
+  });
+  await settle();
+
+  expect(continueRow()?.textContent).toContain("First film");
+  expect(continueRow()?.querySelector('[role="alert"]')?.textContent).toContain("catalogue busy");
+
+  ipc.always("ondemand.titles", [second, first]);
+  await act(async () =>
+    continueRow()?.querySelector<HTMLButtonElement>('[role="alert"] button')?.click(),
+  );
+  await settle();
+  expect(continueRow()?.querySelector('[role="alert"]')).toBeNull();
+  expect(continueRow()?.textContent).toContain("Second film");
+  expect(continueRow()?.textContent).toContain("First film");
+});

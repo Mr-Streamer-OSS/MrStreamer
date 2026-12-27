@@ -499,12 +499,15 @@ export async function backDetails(): Promise<void> {
 
   if (useUi.getState().backError !== null) useUi.setState({ backError: null });
 
-  for (;;) {
-    const mine = ++navigation;
-    const { details, trail } = useUi.getState();
-    const step = trail.at(-1);
+  const mine = ++navigation;
+  const { details, trail } = useUi.getState();
 
-    if (!details || !step) return closeDetails();
+  if (!details || trail.length === 0) return closeDetails();
+
+  const remaining = [...trail];
+
+  while (remaining.length > 0) {
+    const step = remaining.pop()!;
     const check = await stillShown(step.target);
 
     if (mine !== navigation) return;
@@ -515,14 +518,11 @@ export async function backDetails(): Promise<void> {
       return;
     }
 
-    if (check.kind === "hide") {
-      useUi.setState({ trail: trail.slice(0, -1) });
-      continue;
-    }
+    if (check.kind === "hide") continue;
 
     useUi.setState(({ visit }) => ({
       details: step.target,
-      trail: trail.slice(0, -1),
+      trail: remaining,
       place: step.place,
       linked: step.place.linked ?? null,
       backError: null,
@@ -531,6 +531,8 @@ export async function backDetails(): Promise<void> {
 
     return;
   }
+
+  closeDetails();
 }
 
 type StepCheck =

@@ -472,15 +472,18 @@ describe("putting the favourites in another order", () => {
     await act(async () => refused.reject({ kind: "favourites-changed" }));
     expect(page.text()).toContain("Your favourites changed.");
 
-    // Reading the favourites fails on Reload: the editor stays open with an error and Reload.
+    // Reading the favourites fails on Reload: simulate inert blur and verify focus is restored.
     const failedViewing = ipc.hold("viewing.get");
     await page.click("Reload");
+
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     await act(async () => failedViewing.reject({ kind: "unexpected", detail: "disk read error" }));
     await settled();
 
     expect(page.button("Reload")).toBeDefined();
     expect(page.button("Cancel")).toBeDefined();
     expect(page.text()).toContain("Couldn't reload your favourites.");
+    expect(page.focused()).toBe("Channel 1");
     expect(page.rows()).toEqual(titles(["2", "3", "4", "1"]));
     // Rows stay locked from moving until reload succeeds.
     await page.press("ArrowUp", { alt: true });
@@ -507,6 +510,7 @@ describe("putting the favourites in another order", () => {
 
     expect(page.button("Reload")).toBeDefined();
     expect(page.text()).toContain("Couldn't reload your favourites.");
+    expect(page.focused()).toBe("Channel 1");
 
     // Retrying Reload now succeeds into editing mode.
     const retryViewing = ipc.hold("viewing.get");
@@ -531,6 +535,49 @@ describe("putting the favourites in another order", () => {
     await page.press("Escape");
     expect(page.button("Reload")).toBeUndefined();
     expect(page.button("Reorder")).toBeDefined();
+  });
+
+  it("preserves a newer viewing update that arrives while Reload's browse is in flight", async () => {
+    const page = await favouritesPage(4);
+    await page.click("Reorder");
+    await page.click("Move Channel 1 down", { shift: true });
+    const refused = ipc.hold("viewing.reorderFavourites");
+    await page.click("Save");
+    await act(async () => refused.reject({ kind: "favourites-changed" }));
+
+    const reloadViewing = ipc.hold("viewing.get");
+    const olderBrowse = ipc.hold("library.browse", (query) => query.scope.kind === "channels");
+    await page.click("Reload");
+
+    const older: Viewing = {
+      favourites: ["1", "adult", "2", "3", "gone"].map(own),
+      recent: [],
+      continueWatching: [],
+      marked: [],
+      sequence: 2,
+    };
+
+    const newer: Viewing = {
+      favourites: ["3", "adult", "2", "1", "gone"].map(own),
+      recent: [],
+      continueWatching: [],
+      marked: [],
+      sequence: 3,
+    };
+
+    await act(async () => reloadViewing.resolve(older));
+    // While olderBrowse is still in flight, a newer viewing snapshot arrives in cache.
+    const newerBrowse = ipc.hold("library.browse", (query) => query.scope.kind === "channels");
+    await act(async () => {
+      page.client.setQueryData(queries.viewing().queryKey, newer);
+    });
+    await act(async () => olderBrowse.resolve(browseResult(["1", "2", "3"].map(channel))));
+    await act(async () => newerBrowse.resolve(browseResult(["3", "2", "1"].map(channel))));
+    await settled();
+
+    expect(page.client.getQueryData(queries.viewing().queryKey)).toEqual(newer);
+    expect(page.button("Save")).toBeDefined();
+    expect(page.rows()).toEqual(titles(["3", "2", "1"]));
   });
 
   it("throws the draft away on Cancel, on Escape and when the list or its channels change", async () => {

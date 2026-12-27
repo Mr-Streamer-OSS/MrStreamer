@@ -2122,8 +2122,10 @@ export const en = {
   "settings.search.profiles":
     "people person viewer viewers kids children pin picture avatar main household",
   "Couldn't go back.": "Couldn't go back.",
-  "Removed {removed} of {total}. Couldn't remove the rest.":
-    "Removed {removed} of {total}. Couldn't remove the rest.",
+  "Removed {count} of {total}. Couldn't remove the rest.": {
+    one: "Removed {count} of {total}. Couldn't remove the rest.",
+    other: "Removed {count} of {total}. Couldn't remove the rest.",
+  },
   "Watchlist couldn't be read.": "Watchlist couldn't be read.",
   "Later programmes couldn't be read.": "Later programmes couldn't be read.",
   "Couldn't reload your favourites.": "Couldn't reload your favourites.",
