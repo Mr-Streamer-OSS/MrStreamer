@@ -1290,6 +1290,14 @@ function ChannelOptions({
   const opened = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
+
+  const changeOpen = (next: boolean) => {
+    if (opened.current === next) return;
+    opened.current = next;
+    setOpen(next);
+    onOpenChange(next);
+  };
+
   useEffect(
     () => () => {
       if (opened.current) onOpenChange(false);
@@ -1327,10 +1335,8 @@ function ChannelOptions({
             setEngaged(true);
           }}
           onClick={() => {
-            opened.current = true;
             setEngaged(true);
-            setOpen(true);
-            onOpenChange(true);
+            changeOpen(true);
           }}
           className={triggerClass}
         >
@@ -1342,14 +1348,7 @@ function ChannelOptions({
 
   return (
     <span onClick={keep} onKeyDown={keep}>
-      <Popover.Root
-        open={open}
-        onOpenChange={(next) => {
-          opened.current = next;
-          setOpen(next);
-          onOpenChange(next);
-        }}
-      >
+      <Popover.Root open={open} onOpenChange={changeOpen}>
         <Popover.Trigger
           ref={triggerRef}
           aria-label={label}
@@ -1372,7 +1371,7 @@ function ChannelOptions({
               onMouseDown={keep}
             >
               {/* A fresh draft each time it opens. */}
-              {open && <ChoicesForm channel={channel} onDone={() => setOpen(false)} />}
+              {open && <ChoicesForm channel={channel} onDone={() => changeOpen(false)} />}
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>
