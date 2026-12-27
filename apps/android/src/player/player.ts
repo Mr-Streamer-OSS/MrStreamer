@@ -4,7 +4,8 @@ import type { SubtitleModel } from "../subtitles/model.ts";
 import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
 import { withoutAddresses } from "@mrstreamer/core/provider";
 import { store, type Store } from "../platform/store.ts";
-import type { PlayIntent } from "./intent.ts";
+import { intentKey, type PlayIntent } from "./intent.ts";
+import type { Listed } from "./listed.ts";
 import type {
   Capabilities,
   HoldRef,
@@ -88,8 +89,11 @@ export interface PlayerOwner {
   /** Ends only the preview, leaving viewer playback and media state alone. */
   endPreview(): Promise<void>;
   readonly media: MediaModel;
-  /** Plays `intent` in place of what plays, and returns its attempt. */
-  play(intent: PlayIntent): string;
+  /**
+   * Plays `intent` in place of what plays, and returns its attempt. The player itself goes on with
+   * an `attempt` whose listed address failed, under its id: what was chosen meanwhile still counts.
+   */
+  play(intent: PlayIntent, attempt?: string): string;
   /** Each answers false when nothing plays or the command doesn't apply, such as seeking live. */
   pause(): Promise<boolean>;
   resume(): Promise<boolean>;
@@ -139,6 +143,13 @@ interface Admitted {
   readonly preview: boolean;
   /** The phase and position it last settled at, so an unchanged settle isn't reported twice. */
   settled: string | null;
+  /**
+   * Whether it is at a loaded list's address that hasn't played yet, or failed before it did: only
+   * a first try, which settles nothing. Null once it played, and for any other address.
+   */
+  firstTry: "open" | "failed" | null;
+  /** Whether that failed, and its channel is played another way: nothing more of it is told. */
+  over: boolean;
   readonly released: Promise<Release>;
   readonly settle: (release: Release) => void;
 }
@@ -147,7 +158,16 @@ function admittedOf(intent: PlayIntent, startMs: number, preview = false): Admit
   let settle!: (release: Release) => void;
   const released = new Promise<Release>((resolve) => (settle = resolve));
 
-  return { intent, startMs, preview, settled: null, released, settle };
+  return {
+    intent,
+    startMs,
+    preview,
+    settled: null,
+    firstTry: null,
+    over: false,
+    released,
+    settle,
+  };
 }
 
 /**
@@ -170,6 +190,7 @@ export function playerOwner(
   local: NativePlayer,
   resolve: Resolve,
   persistence?: MediaPersistence,
+  listed?: Listed,
 ): PlayerOwner {
   const { native, cast } = playerOutput(local, resolve.canOverlap);
   const state = store<PlayerState>({ kind: "idle" });
@@ -178,6 +199,8 @@ export function playerOwner(
   let attempts = 0;
   /** The attempt under way while its address is worked out. */
   let resolving: AbortController | null = null;
+  /** What failed last, by `intentKey`: it is resolved, whatever a loaded list has for it. */
+  let lastFailed: string | null = null;
   /** Attempts the native player was given, until it reports what they held released. */
   const admitted = new Map<string, Admitted>();
 
@@ -193,8 +216,26 @@ export function playerOwner(
   native.addListener("onState", (observation: Observation) => {
     const entry = admitted.get(observation.attempt);
 
-    if (!entry) return;
+    if (!entry || entry.over) return;
     const preview = previewState.get();
+
+    if (observation.phase === "playing") entry.firstTry = null;
+
+    if (observation.failure) {
+      const { firstTry } = entry;
+      const now = playing();
+      lastFailed = intentKey(entry.intent);
+
+      // One failure can be told more than once: only the first is weighed.
+      if (firstTry) entry.firstTry = "failed";
+
+      if (firstTry === "open" && now?.attempt === observation.attempt && now.phase !== "paused") {
+        entry.over = true;
+        void playResolved(observation.attempt, entry, observation.failure);
+
+        return;
+      }
+    }
 
     if (preview.kind === "previewing" && preview.attempt === observation.attempt) {
       previewState.set(
@@ -215,7 +256,7 @@ export function playerOwner(
     const settles = phase === "paused" || phase === "stopped" || phase === "ended";
     const key = settles ? `${phase}@${observation.positionMs}` : null;
 
-    if (settles && entry.settled !== key) {
+    if (settles && !entry.firstTry && entry.settled !== key) {
       entry.settled = key;
 
       const settled: Settled = {
@@ -254,6 +295,29 @@ export function playerOwner(
     admitted.delete(release.attempt);
   });
 
+  /** Lets go of a listed address that failed before it played, then resolves its channel. */
+  async function playResolved(attempt: string, entry: Admitted, failure: NativeFailure) {
+    // To the viewer it prepares still.
+    update(attempt, (now) => ({ ...now, phase: "preparing" }));
+    const stopped = await native.stop(attempt).catch(() => null);
+    const release = stopped ? await entry.released : null;
+
+    if (playing()?.attempt !== attempt) return;
+
+    // Closed meanwhile from elsewhere, as its notification: that is a stop like any other.
+    if (stopped === false) state.set({ kind: "idle" });
+    else if (release && release.outcome !== "unconfirmed") owner.play(entry.intent, attempt);
+    else {
+      // Not let go of, as far as is known: what the native player tells of it counts again.
+      entry.over = false;
+      update(attempt, (now) => ({
+        ...now,
+        phase: "failed",
+        failure: { kind: "native", failure },
+      }));
+    }
+  }
+
   function endPreview() {
     const now = previewState.get();
 
@@ -277,6 +341,15 @@ export function playerOwner(
     if (now && admitted.has(now.attempt)) await native.stop(now.attempt);
     await previewEnded;
   }
+
+  /** Where `intent` plays from: a loaded list's address, unless it failed last, or resolved. */
+  const address = (intent: PlayIntent, signal: AbortSignal) => {
+    const first = intentKey(intent) === lastFailed ? null : listed?.(intent, signal);
+
+    return first
+      ? first.then((request) => request ?? resolve(intent, signal))
+      : resolve(intent, signal);
+  };
 
   const command = async (run: (attempt: string) => Promise<boolean>) => {
     const now = playing();
@@ -359,7 +432,7 @@ export function playerOwner(
       return media;
     },
 
-    play(intent) {
+    play(intent, attempt = `${++attempts}-${Date.now().toString(36)}`) {
       if (intent.kind !== "file" && providerRequired("play", playSource(intent))) return "";
       const output = cast.state.get();
 
@@ -380,7 +453,6 @@ export function playerOwner(
       resolving?.abort();
       const controller = new AbortController();
       resolving = controller;
-      const attempt = `${++attempts}-${Date.now().toString(36)}`;
 
       // What played stops now, not once the new address is worked out: a failure to reach the
       // new one must not leave the old one playing under it.
@@ -407,11 +479,14 @@ export function playerOwner(
           failure: { kind: "resolve", error: failureOf(cause) },
         }));
 
-      resolve(intent, controller.signal).then(
+      address(intent, controller.signal).then(
         (request) => {
           if (resolving !== controller) return;
           resolving = null;
-          admitted.set(attempt, admittedOf(intent, request.startMs));
+          admitted.set(attempt, {
+            ...admittedOf(intent, request.startMs),
+            firstTry: request.listed ? "open" : null,
+          });
           native
             .admit({ ...request, attempt, title: intent.title })
             .then(() => {

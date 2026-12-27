@@ -29,6 +29,7 @@ class AdmissionRecord : Record {
   @Field val archiveDurationMs: Double? = null
   @Field val title: String = ""
   @Field val preview: Boolean = false
+  @Field val listed: Boolean = false
   @Field val sourceId: String? = null
   @Field val path: String? = null
 }
@@ -70,7 +71,8 @@ class PlayerModule : Module() {
           ?: HoldRef.Source(record.sourceId ?: throw IllegalArgumentException("An admission names its source or file"))
       owner().admit(
         Admission(record.attempt, record.url, record.headers, record.format, record.mode, record.startMs.toLong(), hold, record.title, record.preview,
-          record.archiveDurationMs?.takeIf { record.mode == "archive" && it.isFinite() && it > 0 && it <= PlayerOwner.MAX_ARCHIVE_DURATION_MS && it % 1.0 == 0.0 }?.toLong()),
+          record.archiveDurationMs?.takeIf { record.mode == "archive" && it.isFinite() && it > 0 && it <= PlayerOwner.MAX_ARCHIVE_DURATION_MS && it % 1.0 == 0.0 }?.toLong(),
+          record.listed),
       )
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("remotePosition") { attempt: String, positionMs: Double -> owner().updateRemotePosition(attempt, positionMs.toLong()) }.runOnQueue(Queues.MAIN)

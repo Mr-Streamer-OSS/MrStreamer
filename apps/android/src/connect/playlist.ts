@@ -1,5 +1,6 @@
 import { t } from "./playlist-copy.ts";
 import { AppFailure } from "@mrstreamer/contracts/errors";
+import type { PlaylistCatalogue } from "@mrstreamer/core/playlist/catalogue";
 import { importPlaylist, safeName } from "@mrstreamer/core/playlist/import";
 import { m3uReader, type PlaylistEntry } from "@mrstreamer/core/playlist/m3u";
 import { providerFetch, type LiveCatalogue, type ProviderLogin } from "@mrstreamer/core/provider";
@@ -151,7 +152,40 @@ export function playlistReader(
     return reader.playlist === true;
   }
 
+  /** The channels with their addresses, which can hold a login. */
+  async function playlist(signal?: AbortSignal): Promise<PlaylistCatalogue> {
+    const { body, size } = await open(PLAYLIST_TIMEOUT_MS, signal);
+
+    if (size !== null && size > PLAYLIST_BYTES) {
+      void body.cancel().catch(() => {});
+      throw tooLarge();
+    }
+
+    const entries: PlaylistEntry[] = [];
+
+    const playlist = await read(
+      body,
+      (_reader, bytes) => {
+        if (bytes > PLAYLIST_BYTES) throw tooLarge();
+
+        return false;
+      },
+      (found) => {
+        entries.push(...found);
+
+        if (entries.length > PLAYLIST_ENTRIES) throw tooMany();
+      },
+      signal,
+    );
+
+    if (!playlist) throw notAPlaylist();
+
+    return importPlaylist(entries.map(unmappedEntry)).live;
+  }
+
   return {
+    playlist,
+
     async authenticate(signal) {
       const { body } = await open(CHECK_TIMEOUT_MS, signal);
 
@@ -172,32 +206,7 @@ export function playlistReader(
     },
 
     async liveCatalogue(signal): Promise<LiveCatalogue> {
-      const { body, size } = await open(PLAYLIST_TIMEOUT_MS, signal);
-
-      if (size !== null && size > PLAYLIST_BYTES) {
-        void body.cancel().catch(() => {});
-        throw tooLarge();
-      }
-
-      const entries: PlaylistEntry[] = [];
-
-      const playlist = await read(
-        body,
-        (_reader, bytes) => {
-          if (bytes > PLAYLIST_BYTES) throw tooLarge();
-
-          return false;
-        },
-        (found) => {
-          entries.push(...found);
-
-          if (entries.length > PLAYLIST_ENTRIES) throw tooMany();
-        },
-        signal,
-      );
-
-      if (!playlist) throw notAPlaylist();
-      const { categories, channels } = importPlaylist(entries.map(unmappedEntry)).live;
+      const { categories, channels } = await playlist(signal);
 
       return { categories, channels };
     },

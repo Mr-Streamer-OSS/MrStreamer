@@ -125,6 +125,82 @@ class ArchiveOwnerTest {
     } finally { owner.stopAll(); player.release(); server.shutdown() }
   }
 
+  /** Once is about failures: an answer that takes its time is waited for. */
+  @Test fun listedAddressThatIsSlowToAnswerIsWaitedFor() {
+    val server = server {
+      MockResponse().setHeadersDelay(3, java.util.concurrent.TimeUnit.SECONDS).setChunkedBody(Buffer().write(resource("segment0.m2ts")), 4096)
+    }
+    val player = player()
+    val owner = PlayerOwner(player, events)
+    try {
+      owner.admit(Admission("a", server.url("/live.ts").toString(), emptyMap(), "mpegts", "live", 0, HoldRef.Source("fixture"), listed = true))
+      until { observations.any { it.phase == Phase.PLAYING } }
+      assertTrue(observations.none { it.phase == Phase.FAILED })
+      assertEquals(1, server.requestCount)
+    } finally { owner.stopAll(); player.release(); server.shutdown() }
+  }
+
+  /** So is a host that takes its time to connect, as every address the attempt opens: 5 s here. */
+  @Test fun listedAddressThatIsSlowToConnectIsWaitedFor() {
+    val loopback = java.net.InetAddress.getLoopbackAddress()
+    val server = java.net.ServerSocket(0, 1, loopback)
+    // A full queue: the system answers no more connections until one is taken from it.
+    val queue = generateSequence { java.net.Socket() }.takeWhile {
+      try { it.connect(java.net.InetSocketAddress(loopback, server.localPort), 200); true } catch (_: java.net.SocketTimeoutException) { false }
+    }.toList()
+    val body = resource("segment0.m2ts")
+    val answering = kotlin.concurrent.thread {
+      Thread.sleep(5_000)
+      try {
+        while (true) server.accept().also { queue.forEach(java.net.Socket::close) }.use { client ->
+          if (client.getInputStream().read() < 0) return@use
+          client.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush() }
+          Thread.sleep(2_000)
+        }
+      } catch (_: java.io.IOException) { }
+    }
+    val player = player()
+    val owner = PlayerOwner(player, events)
+    try {
+      owner.admit(Admission("a", "http://${loopback.hostAddress}:${server.localPort}/live.ts", emptyMap(), "mpegts", "live", 0, HoldRef.Source("fixture"), listed = true))
+      until { observations.any { it.phase == Phase.PLAYING || it.phase == Phase.FAILED } }
+      assertTrue(observations.none { it.phase == Phase.FAILED })
+    } finally { owner.stopAll(); player.release(); server.close(); answering.join() }
+  }
+
+  /** Only the address itself is given up on at once: a part of its stream can come a moment later. */
+  @Test fun partOfAListedStreamIsAskedForAgain() {
+    val missing = java.util.concurrent.atomic.AtomicBoolean(true)
+    val server = server { if (!it.path!!.endsWith("m3u8") && missing.getAndSet(false)) MockResponse().setResponseCode(404) else segment(it) }
+    val player = player()
+    val owner = PlayerOwner(player, events)
+    try {
+      owner.admit(Admission("a", server.url("/event.m3u8").toString(), emptyMap(), "hls", "live", 0, HoldRef.Source("fixture"), listed = true))
+      until { observations.any { it.phase == Phase.PLAYING } }
+      assertTrue(observations.none { it.failure != null })
+    } finally { owner.stopAll(); player.release(); server.shutdown() }
+  }
+
+  /** Once it played, an address from a list loaded before keeps Media3's retries too. */
+  @Test fun listedAddressIsAskedForAgainOnceItPlayed() {
+    val gone = java.util.concurrent.atomic.AtomicBoolean(false)
+    val refusals = java.util.concurrent.atomic.AtomicInteger()
+    val server = server { request ->
+      if (gone.get() && request.path!!.endsWith("m3u8")) MockResponse().setResponseCode(404).also { refusals.incrementAndGet() }
+      else segment(request)
+    }
+    val player = player()
+    val owner = PlayerOwner(player, events)
+    try {
+      owner.admit(Admission("a", server.url("/event.m3u8").toString(), emptyMap(), "hls", "live", 0, HoldRef.Source("fixture"), listed = true))
+      assertTrue(owner.trying)
+      until { observations.any { it.phase == Phase.PLAYING } }
+      assertFalse(owner.trying)
+      gone.set(true)
+      until { refusals.get() > 1 }
+    } finally { owner.stopAll(); player.release(); server.shutdown() }
+  }
+
   /** A real EVENT grows from one segment to two on the next HTTP refresh. No byte-loop fixture. */
   @Test fun advancingEventStaysLiveAndUnknownArchiveNeverInventsDuration() {
     for ((mode, duration) in listOf("live" to 1000L, "archive" to null, "archive" to 6000L, "archive" to 4000L)) {

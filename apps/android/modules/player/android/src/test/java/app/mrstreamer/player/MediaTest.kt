@@ -135,6 +135,26 @@ class MediaTest {
     } finally { owner.stopAll(); PlayerPip.watch(false); PlayerPip.detach(activity); activity.finish() }
   }
 
+  /** Until it plays, the app may still let go of it and resolve the channel, with nothing to show. */
+  @Test fun firstTryFromALoadedListEntersPipOnlyOnceItPlayed() {
+    val activity = Robolectric.buildActivity(PipActivity::class.java).setup().get()
+    val owner = PlayerHost.owner(activity)
+    fun admit(listed: Boolean) =
+      owner.admit(Admission("same", "http://127.0.0.1:9/live.ts", emptyMap(), "mpegts", "live", 0, HoldRef.Source("fixture"), listed = listed))
+    try {
+      PlayerPip.attach(activity)
+      PlayerPip.started()
+      shadowOf(activity.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE, true)
+      PlayerPip.watch(true)
+      admit(listed = true)
+      assertTrue(owner.trying)
+      assertFalse(PlayerPip.enter())
+      admit(listed = false)
+      assertFalse(owner.trying)
+      assertTrue(PlayerPip.enter())
+    } finally { owner.stopAll(); PlayerPip.watch(false); PlayerPip.detach(activity); activity.finish() }
+  }
+
   @Test fun previewsRequireStartedActivityOutsidePipAndEndOnDeparture() {
     val activity = Robolectric.buildActivity(PipActivity::class.java).setup().get()
     val owner = PlayerHost.owner(activity)

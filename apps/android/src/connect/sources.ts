@@ -4,6 +4,7 @@ import type { Decode, FileRead } from "@mrstreamer/contracts/persisted-file";
 import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
 import type { LoginInput } from "@mrstreamer/contracts/ipc";
 import { isAdultCategory } from "@mrstreamer/core/adult";
+import type { PlaylistCatalogue, PlaylistStream } from "@mrstreamer/core/playlist/catalogue";
 import { normalizeSteps } from "@mrstreamer/core/catalogue/normalize";
 import type { LiveCatalogue, Provider } from "@mrstreamer/core/provider";
 import { sha256Hex } from "@mrstreamer/core/sha256";
@@ -40,6 +41,15 @@ import { playlistReader } from "./playlist.ts";
 export interface CatalogueReader {
   authenticate(signal?: AbortSignal): Promise<void | Awaited<ReturnType<Provider["authenticate"]>>>;
   liveCatalogue(signal?: AbortSignal): Promise<LiveCatalogue>;
+  /** A playlist link's channels with their addresses, which can hold a login. */
+  playlist?(signal?: AbortSignal): Promise<PlaylistCatalogue>;
+}
+
+/** Where the channels of a playlist stream from, as its rows show them: in memory only. */
+export interface LoadedPlaylist {
+  readonly link: string;
+  /** By channel id. The player empties it once the playlist turns out to have moved on. */
+  streams: ReadonlyMap<string, PlaylistStream>;
 }
 
 /** A signed-in Xtream source's movie and series reads; M3U playlists have none. */
@@ -211,7 +221,13 @@ export interface SourcesOwner {
   remove(id: string): Promise<void>;
 }
 
-export function sourcesOwner(platform: SourcesPlatform): SourcesOwner {
+/** What the player asks of the sources, and no screen does. */
+export interface PlaylistSources {
+  /** The playlist `id`'s rows show, if it still has the sign-in that listed them. */
+  playlist(id: string): LoadedPlaylist | null;
+}
+
+export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & PlaylistSources {
   const state = store<Sources>({ kind: "restoring" });
   /** Settles once the initial restore() finishes (ready or failed), so connect() waits for it. */
   let settledInitial!: () => void;
@@ -228,6 +244,7 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner {
   };
 
   const authorities = new WeakMap<CatalogueReader, Authority>();
+  const playlists = new WeakMap<CatalogueReader, LoadedPlaylist>();
 
   function readerOf(authority: Authority): CatalogueReader & Partial<OnDemandReader> {
     const options = { userAgent: platform.userAgent, fetch: platform.fetch };
@@ -268,15 +285,28 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner {
     const channels = previous?.kind === "ready" ? previous.rows : previous?.channels;
     setChannels(id, channels ? { kind: "loading", channels } : { kind: "loading" });
     (checked ? Promise.resolve() : reader.authenticate(signal))
-      .then(() => reader.liveCatalogue(signal))
-      .then((catalogue) => rowsOf(id, catalogue, stands))
+      .then(async () => {
+        const playlist = await reader.playlist?.(signal);
+        const catalogue = playlist ?? (await reader.liveCatalogue(signal));
+
+        return { playlist, rows: await rowsOf(id, catalogue, stands) };
+      })
       .then(
-        (rows) => {
-          if (rows && stands()) setChannels(id, { kind: "ready", rows });
+        ({ playlist, rows }) => {
+          if (!rows || !stands()) return;
+          const authority = authorities.get(reader);
+
+          // Together with the rows: a row never plays an address of another list.
+          if (playlist && authority?.kind === "m3u")
+            playlists.set(reader, { link: authority.link, streams: playlist.streams });
+          setChannels(id, { kind: "ready", rows });
         },
         (cause: unknown) => {
           if (stands()) {
             const error = failureOf(cause);
+
+            // The link is refused: so may be every address it gave.
+            if (error.kind === "incomplete-login") playlists.delete(reader);
             setChannels(
               id,
               channels ? { kind: "failed", error, channels } : { kind: "failed", error },
@@ -375,6 +405,12 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner {
       onDemandReaders.set(login, bound);
 
       return bound;
+    },
+
+    playlist(id) {
+      const reader = readers.current(id);
+
+      return (reader && playlists.get(reader)) ?? null;
     },
 
     async restore() {

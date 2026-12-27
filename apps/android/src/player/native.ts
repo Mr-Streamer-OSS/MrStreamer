@@ -31,6 +31,8 @@ export interface Admission {
   readonly startMs: number;
   /** Trusted catch-up end relative to the provider recording start, never inferred from HLS. */
   readonly archiveDurationMs?: number;
+  /** A first try from a list loaded before (./listed.ts): once it fails, it isn't asked again. */
+  readonly listed?: boolean;
   readonly title?: string;
   readonly sourceId?: string;
   readonly path?: string;

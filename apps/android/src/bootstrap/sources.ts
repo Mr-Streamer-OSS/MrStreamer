@@ -1,4 +1,4 @@
-import { sourcesOwner, type SourcesOwner } from "../connect/sources.ts";
+import { sourcesOwner } from "../connect/sources.ts";
 import { nativeCredentials } from "../platform/credentials.ts";
 import { readJsonResult, writeJson } from "../platform/storage.ts";
 
@@ -6,7 +6,7 @@ import { readJsonResult, writeJson } from "../platform/storage.ts";
 const USER_AGENT = "MrStreamer-Android/0.1.0";
 
 /** The one owner of saved sources, for every screen. The root layout restores it at launch. */
-export const sources: SourcesOwner = sourcesOwner({
+export const sources = sourcesOwner({
   credentials: nativeCredentials(),
   readJson: readJsonResult,
   writeJson,
