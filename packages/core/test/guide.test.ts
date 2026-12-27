@@ -2060,7 +2060,6 @@ describe("removing a legacy migrated guide source", () => {
             revision: 1,
             key: "account",
             store: join(persisted.root, id),
-            archive: GUIDE_ARCHIVE_MS,
             download: async () => ({ kind: "none" as const }),
           })),
         ),

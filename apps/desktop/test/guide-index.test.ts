@@ -310,7 +310,6 @@ async function standalone({
           revision: 1,
           key: "account",
           store,
-          archive: GUIDE_ARCHIVE_MS,
           download: async () => ({ kind: "document" as const, ...(await answer()) }),
         })),
       ),

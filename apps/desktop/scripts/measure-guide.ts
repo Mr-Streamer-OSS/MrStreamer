@@ -30,13 +30,7 @@ import { xmltvDocument } from "@mrstreamer/core/guide/document";
 import { GUIDE_LIMITS } from "@mrstreamer/core/guide/limits";
 import { guideRef, OWN_GUIDE, type CatalogueChannels } from "@mrstreamer/core/guide/programmes";
 import type { LiveGuide } from "@mrstreamer/core/provider";
-import {
-  Guide,
-  GuideAddresses,
-  GuideCatalogue,
-  GuideSource,
-  GUIDE_ARCHIVE_MS,
-} from "@mrstreamer/core/guide/service";
+import { Guide, GuideAddresses, GuideCatalogue, GuideSource } from "@mrstreamer/core/guide/service";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
@@ -184,7 +178,6 @@ try {
                   revision: 1,
                   key: subscription,
                   store: join(dataDir, subscription),
-                  archive: GUIDE_ARCHIVE_MS,
                   download: async (): Promise<LiveGuide> =>
                     AS_SOURCE
                       ? { kind: "none" }
