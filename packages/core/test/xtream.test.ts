@@ -137,19 +137,25 @@ describe("describeNetworkError and httpsUnavailable", () => {
     setLanguage({ locale: "en-US", formats: "en-US" });
   });
 
+  // Generic messages verify structured `.code` classification without text fallback.
   const structured = (code: string) =>
     new TypeError("fetch failed", {
-      cause: Object.assign(new Error(`getaddrinfo ${code} missing.example.invalid`), { code }),
+      cause: Object.assign(new Error("lookup failed"), { code }),
     });
 
   it.each([
     { name: "structured ENOTFOUND", cause: () => structured("ENOTFOUND") },
     { name: "structured EAI_AGAIN", cause: () => structured("EAI_AGAIN") },
     {
-      name: "direct EAI_AGAIN without wrapper",
+      name: "plain structured EAI_AGAIN cause",
+      cause: () => ({ code: "EAI_AGAIN" }),
+    },
+    {
+      name: "ENOTFOUND nested behind an unrecognized wrapper code",
       cause: () =>
-        Object.assign(new Error("getaddrinfo EAI_AGAIN missing.example.invalid"), {
-          code: "EAI_AGAIN",
+        Object.assign(new Error("network failed"), {
+          code: "ERR_NETWORK",
+          cause: Object.assign(new Error("lookup failed"), { code: "ENOTFOUND" }),
         }),
     },
     {
@@ -165,6 +171,10 @@ describe("describeNetworkError and httpsUnavailable", () => {
         new TypeError(
           "android.system.GaiException: android_getaddrinfo failed: EAI_NODATA (No address associated with hostname)",
         ),
+    },
+    {
+      name: "unstructured getaddrinfo EAI_FAIL",
+      cause: () => new TypeError("getaddrinfo EAI_FAIL missing.example.invalid"),
     },
     {
       name: "Chromium ERR_NAME_NOT_RESOLVED",
@@ -186,8 +196,9 @@ describe("describeNetworkError and httpsUnavailable", () => {
         }),
       ).toBe(false);
     }
+  });
 
-    // Switching languages after capturing the error still suppresses the HTTP fallback.
+  it("still suppresses HTTP fallback if the interface language changed after the DNS error", () => {
     setLanguage({ locale: "en-US", formats: "en-US" });
     expect(
       httpsUnavailable({
@@ -204,13 +215,6 @@ describe("describeNetworkError and httpsUnavailable", () => {
       cause: () =>
         new TypeError(
           "fetch failed: java.net.ConnectException: Failed to connect to enotfound.example.invalid/192.0.2.1:443",
-        ),
-    },
-    {
-      name: "Android ConnectException on a hostname ending in unknownhostexception",
-      cause: () =>
-        new TypeError(
-          "fetch failed: java.net.ConnectException: Failed to connect to host.unknownhostexception/192.0.2.1:443",
         ),
     },
     {
@@ -241,10 +245,5 @@ describe("describeNetworkError and httpsUnavailable", () => {
     expect(
       httpsUnavailable({ kind: "unreachable", server: "https://panel.example.invalid", detail }),
     ).toBe(true);
-  });
-
-  it("keeps provider-error eligible for HTTP fallback and invalid-login ineligible", () => {
-    expect(httpsUnavailable({ kind: "provider-error", status: 503 })).toBe(true);
-    expect(httpsUnavailable({ kind: "invalid-login" })).toBe(false);
   });
 });

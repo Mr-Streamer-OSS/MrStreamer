@@ -379,7 +379,7 @@ describe("disconnected saved provider through sourcesOwner", () => {
 describe("schemeless connect DNS handling through sourcesOwner", () => {
   const structuredDns = (code: "ENOTFOUND" | "EAI_AGAIN") =>
     new TypeError("fetch failed", {
-      cause: Object.assign(new Error(`getaddrinfo ${code} missing.example.invalid`), { code }),
+      cause: Object.assign(new Error("lookup failed"), { code }),
     });
 
   it.each([
@@ -391,11 +391,8 @@ describe("schemeless connect DNS handling through sourcesOwner", () => {
         ),
     },
     {
-      name: "Android GaiException EAI_NODATA",
-      cause: () =>
-        new TypeError(
-          "android.system.GaiException: android_getaddrinfo failed: EAI_NODATA (No address associated with hostname)",
-        ),
+      name: "unstructured getaddrinfo EAI_FAIL",
+      cause: () => new TypeError("getaddrinfo EAI_FAIL missing.example.invalid"),
     },
     { name: "structured ENOTFOUND", cause: () => structuredDns("ENOTFOUND") },
     { name: "structured EAI_AGAIN", cause: () => structuredDns("EAI_AGAIN") },
@@ -458,11 +455,11 @@ describe("schemeless connect DNS handling through sourcesOwner", () => {
           "synthetic-user",
           "synthetic-password",
           "UnknownHostException",
-          "GaiException",
           "Unable to resolve",
           "ENOTFOUND",
           "EAI_AGAIN",
-          "EAI_NODATA",
+          "EAI_FAIL",
+          "getaddrinfo",
           "Fetch failed",
         ]) {
           expect(message).not.toContain(leaked);

@@ -127,13 +127,13 @@ const NAME_NOT_FOUND_TEXTS: ReadonlySet<string> = new Set(
  * not misclassify as DNS.
  */
 const HOST_NOT_FOUND_TOKEN =
-  /(?:^|[\s:(]|\b(?:java\.net|android\.system)\.)(?:UnknownHostException|GaiException)(?![\w.-])|(?<![\w.-])(?:ENOTFOUND|EAI_AGAIN|EAI_NONAME|EAI_NODATA|ERR_NAME_NOT_RESOLVED)(?![\w.-])/;
+  /(?:^|[\s:(]|\b(?:java\.net|android\.system)\.)(?:UnknownHostException|GaiException)(?![\w.-])|(?<![\w.-])(?:ENOTFOUND|EAI_AGAIN|EAI_NONAME|EAI_NODATA|EAI_FAIL|ERR_NAME_NOT_RESOLVED)(?![\w.-])/;
 
 const HOST_NOT_FOUND_PHRASE =
-  /unable to resolve host|no address associated with hostname|\b(?:android_)?getaddrinfo failed\b/i;
+  /unable to resolve host|no address associated with hostname|\b(?:android_)?getaddrinfo(?=\s+(?:failed|ENOTFOUND|EAI_[A-Z]+)\b)/i;
 
-function isHostNotFoundDetail(detail: string): boolean {
-  const trimmed = detail.trim();
+function isHostNotFoundMessage(message: string): boolean {
+  const trimmed = message.trim();
 
   return (
     NAME_NOT_FOUND_TEXTS.has(trimmed) ||
@@ -151,7 +151,7 @@ function isHostNotFoundDetail(detail: string): boolean {
 export function httpsUnavailable(error: AppError): boolean {
   return (
     error.kind === "provider-error" ||
-    (error.kind === "unreachable" && !isHostNotFoundDetail(error.detail))
+    (error.kind === "unreachable" && !NAME_NOT_FOUND_TEXTS.has(error.detail.trim()))
   );
 }
 
@@ -926,33 +926,13 @@ export function bodySize(response: Response): number | null {
   return Number.isSafeInteger(size) && size >= 0 ? size : null;
 }
 
-/** Why a request to a provider failed, in a sentence that names no address beyond its origin. */
-export function describeNetworkError(cause: unknown): string {
-  // A DOMException where there is one; Hermes has no DOMException, and its fetch says less.
-  if (cause instanceof Error && cause.name === "TimeoutError")
-    return t("The server did not answer in time.");
-  // fetch wraps the socket error: TypeError("fetch failed", { cause: Error { code } }).
-  const inner = cause instanceof Error && cause.cause instanceof Error ? cause.cause : null;
-  let code: unknown = null;
-
-  for (
-    let current: unknown = inner ?? cause, depth = 0;
-    current instanceof Error && depth < 4;
-    current = current.cause, depth++
-  ) {
-    if ("code" in current && current.code !== undefined && current.code !== null) {
-      code = current.code;
-      break;
-    }
-  }
-
-  if (code === null && cause instanceof Error && "code" in cause) code = cause.code;
-
+function describeErrorCode(code: string): string | null {
   switch (code) {
     case "ENOTFOUND":
     case "EAI_AGAIN":
     case "EAI_NONAME":
     case "EAI_NODATA":
+    case "EAI_FAIL":
       return nameNotFound();
     case "ECONNREFUSED":
       return t("The server refused the connection.");
@@ -972,20 +952,53 @@ export function describeNetworkError(cause: unknown): string {
     case "CERT_HAS_EXPIRED":
     case "ERR_TLS_CERT_ALTNAME_INVALID":
       return t("The server's certificate isn't valid for this address.");
-    default: {
-      for (
-        let current: unknown = cause, depth = 0;
-        current instanceof Error && depth < 4;
-        current = current.cause, depth++
-      ) {
-        if (isHostNotFoundDetail(current.message)) return nameNotFound();
-      }
+    default:
+      return null;
+  }
+}
 
-      const raw = inner?.message ?? (cause instanceof Error ? cause.message : String(cause));
+function causeChain(cause: unknown): readonly object[] {
+  const chain: object[] = [];
 
-      if (!(cause instanceof Error) && isHostNotFoundDetail(raw)) return nameNotFound();
+  for (let current = cause; type.keywords.object.root.allows(current) && chain.length < 4;) {
+    if (chain.includes(current)) break;
+    chain.push(current);
+    current = "cause" in current ? current.cause : null;
+  }
 
-      return withoutAddresses(raw);
+  return chain;
+}
+
+/** Why a request to a provider failed, in a sentence that names no address beyond its origin. */
+export function describeNetworkError(cause: unknown): string {
+  // A DOMException where there is one; Hermes has no DOMException, and its fetch says less.
+  if (cause instanceof Error && cause.name === "TimeoutError")
+    return t("The server did not answer in time.");
+  // fetch wraps the socket error: TypeError("fetch failed", { cause: Error { code } }).
+  const chain = causeChain(cause);
+
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const item = chain[i];
+
+    if (item && "code" in item && type.keywords.string.root.allows(item.code)) {
+      const described = describeErrorCode(item.code);
+
+      if (described !== null) return described;
     }
   }
+
+  for (const item of chain) {
+    if (
+      "message" in item &&
+      type.keywords.string.root.allows(item.message) &&
+      isHostNotFoundMessage(item.message)
+    )
+      return nameNotFound();
+  }
+
+  const inner = cause instanceof Error && cause.cause instanceof Error ? cause.cause : null;
+
+  return withoutAddresses(
+    inner?.message ?? (cause instanceof Error ? cause.message : String(cause)),
+  );
 }
