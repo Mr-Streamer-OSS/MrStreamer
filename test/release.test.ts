@@ -621,6 +621,89 @@ describe("release notes", () => {
 
     expect(listed(await releaseNotes(repo, plan))).toEqual([12, 13, 14]);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "preserves backslashes in merged PR titles read through gh api",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "release-notes-gh-"));
+      const script = resolve("scripts/release-plan.ts");
+
+      try {
+        const gh = join(dir, "gh");
+        writeFileSync(
+          gh,
+          `#!/usr/bin/env node
+const { execFileSync } = require("node:child_process");
+const args = process.argv.slice(2);
+const jqIndex = args.indexOf("--jq");
+const jqExpr = jqIndex >= 0 ? args[jqIndex + 1] : ".";
+const endpoint = args.find((arg) => arg.startsWith("repos/"));
+const fixtures = {
+  "repos/owner/app": { default_branch: "main", html_url: "https://github.com/owner/app" },
+  "repos/owner/app/releases?per_page=100": [],
+  "repos/owner/app/tags?per_page=100": [],
+  "repos/owner/app/compare/v0.1.0...c1?per_page=100": { commits: [{ sha: "c1" }] },
+  "repos/owner/app/commits/c1/pulls": [
+    {
+      number: 42,
+      merged_at: "2026-10-02T10:00:00Z",
+      base: { ref: "main" },
+      user: { login: "wout" },
+      html_url: "https://github.com/owner/app/pull/42",
+      title: "fix: keep \`C:\\\\temp\` paths",
+    },
+    {
+      number: 43,
+      merged_at: "2026-10-02T11:00:00Z",
+      base: { ref: "main" },
+      user: null,
+      html_url: "https://github.com/owner/app/pull/43",
+      title: "chore: deleted author",
+    },
+  ],
+};
+const data = fixtures[endpoint];
+if (data === undefined) {
+  console.error("Unexpected endpoint: " + endpoint);
+  process.exit(2);
+}
+const out = execFileSync("jq", ["-r", jqExpr], {
+  input: JSON.stringify(data),
+  encoding: "utf8",
+});
+process.stdout.write(out);
+`,
+          { mode: 0o755 },
+        );
+
+        const result = spawnSync(
+          process.execPath,
+          [script, "notes", "--tag", "v0.1.1", "--sha", "c1", "--previous-tag", "v0.1.0"],
+          {
+            cwd: dir,
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              PATH: `${dir}${delimiter}${process.env.PATH}`,
+              GITHUB_REPOSITORY: "owner/app",
+            },
+          },
+        );
+
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain(
+          "* fix: keep `C:\\temp` paths by @wout in https://github.com/owner/app/pull/42",
+        );
+        expect(result.stdout).not.toContain("C:\\\\temp");
+        expect(result.stdout).toContain(
+          "* chore: deleted author by @ in https://github.com/owner/app/pull/43",
+        );
+        expect(result.stdout).not.toContain("@null");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("publishing", () => {
