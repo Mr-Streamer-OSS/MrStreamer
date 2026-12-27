@@ -621,7 +621,6 @@ it("does not restore a late embedded preference over the version's downloaded su
         },
       }),
       write() {},
-      remove() {},
     },
     title: async () => ({ key: "version", query: { kind: "movie", title: "Fixture" } }),
     languages: () => ["en"],
