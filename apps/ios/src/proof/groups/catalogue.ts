@@ -1,5 +1,4 @@
 import { normalizeCatalogue } from "@mrstreamer/core/catalogue/normalize";
-import { groupLiveSearch } from "@mrstreamer/core/catalogue/search";
 import type { LiveCatalogue } from "@mrstreamer/core/provider";
 import { plain, type ProofCase } from "../cases.ts";
 
@@ -26,7 +25,7 @@ const CATALOGUE: LiveCatalogue = {
 
 export const cases: readonly ProofCase[] = [
   {
-    name: "core: live catalogue names and search groups",
+    name: "core: live catalogue names",
     compare: "same",
     run: () => {
       const normalized = normalizeCatalogue(CATALOGUE);
@@ -35,7 +34,6 @@ export const cases: readonly ProofCase[] = [
         JSON.stringify({
           categories: normalized.categories.map((c) => [c.group, c.title]),
           streams: normalized.streams.map((s) => [s.title, s.tags]),
-          search: groupLiveSearch([]).length,
         }),
       );
     },

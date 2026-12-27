@@ -113,9 +113,7 @@ function applyReleasePackagingGradle(contents) {
   const releaseSigningReplacement =
     "            signingConfig mrstreamerEffectiveSigningMode == 'release' ? signingConfigs.release : (mrstreamerEffectiveSigningMode == 'unsigned' ? null : signingConfigs.debug)\n";
 
-  if (releaseBlockPattern.test(next)) {
-    next = next.replace(releaseBlockPattern, `$1${releaseSigningReplacement}`);
-  }
+  next = next.replace(releaseBlockPattern, `$1${releaseSigningReplacement}`);
 
   if (!next.includes("dependenciesInfo {")) {
     const packagingTarget = "    packagingOptions {";

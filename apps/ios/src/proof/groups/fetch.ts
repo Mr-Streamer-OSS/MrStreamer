@@ -13,13 +13,12 @@ export const cases: readonly ProofCase[] = [
   {
     name: "fetch: providerFetch follows redirects itself",
     compare: "record",
-    run: async (context) => {
-      return perFetch(context, (fetchImpl) =>
+    run: (context) =>
+      perFetch(context, (fetchImpl) =>
         outcome(() =>
           providerFetch(fetchImpl, { secrets: ["proof-secret"] })(`${context.fixture}/redirect`),
         ),
-      );
-    },
+      ),
   },
   {
     name: "fetch: request headers reach the provider",

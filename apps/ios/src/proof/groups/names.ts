@@ -5,14 +5,13 @@ export const cases: readonly ProofCase[] = [
   {
     name: "core: title and episode names",
     compare: "same",
-    run: async () => {
-      return plain(
+    run: () =>
+      plain(
         JSON.stringify({
           movie: titleName("NL | Blow 2001 (NL) [4K]"),
           series: titleName("Formats & Failures (2024)", "2024-01-01"),
           episode: episodeLabel(2, 7),
         }),
-      );
-    },
+      ),
   },
 ];

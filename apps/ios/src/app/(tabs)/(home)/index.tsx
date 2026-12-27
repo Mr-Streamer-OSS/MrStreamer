@@ -229,13 +229,10 @@ function Content({ children }: { children: ReactNode }) {
   );
 }
 
-/** Settings, on Home's own stack. */
 const openSettings = () => router.push(tabHref("(home)", "settings"));
 
-/** The whole watchlist, on Home's own stack. */
 const openWatchlist = () => router.push("/watchlist");
 
-/** Every favourite, on Home's own stack. */
 const openFavourites = () => router.push("/favourites");
 
 const placeOf = (library: Library, channel: Channel) => library.placeOf.get(channel.key) ?? "";

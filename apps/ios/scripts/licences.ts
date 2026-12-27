@@ -81,7 +81,6 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-/** The licence files in `dir`, sorted. */
 const licenceFiles = (dir: string) =>
   readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && LICENCE_FILE.test(entry.name))

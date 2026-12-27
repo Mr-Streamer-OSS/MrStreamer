@@ -415,12 +415,10 @@ function same(
   return left.length === right.size && left.every(([key, value]) => same(value, right.get(key)));
 }
 
-/** Channels whose names hold every word of `query`, in the catalogue's order. */
-export function searchChannels(library: Library, query: string): readonly Channel[] {
-  return finish(searchChannelsSteps(library, query));
-}
-
-/** The same full channel matches, in catalogue order, yielding between slices for input. */
+/**
+ * Channels whose names hold every word of `query`, in the catalogue's order, yielding between
+ * slices for input.
+ */
 export function* searchChannelsSteps(library: Library, query: string): Steps<readonly Channel[]> {
   const words = searchWords(query);
 
@@ -444,7 +442,7 @@ export type Place =
   | { readonly kind: "category"; readonly region: Region; readonly shelf: Shelf };
 
 /**
- * The countries and categories whose names hold every word of `query`, as `searchChannels` matches
+ * The countries and categories whose names hold every word of `query`, as `searchChannelsSteps` matches
  * channels: every country first, then every category, each in the library's order, whatever Live
  * shows of them. A "country" is the providers' group, which can be a language or a label. A
  * category that stands alone, as its own region holding just its channels, is found as the

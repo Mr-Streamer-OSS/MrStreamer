@@ -35,6 +35,7 @@ import {
 } from "./downloads-harness.ts";
 import { describe, expect, it, vi } from "vitest";
 import { defined } from "@mrstreamer/core/defined";
+import { finish } from "@mrstreamer/core/steps";
 
 // Downloads' catalogue exclusions, subtitles, pictures and transfers, the background queue and its
 // receipts. The app, its fake providers and the native models come from downloads-harness.ts.
@@ -168,10 +169,14 @@ describe("downloads", { timeout: 30_000 }, () => {
       false,
     );
     expect(
-      app.searchTitles(restored.index, "movie", ordinary.title, 10).titles.map((title) => title.id),
+      finish(app.searchTitlesSteps(restored.index, "movie", ordinary.title, 10)).titles.map(
+        (title) => title.id,
+      ),
     ).toContain(ordinary.id);
     expect(
-      app.searchTitles(restored.index, "movie", film.title, 10).titles.map((title) => title.id),
+      finish(app.searchTitlesSteps(restored.index, "movie", film.title, 10)).titles.map(
+        (title) => title.id,
+      ),
     ).not.toContain(film.id);
     const beforePlayback = memory.played.length;
     const beforeFiles = one.fileRequests();

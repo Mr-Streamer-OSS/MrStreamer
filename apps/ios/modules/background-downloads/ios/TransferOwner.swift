@@ -144,12 +144,10 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
   private var barrier: Barrier = .none
   private var active = false
 
-  /** The reset under way, whose reply and I/O settle under its ticket alone. */
+  /** The reset under way, which its own reply and I/O alone settle. */
   private final class ResetOperation {
-    let ticket: Int
     var answered = false
     var writing = false
-    init(ticket: Int) { self.ticket = ticket }
   }
   private var reset: ResetOperation?
   /// A reset or its unresolved I/O holds admission and every authority mutation.
@@ -212,14 +210,12 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
   private var eventsFinished = false
   private var deadlineArmed: Batch?
 
-  /** A request's local close, in wall-clock time for the OS and uptime for in-process waits. */
+  /** A request's local close, kept in uptime for in-process waits. */
   private struct Close {
-    let date = Date()
     let uptime = ProcessInfo.processInfo.systemUptime
   }
 
   private final class Admission {
-    let ticket: Int
     let authorization: String
     let download: String
     let source: String
@@ -236,8 +232,7 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
     /// Written as its terminal receipt when its request authority turned out to be gone.
     var fence: OutcomeV2?
 
-    init(ticket: Int, authorization: String, grant: Grant, unit: Work) {
-      self.ticket = ticket
+    init(authorization: String, grant: Grant, unit: Work) {
       self.authorization = authorization
       download = grant.id
       source = grant.sourceId
@@ -265,7 +260,6 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
     let download: String
     let ext: String
     let source: String
-    let generation: String
     let token: String
     let task: URLSessionDownloadTask?
     let resumed: Bool
@@ -302,7 +296,6 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
       download = grant.id
       ext = grant.ext
       source = grant.sourceId
-      generation = grant.sourceGeneration
       self.token = token
       self.task = task
       self.resumed = resumed
@@ -1392,10 +1385,10 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
    ledger written with every one of those sources revoked and every receipt that could still be
    read kept. Never touches downloads.json, media or logins.
 
-   One operation under one ticket: its fifteen-second deadline covers the drain and every write,
+   One operation: its fifteen-second deadline covers the drain and every write,
    and refuses the caller if any is still pending. Refused, it keeps admission blocked; I/O already
    started keeps the reset gate, so nothing else mutates authority or resets again until that I/O
-   settles, and a late result then applies under the same ticket without answering again.
+   settles, and a late result then applies to the same operation without answering again.
    */
   func resetQueue(
     epoch: String, knownSources: [String], done: @escaping (Result<[String: Any], Refusal>) -> Void
@@ -1407,8 +1400,7 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
       guard case .corrupt = self.storage else { return reply(.failure(.obsolete)) }
       guard epoch == self.epoch else { return reply(.failure(.obsolete)) }
       let sources = Array(Set(knownSources.filter(Names.isSource))).sorted()
-      self.tickets += 1
-      let operation = ResetOperation(ticket: self.tickets)
+      let operation = ResetOperation()
       self.reset = operation
       let refuse = { (refusal: Refusal) in
         guard !operation.answered else { return }
@@ -1983,12 +1975,6 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
   // MARK: The pump
 
   /**
-   Admits the first runnable authorization in the queue's order whose source is enabled under its generation, not
-   held by playback, revoked or mutating, while the slot is free, nothing unknown is still
-   closing, recovery and any first-foreground barrier are done, and the queue has room. The slot
-   is claimed before any read: every trigger enters here and finds it taken.
-   */
-  /**
    A legitimate trigger of its own: a JavaScript command, a new delegate event or a wake. It may
    begin root work. A task taken over at launch whose authority wasn't decided is read again.
    */
@@ -2016,6 +2002,12 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
     return fork(parent)
   }
 
+  /**
+   Admits the first runnable authorization in the queue's order whose source is enabled under its generation, not
+   held by playback, revoked or mutating, while the slot is free, nothing unknown is still
+   closing, recovery and any first-foreground barrier are done, and the queue has room. The slot
+   is claimed before any read: every trigger enters here and finds it taken.
+   */
   private func next(from parent: Work?) {
     if case .admitting(let admission) = slot, admission.cleanup { return clearAdmission(admission) }
     if case .bound(let binding) = slot, binding.blocked || binding.publication == .later {
@@ -2042,8 +2034,7 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
     let id = next.key
     let grant = next.value
     guard let unit = spawn(parent) else { return }
-    tickets += 1
-    let admission = Admission(ticket: tickets, authorization: id, grant: grant, unit: unit)
+    let admission = Admission(authorization: id, grant: grant, unit: unit)
     slot = .admitting(admission)
     io.async {
       let found = self.authority(grant, id, resume: true)

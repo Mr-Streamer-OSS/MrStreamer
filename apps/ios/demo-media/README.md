@@ -11,13 +11,12 @@ There are no subtitles or spoken-language claims. Track language is undetermined
 series, season 1, in that order, each 90 seconds. They are generated samples, with
 no film credits, release year, TMDB identity or human cast. Suggested factual
 labels are "Generated sample movie", "Generated sample series", "Episode 1" and
-"Episode 2". The future adapter owns the labels and must label these as samples.
+"Episode 2".
 
 `catalogue.tsv` records stable IDs, paths, measured container durations in seconds,
 dimensions and episode order. `movie-cover.png` and `series-cover.png` are 600 x 900
 portraits. The matching `*-backdrop.png` files are 960 x 540 landscapes. All four
-are opaque RGB, text-free original compositions. Nothing here is bundled or
-connected to the app by this asset contribution.
+are opaque RGB, text-free original compositions.
 
 Every MP4 has one H.264 Baseline video at 960 x 540, 24 fps, one AAC-LC 48 kHz
 stereo tone track, and a two-second video keyframe interval. Each is below
@@ -53,10 +52,5 @@ It excludes itself. The script is versioned alongside the assets in Git.
 
 Bitexact flags suppress variable encoder metadata. Identical output across FFmpeg
 versions, builds or platforms is not promised. Use the recorded versions and
-actual hashes to identify these bytes. Pin the actual asset commit in the future
-adapter after integration preserves it as an ancestor. This directory contains no
-self-referencing commit hash and no placeholder or published media URL.
-
-GitHub raw availability, actual HTTP 206 ranges, native AVPlayer play/seek and
-background download/offline Next remain separate unrun integration gates. Live
-activation stays none. Broadcaster rights are unanswered and Guide is unmet.
+actual hashes to identify these bytes. This directory contains no self-referencing
+commit hash and no placeholder or published media URL.

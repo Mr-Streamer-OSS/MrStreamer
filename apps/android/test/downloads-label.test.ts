@@ -9,7 +9,7 @@ vi.mock("react-native", () => {
   throw new Error("The label must not touch native code");
 });
 
-import { fileSourceLabel } from "../src/downloads/index.ts";
+import { fileSourceLabel } from "../src/downloads/file-source-label.ts";
 
 it("labels only explicit file playback through a side-effect-free public import", () => {
   expect(fileSourceLabel({ kind: "file", path: "/private/copy", title: "Copy" })).toBe(

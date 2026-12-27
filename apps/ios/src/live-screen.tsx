@@ -131,7 +131,6 @@ export function chooseCountry(region: Region | null) {
   place.set((current) => ({ ...current, region: region?.name ?? null }));
 }
 
-/** Settings, on Live's own stack. */
 const openSettings = () => router.push(tabHref("live", "settings"));
 
 /** Plays `channel` in Watch, named by where it shows. */
