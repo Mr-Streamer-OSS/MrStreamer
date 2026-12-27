@@ -44,7 +44,12 @@ import { Guide } from "@mrstreamer/core/guide/service";
 import { DatabaseSync } from "node:sqlite";
 import { registerIpc, type IpcHandlers } from "../src/main/ipc.ts";
 import type { IpcInput, IpcMethod } from "@mrstreamer/contracts/ipc";
-import type { ActiveProfile, ProfileRequest } from "@mrstreamer/contracts/profiles";
+import type {
+  ActiveProfile,
+  KidsApproval,
+  KidsProfilePolicy,
+  ProfileRequest,
+} from "@mrstreamer/contracts/profiles";
 import type { Json } from "@mrstreamer/contracts/json";
 import type { Result } from "@mrstreamer/contracts/errors";
 import type { IpcMainInvokeEvent } from "electron";
@@ -1046,8 +1051,12 @@ it("shows kids exactly the channels approved now, however that or the lists chan
   const approve = async (one: readonly Ref[], two: readonly Ref[] = []) => {
     await as(f.adult.id);
 
+    // The rest as movies: an approval counts for its own kind only.
     const approved = (of: readonly Ref[]) =>
-      of.map((ref) => ({ kind: "channel" as const, ...own(ref) }));
+      [...of, ...refs.filter((ref) => !of.includes(ref))].map((ref) => ({
+        kind: of.includes(ref) ? ("channel" as const) : ("movie" as const),
+        ...own(ref),
+      }));
 
     await f.app.runPromise(
       f.sessions.setPolicy({
@@ -1191,6 +1200,68 @@ it("shows kids exactly the channels approved now, however that or the lists chan
   const library = await restarted.runPromise(Library);
   const channels = await restarted.runPromise(admission.run(library.channels({})));
   expect(channels.map((channel) => channel.id)).toEqual([own("A2").id]);
+}, 30_000);
+
+it("keeps every request to the saved policy, whatever is done to one an earlier request had", async () => {
+  const f = await fixture({ manualRefresh: true });
+  const channel = (id: string) => ({ kind: "channel" as const, subscriptionId: f.source.id, id });
+  const profiles = () => [{ id: f.kid.id, approved: [channel("100000")] }];
+  await f.app.runPromise(
+    f.sessions.setPolicy({ current: f.adult, newPin: "1234", profiles: profiles() }),
+  );
+  let kid = await f.app.runPromise(f.sessions.switch(f.kid.id, f.adult));
+  const admit = () => f.app.runPromise(f.sessions.admit);
+
+  const seen = async () => {
+    const admission = await admit();
+    const channels = await f.app.runPromise(admission.run(f.library.channels({})));
+
+    return {
+      approved: admission.approved,
+      channels: channels.flatMap(({ variants }) => variants.map(({ id }) => id)),
+    };
+  };
+
+  const saved = { approved: [channel("100000")], channels: ["100000"] };
+  expect(await seen()).toEqual(saved);
+
+  const approvals: ((approved: KidsApproval[]) => void)[] = [
+    (approved) => Object.assign(approved[0]!, { id: "100001" }),
+    (approved) => void approved.push(channel("100001")),
+    (approved) => void approved.splice(0),
+    (approved) => Object.assign(approved[0]!, { subscriptionId: "another" }),
+  ];
+
+  for (const change of approvals) {
+    // Changed before that request reads its channels, so what it makes of them can't stay either.
+    const admission = await admit();
+    change(admission.approved as KidsApproval[]);
+    await f.app.runPromise(admission.run(f.library.channels({})));
+    expect(await seen()).toEqual(saved);
+  }
+
+  const policies: ((profiles: KidsProfilePolicy[]) => void)[] = [
+    (profiles) => void profiles.splice(0),
+    (profiles) => Object.assign(profiles[0]!, { id: "another" }),
+    (profiles) => Object.assign(profiles[0]!, { approved: [] }),
+    (profiles) => void profiles[0]!.approved.push(channel("100001")),
+  ];
+
+  for (const change of policies) {
+    for (const save of [false, true]) {
+      const adult = await f.app.runPromise(f.sessions.switch(f.adult.id, kid, "1234"));
+
+      const policy = await f.app.runPromise(
+        save
+          ? f.sessions.setPolicy({ current: adult, pin: "1234", profiles: profiles() })
+          : f.sessions.policy(adult, "1234"),
+      );
+
+      change(policy.profiles as KidsProfilePolicy[]);
+      kid = await f.app.runPromise(f.sessions.switch(f.kid.id, adult));
+      expect(await seen()).toEqual(saved);
+    }
+  }
 }, 30_000);
 
 it("keeps a kids viewer's channels as made while neither the approvals nor the lists change", async () => {

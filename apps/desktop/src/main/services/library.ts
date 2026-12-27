@@ -1,5 +1,5 @@
 import type { KidsApproval } from "@mrstreamer/contracts/profiles";
-import { AdmittedKids, allowsApproval } from "./profile-policy.ts";
+import { AdmittedKids } from "./profile-policy.ts";
 import type { UsageObservers } from "../analytics/observers.ts";
 // The live catalogue: each saved subscription's, fetched from its provider and cached on disk,
 // and all of them together as the UI asks for them over IPC. Every channel and category says
@@ -1611,44 +1611,44 @@ function changedChoices(
     : null;
 }
 
-/** Each catalogue as last made for a kids viewer, and the very approvals it was made for. */
+/** Each catalogue as last made for a kids viewer, and the ids of its channels approved then. */
 const admitted = new WeakMap<
   IndexedCatalogue,
-  { readonly approved: readonly KidsApproval[]; readonly made: IndexedCatalogue }
+  { readonly ids: readonly string[]; readonly made: IndexedCatalogue }
 >();
 
 /**
  * Rebuild from admitted provider streams before deriving names, groups, guide IDs or facets. Kept
- * for the same `approved` array only: the profile service gives another once anything is approved
- * or revoked, and for another profile.
+ * while exactly the same channels are approved: the ids are compared with a copy only this holds,
+ * so nothing a caller does to `approved` reaches another request.
  */
 function admittedCatalogue(
   member: IndexedCatalogue,
   approved: readonly KidsApproval[],
 ): IndexedCatalogue {
+  const ids = approved.flatMap((each) =>
+    each.kind === "channel" && each.subscriptionId === member.subscriptionId ? each.id : [],
+  );
+
   const known = admitted.get(member);
 
-  if (known?.approved === approved) return known.made;
+  if (known && known.ids.length === ids.length && known.ids.every((id, at) => id === ids[at]))
+    return known.made;
   const isAdult = adultIn(member.file.categories);
+  const allowed = new Set(ids);
 
   const made = index(
     {
       ...member.file,
       channels: member.file.channels.filter(
-        (channel) =>
-          !isAdult(channel) &&
-          allowsApproval(approved, {
-            kind: "channel",
-            subscriptionId: member.subscriptionId,
-            id: channel.id,
-          }),
+        (channel) => !isAdult(channel) && allowed.has(channel.id),
       ),
     },
     member.subscriptionId,
     member.outdated,
   );
 
-  admitted.set(member, { approved, made });
+  admitted.set(member, { ids, made });
 
   return made;
 }
