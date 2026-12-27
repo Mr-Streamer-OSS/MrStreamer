@@ -543,18 +543,31 @@ class TransferWorkerTest {
       staging.mkdirs()
       java.io.File(staging, "child").writeText("keep")
       try {
+        org.robolectric.shadows.ShadowLog.clear()
         val escaped = runNotificationAction(action, id, "active-attempt")
         assertNull("Uncaught exception on notification $action when save fails: $escaped", escaped)
         assertEquals("running", ledger.read().single().getString("state"))
+        val warning = org.robolectric.shadows.ShadowLog.getLogsForTag("TransferAction").single()
+        assertEquals(android.util.Log.WARN, warning.type)
+        assertTrue(warning.msg.contains(action))
+        assertTrue(warning.msg.contains("IOException"))
+        assertFalse(warning.msg.contains(id))
       } finally { staging.deleteRecursively() }
     }
 
     for (action in listOf("pause", "cancel")) {
       val ledgerFile = java.io.File(ledger.root, "ledger.json")
       ledgerFile.writeText("{corrupt")
-      val escaped = runNotificationAction(action, UUID.randomUUID().toString(), "active-attempt")
+      val id = UUID.randomUUID().toString()
+      org.robolectric.shadows.ShadowLog.clear()
+      val escaped = runNotificationAction(action, id, "active-attempt")
       assertNull("Uncaught exception on notification $action when ledger is unreadable: $escaped", escaped)
       assertEquals("{corrupt", ledgerFile.readText())
+      val warning = org.robolectric.shadows.ShadowLog.getLogsForTag("TransferAction").single()
+      assertEquals(android.util.Log.WARN, warning.type)
+      assertTrue(warning.msg.contains(action))
+      assertTrue(warning.msg.contains("JSONException"))
+      assertFalse(warning.msg.contains(id))
     }
 
     // Normal notification pause and cancel still update the ledger cleanly.

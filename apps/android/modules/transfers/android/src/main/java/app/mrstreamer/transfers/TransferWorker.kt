@@ -247,8 +247,9 @@ class TransferAction : BroadcastReceiver() {
         val row = Ledger(context).read().firstOrNull { it.getString("id") == id }
         if (row != null && row.optString("attempt") == intent.getStringExtra("attempt") && row.optString("state") in listOf("queued", "running")) Transfers.command(context, id, action)
       }
-    } catch (_: Exception) {
+    } catch (cause: Exception) {
       // Unreadable or unwritable storage must not crash the process from a notification action.
+      android.util.Log.w("TransferAction", "Notification action '$action' failed: ${cause.javaClass.simpleName}")
     } finally { pending?.finish() } }.start()
   }
 }

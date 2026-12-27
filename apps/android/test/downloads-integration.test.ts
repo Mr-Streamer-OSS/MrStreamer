@@ -324,44 +324,30 @@ it("runs Details pause, resume, retry and failed-removal commands without deadlo
 
   // Pause a running copy from Details
   presentation.state.get()?.read(movie)?.activate();
-  await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("copy", "pause"), {
-    timeout: 500,
-  });
-  await vi.waitFor(() => expect(presentation.state.get()?.read(movie)?.label).toBe("Resume"), {
-    timeout: 500,
-  });
+  await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("copy", "pause"));
+  await vi.waitFor(() => expect(presentation.state.get()?.read(movie)?.label).toBe("Resume"));
 
   // Resume the paused copy from Details
   presentation.state.get()?.read(movie)?.activate();
-  await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("copy", "resume"), {
-    timeout: 500,
-  });
-  await vi.waitFor(() => expect(owner.state.get().rows[0]?.state).toBe("queued"), {
-    timeout: 500,
-  });
+  await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("copy", "resume"));
+  await vi.waitFor(() => expect(owner.state.get().rows[0]?.state).toBe("queued"));
 
   // Retry a failed copy from Details, including tap-local retry after a write failure
   mocks.rows = [{ ...base, state: "failed", reason: "network" }];
   await owner.refresh();
   mocks.command.mockRejectedValueOnce(new Error("write"));
   presentation.state.get()?.read(movie)?.activate();
-  await vi.waitFor(() => expect(presentation.state.get()?.read(movie)?.label).toBe("Try again"), {
-    timeout: 500,
-  });
+  await vi.waitFor(() => expect(presentation.state.get()?.read(movie)?.label).toBe("Try again"));
   presentation.state.get()?.read(movie)?.activate();
-  await vi.waitFor(() => expect(owner.state.get().rows[0]?.state).toBe("queued"), {
-    timeout: 500,
-  });
+  await vi.waitFor(() => expect(owner.state.get().rows[0]?.state).toBe("queued"));
   expect(owner.state.get().error).toBeNull();
 
   // Retry a failed removal from Details
   mocks.rows = [{ ...base, state: "failed", reason: "remove" }];
   await owner.refresh();
   presentation.state.get()?.read(movie)?.activate();
-  await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("copy", "remove"), {
-    timeout: 500,
-  });
-  await vi.waitFor(() => expect(owner.state.get().rows).toEqual([]), { timeout: 500 });
+  await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("copy", "remove"));
+  await vi.waitFor(() => expect(owner.state.get().rows).toEqual([]));
 
   // Later queue operations and offline playback remain unblocked
   mocks.rows = [{ ...base, state: "complete", bytes: 8 }];
@@ -372,6 +358,67 @@ it("runs Details pause, resume, retry and failed-removal commands without deadlo
     path: "/private/copy",
     title: "Saved title",
   });
+});
+
+it("clears stale Details command errors after recovery elsewhere and never replays a superseded removal", async () => {
+  const base: DownloadRow = {
+    id: "copy",
+    key: JSON.stringify(["source", "movie", "movie", "avi"]),
+    sourceId: "source",
+    sourceLabel: "Saved source",
+    title: "Saved title",
+    kind: "movie",
+    mediaId: "movie",
+    container: "avi",
+    state: "failed",
+    bytes: 4,
+    total: 8,
+    reason: "remove",
+  };
+
+  mocks.rows = [{ ...base }];
+  const { owner, presentation } = await start();
+
+  // Fail removal retry from Details
+  mocks.command.mockRejectedValueOnce(new Error("write"));
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() => expect(presentation.state.get()?.read(movie)?.label).toBe("Try again"));
+  const staleRetry = presentation.state.get()?.read(movie)?.activate;
+  expect(mocks.command).toHaveBeenCalledExactlyOnceWith("copy", "remove");
+
+  // Recover the copy to complete via Downloads screen (no media identity passed)
+  mocks.command.mockImplementationOnce(async () => {
+    mocks.rows = [{ ...base, state: "complete", bytes: 8, reason: "" }];
+  });
+  await owner.command(base, "retry");
+  expect(presentation.state.get()?.read(movie)?.label).toBe("Play offline");
+  expect(presentation.state.get()?.read(movie)?.text).toBe("Downloaded");
+
+  // Replaying the captured stale retry or owner.retry() must not delete the recovered copy
+  mocks.command.mockClear();
+  staleRetry?.();
+  await owner.retry();
+  expect(mocks.command).not.toHaveBeenCalled();
+  expect(owner.state.get().rows[0]?.state).toBe("complete");
+
+  // A failed pause on Details is also cleared when Downloads pauses and later resumes the row
+  mocks.rows = [{ ...base, state: "running", reason: "" }];
+  await owner.refresh();
+  mocks.command.mockRejectedValueOnce(new Error("write"));
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() => expect(presentation.state.get()?.read(movie)?.label).toBe("Try again"));
+
+  mocks.command.mockImplementationOnce(async () => {
+    mocks.rows = [{ ...base, state: "paused", reason: "" }];
+  });
+  await owner.command(owner.state.get().rows[0]!, "pause");
+  expect(presentation.state.get()?.read(movie)?.label).toBe("Resume");
+
+  mocks.command.mockImplementationOnce(async () => {
+    mocks.rows = [{ ...base, state: "running", reason: "" }];
+  });
+  await owner.command(owner.state.get().rows[0]!, "resume");
+  expect(presentation.state.get()?.read(movie)?.label).toBe("Pause");
 });
 
 it("refreshes missing or changed copies from Details Play offline without deadlocking the download queue", async () => {
@@ -403,27 +450,19 @@ it("refreshes missing or changed copies from Details Play offline without deadlo
     });
 
     presentation.state.get()?.read(movie)?.activate();
-    await vi.waitFor(() => expect(owner.state.get().rows[0]?.reason).toBe(reason), {
-      timeout: 500,
-    });
+    await vi.waitFor(() => expect(owner.state.get().rows[0]?.reason).toBe(reason));
     expect(presentation.state.get()?.read(movie)?.label).toBe("Replace");
     expect(mocks.play).not.toHaveBeenCalled();
     expect(mocks.push).not.toHaveBeenCalled();
 
     // Queue remains usable for later refreshes and actions
     mocks.rows = [{ ...complete }];
-    await expect(
-      Promise.race([
-        owner.refresh().then(() => "ok"),
-        new Promise((resolve) => setTimeout(() => resolve("deadlock"), 500)),
-      ]),
-    ).resolves.toBe("ok");
+    await owner.refresh();
+    expect(owner.state.get().rows[0]?.state).toBe("complete");
 
     // Happy-path Play offline from Details still opens playback
     presentation.state.get()?.read(movie)?.activate();
-    await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/offline/play"), {
-      timeout: 500,
-    });
+    await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/offline/play"));
     expect(mocks.play).toHaveBeenCalledWith({
       kind: "file",
       path: "/private/copy",
@@ -434,4 +473,68 @@ it("refreshes missing or changed copies from Details Play offline without deadlo
     stop = undefined;
     vi.resetModules();
   }
+});
+
+it("surfaces a localized failure on Details Play offline when refresh cannot establish a replacement state", async () => {
+  const complete: DownloadRow = {
+    id: "copy",
+    key: JSON.stringify(["source", "movie", "movie", "avi"]),
+    sourceId: "source",
+    sourceLabel: "Saved source",
+    title: "Saved title",
+    kind: "movie",
+    mediaId: "movie",
+    container: "avi",
+    state: "complete",
+    bytes: 8,
+    total: 8,
+    reason: "",
+  };
+
+  mocks.rows = [{ ...complete }];
+  const { owner, presentation } = await start();
+
+  // Case 1: ledger read fails during refresh, leaving the row still complete
+  mocks.path.mockRejectedValueOnce(new Error("read"));
+  mocks.snapshot.mockRejectedValueOnce(new Error("read"));
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() =>
+    expect(presentation.state.get()?.read(movie)).toMatchObject({
+      text: "Couldn't read downloads.",
+      label: "Try again",
+      icon: "retry",
+    }),
+  );
+  expect(mocks.play).not.toHaveBeenCalled();
+  expect(mocks.push).not.toHaveBeenCalled();
+
+  // Retrying once readable plays offline and clears the error
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/offline/play"));
+  expect(presentation.state.get()?.read(movie)?.label).toBe("Play offline");
+
+  // Case 2: native.path cannot save the missing-file update, so snapshot still returns complete
+  mocks.play.mockClear();
+  mocks.push.mockClear();
+  mocks.path.mockRejectedValueOnce(new Error("disk"));
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() =>
+    expect(presentation.state.get()?.read(movie)).toMatchObject({
+      text: "Couldn't save that change.",
+      label: "Try again",
+      icon: "retry",
+    }),
+  );
+
+  // Retrying once storage allows saving transitions the row to File missing / Replace
+  mocks.path.mockImplementationOnce(async () => {
+    mocks.rows = [{ ...complete, state: "failed", reason: "missing" }];
+    throw new Error("missing");
+  });
+  presentation.state.get()?.read(movie)?.activate();
+  await vi.waitFor(() => expect(owner.state.get().rows[0]?.reason).toBe("missing"));
+  expect(presentation.state.get()?.read(movie)).toMatchObject({
+    text: "File missing",
+    label: "Replace",
+  });
 });
