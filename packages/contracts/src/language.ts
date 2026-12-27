@@ -6,7 +6,7 @@ export const LOCALES = ["en-US", "nl-NL", "fr-FR", "de-DE", "es-ES"] as const;
 
 export type Locale = (typeof LOCALES)[number];
 
-/** English: the language every message is written in first, and the one a missing one shows in. */
+/** English: the language every message is written in first, and the one shown when the app doesn't speak the viewer's. */
 export const SOURCE_LOCALE: Locale = "en-US";
 
 /** A locale, or the system's language when the app speaks it. */

@@ -97,7 +97,7 @@ export function onLanguageChange(listener: () => void): () => void {
   return () => void listeners.delete(listener);
 }
 
-/** `key` in this process's language, English where the language has no text for it. */
+/** `key` in this process's language. */
 export function t<K extends MessageKey>(key: K, ...args: MessageArgs<K>): string {
   return translate(active.locale, key, ...args);
 }
@@ -111,16 +111,13 @@ export function translate<K extends MessageKey>(
   key: K,
   ...[params]: MessageArgs<K>
 ): string {
-  const message: string | Plural | undefined = catalogues[locale]?.[key] ?? en[key];
+  const message: string | Plural = catalogues[locale][key];
   const values: Readonly<Record<string, string | number>> = params ?? {};
   const tag = locale === active.locale ? active.formats : locale;
 
-  const text =
-    message === undefined
-      ? key
-      : type.keywords.string.root.allows(message)
-        ? message
-        : pluralForm(locale, message, Number(values["count"] ?? 0));
+  const text = type.keywords.string.root.allows(message)
+    ? message
+    : pluralForm(locale, message, Number(values["count"] ?? 0));
 
   return text.replace(/\{(\w+)\}/g, (whole, name: string) => {
     const value = values[name];
@@ -142,7 +139,7 @@ export type MessagePart<K extends MessageKey> = string | { readonly placeholder:
  * and then `{ placeholder: "justWatch" }`.
  */
 export function messageParts<K extends TextKey>(key: K): readonly MessagePart<K>[] {
-  const message: string | Plural = catalogues[active.locale][key] ?? en[key];
+  const message: string | Plural = catalogues[active.locale][key];
   const text = type.keywords.string.root.allows(message) ? message : message.other;
 
   return text.split(/\{(\w+)\}/).flatMap((part, at): MessagePart<K>[] => {
