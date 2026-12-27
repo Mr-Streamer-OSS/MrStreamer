@@ -8,7 +8,7 @@ import type {
 import { ownedId, ownedKey, sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
 import type { TitleProgress } from "@mrstreamer/contracts/viewing";
 import { episodeLabel } from "@mrstreamer/core/ondemand/names";
-import { nextEpisode } from "@mrstreamer/core/ondemand/details";
+import { episodeRef, nextEpisode } from "@mrstreamer/core/ondemand/details";
 import { resumePoint } from "@mrstreamer/core/viewing/continue";
 import {
   continuation,
@@ -132,14 +132,7 @@ export function playEpisode(
   from: number,
   versions: ShowVersions,
 ) {
-  const ref: TitleRef = {
-    kind: "episode",
-    subscriptionId: episode.subscriptionId,
-    id: episode.id,
-    seriesId: episode.seriesId,
-    season: episode.season,
-    episode: episode.number,
-  };
+  const ref = episodeRef(episode);
 
   const series = { subscriptionId: episode.subscriptionId, id: episode.seriesId };
 

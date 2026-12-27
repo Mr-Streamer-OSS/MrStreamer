@@ -1,4 +1,4 @@
-import { textOf, type Json, type JsonObject } from "../../../packages/contracts/src/json.ts";
+import { isJsonObject, textOf, type Json } from "../../../packages/contracts/src/json.ts";
 // The site's download links: where each installer of the current stable release is, and how
 // the page shows it. README.md, Downloads, has the whole account.
 //
@@ -49,7 +49,7 @@ const urlOf = (version: string, installer: Installer): string =>
  * that version.
  */
 function stableOf(feed: Json | undefined): { version: string; listed: Json | undefined } | null {
-  if (!isRecord(feed) || feed["schema"] !== 1 || !isRecord(feed["stable"])) return null;
+  if (!isJsonObject(feed) || feed["schema"] !== 1 || !isJsonObject(feed["stable"])) return null;
   const { files, installers: listed } = feed["stable"];
   const version = textOf(feed["stable"]["version"]);
 
@@ -133,7 +133,7 @@ export function showFeedDownloads(page: ParentNode, feed: Json | undefined): voi
 
   if (minimum !== undefined) {
     // An unreadable timestamp cannot supersede the build's verified release.
-    const generated = Date.parse((isRecord(feed) ? textOf(feed["generated"]) : null) ?? "");
+    const generated = Date.parse((isJsonObject(feed) ? textOf(feed["generated"]) : null) ?? "");
 
     if (
       !Number.isFinite(generated) ||
@@ -201,7 +201,7 @@ export function showDownloads(page: ParentNode, downloads: Downloads): void {
 function writeSoftwareVersion(json: string, downloads: Downloads): string {
   const parsed: Json = JSON.parse(json);
 
-  if (!isRecord(parsed)) return json;
+  if (!isJsonObject(parsed)) return json;
   const data = { ...parsed };
 
   if (downloads.installers.length) data["softwareVersion"] = downloads.version;
@@ -254,8 +254,4 @@ export function writeDownloads(
       (_, open: string, json: string, close: string) =>
         open + writeSoftwareVersion(json, downloads) + close,
     );
-}
-
-function isRecord(value: Json | undefined): value is JsonObject {
-  return value !== null && value === Object(value) && !Array.isArray(value);
 }

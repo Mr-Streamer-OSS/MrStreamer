@@ -1,5 +1,4 @@
-import { isCallable } from "../../../packages/contracts/src/callable.ts";
-import type { Json, JsonObject } from "@mrstreamer/contracts/json";
+import { isJsonObject, type Json } from "@mrstreamer/contracts/json";
 import type { Type } from "arktype";
 import { type } from "arktype";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
@@ -131,9 +130,6 @@ const LegacyState = lazy(() =>
     region: "string | null",
   }),
 );
-
-const isJsonObject = (value: Json): value is JsonObject =>
-  type.keywords.object.root.allows(value) && !isCallable(value) && !Array.isArray(value);
 
 /** Decodes one registry JSON payload. A bad demo field never invalidates the personal envelope. */
 function decodeRegistry(read: Json): RegistryRead {

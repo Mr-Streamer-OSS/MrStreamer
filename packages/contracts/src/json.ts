@@ -5,6 +5,11 @@ export type Json = string | number | boolean | null | readonly Json[] | JsonObje
 
 export type JsonObject = { readonly [field: string]: Json | undefined };
 
+/** Whether `value` is a JSON object, whose fields are still to be checked. An array isn't one. */
+export function isJsonObject(value: Json | undefined): value is JsonObject {
+  return value !== null && value === Object(value) && !Array.isArray(value);
+}
+
 /** `value` when it is text, or null. A String object is not text, and nothing is converted. */
 export function textOf(value: Json | undefined): string | null {
   return value !== Object(value) && value === String(value) ? value : null;

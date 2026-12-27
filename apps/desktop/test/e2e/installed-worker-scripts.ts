@@ -1,17 +1,17 @@
-import { isCallable } from "../../../../packages/contracts/src/callable.ts";
 import { type as arkType } from "arktype";
-import type { Json, JsonObject } from "../../../../packages/contracts/src/json.ts";
+import {
+  isJsonObject,
+  type Json,
+  type JsonObject,
+} from "../../../../packages/contracts/src/json.ts";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseAst } from "vite";
 
-const isObject = (value: Json | undefined): value is JsonObject =>
-  arkType.keywords.object.root.allows(value) && !isCallable(value) && !Array.isArray(value);
-
 function object(value: Json | undefined): JsonObject {
-  if (!isObject(value)) throw new Error("Invalid ASAR manifest object");
+  if (!isJsonObject(value)) throw new Error("Invalid ASAR manifest object");
 
   return value;
 }

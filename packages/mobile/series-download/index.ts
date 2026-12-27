@@ -1,6 +1,6 @@
 import type { SeriesDetails, TitleRef } from "@mrstreamer/contracts/ondemand";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
-import { seriesEpisodeOrder } from "@mrstreamer/core/ondemand/details";
+import { episodeRef, seriesEpisodeOrder } from "@mrstreamer/core/ondemand/details";
 
 export type EpisodeRef = Extract<TitleRef, { kind: "episode" }>;
 
@@ -25,14 +25,7 @@ export function episodesIn(details: SeriesDetails, version: OwnedId, scope: Scop
 
     if (seen.has(episode.id)) continue;
     seen.add(episode.id);
-    episodes.push({
-      kind: "episode",
-      subscriptionId: episode.subscriptionId,
-      id: episode.id,
-      seriesId: episode.seriesId,
-      season: episode.season,
-      episode: episode.number,
-    });
+    episodes.push(episodeRef(episode));
   }
 
   return episodes;

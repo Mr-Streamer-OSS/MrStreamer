@@ -1,6 +1,5 @@
-import { isCallable } from "../../../../packages/contracts/src/callable.ts";
 import { type as arkType } from "arktype";
-import type { Json } from "../../../../packages/contracts/src/json.ts";
+import { isJsonObject, type Json } from "../../../../packages/contracts/src/json.ts";
 import { posix, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { defined } from "@mrstreamer/core/defined";
@@ -54,9 +53,6 @@ export interface ProbeOptions {
 }
 
 const installed = new WeakSet<MainTransport>();
-
-const object = (value: Json | undefined): value is Record<string, Json | undefined> =>
-  arkType.keywords.object.root.allows(value) && !isCallable(value) && !Array.isArray(value);
 
 function errorText(cause: unknown): string {
   if (cause instanceof Error) return cause.message;
@@ -219,7 +215,7 @@ export function installCatalogueWorkerProbe(options: ProbeOptions) {
 
     if (reply.error !== undefined) throw new Error(`${method}: ${errorText(reply.error)}`);
 
-    if (!object(reply.result)) throw new Error(`${method}: missing protocol result`);
+    if (!isJsonObject(reply.result)) throw new Error(`${method}: missing protocol result`);
 
     return reply.result;
   }
@@ -271,7 +267,7 @@ export function installCatalogueWorkerProbe(options: ProbeOptions) {
       if (messageReply.error !== undefined)
         throw new Error(`${method}: ${errorText(messageReply.error)}`);
 
-      if (!object(messageReply.result)) throw new Error(`${method}: missing worker result`);
+      if (!isJsonObject(messageReply.result)) throw new Error(`${method}: missing worker result`);
 
       return messageReply.result;
     } finally {
@@ -307,7 +303,7 @@ export function installCatalogueWorkerProbe(options: ProbeOptions) {
 
     if (
       reply.exceptionDetails !== undefined ||
-      !object(reply.result) ||
+      !isJsonObject(reply.result) ||
       reply.result.type !== "number" ||
       reply.result.value !== verifiedMainPID
     )
@@ -322,9 +318,9 @@ export function installCatalogueWorkerProbe(options: ProbeOptions) {
     const frame = Array.isArray(frames) ? frames[0] : undefined;
 
     if (
-      !object(frame) ||
+      !isJsonObject(frame) ||
       !arkType.keywords.string.root.allows(frame.callFrameId) ||
-      !object(frame.location) ||
+      !isJsonObject(frame.location) ||
       !arkType.keywords.string.root.allows(frame.location.scriptId)
     )
       throw new Error("Invalid startup callframe");
@@ -370,7 +366,7 @@ export function installCatalogueWorkerProbe(options: ProbeOptions) {
         if (closed) return;
 
         try {
-          if (!object(params)) throw new Error(`Malformed ${method}`);
+          if (!isJsonObject(params)) throw new Error(`Malformed ${method}`);
           callback(params);
         } catch (error) {
           fail(error);
@@ -386,7 +382,7 @@ export function installCatalogueWorkerProbe(options: ProbeOptions) {
       throw new Error("Malformed worker message");
     const message: Json = JSON.parse(params.message);
 
-    if (!object(message)) throw new Error("Worker message must be an object");
+    if (!isJsonObject(message)) throw new Error("Worker message must be an object");
     record("worker-message", message);
 
     if (arkType("number | number.NaN").allows(message.id)) {
@@ -395,7 +391,7 @@ export function installCatalogueWorkerProbe(options: ProbeOptions) {
       return;
     }
 
-    if (!arkType.keywords.string.root.allows(message.method) || !object(message.params))
+    if (!arkType.keywords.string.root.allows(message.method) || !isJsonObject(message.params))
       throw new Error("Malformed worker event");
     const event = message.params;
 
@@ -430,7 +426,7 @@ export function installCatalogueWorkerProbe(options: ProbeOptions) {
     record("worker-attached", params);
 
     if (
-      !object(params.workerInfo) ||
+      !isJsonObject(params.workerInfo) ||
       params.workerInfo.url !== workerURL ||
       params.workerInfo.type !== "worker"
     ) {

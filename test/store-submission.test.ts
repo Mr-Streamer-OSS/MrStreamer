@@ -1,13 +1,8 @@
-import type { Json } from "../packages/contracts/src/json.ts";
+import { isJsonObject, type Json } from "../packages/contracts/src/json.ts";
 import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import { packageVersion } from "../packages/contracts/src/package-version.ts";
-import {
-  isRecord,
-  STORE_NAME,
-  verifyPackage,
-  type StoreRelease,
-} from "../scripts/store-release.ts";
+import { STORE_NAME, verifyPackage, type StoreRelease } from "../scripts/store-release.ts";
 import {
   keyExpiry,
   preflight,
@@ -67,11 +62,12 @@ function checked(version = "0.0.5", built: Partial<Built> = {}): CheckedRelease 
  * too when the submission gives it `title`, and nothing else.
  */
 function relisted(listings: Json | undefined, title?: string): Json | undefined {
-  if (!isRecord(listings)) return listings;
+  if (!isJsonObject(listings)) return listings;
 
   return Object.fromEntries(
     Object.entries(listings).map(([language, listing]) => {
-      if (!isRecord(listing) || !isRecord(listing["baseListing"])) return [language, listing];
+      if (!isJsonObject(listing) || !isJsonObject(listing["baseListing"]))
+        return [language, listing];
 
       const prefix =
         language === "nl-nl"

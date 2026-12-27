@@ -1,5 +1,5 @@
 import { type as arkType } from "arktype";
-import type { Json } from "../packages/contracts/src/json.ts";
+import { isJsonObject, type Json } from "../packages/contracts/src/json.ts";
 // A stand-in for Microsoft that the Store scripts' tests talk to in place of the network: Entra's
 // token endpoint, the Store submission API for one app, and the Azure storage a package is
 // uploaded to. It behaves as Microsoft's documentation describes: a new submission copies the
@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isRecord, STORE_APP, STORE_NAME } from "../scripts/store-release.ts";
+import { STORE_APP, STORE_NAME } from "../scripts/store-release.ts";
 import type { Send, StoreAccess } from "../scripts/store-submission.ts";
 import { readZipEntry, storedZip } from "../scripts/zip.ts";
 
@@ -213,10 +213,10 @@ export function fakeStore({ title = STORE_NAME } = {}) {
   /** The base listing of `submission` in `language`, which holds its title, texts and images. */
   function baseListing(submission: Record<string, Json | undefined>, language: string) {
     const { listings } = submission;
-    const listing = isRecord(listings) ? listings[language] : undefined;
-    const base = isRecord(listing) ? listing["baseListing"] : undefined;
+    const listing = isJsonObject(listings) ? listings[language] : undefined;
+    const base = isJsonObject(listing) ? listing["baseListing"] : undefined;
 
-    if (!isRecord(base)) throw new Error(`No listing in ${language}.`);
+    if (!isJsonObject(base)) throw new Error(`No listing in ${language}.`);
 
     return base;
   }
@@ -307,7 +307,7 @@ export function fakeStore({ title = STORE_NAME } = {}) {
       return refused(409, "InvalidState", "The submission can't change in its current state.");
     }
 
-    if (method === "PUT" && !action && isRecord(body)) {
+    if (method === "PUT" && !action && isJsonObject(body)) {
       const { status, statusDetails, fileUploadUrl, friendlyName } = submission;
       const files = Array.isArray(body["applicationPackages"]) ? body["applicationPackages"] : [];
 
@@ -319,7 +319,7 @@ export function fakeStore({ title = STORE_NAME } = {}) {
         fileUploadUrl,
         friendlyName,
         applicationPackages: files.filter((file): file is Record<string, Json | undefined> =>
-          isRecord(file),
+          isJsonObject(file),
         ),
       };
 
@@ -440,7 +440,7 @@ export function fakeStore({ title = STORE_NAME } = {}) {
     sent(name: string): Record<string, Json | undefined> {
       const body = sent.get(name);
 
-      if (!isRecord(body)) throw new Error(`No ${name} carried a JSON object.`);
+      if (!isJsonObject(body)) throw new Error(`No ${name} carried a JSON object.`);
 
       return body;
     },
