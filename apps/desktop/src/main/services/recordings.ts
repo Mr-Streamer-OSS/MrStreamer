@@ -172,8 +172,12 @@ const AHEAD_MS = 10_000;
 /** The most of one recording that takes in, 54 Mbit/s: more, as after a relaunch, takes turns. */
 const AHEAD_BYTES = 64 * 1024 * 1024;
 
-/** How many times as long as it read it then rests at least, leaving a slow disk to capture. */
+/**
+ * How many times as long as it read it then rests, leaving a slow disk to capture, but no longer
+ * than AHEAD_REST_MS: one read that stood doesn't hold it back for hours.
+ */
 const AHEAD_REST = 20;
+const AHEAD_REST_MS = 5 * 60_000;
 
 /**
  * A capture whose provider ended its answer cleanly this soon after it began ended quickly: after
@@ -392,6 +396,8 @@ interface Active {
    * computer sleeps or shuts down, to go on later.
    */
   asked: "stopped" | "quit" | "away" | null;
+  /** Whether its index is kept up with it (see `readAhead`): until a read for that fails. */
+  followed: boolean;
   /** Settles once how it ended is written down, with why that couldn't be, if it couldn't. */
   readonly settled: Promise<Failed | null>;
 }
@@ -477,6 +483,8 @@ function make(deps: RecordingsDeps) {
     /** Asks the schedules to be checked: a recording started or ended, or the lists changed. */
     const wakes = yield* Queue.sliding<void>(1);
     const retentionWakes = yield* Queue.sliding<void>(1);
+    /** Asks for the indexes of what captures to be read ahead: a capture began. */
+    const aheadWakes = yield* Queue.sliding<void>(1);
 
     const wake = Effect.asVoid(
       Effect.andThen(Queue.offer(wakes, undefined), Queue.offer(retentionWakes, undefined)),
@@ -501,12 +509,12 @@ function make(deps: RecordingsDeps) {
         );
 
     const records = new Map<string, StoredRecording>();
-    const recordingFiles = new Map<string, RecordingIndex>();
     /**
-     * Indexes of recordings not opened yet, kept close behind their captures (see `readAhead`);
-     * null for one that couldn't be, which opening reads whole.
+     * The one index of each recording that runs, made by whoever needs it first (see `indexFor`):
+     * `publish` lets it go as the recording ends, and a capture that goes on after a gap starts a
+     * new one, as its file may have been made anew meanwhile.
      */
-    const ahead = new Map<string, RecordingIndex | null>();
+    const recordingFiles = new Map<string, RecordingIndex>();
     /**
      * New recordings still starting, written to recordings.json from before they capture, so a
      * crash meanwhile leaves one that goes on when the app runs again. Nothing else here sees them
@@ -781,7 +789,6 @@ function make(deps: RecordingsDeps) {
           for (const [id, record] of failedFolders) {
             if (listed.has(id)) continue;
             failedFolders.delete(id);
-            recordingFiles.delete(id);
             void rm(folderOf(record), { recursive: true, force: true }).catch(() => {});
           }
         },
@@ -981,18 +988,17 @@ function make(deps: RecordingsDeps) {
       Effect.sync(() => {
         filesClosed = true;
         recordingFiles.clear();
-        ahead.clear();
         notifyFiles();
       }),
     );
 
     const publish = Effect.andThen(
       Effect.sync(() => {
-        // An ended recording opens as a file: the index nobody opened goes.
-        for (const id of ahead.keys()) {
+        // An ended recording opens as any file does. What plays it holds its index itself.
+        for (const id of recordingFiles.keys()) {
           const record = records.get(id);
 
-          if (!record || !isLive(record)) ahead.delete(id);
+          if (!record || !isLive(record)) recordingFiles.delete(id);
         }
 
         notifyFiles();
@@ -1093,152 +1099,6 @@ function make(deps: RecordingsDeps) {
         storage.space === null ? Effect.void : lookAgain,
         Effect.promise(() => measure(folder).then((known) => roomWith(folder, known))),
       );
-
-    /** `record`'s index, which has read nothing of its file yet. */
-    const indexOf = (record: StoredRecording) => {
-      const { id } = record;
-      const path = fileOf(record);
-      let previous: RecordingExtent | undefined;
-
-      const readCurrent = async (signal?: AbortSignal): Promise<RecordingExtent> => {
-        signal?.throwIfAborted();
-
-        if (filesClosed) throw new Error("Recording owner closed.");
-        const beforeRecord = records.get(id);
-        const beforeCapture = active.get(id);
-        const committed = beforeCapture?.bytes() ?? beforeRecord?.bytes;
-        const found = await stat(path, { bigint: true });
-        signal?.throwIfAborted();
-        const current = records.get(id);
-
-        // A settled writer must not publish its final status with an earlier byte snapshot.
-        if (current !== beforeRecord || active.get(id) !== beforeCapture)
-          return readCurrent(signal);
-
-        if (!current || current.status.kind === "missed" || missing.has(id))
-          throw new Error("Recording is unavailable.");
-        const capture = active.get(id);
-        const bytes = committed ?? current.bytes;
-
-        if (!found.isFile() || found.size < bytes)
-          throw new Error("Recording file is missing, replaced or truncated.");
-
-        const status =
-          isLive(current) && !capture
-            ? { kind: "paused" as const, why: openGap(current)?.why ?? ("away" as const) }
-            : current.status;
-
-        const facts = {
-          bytes,
-          mediaRevision: current.gaps?.length ?? 0,
-          device: found.dev.toString(),
-          inode: found.ino.toString(),
-          status,
-          final: !isLive(current) && !capture,
-          duration: null,
-          seekable: [],
-          gaps: current.gaps ?? [],
-        };
-
-        const revision =
-          previous && isDeepStrictEqual({ ...previous, revision: 0 }, { ...facts, revision: 0 })
-            ? previous.revision
-            : (previous?.revision ?? -1) + 1;
-
-        previous = { ...facts, revision };
-
-        return previous;
-      };
-
-      // Assign revisions in observation order, including reads made by EOF waiters.
-      let tail = Promise.resolve();
-
-      const read = (signal?: AbortSignal) => {
-        const next = tail.then(() => readCurrent(signal));
-        tail = next.then(
-          () => undefined,
-          () => undefined,
-        );
-
-        return next;
-      };
-
-      const source: RecordingFile = {
-        read,
-        wait: async (revision, signal) => {
-          for (;;) {
-            signal.throwIfAborted();
-            // Subscribe before reading: an append during stat cannot fall between check and wait.
-            const change = Promise.withResolvers<void>();
-            const wake = () => change.resolve();
-            fileListeners.add(wake);
-            signal.addEventListener("abort", wake, { once: true });
-
-            try {
-              const next = await read(signal);
-
-              if (next.revision > revision) return next;
-              await change.promise;
-            } finally {
-              fileListeners.delete(wake);
-              signal.removeEventListener("abort", wake);
-            }
-          }
-        },
-      };
-
-      return indexRecording(path, recordingFile(path, source));
-    };
-
-    /**
-     * Brings the index of `id`, which `live` captures, up to date, AHEAD_BYTES at most and only
-     * until that capture ends. One that can't be read isn't followed again.
-     */
-    const readAhead = ([id, live]: [string, Active]) =>
-      Effect.suspend(() => {
-        const record = records.get(id);
-
-        // Ended while another was read.
-        if (!record || active.get(id) !== live) return Effect.void;
-
-        if (!recordingFiles.has(id) && !ahead.has(id)) ahead.set(id, indexOf(record));
-        const index = recordingFiles.get(id) ?? ahead.get(id);
-
-        if (!index) return Effect.void;
-
-        return Effect.tryPromise((signal) => index.advance(AHEAD_BYTES, signal)).pipe(
-          Effect.raceFirst(Effect.promise(() => live.settled)),
-          Effect.catch(() =>
-            Effect.sync(() => {
-              if (ahead.has(id)) ahead.set(id, null);
-            }),
-          ),
-        );
-      });
-
-    /** Asks for the indexes to follow, as a capture begins. */
-    const aheadWakes = yield* Queue.sliding<void>(1);
-
-    // While anything captures, one read at a time, so opening a recording that still runs needn't
-    // read its whole file first.
-    yield* Effect.forkScoped(
-      Effect.gen(function* () {
-        for (;;) {
-          yield* Queue.take(aheadWakes);
-          let rest = AHEAD_MS;
-
-          while (active.size > 0) {
-            yield* Effect.sleep(rest);
-
-            const [took] = yield* Effect.timed(
-              Effect.forEach([...active], readAhead, { discard: true }),
-            );
-
-            rest = Math.max(AHEAD_MS, Duration.toMillis(took) * AHEAD_REST);
-          }
-        }
-      }),
-    );
 
     const limitOf = (subscriptionId: string) =>
       Effect.map(subscriptions.list, (list) => {
@@ -1650,6 +1510,7 @@ function make(deps: RecordingsDeps) {
                 lastWrite: capture.lastWrite,
                 since: Date.now(),
                 asked,
+                followed: true,
                 settled,
               };
 
@@ -1666,6 +1527,7 @@ function make(deps: RecordingsDeps) {
                 : { ...record, variants: [tried[capture.source]!.id] };
 
               records.set(id, started);
+              recordingFiles.delete(id);
               beginning.delete(id);
               savedStarts.delete(id);
               active.set(id, live);
@@ -3481,7 +3343,6 @@ function make(deps: RecordingsDeps) {
               error: { kind: "unexpected", detail: t("The recording couldn't be deleted.") },
             }),
         });
-        recordingFiles.delete(id);
         observations.set(id, Symbol());
         missing.add(id);
 
@@ -3909,45 +3770,185 @@ function make(deps: RecordingsDeps) {
         }),
       );
 
+    /** `record`'s index, which has read nothing of its file yet. */
+    const indexOf = (record: StoredRecording) => {
+      const { id } = record;
+      const path = fileOf(record);
+      let previous: RecordingExtent | undefined;
+
+      const readCurrent = async (signal?: AbortSignal): Promise<RecordingExtent> => {
+        signal?.throwIfAborted();
+
+        if (filesClosed) throw new Error("Recording owner closed.");
+        const beforeRecord = records.get(id);
+        const beforeCapture = active.get(id);
+        const committed = beforeCapture?.bytes() ?? beforeRecord?.bytes;
+        const found = await stat(path, { bigint: true });
+        signal?.throwIfAborted();
+        const current = records.get(id);
+
+        // A settled writer must not publish its final status with an earlier byte snapshot.
+        if (current !== beforeRecord || active.get(id) !== beforeCapture)
+          return readCurrent(signal);
+
+        if (!current || current.status.kind === "missed" || missing.has(id))
+          throw new Error("Recording is unavailable.");
+        const capture = active.get(id);
+        const bytes = committed ?? current.bytes;
+
+        if (!found.isFile() || found.size < bytes)
+          throw new Error("Recording file is missing, replaced or truncated.");
+
+        const status =
+          isLive(current) && !capture
+            ? { kind: "paused" as const, why: openGap(current)?.why ?? ("away" as const) }
+            : current.status;
+
+        const facts = {
+          bytes,
+          mediaRevision: current.gaps?.length ?? 0,
+          device: found.dev.toString(),
+          inode: found.ino.toString(),
+          status,
+          final: !isLive(current) && !capture,
+          duration: null,
+          seekable: [],
+          gaps: current.gaps ?? [],
+        };
+
+        const revision =
+          previous && isDeepStrictEqual({ ...previous, revision: 0 }, { ...facts, revision: 0 })
+            ? previous.revision
+            : (previous?.revision ?? -1) + 1;
+
+        previous = { ...facts, revision };
+
+        return previous;
+      };
+
+      // Assign revisions in observation order, including reads made by EOF waiters.
+      let tail = Promise.resolve();
+
+      const read = (signal?: AbortSignal) => {
+        const next = tail.then(() => readCurrent(signal));
+        tail = next.then(
+          () => undefined,
+          () => undefined,
+        );
+
+        return next;
+      };
+
+      const source: RecordingFile = {
+        read,
+        wait: async (revision, signal) => {
+          for (;;) {
+            signal.throwIfAborted();
+            // Subscribe before reading: an append during stat cannot fall between check and wait.
+            const change = Promise.withResolvers<void>();
+            const wake = () => change.resolve();
+            fileListeners.add(wake);
+            signal.addEventListener("abort", wake, { once: true });
+
+            try {
+              const next = await read(signal);
+
+              if (next.revision > revision) return next;
+              await change.promise;
+            } finally {
+              fileListeners.delete(wake);
+              signal.removeEventListener("abort", wake);
+            }
+          }
+        },
+      };
+
+      return indexRecording(path, recordingFile(path, source));
+    };
+
+    /** `record`'s index, kept for the next to ask only while it runs (see `recordingFiles`). */
+    const indexFor = (record: StoredRecording) => {
+      const index = recordingFiles.get(record.id) ?? indexOf(record);
+
+      if (isLive(record) && !filesClosed) recordingFiles.set(record.id, index);
+
+      return index;
+    };
+
+    /**
+     * Brings the index of `id`, which `live` captures, up to date, AHEAD_BYTES at most and only
+     * until that capture ends. Settles once it let go of the file, and never fails: one that can't
+     * be read is left to whoever opens it.
+     */
+    const readAhead = async ([id, live]: [string, Active]) => {
+      const going = () => active.get(id) === live;
+      const record = records.get(id);
+
+      if (!record || !going() || !live.followed) return;
+
+      await indexFor(record)
+        .advance(AHEAD_BYTES, going)
+        .catch(() => {
+          live.followed = false;
+        });
+    };
+
+    // While anything captures, so opening a recording that still runs needn't read its whole file
+    // first. One read at a time, waited for until it let go of its file even as its capture ends:
+    // a drive that stands holds one read, never more.
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        for (;;) {
+          yield* Queue.take(aheadWakes);
+          let rest = AHEAD_MS;
+
+          while (active.size > 0) {
+            yield* Effect.sleep(rest);
+
+            const [took] = yield* Effect.timed(
+              Effect.forEach([...active], (each) => Effect.promise(() => readAhead(each)), {
+                discard: true,
+              }),
+            );
+
+            rest = Math.min(
+              AHEAD_REST_MS,
+              Math.max(AHEAD_MS, Duration.toMillis(took) * AHEAD_REST),
+            );
+          }
+        }
+      }),
+    );
+
     /**
      * A recording's own file as it is written: committed extent, status and gaps, indexed for its
      * program and media time. Fails when it is unknown or missed.
      */
-    const recordingSource = (id: string) =>
-      Effect.gen(function* () {
-        yield* usable;
+    const recordingSource = (id: string) => {
+      const opened = Effect.suspend(() => {
         const record = records.get(id);
 
         if (!record || record.status.kind === "missed")
-          return yield* new Failed({
-            error: { kind: "stream", failure: { kind: "unavailable", status: 404 } },
-          });
-        const followed = ahead.get(id);
-
-        if (followed) {
-          const read = yield* Effect.result(
-            Effect.tryPromise({ try: (signal) => followed.read(signal), catch: failedWith }),
+          return Effect.fail(
+            new Failed({
+              error: { kind: "stream", failure: { kind: "unavailable", status: 404 } },
+            }),
           );
+        const index = indexFor(record);
 
-          // One that can't be read, as of a file made anew after a gap, is made again below. Another
-          // open may have taken it meanwhile.
-          if (ahead.delete(id) && read._tag === "Success") recordingFiles.set(id, followed);
-        }
-
-        const cached = recordingFiles.get(id);
-
-        if (cached) {
-          yield* Effect.tryPromise({ try: (signal) => cached.read(signal), catch: failedWith });
-
-          return cached;
-        }
-
-        const file = indexOf(record);
-        recordingFiles.set(id, file);
-        yield* Effect.tryPromise({ try: (signal) => file.read(signal), catch: failedWith });
-
-        return file;
+        return Effect.tryPromise({ try: (signal) => index.read(signal), catch: failedWith }).pipe(
+          Effect.as(index),
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              if (recordingFiles.get(id) === index) recordingFiles.delete(id);
+            }),
+          ),
+        );
       });
+
+      // An index that can't be read is made anew once: opening never depends on what was read ahead.
+      return Effect.andThen(usable, opened.pipe(Effect.catch(() => opened)));
+    };
 
     return {
       list: usable.pipe(Effect.andThen(look), Effect.andThen(shown)),

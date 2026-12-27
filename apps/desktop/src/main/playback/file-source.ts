@@ -133,8 +133,8 @@ export interface RecordingFile {
 
 /** A recording's index, which can also be brought up to date a piece at a time, ahead of its readers. */
 export interface RecordingIndex extends RecordingFile {
-  /** Scans at most `bytes` more of the file. Settles once its descriptor is closed, also on abort. */
-  advance(bytes: number, signal: AbortSignal): Promise<void>;
+  /** Scans at most `bytes` more of the file, while `going`. Settles once its descriptor is closed. */
+  advance(bytes: number, going: () => boolean): Promise<void>;
 }
 
 /** Pins incarnation and rejects regressing extent/revision or disappearance for every consumer. */
@@ -426,8 +426,13 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
     };
   };
 
-  /** Scans `extent` from where the last scan ended, at most `most` bytes of it. */
-  const scan = async (extent: RecordingExtent, signal?: AbortSignal, most = Infinity) => {
+  /** Scans `extent` from where the last scan ended, at most `most` bytes of it, while `going`. */
+  const scan = async (
+    extent: RecordingExtent,
+    signal?: AbortSignal,
+    most = Infinity,
+    going = () => true,
+  ) => {
     signal?.throwIfAborted();
 
     if ((extent.mediaRevision ?? 0) > 0) uncertain = true;
@@ -470,7 +475,7 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
       if (carryLen > 0) carry.copy(buffer, 0, 0, carryLen);
 
       try {
-        while (position < end) {
+        while (position < end && going()) {
           signal?.throwIfAborted();
           const toRead = Math.min(chunkSize, end - position);
           const { bytesRead } = await file.read(buffer, carryLen, toRead, position);
@@ -526,15 +531,13 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
                 uncertain = true;
 
               if (layout?.signature !== inspected.signature) {
-                if (!known.has(inspected.signature)) known.set(inspected.signature, inspected);
-
                 // A table that keeps changing is refused like a flood of access points.
                 if (history.length >= ACCESS_LIMIT) refused = true;
-                else
-                  history.push({
-                    from: tables?.from ?? at,
-                    layout: known.get(inspected.signature)!,
-                  });
+                else {
+                  const first = known.get(inspected.signature) ?? inspected;
+                  known.set(inspected.signature, first);
+                  history.push({ from: tables?.from ?? at, layout: first });
+                }
               }
 
               layout = inspected;
@@ -721,11 +724,8 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
 
       return indexed(signal);
     },
-    advance: (bytes, signal) =>
-      queued(async () => {
-        signal.throwIfAborted();
-        await scan(await source.read(signal), signal, bytes);
-      }),
+    advance: (bytes, going) =>
+      queued(async () => scan(await source.read(), undefined, bytes, going)),
   };
 }
 
