@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ipc, SUBSCRIPTION } from "./support.ts";
+import { ipc, owned, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { runs } from "./title-engine-stand-in.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
@@ -41,7 +41,7 @@ afterEach(() => {
 
   act(() => titlePlayer.close());
   useUi.setState({ playingTitle: false });
-  ipc.reset();
+  ipc.reset(VIEWER);
 });
 
 it("validates conflicts across actual playback surfaces and reserves navigation and native accelerators", () => {
@@ -108,7 +108,7 @@ it("leaves nested editable content, menus, sliders, activation keys and composit
 });
 
 it("keeps the committed binding after a failed save and applies a saved remap to actual title playback", async () => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   runs.length = 0;
   const client = new QueryClient();
   const stop = syncPreferences(client, () => {});
@@ -118,7 +118,7 @@ it("keeps the committed binding after a failed save and applies a saved remap to
   expect(Preferences().allows(saved)).toBe(true);
   // A fresh cache accepts the same persisted contract, without an in-memory shortcut owner.
   const fresh = new QueryClient();
-  acceptPreferences(fresh, ipc.snapshot(saved));
+  acceptPreferences(fresh, owned(ipc.snapshot(saved)));
   expect(await readPreferences(fresh)).toEqual(saved);
   const failure = ipc.hold("preferences.update");
   const rejected = updatePreferences({ keyboardShortcuts: {} }, client);
@@ -182,7 +182,7 @@ it("keeps the committed binding after a failed save and applies a saved remap to
 });
 
 it("refuses an old profile's shortcut save when the viewer changes before it completes", async () => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   const client = new QueryClient();
   const stop = syncPreferences(client, () => {});
 
@@ -210,7 +210,7 @@ it("refuses an old profile's shortcut save when the viewer changes before it com
 });
 
 it("remaps from Settings, refuses taken and reserved keys, keeps committed keys after a failed save and resets", async () => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   vi.stubGlobal("__BUILD_COMMIT__", "abcdef");
   ipc.always("language.get", {
     choice: "system",
@@ -334,7 +334,7 @@ it("finds the keyboard reference in Settings search", () => {
 });
 
 it("refuses a single reset that would take another command's saved key", async () => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   ipc.prefer({ keyboardShortcuts: {} });
   useUi.setState({ settings: "playback", settingsTarget: null });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -404,7 +404,7 @@ it("refuses a single reset that would take another command's saved key", async (
 it.each([{ mute: ["Escape"] }, { pause: ["m"], mute: ["m"] }])(
   "shows the same effective defaults that dispatch uses for invalid saved bindings %j, retaining reset",
   async (keyboardShortcuts) => {
-    ipc.reset();
+    ipc.reset(VIEWER);
     ipc.prefer({ keyboardShortcuts });
     useUi.setState({ settings: "playback", settingsTarget: null });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -454,7 +454,7 @@ it("keeps Shift arrows seeking and changing volume in titles, including held key
 });
 
 it("saves title-only keys shared with live-only defaults without changing either surface", async () => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   ipc.prefer({ keyboardShortcuts: {} });
   useUi.setState({ settings: "playback", settingsTarget: null });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -507,7 +507,7 @@ it("saves title-only keys shared with live-only defaults without changing either
 });
 
 it("closes Settings with Escape from a focused select while protecting player typeahead", async () => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   useUi.setState({ settings: "playback", settingsTarget: null });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const mounted = queryView(client);
@@ -537,7 +537,7 @@ it("closes Settings with Escape from a focused select while protecting player ty
 });
 
 it("revalidates a failed write against newly committed bindings before retrying", async () => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   ipc.prefer({ keyboardShortcuts: {} });
   useUi.setState({ settings: "playback", settingsTarget: null });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -579,10 +579,10 @@ it("revalidates a failed write against newly committed bindings before retrying"
   });
 
   await act(async () => {
-    ipc.emit(
-      "preferences.changed",
-      ipc.snapshot({ volume: 1, muted: false, keyboardShortcuts: { pause: ["z"] } }),
-    );
+    ipc.emit("profiles.preferencesChanged", {
+      owner: VIEWER,
+      snapshot: ipc.snapshot({ volume: 1, muted: false, keyboardShortcuts: { pause: ["z"] } }),
+    });
   });
   const writes = ipc.argsOf("preferences.update").length;
   await act(async () => {

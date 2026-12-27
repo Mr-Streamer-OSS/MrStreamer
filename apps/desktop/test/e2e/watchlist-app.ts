@@ -686,10 +686,10 @@ try {
     }
 
     const { total } = await saved(page);
-    // The main process says `watchlist.changed` after each change it made.
+    // The main process says `profiles.watchlistChanged` after each change it made.
     await page.evaluate(`(() => {
       window.watchlistChanges = 0;
-      window.stopCounting = window.mrStreamer.on("watchlist.changed", () => {
+      window.stopCounting = window.mrStreamer.on("profiles.watchlistChanged", () => {
         window.watchlistChanges += 1;
       });
     })()`);
@@ -1005,7 +1005,7 @@ try {
     if ((await saveButton(page)) !== "Save") problems.push("the film reads Saved before it is");
     await page.evaluate(`(() => {
       window.watchlistChanges = 0;
-      window.stopCounting = window.mrStreamer.on("watchlist.changed", () => {
+      window.stopCounting = window.mrStreamer.on("profiles.watchlistChanged", () => {
         window.watchlistChanges += 1;
       });
     })()`);

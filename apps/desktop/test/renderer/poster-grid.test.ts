@@ -4,7 +4,7 @@
 // to its title by key while the list is read again, its pages arrive, details close or a title is
 // removed. The built window checks layout, Tab order and the accessibility tree; see the
 // poster-grid scenario of verify-mrstreamer.
-import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
+import { ipc, SAVED, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement, type ReactElement } from "react";
 import { queryView } from "./mount.ts";
@@ -62,7 +62,7 @@ let unmount = () => {};
 
 beforeEach(() => {
   vi.useFakeTimers();
-  ipc.reset();
+  ipc.reset(VIEWER);
   useUi.setState({
     view: "movies",
     details: null,
@@ -600,7 +600,7 @@ describe("the Watchlist", () => {
       ipc.always("watchlist.list", { total: count - 1, entries: entries.slice(1) });
 
       if (order === "list changes") {
-        await act(async () => ipc.emit("watchlist.changed", null));
+        await act(async () => ipc.emit("profiles.watchlistChanged", { owner: VIEWER }));
         await settle();
       }
 

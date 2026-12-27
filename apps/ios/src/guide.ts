@@ -16,7 +16,6 @@ import type { Part } from "./library.ts";
 import type { SourceLogin } from "./login-safety.ts";
 import { currentSource } from "./sources.ts";
 import { store } from "./store.ts";
-import { defined } from "@mrstreamer/core/defined";
 
 /**
  * What a guide downloads with: a subscription's Source, or an external guide's link
@@ -66,7 +65,6 @@ interface Entry {
   /** Cached reads may stand while attach is pending, but its old lease cannot refresh. */
   activating?: true;
   readonly source: GuideOrigin | undefined;
-  part?: Part;
   generation: Generation | null;
   /** When the provider last answered that it has no guide, fresh for FRESH. */
   noneAt: number;
@@ -456,10 +454,7 @@ export function createGuide(
 
           // An external guide can now answer channels another guide answered before.
           if (externals.has(key)) withdrawAll();
-          else {
-            invalidate(entry);
-            withdrawChannels(key);
-          }
+          else withdrawChannels(key);
 
           entry.failedAt = -Infinity;
           update(key, { availability: "available", error: null });
@@ -801,9 +796,6 @@ export function createGuide(
           };
 
           entries.set(value.subscriptionId, entry);
-          const part = parts.get(value.subscriptionId);
-
-          if (part) entry.part = part;
           update(value.subscriptionId, {
             availability: usable(entry.generation) ? "available" : "unknown",
             activity: "idle",
@@ -834,7 +826,6 @@ export function createGuide(
           noneAt: -Infinity,
           failedAt: -Infinity,
           jobs: new Set(),
-          ...defined({ part: before.part }),
         };
         entries.set(key, pending);
       }
@@ -871,9 +862,6 @@ export function createGuide(
         entry.activation = activation;
         entry.generation = activation.generation;
         delete entry.activating;
-        const part = parts.get(key);
-
-        if (part) entry.part = part;
         entries.set(key, entry);
         attachFailedAt.delete(key);
         update(key, {
@@ -901,12 +889,6 @@ export function createGuide(
     setPart(part: Part) {
       parts.set(part.subscriptionId, part);
       withdrawChannels(part.subscriptionId);
-      const entry = entries.get(part.subscriptionId);
-
-      if (entry) {
-        invalidate(entry);
-        entry.part = part;
-      }
     },
     /**
      * The external guides, in the order channels read them after their subscription's own, and

@@ -99,7 +99,6 @@ class TransferWorker(private val context: Context, params: WorkerParameters) : W
       encoded(auth.getString("username")) + "/" + encoded(auth.getString("password")) + "/" +
       encoded(row.getString("mediaId")) + "." + encoded(row.getString("container"))
     var offset = ledger.media(id, true).length()
-    var restarted = false
     while (true) {
       val headers = mutableMapOf("Accept-Encoding" to "identity", "User-Agent" to "MrStreamer-Android/0.1.0")
       if (offset > 0) {
@@ -117,12 +116,11 @@ class TransferWorker(private val context: Context, params: WorkerParameters) : W
         if (status == 429 || status >= 500) error("network")
         if (offset > 0 && !Ledger.resumes(offset, status, range, etag, modified,
             row.optString("etag"), row.optString("modified"), total, row.optLong("total"))) {
-          check(!restarted)
           synchronized(Ledger.lock) {
             if (!update(id, attempt) { it.put("bytes", 0).put("reason", "changed") }) return
             check(!ledger.media(id, true).exists() || ledger.media(id, true).delete())
           }
-          offset = 0; restarted = true
+          offset = 0
           continue
         }
         check(status == 200 || status == 206) { "http" }
@@ -131,8 +129,7 @@ class TransferWorker(private val context: Context, params: WorkerParameters) : W
           mime !in listOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl", "application/dash+xml")) { "playlist" }
         check(!mime.startsWith("text/") && !mime.contains("html") && !mime.contains("json") && !mime.contains("xml")) { "document" }
         check(total > 0) { "length" }
-        check(status == 200 || (offset > 0 && status == 206))
-        check(total > 0 && total >= offset)
+        check(status == 200 || offset > 0)
         check(total - offset <= (ledger.root.usableSpace - RESERVE).coerceAtLeast(0)) { "disk" }
         if (!update(id, attempt) { it.put("state", "running").put("total", total).put("etag", etag).put("modified", modified) }) return
         java.io.BufferedInputStream(connection.inputStream).use { input ->

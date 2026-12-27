@@ -1115,38 +1115,17 @@ export function syncViewing(client: QueryClient): () => void {
     );
   };
 
-  const legacy = listen("viewing.changed", (change) => {
-    if (profileOwner() === null) receive(change);
-  });
-
-  const owned = listen("profiles.viewingChanged", (change) => {
+  return listen("profiles.viewingChanged", (change) => {
     if (currentProfile(change.owner)) receive(change);
   });
-
-  return () => {
-    legacy();
-    owned();
-  };
 }
 
 /** Reads the channel lists again once one was made, renamed, moved, deleted or changed. */
 export function syncCustomLists(client: QueryClient): () => void {
-  const read = () => {
-    void client.invalidateQueries({ queryKey: queries.customLists().queryKey });
-  };
-
-  const legacy = listen("customLists.changed", () => {
-    if (profileOwner() === null) read();
+  return listen("profiles.listsChanged", ({ owner }) => {
+    if (currentProfile(owner))
+      void client.invalidateQueries({ queryKey: queries.customLists().queryKey });
   });
-
-  const owned = listen("profiles.listsChanged", ({ owner }) => {
-    if (currentProfile(owner)) read();
-  });
-
-  return () => {
-    legacy();
-    owned();
-  };
 }
 
 /**
@@ -1165,11 +1144,7 @@ export function syncWatchlist(client: QueryClient): () => void {
     void client.invalidateQueries({ queryKey: ["watchlist"] });
   };
 
-  const stopChanges = listen("watchlist.changed", () => {
-    if (profileOwner() === null) read();
-  });
-
-  const stopOwned = listen("profiles.watchlistChanged", ({ owner }) => {
+  const stopChanges = listen("profiles.watchlistChanged", ({ owner }) => {
     if (currentProfile(owner)) read();
   });
 
@@ -1188,7 +1163,6 @@ export function syncWatchlist(client: QueryClient): () => void {
 
   return () => {
     stopChanges();
-    stopOwned();
     stopLists();
   };
 }

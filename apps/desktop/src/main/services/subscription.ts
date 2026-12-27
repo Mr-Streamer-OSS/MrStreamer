@@ -1069,20 +1069,11 @@ async function readRegistry(path: string): Promise<{
     );
   }
 
-  const entries: RegistryEntry[] = [];
-
-  if (
-    !(head instanceof type.errors) &&
-    data &&
-    type.keywords.object.root.allows(data) &&
-    !Array.isArray(data) &&
-    "subscriptions" in data &&
-    Array.isArray(data.subscriptions)
-  ) {
-    for (const entry of data.subscriptions) {
-      if (RegistryEntryValue().allows(entry)) entries.push(entry);
-    }
-  }
+  // Each entry is checked on its own: as one schema, a deeply nested one overflows the stack.
+  const entries: readonly RegistryEntry[] =
+    head instanceof type.errors
+      ? []
+      : head.subscriptions.filter((entry) => RegistryEntryValue().allows(entry));
 
   for (const [at, entry] of entries.entries()) {
     const original = OriginalEntry()(entry);

@@ -3,7 +3,7 @@
 // the focus goes as a channel moves through a list longer than the window, what Save sends once
 // and what a failure leaves, that nothing plays meanwhile, and what ends a draft or keeps one.
 import { browseChannels, browseChannelsOf, browseResult } from "./browse-support.ts";
-import { ipc } from "./support.ts";
+import { ipc, owned, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
@@ -85,7 +85,7 @@ const titles = (ids: readonly string[]) => ids.map((id) => `Channel ${id}`);
  * also holds the two favourites the list doesn't show, after the first channel and at the end.
  */
 async function favouritesPage(count: number, list: ChannelList = { kind: "favourites" }) {
-  ipc.reset();
+  ipc.reset(VIEWER);
   // Each test starts where a new window does, not where the last one left Live TV.
   useUi.setState({
     view: "live",
@@ -569,7 +569,7 @@ describe("putting the favourites in another order", () => {
     // While olderBrowse is still in flight, a newer viewing snapshot arrives in cache.
     const newerBrowse = ipc.hold("library.browse", (query) => query.scope.kind === "channels");
     await act(async () => {
-      page.client.setQueryData(queries.viewing().queryKey, newer);
+      page.client.setQueryData(queries.viewing().queryKey, owned(newer));
     });
     await act(async () => olderBrowse.resolve(browseResult(["1", "2", "3"].map(channel))));
     await act(async () => newerBrowse.resolve(browseResult(["3", "2", "1"].map(channel))));
@@ -610,18 +610,18 @@ describe("putting the favourites in another order", () => {
     // Three concurrent updates arrive while each browse is in flight, exhausting the 3 attempts.
     const browse2 = ipc.hold("library.browse", (query) => query.scope.kind === "channels");
     await act(async () => {
-      page.client.setQueryData(queries.viewing().queryKey, v3);
+      page.client.setQueryData(queries.viewing().queryKey, owned(v3));
     });
     await act(async () => browse1.resolve(browseResult(["1", "2", "3"].map(channel))));
 
     const browse3 = ipc.hold("library.browse", (query) => query.scope.kind === "channels");
     await act(async () => {
-      page.client.setQueryData(queries.viewing().queryKey, v4);
+      page.client.setQueryData(queries.viewing().queryKey, owned(v4));
     });
     await act(async () => browse2.resolve(browseResult(["2", "1", "3"].map(channel))));
 
     await act(async () => {
-      page.client.setQueryData(queries.viewing().queryKey, v5);
+      page.client.setQueryData(queries.viewing().queryKey, owned(v5));
     });
     await act(async () => browse3.resolve(browseResult(["3", "1", "2"].map(channel))));
     await settled();
@@ -732,7 +732,7 @@ describe("putting the favourites in another order", () => {
     await settled();
     expect(page.text()).toContain("Evening News");
     const record = ipc.hold("viewing.get");
-    await act(async () => ipc.emit("viewing.changed", { sequence: 5 }));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 5 }));
     await act(async () => record.resolve({ ...page.viewing, recent: [own("2")], sequence: 5 }));
     await settled();
     expect(page.client.getQueryData(["viewing"])).toMatchObject({ recent: [own("2")] });

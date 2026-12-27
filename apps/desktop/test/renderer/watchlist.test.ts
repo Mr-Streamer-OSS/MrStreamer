@@ -5,7 +5,7 @@
 // for good when Settings hides titles for adults. Each of the three makes one change at a time,
 // however quickly it is pressed again. Beside another subscription, they say whose a title is
 // where that tells two apart.
-import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
+import { ipc, SAVED, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement, type ReactElement } from "react";
 import { queryView } from "./mount.ts";
@@ -164,7 +164,7 @@ describe("Save in a title's details", () => {
    * it returns answers for the provider.
    */
   async function details(saved: WatchlistEntry | null) {
-    ipc.reset();
+    ipc.reset(VIEWER);
     ipc.always("output.status", {
       owner: { id: "default", revision: 1 },
       offers: [],
@@ -294,7 +294,7 @@ describe("the Watchlist page", () => {
    * as those saved.
    */
   async function watchlist(first: Page, state = status(), subscriptions = [SAVED]) {
-    ipc.reset();
+    ipc.reset(VIEWER);
     useUi.setState({ view: "watchlist", details: null, savedEntry: null, searchOpen: false });
     ipc.always("watchlist.list", first);
     const listed = ipc.hold("watchlist.list", (query) => query.limit === 120);
@@ -404,7 +404,7 @@ describe("the Watchlist page", () => {
     expect(button("A to Z")).toBeUndefined();
 
     const changed = ipc.hold("watchlist.list", (query) => query.limit === 120);
-    await act(async () => ipc.emit("watchlist.changed", null));
+    await act(async () => ipc.emit("profiles.watchlistChanged", { owner: VIEWER }));
     await act(async () => changed.resolve(page([harbour])));
     await settle();
 
@@ -422,7 +422,7 @@ describe("the Watchlist page", () => {
     await settle();
 
     const newer = ipc.hold("watchlist.list", (query) => query.limit === 120);
-    await act(async () => ipc.emit("watchlist.changed", null));
+    await act(async () => ipc.emit("profiles.watchlistChanged", { owner: VIEWER }));
     await settle();
     await act(async () => newer.resolve(page([])));
     await settle();
@@ -496,7 +496,7 @@ describe("the Watchlist page", () => {
   });
 
   it("says why the watchlist can't be read, and reads it again on Try again", async () => {
-    ipc.reset();
+    ipc.reset(VIEWER);
     useUi.setState({ view: "watchlist", details: null, savedEntry: null });
     const failed = ipc.hold("watchlist.list", (query) => query.limit === 120);
     await shown(createElement(WatchlistPage, { active: true }));
@@ -516,7 +516,7 @@ describe("the Watchlist page", () => {
 describe("a saved title the provider no longer lists", () => {
   /** The sheet of `saved`, with `subscriptions` as those saved. */
   async function dropped(saved: WatchlistEntry, subscriptions = [SAVED]) {
-    ipc.reset();
+    ipc.reset(VIEWER);
     useUi.setState({ savedEntry: saved, details: null });
     const listed = ipc.hold("subscription.list");
     await shown(createElement(SavedSheet, { entry: saved }));
@@ -579,7 +579,7 @@ describe("a saved title the provider no longer lists", () => {
   it("is gone from the window once Settings hides titles for adults, and stays saved", async () => {
     // A series for adults the provider dropped, saved while Settings shows such titles.
     const afterDark = entry("e4", "series", "After Dark", 2022, null);
-    ipc.reset();
+    ipc.reset(VIEWER);
     ipc.always("output.status", {
       owner: { id: "default", revision: 1 },
       offers: [],
@@ -653,7 +653,7 @@ describe("a saved title the provider no longer lists", () => {
 });
 
 it("keeps Watchlist availability through failed and obsolete reads, then hides the last removal without leaving the page", async () => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   useUi.setState({ ...useUi.getInitialState(), view: "home" }, true);
   const older = ipc.hold("watchlist.list");
   await shown(createElement(TooltipProvider, null, createElement(WindowBar)));
@@ -662,7 +662,7 @@ it("keeps Watchlist availability through failed and obsolete reads, then hides t
 
   // A real saved-entry notification overtakes the initial empty snapshot.
   const newer = ipc.hold("watchlist.list");
-  await act(async () => ipc.emit("watchlist.changed", null));
+  await act(async () => ipc.emit("profiles.watchlistChanged", { owner: VIEWER }));
   await act(async () => newer.resolve(page([meridian])));
   await settle();
   await act(async () => older.resolve(page([])));
@@ -670,7 +670,7 @@ it("keeps Watchlist availability through failed and obsolete reads, then hides t
   expect(nav()).toContain("Watchlist");
 
   const failed = ipc.hold("watchlist.list");
-  await act(async () => ipc.emit("watchlist.changed", null));
+  await act(async () => ipc.emit("profiles.watchlistChanged", { owner: VIEWER }));
   await act(async () => failed.reject({ kind: "unexpected", detail: "unavailable" }));
   await settle();
   expect(nav()).toContain("Watchlist");
@@ -679,7 +679,7 @@ it("keeps Watchlist availability through failed and obsolete reads, then hides t
   const home = button("Home")!;
   home.focus();
   const empty = ipc.hold("watchlist.list");
-  await act(async () => ipc.emit("watchlist.changed", null));
+  await act(async () => ipc.emit("profiles.watchlistChanged", { owner: VIEWER }));
   expect(nav()).toContain("Watchlist");
   await act(async () => empty.resolve(page([])));
   await settle();
@@ -688,7 +688,7 @@ it("keeps Watchlist availability through failed and obsolete reads, then hides t
   expect(document.activeElement).toBe(home);
 
   const saved = ipc.hold("watchlist.list");
-  await act(async () => ipc.emit("watchlist.changed", null));
+  await act(async () => ipc.emit("profiles.watchlistChanged", { owner: VIEWER }));
   expect(nav()).not.toContain("Watchlist");
   await act(async () => saved.resolve(page([meridian])));
   await settle();
@@ -696,7 +696,7 @@ it("keeps Watchlist availability through failed and obsolete reads, then hides t
 
   button("Watchlist")!.focus();
   const removed = ipc.hold("watchlist.list");
-  await act(async () => ipc.emit("watchlist.changed", null));
+  await act(async () => ipc.emit("profiles.watchlistChanged", { owner: VIEWER }));
   await act(async () => removed.resolve(page([])));
   await settle();
   expect(nav()).not.toContain("Watchlist");
@@ -707,7 +707,7 @@ it("keeps Watchlist availability through failed and obsolete reads, then hides t
 it.each(["adult setting", "adult catalogue"] as const)(
   "keeps known-empty navigation across page mounts during a pending and failed %s refresh",
   async (change) => {
-    ipc.reset();
+    ipc.reset(VIEWER);
     ipc.always("watchlist.list", page([]));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const stopWatchlist = syncWatchlist(client);
@@ -727,11 +727,19 @@ it.each(["adult setting", "adult catalogue"] as const)(
     await settle();
     expect(nav()).not.toContain("Watchlist");
 
-    await act(async () => ipc.emit("preferences.changed", ipc.snapshot(defaultPreferences)));
+    await act(async () =>
+      ipc.emit("profiles.preferencesChanged", {
+        owner: VIEWER,
+        snapshot: ipc.snapshot(defaultPreferences),
+      }),
+    );
     const pending = ipc.hold("watchlist.list");
     await act(async () => {
       if (change === "adult setting") {
-        ipc.emit("preferences.changed", ipc.snapshot({ ...defaultPreferences, adultTitles: true }));
+        ipc.emit("profiles.preferencesChanged", {
+          owner: VIEWER,
+          snapshot: ipc.snapshot({ ...defaultPreferences, adultTitles: true }),
+        });
       } else {
         ipc.emit("ondemand.updated", { ...status(), markedForAdults: true });
       }

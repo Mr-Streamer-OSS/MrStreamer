@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ipc, SUBSCRIPTION } from "./support.ts";
+import { ipc, owned, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Viewing } from "@mrstreamer/contracts/viewing";
@@ -19,7 +19,7 @@ const viewing = (sequence: number, ids = [String(sequence)]): Viewing => ({
 let client: QueryClient;
 
 beforeEach(() => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 
@@ -40,7 +40,7 @@ it("keeps an acknowledged favourite when the first read and command complete tog
       favourite: true,
     }).then((saved) => {
       keepViewing(client, saved, roster);
-      ipc.emit("viewing.changed", { sequence: saved.sequence });
+      ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: saved.sequence });
     });
 
     old.resolve(viewing(2));
@@ -55,14 +55,14 @@ it("keeps an acknowledged favourite when the first read and command complete tog
 it("keeps the acknowledgement throughout a read's promise-to-cache completion", async () => {
   // Cover the boundary before and after the pinned query lifecycle's retry promise settles.
   for (let microtasks = 0; microtasks < 9; microtasks++) {
-    client.setQueryData(queries.viewing().queryKey, viewing(1));
+    client.setQueryData(queries.viewing().queryKey, owned(viewing(1)));
     const reply = ipc.hold("viewing.get");
     const reading = client.fetchQuery({ ...queries.viewing(), staleTime: 0 });
     const roster = rosterOf(client);
     reply.resolve(viewing(2));
 
     const acknowledge = (left: number): void => {
-      if (left === 0) keepViewing(client, viewing(9), roster);
+      if (left === 0) keepViewing(client, owned(viewing(9)), roster);
       else queueMicrotask(() => acknowledge(left - 1));
     };
 
@@ -132,7 +132,7 @@ it.each(["source removal", "account replacement"])(
 );
 
 it("refreshes canonical IDs at the same sequence and accepts the next lower read", async () => {
-  client.setQueryData(queries.viewing().queryKey, viewing(100, ["old-variant"]));
+  client.setQueryData(queries.viewing().queryKey, owned(viewing(100, ["old-variant"])));
   ipc.always("viewing.get", viewing(100, ["canonical"]));
   await client.fetchQuery({ ...queries.viewing(), staleTime: 0 });
   expect(client.getQueryData(queries.viewing().queryKey)).toEqual(viewing(100, ["canonical"]));
@@ -151,11 +151,11 @@ it("keeps the newer event read when an older command acknowledgement arrives", a
   try {
     await client.fetchQuery(queries.viewing());
     const reply = ipc.hold("viewing.get");
-    ipc.emit("viewing.changed", { sequence: 130 });
+    ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 130 });
 
     for (let i = 0; i < 20; i++) await Promise.resolve();
     const roster = rosterOf(client);
-    keepViewing(client, viewing(125), roster);
+    keepViewing(client, owned(viewing(125)), roster);
     reply.resolve(viewing(130, ["125", "130"]));
     await vi.waitFor(() =>
       expect(observer.getCurrentResult().data).toEqual(viewing(130, ["125", "130"])),

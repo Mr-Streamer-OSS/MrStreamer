@@ -4,7 +4,7 @@
 // back what the command made, a mark that wasn't stored offers Retry under the same id, an Undo
 // the record refused says so, and History keeps online and local entries apart.
 //
-import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
+import { ipc, SAVED, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
@@ -126,7 +126,7 @@ let unmount = () => {};
 
 beforeEach(() => {
   vi.useFakeTimers();
-  ipc.reset();
+  ipc.reset(VIEWER);
 });
 
 afterEach(() => {
@@ -189,11 +189,11 @@ describe("marking a film from its details", () => {
     ipc.always("viewing.filmMarks", [
       { movie: film.versions[1]!, watched: true, at: 200, revision: 7 },
     ]);
-    await act(async () => ipc.emit("viewing.changed", viewing(2)));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 2 }));
     await until(() => expect(button("Mark unwatched")).toBeDefined());
     expect(button("Resume")).toBeUndefined();
     ipc.always("viewing.progress", [{ ...halfway, since: 300, at: 400 }]);
-    await act(async () => ipc.emit("viewing.changed", viewing(2)));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 2 }));
     await until(() => expect(button("Resume")).toBeDefined());
     expect(button("Mark watched")).toBeDefined();
   });
@@ -373,7 +373,7 @@ describe("marking a season or a whole series from its details", () => {
       marks: [{ season: 1, episode: 1, watched: true, at: 30, revision: 30 }],
       undoable: 30,
     });
-    await act(async () => ipc.emit("viewing.changed", { sequence: 2 }));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 2 }));
     await until(() => expect(text()).not.toContain("Marked 2 episodes of Season 1 watched"));
   });
 
@@ -470,12 +470,12 @@ describe("History", () => {
 
       if (cached !== "rows") {
         ipc.always("viewing.history", cached === "empty" ? [] : entries.slice(-1));
-        await act(async () => ipc.emit("viewing.changed", viewing(2)));
+        await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 2 }));
         await until(() => expect(text()).toContain("Nothing watched yet"));
       }
 
       ipc.refuse("viewing.history", { kind: "unexpected", detail: "refresh failed" });
-      await act(async () => ipc.emit("viewing.changed", viewing(3)));
+      await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 3 }));
       await until(() => expect(text()).toContain("refresh failed"));
 
       if (cached === "rows")
@@ -552,7 +552,7 @@ describe("History", () => {
       "viewing.history",
       updated.map((entry) => (entry.kind === "series" ? { ...entry, undoable: null } : entry)),
     );
-    await act(async () => ipc.emit("viewing.changed", viewing(3)));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 3 }));
     await until(() => expect(button("Undo")).toBeUndefined());
   });
 

@@ -189,17 +189,12 @@ const offline = movie("o", "Salt Meridian", {
   failure: { kind: "stream", failure: { kind: "network", detail: "You seem to be offline." } },
 });
 
-// Saved by an earlier version in Dutch: its offline sentence, and the generic one.
-const savedDutch = movie("d", "Lantern Weir", {
-  kind: "failed",
-  failure: { kind: "stream", failure: { kind: "network", detail: "Je lijkt offline te zijn." } },
-});
-
+// The generic network failure as builds up to 17 saved it.
 const savedGeneric = movie("g", "Copper Fen", {
   kind: "failed",
   failure: {
     kind: "stream",
-    failure: { kind: "network", detail: "De verbinding met de provider is mislukt." },
+    failure: { kind: "network", detail: "The connection to the provider failed." },
   },
 });
 
@@ -246,7 +241,6 @@ it("shows Downloads in the language picked and redraws it in a new one, the queu
     queued,
     stopped,
     offline,
-    savedDutch,
     savedGeneric,
     copy,
   ]);
@@ -273,9 +267,7 @@ it("shows Downloads in the language picked and redraws it in a new one, the queu
   ]);
 
   // The rows' order as drawn.
-  const names = [paused, queued, stopped, offline, savedDutch, savedGeneric, copy].map(
-    ({ name }) => name,
-  );
+  const names = [paused, queued, stopped, offline, savedGeneric, copy].map(({ name }) => name);
 
   const text = () => screen.textContent ?? "";
   const order = () => names.toSorted((a, b) => text().indexOf(a) - text().indexOf(b));
@@ -287,11 +279,10 @@ it("shows Downloads in the language picked and redraws it in a new one, the queu
   expect(screen.textContent).toContain(
     "Die Verbindung zum Anbieter ist fehlgeschlagen. Du scheinst offline zu sein.",
   );
-  // Earlier versions' Dutch reads in German too, and the generic sentence is said once.
-  expect(screen.textContent).not.toContain("Je lijkt offline te zijn.");
-  expect(screen.textContent).not.toContain("De verbinding met de provider is mislukt.");
+  // The generic sentence an earlier build saved in English reads in German, and is said once.
+  expect(screen.textContent).not.toContain("The connection to the provider failed.");
   expect(screen.textContent?.split("Die Verbindung zum Anbieter ist fehlgeschlagen.")).toHaveLength(
-    4,
+    3,
   );
   expect(screen.textContent).not.toContain("Wachtrij");
   expect(row("q").accessibilityLabel).toBe("Glass Orchard, 2024, In der Warteschlange");

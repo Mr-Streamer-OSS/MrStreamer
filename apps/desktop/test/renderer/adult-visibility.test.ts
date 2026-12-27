@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Titles for adults stay out of sight whatever the views kept from before: once Settings hides
 // them, and once a refresh's lists mark for adults a title they listed for everyone before.
-import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
+import { ipc, owned, SAVED, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement, type ReactElement } from "react";
 import { queryView } from "./mount.ts";
@@ -73,6 +73,8 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 
+beforeEach(() => ipc.reset(VIEWER));
+
 afterEach(() => {
   cleanup();
   ipc.reset();
@@ -110,7 +112,7 @@ async function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(queries.subscriptions().queryKey, [SAVED]);
   const stopPreferences = syncPreferences(client, () => {});
-  acceptPreferences(client, ipc.snapshot({ ...defaultPreferences, adultTitles: true }));
+  acceptPreferences(client, owned(ipc.snapshot({ ...defaultPreferences, adultTitles: true })));
   const stopOnDemand = syncOnDemand(client);
   const view = queryView(client);
   const { container } = view;
@@ -149,7 +151,10 @@ async function mount() {
     );
 
     return act(async () =>
-      ipc.emit("preferences.changed", ipc.snapshot({ ...defaultPreferences, adultTitles: false })),
+      ipc.emit("profiles.preferencesChanged", {
+        owner: VIEWER,
+        snapshot: ipc.snapshot({ ...defaultPreferences, adultTitles: false }),
+      }),
     );
   };
 
@@ -207,7 +212,10 @@ it("offers the Adults tab again once Settings shows titles for adults", async ()
     isAdultPage(args) ? FOR_ADULTS : page("All", [movie("Daylight")]),
   );
   await act(async () =>
-    ipc.emit("preferences.changed", ipc.snapshot({ ...defaultPreferences, adultTitles: true })),
+    ipc.emit("profiles.preferencesChanged", {
+      owner: VIEWER,
+      snapshot: ipc.snapshot({ ...defaultPreferences, adultTitles: true }),
+    }),
   );
   await view.click("Adults");
   await until(() => expect(view.shows()).toContain("Night Reel"));
@@ -288,7 +296,7 @@ describe("after a refresh marks a listed title for adults", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(queries.subscriptions().queryKey, [SAVED]);
     const stops = [syncPreferences(client, () => {}), syncOnDemand(client), syncWatchlist(client)];
-    acceptPreferences(client, ipc.snapshot(defaultPreferences));
+    acceptPreferences(client, owned(ipc.snapshot(defaultPreferences)));
     const mounted = queryView(client);
     const { container } = mounted;
 
@@ -514,7 +522,7 @@ describe("Continue watching, after a refresh marks a title in it for adults", ()
       syncViewing(client),
     ];
 
-    acceptPreferences(client, ipc.snapshot(defaultPreferences));
+    acceptPreferences(client, owned(ipc.snapshot(defaultPreferences)));
     const view = queryView(client);
     const { container } = view;
     cleanup = () => {
@@ -619,7 +627,7 @@ describe("Continue watching, after a refresh marks a title in it for adults", ()
     // shows the latest it may, here with room for one.
     const third = view.hold();
     ipc.always("viewing.get", record([EVENING, LATER, DAYLIGHT], 2));
-    await act(async () => ipc.emit("viewing.changed", { sequence: 2 }));
+    await act(async () => ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: 2 }));
     await act(() => vi.advanceTimersByTimeAsync(50));
     expect(view.container.textContent).not.toContain("Later Reel");
     await again.resolve([{ ...LATER, adult: true }, DAYLIGHT]);

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ipc } from "./support.ts";
+import { ipc, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
@@ -26,7 +26,7 @@ afterEach(() => {
 const settle = () => act(() => vi.advanceTimersByTimeAsync(20));
 
 async function render(locale: Locale = "en-US", enabled = true) {
-  ipc.reset();
+  ipc.reset(VIEWER);
   ipc.prefer({ analyticsEnabled: enabled });
   setLanguage({ locale, formats: locale });
   const client = new QueryClient();
@@ -108,28 +108,28 @@ describe("Settings statistics preference", () => {
       );
       // An unrelated accepted edit cannot claim the rejected consent write succeeded.
       await act(() =>
-        ipc.emit(
-          "preferences.changed",
-          ipc.snapshot({
+        ipc.emit("profiles.preferencesChanged", {
+          owner: VIEWER,
+          snapshot: ipc.snapshot({
             ...defaultPreferences,
             analyticsEnabled: initial,
             muted: true,
           }),
-        ),
+        }),
       );
       await settle();
       expect(container.querySelector('[role="alert"]')?.textContent).toContain(
         "Analytics preference could not be saved.",
       );
       await act(() =>
-        ipc.emit(
-          "preferences.changed",
-          ipc.snapshot({
+        ipc.emit("profiles.preferencesChanged", {
+          owner: VIEWER,
+          snapshot: ipc.snapshot({
             ...defaultPreferences,
             analyticsEnabled: !initial,
             muted: true,
           }),
-        ),
+        }),
       );
       await settle();
       expect(checkbox.getAttribute("aria-checked")).toBe(String(!initial));

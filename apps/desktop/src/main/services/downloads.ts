@@ -1393,7 +1393,6 @@ function make(deps: DownloadsDeps) {
         check();
 
         const parent = await stat(destination).catch(() => {
-          check();
           throw moveError("Destination unavailable");
         });
 
@@ -1444,16 +1443,11 @@ function make(deps: DownloadsDeps) {
                 await mkdir(output);
                 await copyTree(input, output);
               } else if (entry.isFile()) {
-                try {
-                  await pipeline(
-                    createReadStream(input),
-                    createWriteStream(output, { flags: "wx" }),
-                    { signal: work.controller.signal },
-                  );
-                } catch (cause) {
-                  check();
-                  throw cause;
-                }
+                await pipeline(
+                  createReadStream(input),
+                  createWriteStream(output, { flags: "wx" }),
+                  { signal: work.controller.signal },
+                );
 
                 const file = await open(output, "r+");
 

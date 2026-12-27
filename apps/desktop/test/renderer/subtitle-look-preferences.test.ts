@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ipc } from "./support.ts";
+import { ipc, owned, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement, Fragment } from "react";
 import { queryView } from "./mount.ts";
@@ -15,7 +15,7 @@ let cleanup = () => {};
 
 beforeEach(() => {
   vi.useFakeTimers();
-  ipc.reset();
+  ipc.reset(VIEWER);
 });
 
 afterEach(() => {
@@ -26,7 +26,7 @@ afterEach(() => {
 async function render() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const stop = syncPreferences(client, (preferences) => player.hydrate(preferences));
-  acceptPreferences(client, { revision: 1, preferences: defaultPreferences });
+  acceptPreferences(client, owned({ revision: 1, preferences: defaultPreferences }));
   const mounted = queryView(client);
   const host = mounted.container;
 
@@ -76,7 +76,7 @@ it("retains pending CC fields across an older committed acknowledgement and igno
   });
   await act(async () => {
     const saved = snapshot(2, { size: "large", background: "box", position: "low" });
-    ipc.emit("preferences.changed", saved);
+    ipc.emit("profiles.preferencesChanged", { owner: VIEWER, snapshot: saved });
     first.resolve(saved);
   });
   await pick("Shadow");

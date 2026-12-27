@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
+import { ipc, SAVED, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
@@ -28,7 +28,7 @@ const record = (sequence: number, includesRemoved = false): Viewing => ({
 let client: QueryClient;
 
 beforeEach(() => {
-  ipc.reset();
+  ipc.reset(VIEWER);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 
@@ -153,7 +153,7 @@ it("keeps a same-roster acknowledgement that commits during a read crossing noth
       favourite: true,
     }).then((saved) => {
       keepViewing(client, saved, roster);
-      ipc.emit("viewing.changed", { sequence: saved.sequence });
+      ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: saved.sequence });
     });
 
     old.resolve(record(2));

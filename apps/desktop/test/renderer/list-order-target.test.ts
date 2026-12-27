@@ -4,7 +4,7 @@
 // from one of the viewer's lists to another, nor between Favourites and a list, either way. The
 // list now chosen orders as ever, and the one left shows its saved order again.
 import { browseChannels, browseResult } from "./browse-support.ts";
-import { ipc } from "./support.ts";
+import { ipc, VIEWER } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
@@ -77,7 +77,7 @@ const titles = (ids: readonly string[]) => ids.map((id) => `Channel ${id}`);
  * that order: their rows are one answer of the library, which the lists' cache shares.
  */
 async function sameChannelsPage(shown: ChannelList) {
-  ipc.reset();
+  ipc.reset(VIEWER);
   useUi.setState({ view: "live", list: shown, watching: false, searchOpen: false, searchFrom: "" });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await client.fetchQuery(queries.preferences());
@@ -256,7 +256,7 @@ describe("a new order and the list it was made in", () => {
 
     if (!beta) throw new Error("Beta is there");
     ipc.always("customLists.get", [beta]);
-    await act(async () => ipc.emit("customLists.changed", null));
+    await act(async () => ipc.emit("profiles.listsChanged", { owner: VIEWER }));
     await settled();
     expect(page.heading()).toBe("All channels");
     expect(page.drafting()).toBe(false);
