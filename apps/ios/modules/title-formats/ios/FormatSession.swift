@@ -50,11 +50,6 @@ final class FormatSession {
     return failure_ ?? source.failure
   }
 
-  /// The provider requests so far, without their address; none for a copy.
-  var trace: [[String: Any]] {
-    (source as? ProviderBytes).map { provider in provider.traced.map(\.record) } ?? []
-  }
-
   /// Stops serving for `failure`, the first one only, and says so unless the session closed.
   private func fail(_ failure: SessionFailure) {
     lock.lock()
