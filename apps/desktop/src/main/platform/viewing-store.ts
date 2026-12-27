@@ -567,11 +567,9 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     recentTitles: db.prepare("select * from titles where account = ? order by at desc limit ?"),
     seriesTitles: db.prepare("select * from titles where account = ? and series_id = ?"),
     title: db.prepare("select * from titles where account = ? and key = ?"),
-    // Every movie an account played and marked by the movie's id, and whether there are more of
-    // them than so many: what `moviesOf` picks many movies' rows from.
-    movieTitles: db.prepare(
-      "select *, substr(key, length('movie:') + 1) as movie from titles where account = ? and series_id is null",
-    ),
+    // Every movie an account played and marked, and whether there are more of them than so many:
+    // what `moviesOf` picks many movies' rows from.
+    movieTitles: db.prepare("select * from titles where account = ? and series_id is null"),
     movieMarks: db.prepare("select movie, mark from marked_movies where account = ?"),
     moreTitles: db.prepare(
       "select 1 from titles where account = ? and series_id is null limit 1 offset ?",
@@ -651,24 +649,28 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     titleRows(rows).map(({ hidden: _hidden, removedAt: _removedAt, ...progress }) => progress);
 
   /**
-   * The rows `account` keeps for `movieIds`, in their order. A few are looked up one by one. The
-   * Watched filter asks about every movie listed, most of them never played: when the account has
-   * no more rows than it is asked about, they are read once and picked from.
+   * The rows `account` keeps for the movies `asked`, in their order. A few are looked up one by
+   * one. The Watched filter asks about every movie listed, most of them never played: when the
+   * account has no more rows than it is asked about, they are read once and picked from by `column`.
    */
   const moviesOf = (
     account: string,
-    movieIds: readonly string[],
-    more: StatementSync,
-    all: StatementSync,
-    one: (id: string) => ReturnType<StatementSync["get"]>,
+    asked: readonly string[],
+    { more, all, one, column }: Record<"more" | "all" | "one", StatementSync> & { column: string },
   ) => {
-    const rows =
-      movieIds.length > 1 && !more.get(account, movieIds.length)
-        ? new Map(all.all(account).map((row) => [row["movie"], row]))
-        : null;
+    const pick = (() => {
+      if (asked.length < 2 || more.get(account, asked.length)) return null;
 
-    return movieIds.flatMap((id) => {
-      const row = rows ? rows.get(id) : one(id);
+      try {
+        return new Map(all.all(account).map((row) => [row[column], row]));
+      } catch {
+        // One row SQLite can't hand over, of any movie, must not take the others with it.
+        return null;
+      }
+    })();
+
+    return asked.flatMap((key) => {
+      const row = pick ? pick.get(key) : one.get(account, key);
 
       return row ? [row] : [];
     });
@@ -679,10 +681,13 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
       ...(filter.seriesIds ?? []).flatMap((id) => statements.seriesTitles.all(account, id)),
       ...moviesOf(
         account,
-        filter.movieIds ?? [],
-        statements.moreTitles,
-        statements.movieTitles,
-        (id) => statements.title.get(account, `movie:${id}`),
+        (filter.movieIds ?? []).map((id) => `movie:${id}`),
+        {
+          more: statements.moreTitles,
+          all: statements.movieTitles,
+          one: statements.title,
+          column: "key",
+        },
       ),
     ]);
 
@@ -721,9 +726,12 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
 
   const filmsOf = (account: string, movieIds: readonly string[]): StoredFilmMark[] =>
     filmMarks(
-      moviesOf(account, movieIds, statements.moreMarks, statements.movieMarks, (id) =>
-        statements.film.get(account, id),
-      ),
+      moviesOf(account, movieIds, {
+        more: statements.moreMarks,
+        all: statements.movieMarks,
+        one: statements.film,
+        column: "movie",
+      }),
     );
 
   /** The keys of the series of `account` that listed one of these versions when last marked. */

@@ -1094,6 +1094,34 @@ describe("how far movies and episodes got", () => {
     ]);
   });
 
+  it("finds each movie by its whole id, also beside a row the database can't hand over", async () => {
+    const app = await viewingApp();
+    await app.connect(0);
+    const viewing = await app.start();
+    const cut = "m1\u0000b";
+    await viewing.played(movie("m1"), 100, 6000);
+    await viewing.played(movie(cut), 200, 6000);
+    await viewing.played(movie("m2"), 300, 6000);
+    const listed = ["m1", cut, ...Array.from({ length: 40 }, (_, at) => `unplayed-${at}`)];
+
+    const found = async () =>
+      (await viewing.progress({ movieIds: listed })).map(({ title, position }) => [
+        title.id,
+        position,
+      ]);
+
+    const both = [
+      ["m1", 100],
+      [cut, 200],
+    ];
+
+    expect(await found()).toEqual(both);
+    app.database((db) =>
+      db.exec("update titles set at = 9223372036854775807 where key = 'movie:m2'"),
+    );
+    expect(await found()).toEqual(both);
+  });
+
   it("fails its calls, and keeps the lists in preferences.json, when the database can't open", async () => {
     const app = await viewingApp();
     await app.writePreferences({ ...settings, favouriteChannelIds: ["f1"] });
