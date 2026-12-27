@@ -236,7 +236,6 @@
   "apps/ios/test/live-together.test.ts": 0.4,
   "apps/ios/test/loading-feedback.test.ts": 1,
   "apps/ios/test/managed-playback.test.ts": 1,
-  "apps/ios/test/measurement-records.test.ts": 0.1,
   "apps/ios/test/media-policy.test.ts": 0.1,
   "apps/ios/test/media-preferences.test.ts": 0.6,
   "apps/ios/test/media-settings.test.ts": 1,

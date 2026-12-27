@@ -1055,7 +1055,7 @@ node scripts/log-scan.ts 'cnry Usr7Kq' 'cnry+Pw@9&Zq' metro.log unified.log
 `src/proof/` runs shared rules on Hermes, and `scripts/proof-server.ts` runs the same cases in
 Node and compares them. Each area in `src/proof/groups/` loads on its own, so a module that fails
 on Hermes fails only its group. It is a development screen, Runtime proof, linked from Connect and
-Settings, so the guide group that fails on purpose never runs at launch. Each run sends one
+Settings, so it runs on demand rather than at launch. Each run sends one
 report; receipts go to `.local/ios-proof/` at the repository's root. A release build leaves the
 proof out: `src/app/proof.tsx` loads it only in development.
 

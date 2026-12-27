@@ -53,7 +53,6 @@ export const groups: readonly {
   { name: "ondemand", load: () => import("./groups/ondemand.ts") },
   { name: "subtitles", load: () => import("./groups/subtitles.ts") },
   { name: "effect", load: () => import("./groups/effect.ts") },
-  { name: "guide", load: () => import("./groups/guide.ts") },
   { name: "fetch", load: () => import("./groups/fetch.ts") },
 ];
 
