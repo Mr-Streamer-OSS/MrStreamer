@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 private final class GuideInflateContext {
@@ -47,26 +48,72 @@ final class GuideOwner {
     guard guideOpaque(generation) else { throw GuideFailure("changed") }
     return try directory(id).appendingPathComponent(generation + (part ? ".part" : ".sqlite"))
   }
-  private func readGeneration(_ id: String) -> GuideGeneration? {
+  private enum GuideRead {
+    case loaded(GuideGeneration)
+    case absent
+    case corrupt
+    case unreadable
+  }
+  private func pathExists(_ url: URL) throws -> Bool {
+    var st = stat()
+    if Darwin.lstat(url.path, &st) == 0 { return true }
+    if errno == ENOENT || errno == ENOTDIR { return false }
+    throw GuideFailure("disk")
+  }
+  private func readGeneration(_ id: String) -> GuideRead {
+    let path: URL
+    do { path = try manifest(id) } catch { return .corrupt }
+    let fd: Int32
+    while true {
+      let opened = Darwin.open(path.path, O_RDONLY)
+      if opened >= 0 { fd = opened; break }
+      if errno == EINTR { continue }
+      if errno == ENOENT || errno == ENOTDIR { return .absent }
+      if errno == EISDIR { return .corrupt }
+      return .unreadable
+    }
+    defer { Darwin.close(fd) }
+    var st = stat()
+    if Darwin.fstat(fd, &st) != 0 { return .unreadable }
+    guard (st.st_mode & S_IFMT) == S_IFREG else { return .corrupt }
+    if st.st_size > 1024 { return .corrupt }
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 1025)
+    while true {
+      let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+      if count == 0 { break }
+      if count < 0 {
+        if errno == EINTR { continue }
+        return .unreadable
+      }
+      if data.count + count > 1024 { return .corrupt }
+      data.append(contentsOf: buffer[0..<count])
+    }
+    guard let generation = try? JSONDecoder().decode(GuideGeneration.self, from: data),
+          guideOpaque(generation.id), generation.fetchedAt.isFinite, generation.until.isFinite else {
+      return .corrupt
+    }
+    guard let db = try? file(id, generation.id) else { return .corrupt }
+    var dbStat = stat()
+    if Darwin.lstat(db.path, &dbStat) != 0 {
+      if errno == ENOENT || errno == ENOTDIR { return .absent }
+      return .unreadable
+    }
+    guard (dbStat.st_mode & S_IFMT) == S_IFREG else { return .corrupt }
+    if dbStat.st_size <= 0 || dbStat.st_size > GuideBudget.database { return .corrupt }
     do {
-      let dir = try directory(id)
-      if FileManager.default.fileExists(atPath: try revocation(id).path) || FileManager.default.fileExists(atPath: dir.appendingPathComponent("revoked").path) { return nil }
-      let path = try manifest(id)
-      let size = try path.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-      if size > 1024 { return nil }
-      let generation = try JSONDecoder().decode(GuideGeneration.self, from: Data(contentsOf: path))
-      guard guideOpaque(generation.id), generation.fetchedAt.isFinite, generation.until.isFinite else { return nil }
-      let db = try file(id, generation.id)
-      let bytes = try db.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-      if bytes <= 0 || bytes > GuideBudget.database { return nil }
       let index = try GuideIndex(db, job: GuideJob(UUID().uuidString, "restore"), disk: disk, create: false)
       try index.integrity()
-      return generation
-    } catch { return nil }
+      return .loaded(generation)
+    } catch let failure as GuideFailure where failure.corrupt {
+      return .corrupt
+    } catch {
+      return .unreadable
+    }
   }
   private func prune(_ id: String, orphans: Bool = false) {
-    guard let dir = try? directory(id), let files = try? guideFiles(dir) else { return }
-    let keep = sources[id]?.generation?.id
+    guard let activation = sources[id], let dir = try? directory(id), let files = try? guideFiles(dir) else { return }
+    let keep = activation.generation?.id
     for path in files {
       if !orphans && path.pathExtension != "sqlite" { continue }
       if path.lastPathComponent == "manifest.json" || path.lastPathComponent == "revoked" || path.lastPathComponent == keep.map({ $0 + ".sqlite" }) || (pins[path] ?? 0) > 0 { continue }
@@ -93,11 +140,26 @@ final class GuideOwner {
     }
     var result = [[String: Any]]()
     for id in allowed {
-      guard let dir = try? directory(id) else { continue }
-      if FileManager.default.fileExists(atPath: dir.appendingPathComponent("revoked").path) || FileManager.default.fileExists(atPath: (try? revocation(id).path) ?? "") {
+      guard let dir = try? directory(id), let marker = try? revocation(id) else { continue }
+      let revoked: Bool
+      do {
+        revoked = try pathExists(marker) || pathExists(dir.appendingPathComponent("revoked"))
+      } catch {
+        result.append(["subscriptionId": id, "error": "unavailable"])
+        continue
+      }
+      if revoked {
         if !forget(id) { continue }
       }
-      let activation = GuideActivation(lease: UUID().uuidString, revision: 0, generation: readGeneration(id))
+      let generation: GuideGeneration?
+      switch readGeneration(id) {
+      case .loaded(let loaded): generation = loaded
+      case .absent, .corrupt: generation = nil
+      case .unreadable:
+        result.append(["subscriptionId": id, "error": "unavailable"])
+        continue
+      }
+      let activation = GuideActivation(lease: UUID().uuidString, revision: 0, generation: generation)
       sources[id] = activation; prune(id, orphans: true)
       result.append(["subscriptionId": id, "activation": activation.payload])
     }
@@ -107,10 +169,21 @@ final class GuideOwner {
     lock.lock(); defer { lock.unlock() }
     let dir = try directory(id)
     let marker = try revocation(id)
-    if restoring || blocked.contains(id) || FileManager.default.fileExists(atPath: marker.path) || FileManager.default.fileExists(atPath: dir.appendingPathComponent("revoked").path) { throw GuideFailure("disk") }
+    if restoring || blocked.contains(id) { throw GuideFailure("disk") }
+    if try pathExists(marker) || pathExists(dir.appendingPathComponent("revoked")) { throw GuideFailure("disk") }
     if let current = sources[id], current.revision == revision { return current.payload }
+    let generation: GuideGeneration?
+    if let existing = sources[id]?.generation {
+      generation = existing
+    } else {
+      switch readGeneration(id) {
+      case .loaded(let loaded): generation = loaded
+      case .absent, .corrupt: generation = nil
+      case .unreadable: throw GuideFailure("disk")
+      }
+    }
     if let current = sources[id] { for job in jobs.values where job.lease == current.lease { cancelLocked(job) } }
-    let activation = GuideActivation(lease: UUID().uuidString, revision: revision, generation: sources[id]?.generation ?? readGeneration(id))
+    let activation = GuideActivation(lease: UUID().uuidString, revision: revision, generation: generation)
     sources[id] = activation
     return activation.payload
   }

@@ -12,7 +12,11 @@ enum GuideBudget {
   static let rows = 250000
   static let channels = 10000
 }
-struct GuideFailure: Error { let code: String; init(_ code: String) { self.code = code } }
+struct GuideFailure: Error {
+  let code: String
+  let corrupt: Bool
+  init(_ code: String, corrupt: Bool = false) { self.code = code; self.corrupt = corrupt }
+}
 struct GuideGeneration: Codable {
   let id: String
   let fetchedAt: Double
