@@ -38,21 +38,50 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
   let video: { pid: number; codec: "h264" | "hevc" } | null = null;
   let pcrPid: number | null = null;
   let lastPcr: number | null = null;
-  /** Whether PCR has wrapped across `2^33 -> 0` and is still in the lower half of the 33-bit clock. */
-  let pcrWrapped = false;
+  /** Number of 33-bit PCR wraparounds observed (mirrors mpegts.js's `timestamp_offset_ / 2^33`). */
+  let pcrEpoch = 0;
   /** Whether a discontinuity indicator arrived while a picture was still being gathered. */
   let pendingDiscontinuity = false;
-  /** The picture being gathered: its raw 33-bit time and payload so far. */
-  let picture: { pts: number; parts: Uint8Array[] } | null = null;
+  /** The picture being gathered: its raw 33-bit time, PCR epoch, and payload so far. */
+  let picture: { pts: number; epoch: number; parts: Uint8Array[] } | null = null;
   /** Last finalized picture's continuous unwrapped 90 kHz PTS, or null before the first picture. */
   let lastPts: number | null = null;
+
   /** Caption packets held for display order, sorted by continuous unwrapped PTS. */
-  const waiting: { pts: number; unwrapped: number; pairs: Uint8Array; seen: number }[] = [];
+  const waiting: {
+    pts: number;
+    unwrapped: number;
+    epoch: number;
+    pairs: Uint8Array;
+    seen: number;
+  }[] = [];
+
   let pictures = 0;
   let counter = 0;
   /** Whether the pictures carry captions, even if only padding so far. */
   let present = false;
   const channels = new Set<number>();
+
+  function ptsEpoch(pts: number): number {
+    if (lastPcr === null) return pcrEpoch;
+
+    if (pts + PTS_WRAP / 2 < lastPcr) return pcrEpoch + 1;
+
+    if (pcrEpoch > 0 && isPreWrap(pts, lastPcr)) return pcrEpoch - 1;
+
+    return pcrEpoch;
+  }
+
+  function openPictureUnwrapped(): number | null {
+    if (!picture) return null;
+
+    if (lastPts === null) return picture.pts;
+    const delta = signedDifference(picture.pts, lastPts);
+
+    if (delta < -MAX_BACKWARD_TICKS || delta > MAX_FORWARD_TICKS) return null;
+
+    return lastPts + delta;
+  }
 
   function flushWaiting(out: Uint8Array[]): void {
     while (waiting.length > 0) out.push(...pesPackets(waiting.shift()!));
@@ -60,7 +89,7 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
 
   function captionPackets(): Uint8Array[] {
     if (!picture) return [];
-    const { pts, parts } = picture;
+    const { pts, epoch, parts } = picture;
     picture = null;
 
     if (!video) return [];
@@ -107,7 +136,7 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
       }
     }
 
-    waiting.push({ pts, unwrapped, pairs, seen: pictures });
+    waiting.push({ pts, unwrapped, epoch, pairs, seen: pictures });
     waiting.sort((a, b) => a.unwrapped - b.unwrapped);
 
     return out;
@@ -117,7 +146,8 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
    * When PCR drops by more than `2^32` (matching mpegts.js's `getPcrBase` wraparound check),
    * flushes already-complete pre-wrap captions from `waiting` before the wrapped PCR packet so
    * downstream demuxers parse them while still in the pre-wrap PCR epoch. Unfinished split
-   * pictures are left open so continuation packets carrying SEI captions are not dropped.
+   * pictures are left open so continuation packets carrying SEI captions are not dropped, and
+   * queued captions later than the open picture wait so B-frame display order is never reversed.
    */
   function pcrWrapCaptions(data: Uint8Array, offset: number, pid: number): Uint8Array[] {
     const pcr = pcrOf(data, offset);
@@ -129,35 +159,65 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
     // field and payload (`adaptation === 3`).
     if (pid !== pcrPid && adaptation !== 3) return [];
     const previous = lastPcr;
-    lastPcr = pcr;
+    const openLimit = openPictureUnwrapped();
+    const out: Uint8Array[] = [];
 
     if (previous !== null && previous - pcr > PTS_WRAP / 2) {
-      const out: Uint8Array[] = [];
-
-      // Emit before setting `pcrWrapped`: these packets precede the wrapped PCR packet, so they
+      // Emit before advancing `pcrEpoch`: these packets precede the wrapped PCR packet, so they
       // still belong to the pre-wrap PCR epoch with their exact original PTS.
-      while (waiting[0] && isPreWrap(waiting[0].pts, pcr)) {
+      while (
+        waiting[0] &&
+        waiting[0].epoch <= pcrEpoch &&
+        isPreWrap(waiting[0].pts, pcr) &&
+        (openLimit === null || waiting[0].unwrapped <= openLimit)
+      ) {
         out.push(...pesPackets(waiting.shift()!));
       }
 
-      pcrWrapped = true;
+      lastPcr = pcr;
+      pcrEpoch++;
 
       return out;
     }
 
-    if (pcr >= PTS_WRAP / 2) pcrWrapped = false;
+    // If PCR jumps above `2^32` while late captions from an earlier PCR epoch are still queued,
+    // flush them before this PCR packet so mpegts.js parses their clamped `0` timestamp before
+    // `last_pcr_base_` rises above `2^32` (which would otherwise wrap `0` forward by +2^33).
+    if (pcr > PTS_WRAP / 2) {
+      while (
+        waiting[0] &&
+        waiting[0].epoch < pcrEpoch &&
+        (openLimit === null || waiting[0].unwrapped <= openLimit)
+      ) {
+        out.push(...pesPackets(waiting.shift()!));
+      }
+    }
 
-    return [];
+    lastPcr = pcr;
+
+    return out;
   }
 
   /**
-   * Emits PES packets for one caption entry. If PCR has already wrapped across `2^33 -> 0` and a
-   * late pre-wrap caption (e.g. a split pre-wrap picture whose continuation packet arrived after
-   * the wrapped PCR) is flushed into the post-wrap epoch, clamp its raw PES PTS to `0` (the wrap
-   * boundary) so mpegts.js does not add `2^33` to a pre-wrap PTS and place it ~26.5 hours ahead.
+   * Emits PES packets for one caption entry. If PCR has already wrapped into a newer epoch,
+   * clamp captions from an earlier epoch to the earliest raw 33-bit PTS in `pcrEpoch` that
+   * mpegts.js will not wrap forward by another `+2^33` (`stamped + 2^32 >= lastPcr`).
    */
-  function pesPackets({ pts, pairs }: { pts: number; pairs: Uint8Array }): Uint8Array[] {
-    const stamped = pcrWrapped && lastPcr !== null && isPreWrap(pts, lastPcr) ? 0 : pts;
+  function pesPackets({
+    pts,
+    epoch,
+    pairs,
+  }: {
+    pts: number;
+    epoch: number;
+    pairs: Uint8Array;
+  }): Uint8Array[] {
+    const stamped =
+      epoch < pcrEpoch
+        ? lastPcr !== null && lastPcr > PTS_WRAP / 2
+          ? lastPcr - PTS_WRAP / 2
+          : 0
+        : pts;
 
     const header = [
       0,
@@ -302,7 +362,7 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
               picture =
                 pts === null || !payload
                   ? null
-                  : { pts, parts: [payload.subarray(pesHeader(payload))] };
+                  : { pts, epoch: ptsEpoch(pts), parts: [payload.subarray(pesHeader(payload))] };
             } else {
               if (picture && payload) picture.parts.push(payload);
 

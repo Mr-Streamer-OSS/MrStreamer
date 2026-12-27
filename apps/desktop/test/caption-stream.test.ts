@@ -1093,4 +1093,80 @@ describe("caption stream 33-bit PTS wrap", () => {
 
     expect(emitted).toEqual([{ pts: 90_000, pair: "OK" }]);
   });
+
+  it("preserves B-frame before P-frame display order when an earlier B-frame is open across PCR wrap", () => {
+    const dedicatedPcrPid = 0x01ff;
+    const copy = createCaptionCopy(() => {});
+    const chunks: Uint8Array[] = [];
+    const push = (chunk: Uint8Array) => chunks.push(copy.push(chunk));
+
+    push(concat([patPacket(), pmtPacket(VIDEO_PID, dedicatedPcrPid)]));
+    push(pcrPacket(dedicatedPcrPid, PTS_WRAP - 3 * FRAME_TICKS));
+    // I-frame at wrap - 9000 ("I0").
+    push(videoPicture(PTS_WRAP - 3 * FRAME_TICKS, { pair: [0x49, 0x30], counter: 0 }));
+    // P-frame at wrap - 3000 ("P2") arrives before the B-frame at wrap - 6000.
+    push(pcrPacket(dedicatedPcrPid, PTS_WRAP - 2 * FRAME_TICKS));
+    push(videoPicture(PTS_WRAP - FRAME_TICKS, { pair: [0x50, 0x32], counter: 1 }));
+    push(pmtPacket(VIDEO_PID, dedicatedPcrPid));
+    // B-frame at wrap - 6000 ("B1") starts (finalizing "P2" into waiting), split without SEI yet.
+    push(videoPicture(PTS_WRAP - 2 * FRAME_TICKS, { es: AUD_NAL, counter: 2 }));
+    // PCR wraps to 0 while the earlier B-frame ("B1") is still open! "P2" must NOT flush ahead of "B1".
+    push(pcrPacket(dedicatedPcrPid, 0));
+    // Continuation packet delivers "B1"'s caption SEI after PCR = 0.
+    push(videoContinuation(captionSei(0x42, 0x31), { counter: 3 }));
+    push(videoPicture(0, { pair: [0x57, 0x30], counter: 4 })); // "W0" at exact wrap
+
+    for (let i = 1; i <= 18; i++) {
+      push(pcrPacket(dedicatedPcrPid, i * FRAME_TICKS));
+      push(videoPicture(i * FRAME_TICKS, { counter: 4 + i }));
+    }
+
+    const demuxed = demuxWithMpegtsEpoch(concat(chunks));
+
+    // "I0" flushes before PCR = 0; "B1" must come BEFORE "P2", and neither may jump +26.5 hours!
+    expect(demuxed.map((entry) => [entry.unwrappedPts, pairText(entry.payload)])).toEqual([
+      [PTS_WRAP - 3 * FRAME_TICKS, "I0"],
+      [PTS_WRAP, "B1"],
+      [PTS_WRAP, "P2"],
+      [PTS_WRAP, "W0"],
+    ]);
+  });
+
+  it("keeps late pre-wrap captions clamped even if PCR jumps high again before they drain", () => {
+    const dedicatedPcrPid = 0x01ff;
+    const copy = createCaptionCopy(() => {});
+    const chunks: Uint8Array[] = [];
+    const push = (chunk: Uint8Array) => chunks.push(copy.push(chunk));
+
+    push(concat([patPacket(), pmtPacket(VIDEO_PID, dedicatedPcrPid)]));
+    push(pcrPacket(dedicatedPcrPid, PTS_WRAP - 3 * FRAME_TICKS));
+    push(videoPicture(PTS_WRAP - 3 * FRAME_TICKS, { pair: [0x49, 0x30], counter: 0 })); // "I0"
+    push(pcrPacket(dedicatedPcrPid, PTS_WRAP - 2 * FRAME_TICKS));
+    push(videoPicture(PTS_WRAP - FRAME_TICKS, { pair: [0x50, 0x32], counter: 1 })); // "P2"
+    push(pmtPacket(VIDEO_PID, dedicatedPcrPid));
+    // Earlier B-frame ("B1") is open across PCR = 0, holding "P2" behind it.
+    push(videoPicture(PTS_WRAP - 2 * FRAME_TICKS, { es: AUD_NAL, counter: 2 }));
+    push(pcrPacket(dedicatedPcrPid, 0));
+    push(videoContinuation(captionSei(0x42, 0x31), { counter: 3 }));
+    push(videoPicture(0, { pair: [0x57, 0x30], counter: 4 })); // finalizes "B1" into waiting
+
+    // Before "B1"/"P2" drain from waiting, PCR jumps high into the upper half (>= 2^32).
+    const highPcr = 14 * 3_600 * 90_000; // 14 hours (> 2^32)
+    push(pcrPacket(dedicatedPcrPid, highPcr));
+
+    for (let i = 1; i <= 18; i++) {
+      push(pcrPacket(dedicatedPcrPid, highPcr + i * FRAME_TICKS));
+      push(videoPicture(i * FRAME_TICKS, { counter: 4 + i }));
+    }
+
+    const demuxed = demuxWithMpegtsEpoch(concat(chunks));
+
+    // "B1" and "P2" must NOT regain the +26.5 h error (2 * PTS_WRAP - ...) after PCR jumps high.
+    expect(demuxed.map((entry) => [entry.unwrappedPts, pairText(entry.payload)])).toEqual([
+      [PTS_WRAP - 3 * FRAME_TICKS, "I0"],
+      [PTS_WRAP, "B1"],
+      [PTS_WRAP, "P2"],
+      [2 * PTS_WRAP, "W0"],
+    ]);
+  });
 });
