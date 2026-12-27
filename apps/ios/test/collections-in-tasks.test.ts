@@ -304,7 +304,6 @@ vi.mock("@mrstreamer/core/metadata/store", () => ({
     return {
       get: (kind: string, id: string) => edges.known?.(kind, id) ?? null,
       name: () => null,
-      searchName: () => "",
       services: () => edges.services,
       expiresAt: (kind: string, id?: string) => edges.expiry?.(kind, id) ?? Infinity,
       searchAliases: () => [],

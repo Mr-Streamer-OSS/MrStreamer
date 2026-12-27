@@ -2,15 +2,6 @@
 // refuses them, which fetch can't. The adapter itself is shared with the iOS app, in core.
 import { connect, isIP, type Socket } from "node:net";
 
-export {
-  bodySize,
-  describeNetworkError,
-  httpsUnavailable,
-  parseLogin,
-  xtreamProvider,
-  type ParsedLogin,
-} from "@mrstreamer/core/xtream";
-
 /**
  * How long an https port gets to accept a connection once its name resolved. A lost first packet
  * is sent again after a second, so this allows for one. Chrome and Firefox wait as long before

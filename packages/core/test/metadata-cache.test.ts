@@ -377,16 +377,16 @@ describe("warmed metadata aliases", () => {
     });
 
     await Promise.resolve();
-    expect(store.searchName("movie", "1")).toContain("translated");
+    expect(store.searchAliases("movie", "1")).toEqual(["Translated", "Original"]);
     now++;
     expect(store.get("movie", "1")).toBeNull();
     expect(store.name("movie", "1", "en")).toBeNull();
-    expect(store.searchName("movie", "1")).toBe("");
+    expect(store.searchAliases("movie", "1")).toEqual([]);
     now -= DAY;
-    expect(store.searchName("movie", "1")).toContain("translated");
+    expect(store.searchAliases("movie", "1")).toEqual(["Translated", "Original"]);
   });
 
-  it("removes cached aliases when a refreshed title becomes missing", async () => {
+  it("removes aliases when a refreshed title becomes missing", async () => {
     vi.useFakeTimers();
 
     const store = metadataStore({
@@ -408,11 +408,11 @@ describe("warmed metadata aliases", () => {
     });
 
     await Promise.resolve();
-    expect(store.searchName("movie", "1")).toBe("obsolete");
+    expect(store.searchAliases("movie", "1")).toEqual(["Obsolete"]);
     store.want([{ kind: "movie", tmdbId: "1", addedAt: 0 }]);
     await finish(store);
     expect(store.status().known).toBe(1);
     expect(store.get("movie", "1")).toBeNull();
-    expect(store.searchName("movie", "1")).toBe("");
+    expect(store.searchAliases("movie", "1")).toEqual([]);
   });
 });

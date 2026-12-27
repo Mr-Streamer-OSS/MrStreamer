@@ -1,6 +1,6 @@
 import type { Json } from "@mrstreamer/contracts/json";
 import { describe, expect, it } from "vitest";
-import { xtreamProvider } from "../src/main/providers/xtream.ts";
+import { xtreamProvider } from "@mrstreamer/core/xtream";
 
 /** A provider whose panel answers every request with `body`. */
 const answering = (body: Json) =>

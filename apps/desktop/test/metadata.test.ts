@@ -967,9 +967,9 @@ describe("when the store tells the UI of metadata", { timeout: 30_000 }, () => {
     const store = open(path, tmdb, seen.onChange, null);
 
     // Searched while the file is still being read: no names yet.
-    expect(store.searchName("movie", "1")).toBe("");
+    expect(store.searchAliases("movie", "1")).toEqual([]);
     await vi.waitFor(() => expect(seen.told).toHaveLength(1));
-    expect(store.searchName("movie", "1")).toContain("title 1");
+    expect(store.searchAliases("movie", "1")).toContain("Title 1");
   });
 
   it("tells nothing of a file that can't be read, isn't there, or holds nothing lists show", async () => {
