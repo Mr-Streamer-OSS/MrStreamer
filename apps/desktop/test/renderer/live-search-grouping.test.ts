@@ -1948,12 +1948,38 @@ describe("what a list search asks the guide again for", () => {
     vi.useRealTimers();
     setFlagsFromString("--expose-gc");
     const collect: () => void = runInNewContext("gc");
+    setFlagsFromString("--no-expose-gc");
 
     await vi.waitFor(() => {
       collect();
       // Not the ids themselves: a failed try would keep them for the next.
       expect(searchedIds.deref() === undefined).toBe(true);
     });
+  });
+
+  it("keeps an answer where its key alone finds it", async () => {
+    const p = await categories();
+    await searched(p, "quiz", ["ITV1"], { "2": laterMatch("Pub Quiz") });
+    const { queryKey } = queries.listSearch({ channels: FIRST }, "quiz", p.asked()[0]!.until);
+    expect(p.client.getQueryData(queryKey)).toMatchObject({ query: "quiz" });
+
+    ipc.hold("guide.searchList");
+    await act(async () => void p.client.invalidateQueries({ queryKey, exact: true }));
+    await ready(() => expect(p.asked()).toHaveLength(2));
+  });
+
+  it("asks up to the end of the new day once midnight passes", async () => {
+    vi.setSystemTime(new Date(2026, 10, 3, 23, 58, 30));
+    const p = await categories();
+    await searched(p, "quiz", ["ITV1"], { "2": laterMatch("Pub Quiz") });
+
+    ipc.always("guide.searchList", found({ "2": laterMatch("Pub Quiz") }));
+    await settled(150_000);
+    // Each minute asks again too, up to the end of the same day.
+    expect([...new Set(p.asked().map(({ until }) => until))]).toEqual([
+      new Date(2026, 10, 4).getTime(),
+      new Date(2026, 10, 5).getTime(),
+    ]);
   });
 
   it("asks a new guide once for the open search, with its rows kept, and for others as they return", async () => {
