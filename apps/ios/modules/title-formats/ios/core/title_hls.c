@@ -290,6 +290,10 @@ static void say(char *detail, size_t size, const char *text) {
   if (detail && size) av_strlcpy(detail, text, size);
 }
 
+static void say_read_error(char *detail, size_t size, int error, const char *fallback) {
+  say(detail, size, error == FLAC_LIMIT ? "Its FLAC sound has too many invalid frames." : fallback);
+}
+
 static int read_packet(void *opaque, uint8_t *buffer, int size) {
   TitleHls *title = opaque;
   if (atomic_load(&title->interrupted)) return AVERROR_EXIT;
@@ -536,24 +540,13 @@ static int packed(const TitleHls *title, const Sound *sound) {
 static size_t box_offset(const uint8_t *data, size_t size, const char *type, int after) {
   size_t at = 0;
   while (at + 8 <= size) {
-    uint64_t length = (uint64_t)data[at] << 24 | (uint64_t)data[at + 1] << 16 |
-                      (uint64_t)data[at + 2] << 8 | data[at + 3];
-    if (length == 1 && at + 16 <= size) {
-      length = 0;
-      for (int i = 0; i < 8; i++) length = length << 8 | data[at + 8 + i];
-    }
+    uint64_t length = AV_RB32(data + at);
+    if (length == 1 && at + 16 <= size) length = AV_RB64(data + at + 8);
     if (length < 8 || at + length > size) return SIZE_MAX;
     if (memcmp(data + at + 4, type, 4) == 0) return after ? at + (size_t)length : at;
     at += (size_t)length;
   }
   return SIZE_MAX;
-}
-
-static void put32(uint8_t *at, uint32_t value) {
-  at[0] = value >> 24;
-  at[1] = value >> 16;
-  at[2] = value >> 8;
-  at[3] = value;
 }
 
 typedef struct Bits {
@@ -898,8 +891,8 @@ static int pack(const Sound *sound, const Packets *packets, Bytes *made) {
   memcpy(x + 20, OWNER, sizeof(OWNER));
   int64_t at = packets->count ? av_rescale(packets->items[0]->pts, 90000, sound->rate) : 0;
   uint64_t clock = (uint64_t)at & ((UINT64_C(1) << 33) - 1);
-  put32(x + 20 + sizeof(OWNER), (uint32_t)(clock >> 32));
-  put32(x + 24 + sizeof(OWNER), (uint32_t)clock);
+  AV_WB32(x + 20 + sizeof(OWNER), (uint32_t)(clock >> 32));
+  AV_WB32(x + 24 + sizeof(OWNER), (uint32_t)clock);
   size_t offset = TAG;
   for (int i = 0; i < packets->count; i++) {
     memcpy(x + offset, packets->items[i]->data, (size_t)packets->items[i]->size);
@@ -2063,9 +2056,7 @@ static TitleHlsResult make(TitleHls *title, int index, Made **out, char *detail,
     title->io->error = 0;
     title->io->eof_reached = 0;
     if ((error = recall_before(title, index)) < 0 || (error = reach(title, index, &title->ahead)) < 0) {
-      say(detail, detail_size, error == FLAC_LIMIT
-          ? "Its FLAC sound has too many invalid frames."
-          : "The file couldn't be read at this point.");
+      say_read_error(detail, detail_size, error, "The file couldn't be read at this point.");
       return failure(title, error);
     }
   }
@@ -2089,9 +2080,7 @@ static TitleHlsResult make(TitleHls *title, int index, Made **out, char *detail,
     if (error == AVERROR_EOF) break;
     if (error < 0) {
       result = failure(title, error);
-      say(detail, detail_size, error == FLAC_LIMIT
-          ? "Its FLAC sound has too many invalid frames."
-          : "The file couldn't be read at this point.");
+      say_read_error(detail, detail_size, error, "The file couldn't be read at this point.");
       goto end;
     }
     Packets *into = NULL;
@@ -2390,9 +2379,7 @@ TitleHlsResult title_hls_open(const TitleHlsSource *source, double start, TitleH
   if ((result = choose(title, detail, detail_size)) != TITLE_HLS_OK) goto fail;
   if ((error = read_lead(title)) < 0) {
     result = failure(title, error);
-    say(detail, detail_size, error == FLAC_LIMIT
-          ? "Its FLAC sound has too many invalid frames."
-          : "The file couldn't be read at its start.");
+    say_read_error(detail, detail_size, error, "The file couldn't be read at its start.");
     goto fail;
   }
   // Matroska reads its index on the first seek.
@@ -2413,9 +2400,7 @@ TitleHlsResult title_hls_open(const TitleHlsSource *source, double start, TitleH
   title->flac_dropped = 0;
   if ((error = sample(title, segment_at(title, title->start))) < 0) {
     result = failure(title, error);
-    say(detail, detail_size, error == FLAC_LIMIT
-          ? "Its FLAC sound has too many invalid frames."
-          : "The file couldn't be read where it starts playing.");
+    say_read_error(detail, detail_size, error, "The file couldn't be read where it starts playing.");
     goto fail;
   }
   if (title->sound_count == 0 && title->flac_dropped) {
@@ -2485,6 +2470,20 @@ static void quoted(AVBPrint *text, const char *value) {
   }
 }
 
+// The number makes the name unique within its group.
+static void track_attributes(AVBPrint *text, const AVStream *st, const char *fallback, int number) {
+  const char *language = language_of(st);
+  const AVDictionaryEntry *name = av_dict_get(st->metadata, "title", NULL, 0);
+  av_bprintf(text, ",NAME=\"");
+  quoted(text, name && *name->value ? name->value : language ? language : fallback);
+  av_bprintf(text, " %d\"", number);
+  if (language) {
+    av_bprintf(text, ",LANGUAGE=\"");
+    quoted(text, language);
+    av_bprintf(text, "\"");
+  }
+}
+
 /**
  * The sound track the master playlist makes the default, which AVPlayer plays when a stream is
  * opened: the file's default, else its first.
@@ -2504,38 +2503,16 @@ static void master(TitleHls *title, AVBPrint *text) {
   int chosen = default_sound(title);
   for (int t = 0; t < title->sound_count; t++) {
     const AVStream *st = title->input->streams[title->sounds[t].stream];
-    const AVDictionaryEntry *language = av_dict_get(st->metadata, "language", NULL, 0);
-    const AVDictionaryEntry *name = av_dict_get(st->metadata, "title", NULL, 0);
-    int known = language && *language->value && strcmp(language->value, "und") != 0;
-    // Names are unique within the group: the track's own, else its language, and its number.
-    av_bprintf(text, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"");
-    if (name && *name->value) quoted(text, name->value);
-    else if (known) quoted(text, language->value);
-    else av_bprintf(text, "Sound");
-    av_bprintf(text, " %d\"", t + 1);
-    if (known) {
-      av_bprintf(text, ",LANGUAGE=\"");
-      quoted(text, language->value);
-      av_bprintf(text, "\"");
-    }
+    av_bprintf(text, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\"");
+    track_attributes(text, st, "Sound", t + 1);
     av_bprintf(text, ",DEFAULT=%s,AUTOSELECT=YES,CHANNELS=\"%d\",URI=\"a%d.m3u8\"\n",
                t == chosen ? "YES" : "NO", st->codecpar->ch_layout.nb_channels, t);
   }
   // The app chooses subtitles itself; none is the default, and forced lines may be autoselected.
   for (int t = 0; t < title->text_count; t++) {
     const AVStream *st = title->input->streams[title->texts[t].stream];
-    const char *language = language_of(st);
-    const AVDictionaryEntry *name = av_dict_get(st->metadata, "title", NULL, 0);
-    av_bprintf(text, "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"");
-    if (name && *name->value) quoted(text, name->value);
-    else if (language) quoted(text, language);
-    else av_bprintf(text, "Subtitles");
-    av_bprintf(text, " %d\"", t + 1);
-    if (language) {
-      av_bprintf(text, ",LANGUAGE=\"");
-      quoted(text, language);
-      av_bprintf(text, "\"");
-    }
+    av_bprintf(text, "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\"");
+    track_attributes(text, st, "Subtitles", t + 1);
     av_bprintf(text, ",DEFAULT=NO,AUTOSELECT=YES,FORCED=%s,URI=\"s%d.m3u8\"\n",
                title->texts[t].forced ? "YES" : "NO", t);
   }
@@ -2654,9 +2631,7 @@ static TitleHlsResult subtitle_segment(TitleHls *title, int track, int index, co
   if (error >= 0) error = av_bprint_finalize(&text, &title->text);
   else av_bprint_finalize(&text, NULL);
   if (error < 0) {
-    say(detail, detail_size, error == FLAC_LIMIT
-          ? "Its FLAC sound has too many invalid frames."
-          : "The file couldn't be read at this point.");
+    say_read_error(detail, detail_size, error, "The file couldn't be read at this point.");
     return failure(title, error);
   }
   *data = (const uint8_t *)title->text;

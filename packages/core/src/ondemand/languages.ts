@@ -6,6 +6,7 @@
 // unless it says otherwise, as "(NL AUDIO)". A mark followed by "SUB" names the subtitles in any
 // language: "(ENG SUB)" is the film's own sound with English subtitles.
 
+import type { Json } from "@mrstreamer/contracts/json";
 import { languageName } from "./tracks.ts";
 import { type PlainKey, t } from "../i18n.ts";
 
@@ -47,6 +48,9 @@ export const TITLE_LANGUAGES = [
 ] as const;
 
 export type TitleLanguage = (typeof TITLE_LANGUAGES)[number]["code"];
+
+export const knownLanguage = (value: Json | undefined) =>
+  TITLE_LANGUAGES.find(({ code }) => code === value)?.code;
 
 /** English until the viewer picks another. */
 export const DEFAULT_TITLE_LANGUAGE: TitleLanguage = "en";

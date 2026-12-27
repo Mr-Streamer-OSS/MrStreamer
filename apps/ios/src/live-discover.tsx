@@ -11,6 +11,7 @@ import { t } from "./i18n/live.ts";
 import { searchPlaces, type Library, type Place } from "./library.ts";
 import { categoryHref, chooseCountry } from "./live-screen.tsx";
 import { Docked, libraryStatus, useDockInset } from "./loading.tsx";
+import { searchStyles } from "./search-styles.ts";
 import { colors, Message, Notice, TextButton } from "./ui.tsx";
 
 // Live's Find countries or categories, pushed on Live's stack: a field that finds countries (the
@@ -261,34 +262,10 @@ function Row({ place }: { place: Place }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#000000" },
   pressed: { opacity: 0.5 },
-  // The field and headings as Search draws them.
-  bar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-  },
-  field: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    minHeight: 40,
-    borderRadius: 10,
-    paddingLeft: 10,
-    backgroundColor: colors.fill,
-  },
-  input: { flex: 1, color: colors.text, fontSize: 17, paddingVertical: 8 },
+  ...searchStyles,
+  bar: { ...searchStyles.bar, paddingHorizontal: 16 },
+  field: { ...searchStyles.field, paddingLeft: 10 },
   clear: { width: 44, height: 40, alignItems: "center", justifyContent: "center" },
-  section: {
-    color: colors.text,
-    fontSize: 20,
-    fontWeight: "700",
-    marginHorizontal: 16,
-    marginTop: 16,
-    marginBottom: 4,
-  },
   row: {
     flexDirection: "row",
     alignItems: "center",

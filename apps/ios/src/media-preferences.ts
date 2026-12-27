@@ -3,7 +3,7 @@ import { type as arkType } from "arktype";
 import type { Json, JsonObject } from "@mrstreamer/contracts/json";
 import { QUALITIES, type LiveChannel, type Quality } from "@mrstreamer/contracts/library";
 import { DEFAULT_LIVE_QUALITY } from "@mrstreamer/contracts/preferences";
-import { TITLE_LANGUAGES, type TitleLanguage } from "@mrstreamer/core/ondemand/languages";
+import { knownLanguage, type TitleLanguage } from "@mrstreamer/core/ondemand/languages";
 import { File, Paths } from "expo-file-system";
 import { writeJson } from "./files.ts";
 import { store, useStore, type Store } from "./store.ts";
@@ -52,9 +52,6 @@ let cached: Store<MediaPreferences> | undefined;
 
 const record = (value: Json | undefined): value is JsonObject =>
   arkType.keywords.object.root.allows(value) && !isCallable(value) && !Array.isArray(value);
-
-const knownLanguage = (value: Json | undefined) =>
-  TITLE_LANGUAGES.find(({ code }) => code === value)?.code;
 
 /** Each subscription's chosen stream per channel, by channel id: what core's chosenVariant reads. */
 type ChannelPicks = Readonly<Record<string, Readonly<Record<string, string>>>>;

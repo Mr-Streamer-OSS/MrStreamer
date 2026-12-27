@@ -2,7 +2,7 @@ import type { AppError } from "@mrstreamer/contracts/errors";
 import { QUALITIES, type Quality } from "@mrstreamer/contracts/library";
 import type { StreamFailure } from "@mrstreamer/contracts/playback";
 import type { FilterFile } from "@mrstreamer/core/ondemand/filters";
-import { TITLE_LANGUAGES, type TitleLanguage } from "@mrstreamer/core/ondemand/languages";
+import { knownLanguage } from "@mrstreamer/core/ondemand/languages";
 import { languageCode } from "@mrstreamer/core/ondemand/tracks";
 import type {
   ObservedAudioTrack,
@@ -253,10 +253,6 @@ export type Remembered =
   | { readonly field: "audio"; readonly value: MediaPolicy["audio"] }
   | { readonly field: "subtitles"; readonly value: MediaPolicy["subtitles"] };
 
-/** The language as a global choice can hold it, if it is one of those offered. */
-const offered = (code: string | null): TitleLanguage | undefined =>
-  TITLE_LANGUAGES.find((language) => language.code === code)?.code;
-
 /**
  * The global policy a confirmed manual pick that changed the selection should become, or null
  * when the accepted policy already expresses it or no global choice can: then the pick holds for
@@ -271,7 +267,7 @@ export function remembered(
   context: TrackContext,
 ): Remembered | null {
   if (picked.kind === "audio") {
-    const language = offered(languageOf(picked.track));
+    const language = knownLanguage(languageOf(picked.track));
 
     if (!language || audioTarget(accepted.audio, context) === language) return null;
 
@@ -285,7 +281,7 @@ export function remembered(
   const language = languageOf(track);
 
   if (!track.forcedOnly) {
-    const listed = offered(language);
+    const listed = knownLanguage(language);
 
     if (!listed || (now.kind === "language" && now.language === listed)) return null;
 
