@@ -1194,6 +1194,36 @@ describe("titles for adults on the watchlist", { timeout: 30_000 }, () => {
     ]);
     expect(await saving.saved("series", AFTER_DARK)).toEqual(adult);
   });
+
+  it("keeps showing the version a title for adults was saved with when another entry turns out to be it", async () => {
+    const { provider, saving } = await connected();
+    await saving.settings.update({ adultTitles: true });
+    const first = await saving.save("series", FORMATS_ENGLISH);
+    expect((await saving.list()).entries).toMatchObject([{ title: { id: FORMATS_ENGLISH } }]);
+    await later();
+
+    // The version in front goes, and the other is listed without its TMDB id: it is saved apart.
+    relist(provider, { series: { [FORMATS_ENGLISH]: null, [FORMATS]: { tmdb: "" } } });
+    await saving.refresh();
+    const apart = await saving.save("series", FORMATS);
+    expect(apart.id).not.toBe(first.id);
+
+    // The one in front comes back marked for adults, then the other does, as the same series.
+    relist(provider, {
+      series: { [FORMATS_ENGLISH]: { adult: true }, [FORMATS]: { tmdb: "" } },
+    });
+    await saving.refresh();
+    expect((await saving.list()).total).toBe(2);
+    relist(provider, {
+      series: { [FORMATS_ENGLISH]: { adult: true }, [FORMATS]: { adult: true } },
+    });
+    await saving.refresh();
+
+    expect((await saving.list()).entries).toMatchObject([
+      { ...first, title: { id: FORMATS_ENGLISH, adult: true } },
+    ]);
+    expect(await saving.saved("series", FORMATS)).toEqual(first);
+  });
 });
 
 describe("the watchlist beside the viewing record", { timeout: 30_000 }, () => {
