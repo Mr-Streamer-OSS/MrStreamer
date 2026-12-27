@@ -1,16 +1,30 @@
 import type { Title, TitleKind, TitleDetails } from "@mrstreamer/contracts/ondemand";
 import type { OnDemandCatalogue, ProviderDetails } from "@mrstreamer/core/provider";
-import { indexCatalogue, kindOf, searchPage } from "@mrstreamer/core/ondemand/catalogue";
+import {
+  indexCatalogue,
+  indexSteps,
+  kindOf,
+  searchPage,
+  type CatalogueSource,
+  type IndexedCatalogue,
+} from "@mrstreamer/core/ondemand/catalogue";
 import {
   collections,
   collectionRows,
+  collectionSort,
+  collectionSteps,
+  rowIds,
+  type Collections,
+  type CollectionSource,
   type ServiceTitles,
 } from "@mrstreamer/core/ondemand/collections";
 import { movieDetails, seriesDetails } from "@mrstreamer/core/ondemand/details";
 import type { TitleAbout, TitleMetadata } from "@mrstreamer/core/metadata/tmdb";
 import type { metadataStore, Wanted } from "@mrstreamer/core/metadata/store";
 import { TMDB_EXPIRE_MS } from "@mrstreamer/core/metadata/policy";
+import type { Steps } from "@mrstreamer/core/steps";
 import { store } from "../platform/store.ts";
+import { inTasks } from "../platform/tasks.ts";
 
 export interface LibrarySource {
   readonly id: string;
@@ -59,6 +73,47 @@ export interface DetailState {
   readonly metadataFailed: boolean;
 }
 
+/** A kind's collections, and the metadata revision they were made with. */
+interface Made {
+  readonly revision: number;
+  readonly value: Collections;
+}
+
+/** What screens read, changed as one: the index, the lists it was made of and its collections. */
+interface Shown {
+  readonly lists: readonly CatalogueSource[];
+  readonly index: IndexedCatalogue;
+  readonly movie: Made;
+  readonly series: Made;
+}
+
+const sameLists = (a: readonly CatalogueSource[], b: readonly CatalogueSource[]) =>
+  a.length === b.length &&
+  a.every(
+    (each, at) =>
+      each.subscriptionId === b[at]?.subscriptionId && each.catalogue === b[at].catalogue,
+  );
+
+/** Collections with every list a tab or Home opens on already sorted, each in a step of its own. */
+function* openedSteps(source: CollectionSource): Steps<Collections> {
+  const made = yield* collectionSteps(source);
+
+  for (const id of ["all", "4k", "popular"] as const) {
+    yield;
+    made.list(id, collectionSort(id));
+  }
+
+  for (const id of new Set([...rowIds(made, "for-you", null), ...rowIds(made, "new", null)])) {
+    yield;
+    made.list(id);
+  }
+
+  yield;
+  made.genres();
+
+  return made;
+}
+
 export function libraryModel(options: {
   sources(): readonly LibrarySource[];
   language(): string;
@@ -81,52 +136,16 @@ export function libraryModel(options: {
   let generation = 0;
   let metadataTimer: ReturnType<typeof setTimeout> | undefined;
 
-  let indexed: ReturnType<typeof indexCatalogue> | undefined;
-  let indexedLists: readonly { subscriptionId: string; catalogue: OnDemandCatalogue }[] = [];
-
-  function catalogue() {
-    const language = options.language();
-
-    const lists = options.sources().flatMap((s) => {
+  const listed = (): CatalogueSource[] =>
+    options.sources().flatMap((s) => {
       const catalogue = kept.get(s.id);
 
       return catalogue ? [{ subscriptionId: s.id, catalogue }] : [];
     });
 
-    if (
-      !indexed ||
-      indexed.language !== language ||
-      lists.length !== indexedLists.length ||
-      lists.some(
-        (s, i) =>
-          s.subscriptionId !== indexedLists[i]?.subscriptionId ||
-          s.catalogue !== indexedLists[i]?.catalogue,
-      )
-    ) {
-      indexed = indexCatalogue(lists, language);
-      indexedLists = lists;
-    }
+  const revision = () => options.metadata?.revision() ?? 0;
 
-    return indexed;
-  }
-
-  const madeCache = new Map<
-    TitleKind,
-    {
-      index: ReturnType<typeof indexCatalogue>;
-      revision: number;
-      value: ReturnType<typeof collections>;
-    }
-  >();
-
-  function made(kind: TitleKind) {
-    const index = catalogue();
-    const revision = options.metadata?.revision() ?? 0;
-    const cached = madeCache.get(kind);
-
-    if (cached?.index === index && cached.revision === revision && cached.value.validAt(now()))
-      return cached.value;
-    const language = options.language();
+  function sourceFor(index: IndexedCatalogue, kind: TitleKind): CollectionSource {
     const facts = options.metadata?.facts;
     const tmdbKind = kind === "movie" ? "movie" : "tv";
     let lastId: string | undefined;
@@ -144,10 +163,10 @@ export function libraryModel(options: {
       return at;
     };
 
-    const value = collections({
+    return {
       kind,
       titles: kindOf(index, kind).titles,
-      language,
+      language: index.language,
       metadata: (id): TitleMetadata | null => {
         if (!facts) return null;
 
@@ -160,29 +179,122 @@ export function libraryModel(options: {
 
         if (facts.expiresAt && id === lastId && lastExpiry === Infinity) return null;
 
-        return facts.name(tmdbKind, id, language);
+        return facts.name(tmdbKind, id, index.language);
       },
       services: facts?.services(tmdbKind) ?? ([] satisfies readonly ServiceTitles[]),
       expiresAt: expiryOf,
       now: now(),
+    };
+  }
+
+  /** What shows of no lists at all, which takes no work. */
+  function nothing(): Shown {
+    const index = indexCatalogue([], options.language());
+
+    const none = (kind: TitleKind): Made => ({
+      revision: revision(),
+      value: collections(sourceFor(index, kind)),
     });
 
-    madeCache.set(kind, { index, revision, value });
+    return { lists: [], index, movie: none("movie"), series: none("series") };
+  }
 
-    return value;
+  let shown = nothing();
+  let working: Promise<void> | null = null;
+  let disposed = false;
+
+  /** How the refresh ended whose lists are being worked out, told once they show. */
+  let ended: Pick<ListState, "loading" | "failures" | "needsLogin"> | null = null;
+
+  /** Whether these are still the lists the sources have, and the viewer's language. */
+  const stands = (lists: readonly CatalogueSource[], language: string) =>
+    language === options.language() && sameLists(lists, listed());
+
+  const holds = (made: Made) => made.revision === revision() && made.value.validAt(now());
+
+  const current = () =>
+    stands(shown.lists, shown.index.language) && holds(shown.movie) && holds(shown.series);
+
+  /** `kind`'s collections of `index`: those that show while they hold, else made again. */
+  async function make(index: IndexedCatalogue, kind: TitleKind, wanted: () => boolean) {
+    const before = shown.index === index ? shown[kind] : null;
+
+    if (before && holds(before)) return before;
+    const read = revision();
+
+    // The first collections of new lists are finished whatever metadata arrives meanwhile, so
+    // answers that keep coming can't hold the titles back; the next read has them made again.
+    const value = await inTasks(
+      openedSteps(sourceFor(index, kind)),
+      () => wanted() && (!before || read === revision()),
+    );
+
+    return value && { revision: read, value };
+  }
+
+  /** What the lists show now. Work on what was replaced meanwhile stops, and starts over. */
+  async function workOut(): Promise<Shown | null> {
+    while (!disposed) {
+      const lists = listed();
+      const language = options.language();
+
+      if (lists.length === 0) return nothing();
+      const wanted = () => !disposed && stands(lists, language);
+
+      const index = stands(shown.lists, shown.index.language)
+        ? shown.index
+        : await inTasks(indexSteps(lists, language), wanted);
+
+      const movie = index && (await make(index, "movie", wanted));
+      const series = movie && (await make(index, "series", wanted));
+
+      if (movie && series && wanted()) return { lists, index, movie, series };
+    }
+
+    return null;
+  }
+
+  function publish() {
+    const end = ended;
+    ended = null;
+    state.set((s) => ({ ...s, ...end, revision: s.revision + 1 }));
+  }
+
+  /** Brings what shows up to date in tasks: one piece of work at a time, whoever asks. */
+  function settle(): Promise<void> {
+    working ??= (async () => {
+      let next: Shown | null;
+
+      try {
+        next = await workOut();
+      } finally {
+        // Before anyone is told: a listener that finds this out of date already starts another.
+        working = null;
+      }
+
+      if (!next) return;
+      shown = next;
+      publish();
+    })();
+
+    return working;
+  }
+
+  /**
+   * What the lists show, never worked out while a screen draws: what showed before stays until
+   * the newer is ready. A removed source's titles don't: nothing shows until the rest are ready.
+   */
+  function showing(): Shown {
+    if (!current()) void settle();
+    const ids = new Set(options.sources().map((s) => s.id));
+
+    return shown.lists.every((each) => ids.has(each.subscriptionId)) ? shown : nothing();
   }
 
   /** Sends non-adult listed titles with TMDB ids to the metadata port, newest first. */
   function syncMetadata() {
     if (!options.metadata?.want) return;
-
-    if (kept.size === 0) {
-      options.metadata.want([], options.language());
-
-      return;
-    }
-
-    const index = catalogue();
+    const index = indexCatalogue(listed(), options.language());
     const wanted: Wanted[] = [];
 
     for (const kind of ["movie", "series"] as const) {
@@ -197,11 +309,15 @@ export function libraryModel(options: {
     options.metadata.want(wanted, options.language());
   }
 
+  const catalogue = () => showing().index;
+  const made = (kind: TitleKind) => showing()[kind].value;
+
   return {
     state,
     metadata: options.metadata,
     syncMetadata,
     dispose() {
+      disposed = true;
       generation += 1;
 
       if (metadataTimer !== undefined) {
@@ -224,6 +340,7 @@ export function libraryModel(options: {
         metadataTimer = undefined;
       }
 
+      ended = null;
       state.set((s) => ({ ...s, loading: true }));
       const active = options.sources();
       let removed = false;
@@ -252,22 +369,24 @@ export function libraryModel(options: {
         }),
       );
 
-      if (run === generation) {
-        state.set((s) => ({
-          loading: false,
-          failures: results.filter((s): s is string => s !== null),
-          needsLogin: active.filter((s) => s.needsLogin).map((s) => s.label),
-          revision: s.revision + 1,
-        }));
+      if (run !== generation) return;
+      ended = {
+        loading: false,
+        failures: results.filter((s): s is string => s !== null),
+        needsLogin: active.filter((s) => s.needsLogin).map((s) => s.label),
+      };
 
-        if (options.metadata?.want) {
-          // Defer metadata demand until after the lists' render pass completes.
-          metadataTimer = setTimeout(() => {
-            metadataTimer = undefined;
+      // Loading ends with the lists ready to show, not with the work of them still to come.
+      if (current()) publish();
+      else await settle();
 
-            if (run === generation) syncMetadata();
-          }, 0);
-        }
+      if (run === generation && options.metadata?.want) {
+        // Defer metadata demand until after the lists' render pass completes.
+        metadataTimer = setTimeout(() => {
+          metadataTimer = undefined;
+
+          if (run === generation) syncMetadata();
+        }, 0);
       }
     },
     /** The browse tabs that have titles, in their order. */
@@ -280,7 +399,8 @@ export function libraryModel(options: {
           ["new", collectionRows(c, "new", null).length > 0],
           ["genres", c.genres().length > 0],
           ["services", c.services().length > 0],
-          ["4k", c.size("4k") > 0],
+          // The list the tab opens on, which is sorted already.
+          ["4k", c.list("4k", collectionSort("4k")).length > 0],
           ["all", c.size("all") > 0],
         ] as const
       ).flatMap(([tab, shown]) => (shown ? [tab] : []));

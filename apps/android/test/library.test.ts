@@ -1,11 +1,12 @@
 import type { Json } from "@mrstreamer/contracts/json";
 import type { Decode, FileRead } from "@mrstreamer/contracts/persisted-file";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { indexCatalogue } from "@mrstreamer/core/ondemand/catalogue";
 import { collections } from "@mrstreamer/core/ondemand/collections";
-import type { ProviderTitle } from "@mrstreamer/core/provider";
+import type { OnDemandCatalogue, ProviderTitle } from "@mrstreamer/core/provider";
 import { browseCollection } from "../src/library/browse.ts";
+import { libraryModel, type LibrarySource } from "../src/library/model.ts";
 import { chosenVersion, versionMemory } from "../src/library/versions.ts";
 import { about, fixture } from "./library-fixture.ts";
 
@@ -69,6 +70,331 @@ function versions() {
 
   return { made, title: index.movies.titles[0]! };
 }
+
+/** A provider's lists of `count` films, each with an English and a Dutch version. */
+function films(prefix: string, count: number): OnDemandCatalogue {
+  const row = (at: number, language: string): ProviderTitle => ({
+    id: `${prefix}-${at}-${language}`,
+    name: `${prefix} ${at} (${language.toUpperCase()})`,
+    tmdbId: `${prefix}-${at}`,
+    posterUrl: null,
+    backdropUrl: null,
+    adult: false,
+    rating: 8,
+    addedAt: 1,
+    releaseDate: null,
+    categoryIds: [],
+    container: "mp4",
+  });
+
+  return {
+    movies: Array.from({ length: count }, (_, at) => [row(at, "en"), row(at, "nl")]).flat(),
+    series: [],
+    movieCategories: [],
+    seriesCategories: [],
+  };
+}
+
+const listing = (id: string, catalogue: () => Promise<OnDemandCatalogue>): LibrarySource => ({
+  id,
+  label: id,
+  catalogue,
+  details: async () => {
+    throw new Error("Not asked");
+  },
+});
+
+/** Has every slice of work take a task of its own, however fast this machine is. */
+function slowly() {
+  let at = 0;
+
+  return vi.spyOn(Date, "now").mockImplementation(() => (at += 1000));
+}
+
+const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+describe("Android library lists worked out in tasks", () => {
+  it("keeps the last lists while newer ones are worked out between other tasks", async () => {
+    const clock = slowly();
+
+    try {
+      let lists = films("Old", 500);
+      const source = listing("a", async () => lists);
+      const model = libraryModel({ sources: () => [source], language: () => "en", now: () => 9 });
+
+      const names = () =>
+        new Set(
+          model
+            .made("movie")
+            .list("all", "title")
+            .map((t) => t.title),
+        );
+
+      await model.refresh();
+      const old = names();
+      expect(old.size).toBe(500);
+      lists = films("New", 600);
+      const done = model.refresh();
+      let turns = 0;
+
+      while (model.state.get().loading) {
+        expect(names()).toEqual(old);
+        await turn();
+        turns++;
+      }
+
+      // 600 films are at least six slices to index and as many to rank.
+      expect(turns).toBeGreaterThan(12);
+      expect(names().size).toBe(600);
+      expect(names().has("New 0")).toBe(true);
+      await done;
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("stops for a newer language and never shows the older one's titles", async () => {
+    const clock = slowly();
+
+    try {
+      let language = "en";
+      let reads = 0;
+      const source = listing("a", async () => films("Film", 1000));
+
+      const model = libraryModel({
+        sources: () => [source],
+        language: () => language,
+        now: () => 9,
+        metadata: {
+          revision: () => 0,
+          subscribe: () => () => {},
+          about: async () => null,
+          facts: {
+            get: () => {
+              if (++reads === 150) language = "nl";
+
+              return null;
+            },
+            name: () => null,
+            services: () => [],
+          },
+        },
+      });
+
+      const opened: (string | undefined)[] = [];
+      model.state.subscribe(() => opened.push(model.made("movie").list("all")[0]?.id));
+      await model.refresh();
+      expect(reads).toBeLessThan(1300);
+      expect(opened.filter(Boolean)).toEqual(["Film-0-nl"]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("stops for newer metadata, keeping the last collections until the newest are ready", async () => {
+    const clock = slowly();
+
+    try {
+      let revision = 0;
+      let reads = 0;
+      const source = listing("a", async () => films("Film", 1000));
+
+      const model = libraryModel({
+        sources: () => [source],
+        language: () => "en",
+        now: () => 9,
+        metadata: {
+          revision: () => revision,
+          subscribe: () => () => {},
+          about: async () => null,
+          facts: {
+            get: () => {
+              reads++;
+
+              if (revision === 1 && reads === 1150) revision = 2;
+
+              return {
+                genres: [[18], [35], [27]][revision] ?? [],
+                language: "en",
+                popularity: 1,
+                rating: 8,
+                votes: 200,
+                collection: null,
+                backdrop: null,
+              };
+            },
+            name: () => null,
+            services: () => [],
+          },
+        },
+      });
+
+      const genres = () =>
+        model
+          .made("movie")
+          .genres()
+          .map((genre) => genre.name);
+
+      await model.refresh();
+      expect(genres()).toEqual(["Drama"]);
+      const seen = new Set<string>();
+      revision = 1;
+
+      while (!seen.has("Horror")) {
+        for (const genre of genres()) seen.add(genre);
+        await turn();
+      }
+
+      expect([...seen]).toEqual(["Drama", "Horror"]);
+      expect(reads).toBeLessThan(2300);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("shows new lists although metadata keeps arriving while they are ranked", async () => {
+    const clock = slowly();
+
+    try {
+      let revision = 0;
+      const source = listing("a", async () => films("Film", 300));
+
+      const model = libraryModel({
+        sources: () => [source],
+        language: () => "en",
+        now: () => 9,
+        metadata: {
+          revision: () => revision,
+          subscribe: () => () => {},
+          about: async () => null,
+          facts: {
+            get: () => {
+              revision++;
+
+              return null;
+            },
+            name: () => null,
+            services: () => [],
+          },
+        },
+      });
+
+      await model.refresh();
+      expect(model.made("movie").size("all")).toBe(300);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("stops working once the library is replaced", async () => {
+    const clock = slowly();
+
+    try {
+      let reads = 0;
+      const source = listing("a", async () => films("Film", 1000));
+
+      const model = libraryModel({
+        sources: () => [source],
+        language: () => "en",
+        now: () => 9,
+        metadata: {
+          revision: () => 0,
+          subscribe: () => () => {},
+          about: async () => null,
+          facts: {
+            get: () => {
+              if (++reads === 150) model.dispose();
+
+              return null;
+            },
+            name: () => null,
+            services: () => [],
+          },
+        },
+      });
+
+      await model.refresh();
+      expect(reads).toBeLessThan(300);
+      expect(model.made("movie").size("all")).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("makes collections again without metadata that has expired", async () => {
+    let now = 9;
+    const expires = 1000;
+    const source = listing("a", async () => films("Film", 5));
+
+    const model = libraryModel({
+      sources: () => [source],
+      language: () => "en",
+      now: () => now,
+      metadata: {
+        revision: () => 0,
+        subscribe: () => () => {},
+        about: async () => null,
+        facts: {
+          get: () =>
+            now < expires
+              ? {
+                  genres: [18],
+                  language: "en",
+                  popularity: 1,
+                  rating: 8,
+                  votes: 200,
+                  collection: null,
+                  backdrop: null,
+                }
+              : null,
+          name: () => null,
+          services: () => [],
+          expiresAt: () => (now < expires ? expires : Infinity),
+        },
+      },
+    });
+
+    await model.refresh();
+    expect(model.tabs("movie")).toContain("genres");
+    now = expires;
+    await vi.waitFor(() => expect(model.tabs("movie")).not.toContain("genres"));
+    expect(model.made("movie").size("all")).toBe(5);
+  });
+
+  it("drops a removed source's titles at once and brings back the others'", async () => {
+    let active = [
+      listing("gone", async () => films("Gone", 200)),
+      listing("stays", async () => films("Stays", 200)),
+    ];
+
+    const model = libraryModel({ sources: () => active, language: () => "en" });
+    await model.refresh();
+    expect(model.made("movie").size("all")).toBe(400);
+    const title = model.made("movie").list("all")[0]!;
+    active = active.slice(1);
+    expect(model.made("movie").size("all")).toBe(0);
+    expect(model.title("movie", title.key)).toBeUndefined();
+    expect(model.search("movie", "Gone").total).toBe(0);
+    await vi.waitFor(() => expect(model.made("movie").size("all")).toBe(200));
+    expect(model.search("movie", "Stays").total).toBe(200);
+  });
+
+  it("shows one provider's titles to a reader while another still loads", async () => {
+    let answer!: (lists: OnDemandCatalogue) => void;
+    const slow = new Promise<OnDemandCatalogue>((resolve) => (answer = resolve));
+
+    const active = [listing("quick", async () => films("Quick", 200)), listing("slow", () => slow)];
+
+    const model = libraryModel({ sources: () => active, language: () => "en" });
+    const done = model.refresh();
+    await vi.waitFor(() => expect(model.made("movie").size("all")).toBe(200));
+    expect(model.state.get().loading).toBe(true);
+    answer(films("Slow", 100));
+    await done;
+    expect(model.made("movie").size("all")).toBe(300);
+    expect(model.state.get().loading).toBe(false);
+  });
+});
 
 describe("Android library public behavior", () => {
   it("pages searches, preserves stale lists on failure, retries, and removes revoked sources", async () => {
@@ -299,12 +625,15 @@ it("reuses collection metadata across searches until its revision or language ch
 
   expect(reads).toBe(first);
   revision++;
-  model.made("movie").list("all");
-  expect(reads).toBeGreaterThan(first);
-  const revised = reads;
+  await vi.waitFor(() => {
+    model.made("movie").list("all");
+    expect(reads).toBe(first * 2);
+  });
   language = "nl";
-  model.made("movie").list("all");
-  expect(reads).toBeGreaterThan(revised);
+  await vi.waitFor(() => {
+    model.made("movie").list("all");
+    expect(reads).toBe(first * 3);
+  });
 });
 
 it("ignores unknown preference values without blocking valid choices or erasing them", () => {
@@ -349,10 +678,10 @@ it("expires rolling New collections as the clock advances", async () => {
   await model.refresh();
   expect(model.made("movie").list("new-week")).toHaveLength(43);
   now += 8 * 86400000;
-  expect(model.made("movie").list("new-week")).toHaveLength(0);
+  await vi.waitFor(() => expect(model.made("movie").list("new-week")).toHaveLength(0));
   expect(model.made("movie").list("new-month")).toHaveLength(43);
   now += 31 * 86400000;
-  expect(model.made("movie").list("new-month")).toHaveLength(0);
+  await vi.waitFor(() => expect(model.made("movie").list("new-month")).toHaveLength(0));
 });
 
 it("lets two open details calls finish with their provider and TMDB facts", async () => {

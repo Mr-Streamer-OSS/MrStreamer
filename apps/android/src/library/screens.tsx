@@ -330,9 +330,10 @@ export function BrowseScreen({
     }
   }, [pushed, params.tab, visible.length, resolvedTab, tab]);
   const id = pushed ? collectionId(params.collection) : tab === "4k" ? "4k" : "all";
-  const result = browseCollection(made, id, choices);
   const destination = destinationIn(useSegments());
   const collectionTab = pushed || tab === "all" || tab === "4k";
+  // The other tabs list rows, not a collection to filter and count.
+  const result = collectionTab ? browseCollection(made, id, choices) : null;
 
   const change = (next: BrowseChoices) =>
     router.setParams({ sort: next.sort ?? "", filters: JSON.stringify(next.filters) });
@@ -347,7 +348,7 @@ export function BrowseScreen({
     ? (made.name(id) ?? t("Collection"))
     : t(kind === "movie" ? "Movies" : "Series");
 
-  const summary = {
+  const summary = result && {
     count: t(kind === "movie" ? "{shown} of {count} movies" : "{shown} of {count} series", {
       shown: result.titles.length,
       count: result.total,
@@ -357,7 +358,7 @@ export function BrowseScreen({
     onPress: () => setSheet(true),
   };
 
-  const counted = collectionTab && result.total > 0;
+  const counted = result && result.total > 0 ? summary : null;
 
   const open = (title: Title, requested = false) => {
     const listed = model.title(title.kind, title.key) ?? title;
@@ -375,7 +376,7 @@ export function BrowseScreen({
 
   const body = !made.size("all") ? (
     <ListRecovery model={model} empty={t("Nothing here.")} />
-  ) : collectionTab ? (
+  ) : result ? (
     result.titles.length ? (
       <PosterGrid
         titles={result.titles}
@@ -468,13 +469,13 @@ export function BrowseScreen({
           selected={tab}
           onSelect={(value) => router.setParams({ tab: value })}
           inset={rail ? 12 : 4}
-          trailing={rail && counted ? <CountSummary {...summary} /> : undefined}
+          trailing={rail && counted ? <CountSummary {...counted} /> : undefined}
         />
       ) : null}
-      {counted && (pushed || !rail) ? <CountRow inset={inset} {...summary} /> : null}
+      {counted && (pushed || !rail) ? <CountRow inset={inset} {...counted} /> : null}
       {body}
       <StaleStatus model={model} />
-      {collectionTab ? (
+      {result && summary ? (
         <FilterSheet
           kind={kind}
           visible={sheet}
@@ -1239,9 +1240,12 @@ export function DetailsScreen({ model: injected }: { model?: LibraryModel }) {
     if (title && !example) versions.read();
   }, [versions, title?.key, example]);
 
+  // While the lists load, a title they still have can be missing until they are worked out again.
+  const settled = title !== undefined || !list.loading;
+
   useEffect(() => {
-    if (failedSave && !failedSaveValid) setFailedSave(null);
-  }, [failedSave, failedSaveValid]);
+    if (failedSave && !failedSaveValid && settled) setFailedSave(null);
+  }, [failedSave, failedSaveValid, settled]);
 
   const version = title
     ? chosenVersion(title, {

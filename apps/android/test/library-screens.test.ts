@@ -158,6 +158,16 @@ function press(container: ReturnType<typeof show>, label: string) {
   act(() => button.click());
 }
 
+/** Lets work done in tasks go on until the screen shows it. */
+const until = (check: () => void) =>
+  vi.waitFor(
+    async () => {
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+      check();
+    },
+    { timeout: 5000, interval: 1 },
+  );
+
 afterEach(() => {
   act(() => root?.unmount());
   window.document.body.innerHTML = "";
@@ -226,7 +236,7 @@ it("renders Search pages and stale-list recovery from the real model", async () 
   await act(async () => {
     press(shown, "Retry");
   });
-  expect(shown.textContent).not.toContain("Showing the last list.");
+  await until(() => expect(shown.textContent).not.toContain("Showing the last list."));
 });
 
 it("shows seasons and translated copy, and only exposes actions while their owner handles them", async () => {
@@ -770,7 +780,7 @@ it("rerenders collections when the metadata port publishes new facts", async () 
   const shown = show(createElement(BrowseScreen, { kind: "movie", model }));
   expect(shown.textContent).not.toContain("New service");
   act(() => signal.set(1));
-  expect(shown.textContent).toContain("New service");
+  await until(() => expect(shown.textContent).toContain("New service"));
 });
 
 it.each([false, true])(
@@ -1013,7 +1023,7 @@ it("recovers an empty failed list with Try again and opens Settings for lost log
   expect(shown.textContent).toContain("Couldn't load movies and series");
   f.fail(false);
   await act(async () => press(shown, "Try again"));
-  expect(shown.textContent).toContain("Movie 0");
+  await until(() => expect(shown.textContent).toContain("Movie 0"));
   expect(shown.textContent).not.toContain("Couldn't load movies and series");
 
   const model = libraryModel({
@@ -1084,16 +1094,14 @@ it("replaces and removes metadata on mounted runtime details", async () => {
     await act(async () => {
       setLibraryMetadata(port(second));
     });
-    await act(async () => {});
+    await until(() => expect(shown.textContent).toContain("Second port facts"));
     expect(shown.textContent).not.toContain("First port facts");
-    expect(shown.textContent).toContain("Second port facts");
     expect(second).toHaveBeenCalled();
     await act(async () => {
       setLibraryMetadata(undefined);
     });
-    await act(async () => {});
+    await until(() => expect(shown.textContent).toContain("Provider story"));
     expect(shown.textContent).not.toContain("Second port facts");
-    expect(shown.textContent).toContain("Provider story");
     expect(first).toHaveBeenCalledTimes(reads);
     const later = second.mock.calls.length;
     await act(async () => {

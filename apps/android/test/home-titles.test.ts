@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { OnDemandCatalogue, ProviderTitle } from "@mrstreamer/core/provider";
 import type { Sources } from "../src/connect/sources.ts";
 import { homeModel, watchlistRows } from "../src/home/model.ts";
@@ -207,11 +207,11 @@ it("follows new lists, a removed movie, another language and newer metadata", as
   });
 
   f.speak("nl");
-  expect(shown().opens).toEqual(["8", "9"]);
+  await vi.waitFor(() => expect(shown().opens).toEqual(["8", "9"]));
 
   name = "De lantaarn";
   revision++;
-  expect(shown().watchlist).toEqual(["De lantaarn", "Harbour"]);
+  await vi.waitFor(() => expect(shown().watchlist).toEqual(["De lantaarn", "Harbour"]));
 
   f.lists["one"] = [listed("9", "Harbour Lights")];
   await f.refresh();
