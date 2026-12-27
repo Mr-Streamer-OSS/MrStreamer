@@ -7,10 +7,16 @@ import { archiveAddress } from "@mrstreamer/core/playlist/catchup";
 import {
   importPlaylist,
   inspectPlaylist,
+  playlistDetails,
   type ImportedPlaylist,
 } from "@mrstreamer/core/playlist/import";
 import type { PlaylistMapping } from "@mrstreamer/contracts/playlist";
-import { m3uReader, type PlaylistEntry } from "@mrstreamer/core/playlist/m3u";
+import {
+  m3uReader,
+  waitForPlaylist,
+  type PlaylistEntry,
+  type PlaylistReading,
+} from "@mrstreamer/core/playlist/m3u";
 import {
   providerFetch,
   type Provider,
@@ -53,12 +59,9 @@ const tooManyEntries = () =>
     detail: t("Playlist exceeds the {count} entry mapping limit.", { count: MAPPING_ENTRIES }),
   });
 
-/** A playlist download shared by every call waiting on it; `stop` ends it once none are left. */
-interface Reading {
+/** A shared download, and whether it only inspects the playlist for Settings. */
+interface Reading extends PlaylistReading<PlaylistRead> {
   readonly inspecting: boolean;
-  readonly stop: AbortController;
-  readonly promise: Promise<PlaylistRead>;
-  waiting: number;
 }
 
 interface PlaylistRead {
@@ -154,26 +157,10 @@ export function playlistProvider(account: PlaylistAccount, options: ProviderOpti
     });
   }
 
-  /** Waits for `read` until `signal` aborts, stopping it when no other call is left waiting. */
-  function wait(read: Reading, signal: AbortSignal | undefined): Promise<PlaylistRead> {
-    read.waiting++;
-
-    if (!signal) return read.promise;
-
-    return new Promise((resolve, reject) => {
-      const leave = () => {
-        reject(signal.reason);
-
-        if (--read.waiting > 0) return;
-
-        if (reading === read) reading = null;
-        read.stop.abort();
-      };
-
-      signal.addEventListener("abort", leave, { once: true });
-      read.promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", leave));
+  const wait = (read: Reading, signal: AbortSignal | undefined) =>
+    waitForPlaylist(read, signal, () => {
+      if (reading === read) reading = null;
     });
-  }
 
   /**
    * The playlist, read again, until `signal` gives up waiting. Calls while a read runs share it,
@@ -410,24 +397,11 @@ export function playlistProvider(account: PlaylistAccount, options: ProviderOpti
     },
 
     async movieDetails(id, signal) {
-      const imported = (last ?? (await fresh(signal))).snapshot;
-      const details = imported.details.get(id);
-
-      if (!details || !imported.catalogue.movies.some((each) => each.id === id)) {
-        throw new AppFailure({ kind: "title-not-found", titleId: id });
-      }
-
-      return details;
+      return playlistDetails((last ?? (await fresh(signal))).snapshot, "movies", id);
     },
 
     async seriesDetails(id, signal) {
-      const imported = (last ?? (await fresh(signal))).snapshot;
-      const details = imported.details.get(id);
-
-      if (!details || !imported.catalogue.series.some((each) => each.id === id))
-        throw new AppFailure({ kind: "title-not-found", titleId: id });
-
-      return details;
+      return playlistDetails((last ?? (await fresh(signal))).snapshot, "series", id);
     },
 
     async titleFile(kind, id, _container, signal) {

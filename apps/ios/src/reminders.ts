@@ -4,10 +4,10 @@ import { lazy } from "@mrstreamer/contracts/lazy";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { onLanguageChange } from "@mrstreamer/core/i18n";
 import {
+  foundAs,
   relisted,
   sameReminder,
   seen,
-  type FoundChannel,
   type KeptReminder,
 } from "@mrstreamer/core/reminders/rules";
 import { type } from "arktype";
@@ -160,14 +160,6 @@ function stored(): readonly KeptReminder[] {
     reason: now.kind === "foreign" ? "newer" : "unreadable",
   });
 }
-
-/** A channel as a reminder knows it: every stream id, its own first. */
-const foundAs = (channel: Channel): FoundChannel => ({
-  id: channel.id,
-  streams: [...new Set([channel.id, ...channel.variants.map((variant) => variant.id)])],
-  name: channel.title,
-  adult: channel.adult === true,
-});
 
 /**
  * `reminder`'s channel as Live lists it now, by the first of its streams listed: null where its

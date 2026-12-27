@@ -7,6 +7,7 @@
 // only shown and compared, never used to find it: another programme at that start makes it
 // changed, none makes it gone, and a programme of that title elsewhere is never followed.
 import type { Programme } from "@mrstreamer/contracts/guide";
+import type { LiveChannel } from "@mrstreamer/contracts/library";
 import type { ReminderStatus } from "@mrstreamer/contracts/reminders";
 
 /** A reminder as the main process keeps it. */
@@ -47,6 +48,16 @@ export interface FoundChannel {
   readonly name: string;
   readonly adult: boolean;
 }
+
+/** A channel of the lists as a reminder knows it. */
+export const foundAs = (
+  channel: Pick<LiveChannel, "id" | "variants" | "title" | "adult">,
+): FoundChannel => ({
+  id: channel.id,
+  streams: [...new Set([channel.id, ...channel.variants.map((variant) => variant.id)])],
+  name: channel.title,
+  adult: channel.adult === true,
+});
 
 /** Whether `a` and `b` remind of one programme: of one subscription, a channel, at one start. */
 export function sameReminder(

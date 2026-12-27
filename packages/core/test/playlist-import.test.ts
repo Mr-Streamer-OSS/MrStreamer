@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { importPlaylist, mapPlaylistGroup, playlistGroupId } from "../src/playlist/import.ts";
+import {
+  importPlaylist,
+  mapPlaylistGroup,
+  playlistDetails,
+  playlistGroupId,
+} from "../src/playlist/import.ts";
 import { m3uReader } from "../src/playlist/m3u.ts";
 
 function entries(text: string) {
@@ -451,4 +456,37 @@ it("bounds and strips links from a mapped Live entry's fallback name", () => {
   expect(imported.live.channels[0]!.name).not.toContain("https://");
   expect(imported.live.channels[0]!.id).not.toContain("https://");
   expect(imported.live.channels[0]!.name.length).toBeLessThanOrEqual(512);
+});
+
+describe("a playlist title's details", () => {
+  const snapshot = importPlaylist(
+    entries(
+      "#EXTGRP:Films\n#EXTINF:-1,Film\nhttps://example.test/film.mp4\n#EXTGRP:Shows\n#EXTINF:-1,Show S01E01\nhttps://example.test/episode.mp4",
+    ),
+    mapPlaylistGroup(mapping, [], playlistGroupId("Shows"), "series"),
+  );
+
+  const movie = snapshot.catalogue.movies[0]!.id;
+  const series = snapshot.catalogue.series[0]!.id;
+
+  it("come from the list it is in", () => {
+    expect(playlistDetails(snapshot, "movies", movie).originalName).toBe("Film");
+    expect(playlistDetails(snapshot, "series", series).episodes).toHaveLength(1);
+  });
+
+  it.each([
+    ["movies", series],
+    ["series", movie],
+    ["movies", "missing"],
+  ] as const)("aren't found in %s when it isn't listed there", (list, id) => {
+    expect(() => playlistDetails(snapshot, list, id)).toThrow(
+      expect.objectContaining({ error: { kind: "title-not-found", titleId: id } }),
+    );
+  });
+
+  it("aren't found when a listed title has none", () => {
+    expect(() => playlistDetails({ ...snapshot, details: new Map() }, "movies", movie)).toThrow(
+      expect.objectContaining({ error: { kind: "title-not-found", titleId: movie } }),
+    );
+  });
 });
