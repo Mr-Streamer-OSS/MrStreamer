@@ -4,30 +4,12 @@
 // when it goes. Browsing and playback never wait for a download: lookups answer from the guides
 // there are, and empty until there is one.
 //
-// A subscription's channels read its guides in order: its own, its provider's or the one its
-// playlist names, then each source in the viewer's order (programmes.ts). The first guide with
-// programmes for a channel now supplies that whole channel, for every read, past and future
-// alike, unless the viewer mapped it by hand to a guide channel of one of them. A source applies to every subscription, and is downloaded and
-// indexed once for all of them.
+// A source applies to every subscription, and is downloaded and indexed once for all of them.
+// While a new guide downloads and indexes in the background, the one in use keeps answering: it
+// is replaced only once the new one is whole.
 //
-// A download runs in the background in two steps, both told in the status as they go: the
-// document is saved as it arrives, then indexed in a worker thread into a file of its own. The
-// guide in use keeps answering throughout. The new one replaces it only once it is whole, in one
-// write of what the store keeps. Each index keeps ended programmes for the archive window
-// (`GUIDE_ARCHIVE_MS`), and the next download of the same source brings along the past that its
-// document no longer lists. Searches read the indexes in a worker of their own (`GuideSearcher`),
-// stopped with their subscription; what the main process reads itself, a schedule or a grid's
-// stretch, it reads no further than asked, and a list's channels in slices (`slicer`).
-//
-// Two rules keep the files whole. Every file of a guide has holders (files.ts): the guide loaded
-// from it, a read under way, a build reading the past from it, a use that opened one, the
-// download or build writing it, and what is kept naming it. A file goes only once nothing holds
-// it, a stopped build lets go of what it held only once its worker has ended, and a download
-// lets go of what it wrote however it ends, once it handed that on. And whatever decides which
-// guide is current, what is set for it and which files are kept, runs in a turn (`turn`): a
-// subscription's own, or the one turn of the sources' list, one at a time, to its end once begun,
-// checking there whether it still applies. The sweep of what a run before left runs in those
-// turns too. A subscription's turn may wait for the sources' turn, never the other way.
+// files.ts says who holds each file and when it goes, and `turn` how changes take turns: a
+// subscription's turn may wait for the sources' turn, never the other way.
 //
 // Channels are asked for with the subscription they belong to, and answers name them the same
 // way (`ownedKey`): a guide id means something only within the subscription whose catalogue
@@ -46,33 +28,19 @@
 // service doesn't ask again on its own until the app starts again. Only a refresh the viewer asks
 // for does. Until a subscription has answered, whether it has a guide of its own is unknown.
 //
-// Releases before 0.0.13 kept the XMLTV documents themselves, and a subscription could take an
-// XMLTV address of the viewer's own in place of its own guide. The first time a subscription's
-// guide is read, such an address moves to the sources: its download is copied there and named,
-// the same address of several subscriptions becoming one source that reads the newest of their
-// downloads (`movedFrom`), and the address and the mappings made against it name that source. A
-// move only adds: each subscription keeps the address and its file, unread, until the source's
-// first download of its own, which lets go of them; a mapping to a guide channel only an older
-// download listed waits for that download. Such a source downloads at the next refresh, the one
-// the app asks for after its start too, whatever the age of what it has, once what it brought is
-// indexed. An address that couldn't move this run is read where it is, and moves at the next
-// start.
+// Releases before 0.0.13 let a subscription take an XMLTV address in place of its own guide.
+// `adoptLegacy` moves it to the sources; one that couldn't move this run is read where it is,
+// and moves at the next start.
 //
 // A record of the guides that is there but can't be read, or a file that can't be looked at,
 // keeps everything for the rest of the run: nothing is swept or let go of. The sweep of what a
 // run before left runs once each run, after every record was read.
 //
-// The app supplies the ports: the subscriptions and their downloads, each catalogue's channels,
-// a store for the documents and for what is set, the workers that index and search, and the
-// addresses' keychain and network. Downloads run in the service's scope, so `forget`, removing a
-// source and shutdown stop them. One a subscription asked for before `forget` doesn't start, and
-// one begun under a login that changed since stops, so a removal waits for no download, however
-// long its server or its indexing takes. Whatever work finishes late changes nothing: not after
-// its subscription went, not under a login that changed since, and not once its source was
-// removed. Each write is checked for that in its turn, so one that waited can't bring back what
-// was removed meanwhile. A mapping reads the channels and the guides in that turn too, so it is
-// made for none that either stopped listing while it waited. One guide failing leaves every other
-// as it is.
+// Downloads run in the service's scope, so `forget`, removing a source and shutdown stop them,
+// and a removal waits for no download. Whatever work finishes late changes nothing: not after its
+// subscription went, not under a login that changed since, and not once its source was removed.
+// Each write is checked for that in its turn, so one that waited can't bring back what was
+// removed meanwhile. One guide failing leaves every other as it is.
 import { randomUUID } from "node:crypto";
 import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
 import {
@@ -798,14 +766,7 @@ function make() {
     const revisionOf = ({ id, revision }: GuideSubscription) => `${revision}.${generationOf(id)}`;
 
     /** Makes `next` a subscription's own guide, or none, and lets go of the one before. */
-    const setLoaded = (id: string, next: Loaded | null) => {
-      const before = loaded.get(id);
-
-      if (next) loaded.set(id, next);
-      else loaded.delete(id);
-
-      if (before && before !== next) before.release();
-    };
+    const setLoaded = (id: string, next: Loaded | null) => swap(loaded, id, next);
 
     /**
      * Claims the files `named` names in `folder`, and lets go of those `held` holds that it no
@@ -865,16 +826,7 @@ function make() {
 
         if (known?.key === key) return known;
 
-        if (forgotten.has(id)) {
-          return {
-            key,
-            mappings: {},
-            own: null,
-            legacy: null,
-            readable: true,
-            queries: [],
-          } satisfies Settings;
-        }
+        if (forgotten.has(id)) return nothingSet(key);
 
         const unreadable = Symbol("unreadable");
 
@@ -896,12 +848,9 @@ function make() {
 
         if (stored === unreadable || own === unreadable) {
           const read: Settings = {
-            key,
-            mappings: {},
+            ...nothingSet(key),
             own: own === unreadable ? null : own,
-            legacy: null,
             readable: false,
-            queries: [],
           };
 
           keep(subscription, read);
@@ -962,14 +911,7 @@ function make() {
     /** Each subscription's guide of an address that couldn't move this run, read where it is. */
     const pending = new Map<string, Loaded>();
 
-    const setPending = (id: string, next: Loaded | null) => {
-      const before = pending.get(id);
-
-      if (next) pending.set(id, next);
-      else pending.delete(id);
-
-      if (before && before !== next) before.release();
-    };
+    const setPending = (id: string, next: Loaded | null) => swap(pending, id, next);
 
     /**
      * Reads the download of an address a release before set where it is, for a subscription
@@ -985,10 +927,7 @@ function make() {
         if (document.kind === "index") {
           const reader = yield* Effect.promise(() => files.open(subscription.store, document.file));
 
-          if (reader) {
-            const { index, release } = reader;
-            setPending(id, { fetchedAt: document.fetchedAt, file: document.file, index, release });
-          }
+          if (reader) setPending(id, loadedOf(document, reader));
 
           return;
         }
@@ -1090,12 +1029,7 @@ function make() {
             adopt: () => {
               adopted.add(reader);
 
-              return {
-                fetchedAt: document.fetchedAt,
-                file: document.file,
-                index: reader.index,
-                release: reader.release,
-              };
+              return loadedOf(document, reader);
             },
           });
         },
@@ -1174,13 +1108,7 @@ function make() {
           return null;
         }
 
-        const guide: Loaded = {
-          fetchedAt: document.fetchedAt,
-          file: document.file,
-          index: reader.index,
-          release: reader.release,
-        };
-
+        const guide = loadedOf(document, reader);
         loaded.set(id, guide);
 
         return guide;
@@ -1693,12 +1621,7 @@ function make() {
     };
 
     /** Makes `next` the open download of its file, letting go of one open before. */
-    const setCacheLoaded = (next: Loaded) => {
-      const before = cacheLoaded.get(next.file);
-      cacheLoaded.set(next.file, next);
-
-      if (before && before !== next) before.release();
-    };
+    const setCacheLoaded = (next: Loaded) => swap(cacheLoaded, next.file, next);
 
     /**
      * Reads the sources and opens their addresses, and claims the files they name. Sources that
@@ -2093,12 +2016,7 @@ function make() {
           continue;
         }
 
-        setCacheLoaded({
-          fetchedAt: document.fetchedAt,
-          file: document.file,
-          index: reader.index,
-          release: reader.release,
-        });
+        setCacheLoaded(loadedOf(document, reader));
       }
     });
 
@@ -2256,7 +2174,7 @@ function make() {
         // One a move brought downloads straight away: until then it reads one download only.
         const fresh = each.document && each.movedFrom === null;
 
-        if (fresh && now - (each.document?.fetchedAt ?? 0) < MAX_AGE_MS) continue;
+        if (fresh && now - each.document.fetchedAt < MAX_AGE_MS) continue;
 
         if (job) {
           // How it ends shows in the status.
@@ -2268,15 +2186,13 @@ function make() {
           yield* startJob(key, "download", each.identity, (report) => downloadSource(each, report));
         }
       }
-    });
+    }).pipe(Effect.catchDefect((defect) => Effect.logWarning("[guide] refresh failed", defect)));
 
     // Checks now and then; the app asks for the first downloads itself, after its own start.
     // Each guide's check stands alone: one that fails holds no other back.
     yield* Effect.forkScoped(
       Effect.gen(function* () {
-        yield* staleSources.pipe(
-          Effect.catchDefect((defect) => Effect.logWarning("[guide] refresh failed", defect)),
-        );
+        yield* staleSources;
         yield* Effect.forEach(
           yield* source.saved,
           (subscription) =>
@@ -2733,7 +2649,11 @@ function make() {
         const jumped = now < since || now - since > CLOCK_JUMP_MS;
 
         if (jumped || (next !== null && next <= now)) yield* published;
-      }),
+      }).pipe(
+        Effect.catchDefect((defect) =>
+          Effect.logWarning("[guide] checking the time failed", defect),
+        ),
+      ),
     );
 
     // From the first lookup on, each minute.
@@ -2742,11 +2662,7 @@ function make() {
         yield* Effect.promise(() => asked.promise);
 
         for (;;) {
-          yield* checkTime.pipe(
-            Effect.catchDefect((defect) =>
-              Effect.logWarning("[guide] checking the time failed", defect),
-            ),
-          );
+          yield* checkTime;
           yield* Effect.sleep(CHECK_TIME_EVERY_MS);
         }
       }),
@@ -2774,15 +2690,12 @@ function make() {
      * What subscription `id`'s guide `source` reads, set as `now`: its own guide, a source's
      * downloads, or those of an address that couldn't move this run.
      */
-    const guidesOfSource = (id: string, now: Settings, source: string): readonly Loaded[] => {
-      const found =
-        source === OWN_GUIDE
-          ? [loaded.get(id)]
-          : source === LEGACY
-            ? [now.legacy?.source === null ? pending.get(id) : undefined]
-            : [openOf((sourceList ?? []).find((each) => each.id === source))];
+    const guidesOfSource = (id: string, now: Settings, source: string): Loaded | undefined => {
+      if (source === OWN_GUIDE) return loaded.get(id);
 
-      return found.filter((each) => each !== undefined);
+      if (source === LEGACY) return now.legacy?.source === null ? pending.get(id) : undefined;
+
+      return openOf((sourceList ?? []).find((each) => each.id === source));
     };
 
     /** The source `id` names, or `changed` once it was removed. */
@@ -2956,9 +2869,7 @@ function make() {
           const subscription = yield* savedOr(subscriptionId);
           const started = generationOf(subscription.id);
           // The sources' downloads run on their own, shared by every subscription.
-          yield* staleSources.pipe(
-            Effect.catchDefect((defect) => Effect.logWarning("[guide] refresh failed", defect)),
-          );
+          yield* staleSources;
           yield* staleOf(subscription, started);
         }),
 
@@ -3169,13 +3080,9 @@ function make() {
                 }
 
                 // Only a channel a guide of the subscription lists, by its exact id.
-                const lists = guidesOfSource(id, was, named.source).some((guide) =>
-                  guide.index.channels.has(named.guideId),
-                );
+                const guide = guidesOfSource(id, was, named.source);
 
-                if (!lists) {
-                  return yield* changed;
-                }
+                if (!guide?.index.channels.has(named.guideId)) return yield* changed;
               }
 
               /** Whether a mapping is this channel's, under whichever of its streams' ids it was made. */
@@ -3296,13 +3203,32 @@ function make() {
           );
         }),
       changes: Stream.fromPubSub(updates),
-      checkTime: checkTime.pipe(
-        Effect.catchDefect((defect) =>
-          Effect.logWarning("[guide] checking the time failed", defect),
-        ),
-      ),
+      checkTime,
     };
   });
+}
+
+/** Makes `next` the guide at `key`, or none, and lets go of the one before. */
+function swap(map: Map<string, Loaded>, key: string, next: Loaded | null): void {
+  const before = map.get(key);
+
+  if (next) map.set(key, next);
+  else map.delete(key);
+
+  if (before !== next) before?.release();
+}
+
+/** The guide `document` names, read by `reader`, whose claim it takes over. */
+function loadedOf(
+  { fetchedAt, file }: Omit<GuideDocument, "kind">,
+  { index, release }: Reader,
+): Loaded {
+  return { fetchedAt, file, index, release };
+}
+
+/** The settings of an account with nothing set and no guide kept. */
+function nothingSet(key: string): Settings {
+  return { key, mappings: {}, own: null, legacy: null, readable: true, queries: [] };
 }
 
 function needsSecret(subscription: GuideSubscription): Failed {
