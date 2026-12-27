@@ -456,14 +456,14 @@ export function titlePlan(
     if (sound.codec === "aac") args.push("-bsf:a", "aac_adtstoasc");
   } else if (sound) args.push(...AAC_STEREO_ARGUMENTS);
   args.push(
-    // Shift both tracks by one shared offset so `tfdt` keeps their real relative start times under
-    // `frag_discont` while staying non-negative and bounded near 0. Without `frag_discont`, ffmpeg
-    // resets each track's `tfdt` to 0 and records start skew in leading empty `moov/elst` edits
-    // (`media_time = -1`), which Chromium MSE ignores; under `frag_discont`, ffmpeg keeps only a
-    // single positive `media_time` edit for B-frame reorder delay, which Chromium applies (do not
-    // add `-use_editlist 0`). Scoped to this MP4 output so the `-copyts` subtitle and `framecrc`
-    // outputs keep the file's original clock.
-    ...["-avoid_negative_ts", "make_zero"],
+    // Keep both tracks on one shared non-negative timeline so `tfdt` preserves their real relative
+    // start times under `frag_discont` without shifting positive clocks or underflowing negative
+    // priming DTS. Without `frag_discont`, ffmpeg resets each track's `tfdt` to 0 and records
+    // start skew in leading empty `moov/elst` edits (`media_time = -1`), which Chromium MSE
+    // ignores; under `frag_discont`, ffmpeg keeps only a single positive `media_time` edit for
+    // B-frame reorder delay, which Chromium applies (do not add `-use_editlist 0`). Scoped to this
+    // MP4 output so the `-copyts` subtitle and `framecrc` outputs keep the file's original clock.
+    ...["-avoid_negative_ts", "make_non_negative"],
     // delay_moov waits for the first packets before describing the tracks, which copied AC-3 and
     // E-AC-3 need.
     ...[
