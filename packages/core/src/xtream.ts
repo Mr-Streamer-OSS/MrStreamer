@@ -260,10 +260,12 @@ export function xtreamProvider(account: XtreamAccount, options: XtreamOptions): 
     map: (row: Type<R>["infer"]) => A[],
   ) =>
     request(params, CATALOGUE_TIMEOUT_MS, signal, async (response) => {
-      const text = await response.text();
+      let text = await response.text();
 
       function* reading(): Steps<A[]> {
         const body = options.inTasks ? yield* parseSteps(text) : (JSON.parse(text) as Json);
+        // Tens of megabytes, which the rows are mapped without.
+        text = "";
 
         if (isRejectedLogin(body)) throw new AppFailure({ kind: "invalid-login" });
 

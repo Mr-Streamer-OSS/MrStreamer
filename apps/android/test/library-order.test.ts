@@ -192,6 +192,18 @@ it("asks once for the latest of several refreshes begun while the channels were 
   expect(waiting()).toBe(0);
 });
 
+it("waits for nothing when the library is replaced as its refresh begins", async () => {
+  const { model, waiting } = await launch({ home: never });
+  const { setLibraryMetadata } = await import("../src/library/runtime.ts");
+  const stop = model.state.subscribe(() => setLibraryMetadata(undefined));
+  void model.refresh();
+  stop();
+  await answered();
+  // The library's own listener is gone too.
+  expect(waiting()).toBe(-1);
+  expect(asked).toEqual([]);
+});
+
 it("asks for nothing once the library it was for is replaced", async () => {
   const channels = held();
   const { waiting } = await launch({ home: channels.live });

@@ -29,8 +29,8 @@ describe("Xtream live streams", () => {
 });
 
 describe("Xtream lists read a piece at a time", () => {
-  /** What the apps with one JS thread do, without pausing between steps. */
-  function paced(answer: string) {
+  /** What the apps with one JS thread do, telling `paused` of each pause between steps. */
+  function paced(answer: string, paused = () => {}) {
     const provider = xtreamProvider(account, {
       userAgent: "fixture",
       fetch: async (input) => {
@@ -43,6 +43,7 @@ describe("Xtream lists read a piece at a time", () => {
           const next = steps.next();
 
           if (next.done) return next.value;
+          paused();
         }
       },
     });
@@ -66,6 +67,14 @@ describe("Xtream lists read a piece at a time", () => {
     ["plain rows", JSON.stringify(list((at) => `News ${at}`))],
     ["names that look like the end of a row", JSON.stringify(list(() => 'A},{"stream_id":1},{B'))],
     [
+      "such a name after many plain rows",
+      JSON.stringify([
+        ...list(String).slice(0, 600),
+        ...list(() => `${"A".repeat(300_000)}},{B`).slice(0, 2),
+        ...list(String),
+      ]),
+    ],
+    [
       "rows holding lists of their own",
       JSON.stringify(list(String, { tags: [{ a: plot }, { b: plot }] })),
     ],
@@ -78,15 +87,21 @@ describe("Xtream lists read a piece at a time", () => {
     expect(read).toEqual(await whole(answer).liveCatalogue());
   });
 
-  it("parses a long list in pieces, never most of it at once", async () => {
+  it("pauses between the pieces of a long list, never parsing most of it in one step", async () => {
     const answer = JSON.stringify(list((at) => `News ${at}`));
     const parse = vi.spyOn(JSON, "parse");
+    const steps: number[] = [];
+
+    const step = () => {
+      steps.push(parse.mock.calls.reduce((length, [text]) => length + text.length, 0));
+      parse.mockClear();
+    };
 
     try {
-      await paced(answer).liveCatalogue();
-      const longest = Math.max(...parse.mock.calls.map(([text]) => text.length));
-      expect(answer.length).toBeGreaterThan(2_000_000);
-      expect(longest).toBeLessThan(300_000);
+      await paced(answer, step).liveCatalogue();
+      step();
+      expect(steps.reduce((all, length) => all + length, 0)).toBeGreaterThan(2_000_000);
+      expect(Math.max(...steps)).toBeLessThan(300_000);
     } finally {
       parse.mockRestore();
     }

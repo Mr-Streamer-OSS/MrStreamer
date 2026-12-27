@@ -19,6 +19,8 @@ const opened = store(false);
  */
 function channelsFirst(id: string, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+
     const loading = () => {
       const state = sources.state.get();
 
