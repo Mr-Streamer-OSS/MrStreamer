@@ -1022,42 +1022,33 @@ function make(deps: PlaybackDeps) {
     };
 
     /**
-     * Captures that read one of the channel's live streams now, under the login it has: what
-     * playing them would read too, asking the provider nothing more. `channel` is the channel's
-     * own id, as the library lists it.
+     * Captures that read one of the resolved live streams now, under `source`'s login: what
+     * playing `streams` would read too, asking the provider nothing more.
      */
-    const readingOf = (
+    const joiningOf = (
       channel: OwnedId,
-      variants: readonly string[],
+      source: Source,
+      streams: readonly (Awaited<ReturnType<Provider["liveStream"]>> & { readonly id: string })[],
       repair: boolean,
-      failed: ReadonlySet<string>,
-    ) =>
-      Effect.gen(function* () {
-        if (!captures) return [];
-        const source = yield* subscriptions.sourceOf(channel.subscriptionId);
+    ): readonly string[] => {
+      const format = streams[0]?.format;
 
-        const streams = yield* Effect.forEach(variants, (id) =>
-          Effect.promise(async () => ({
-            id,
-            stream: await source.provider.liveStream(id).catch(() => null),
-          })),
+      if (!captures || !format || !shareable(format, repair)) return [];
+
+      return streams.flatMap((stream) => {
+        if (stream.format !== format) return [];
+
+        const key = streamKey(
+          channel.subscriptionId,
+          source.revision,
+          channel.id,
+          stream.id,
+          stream,
         );
 
-        // The session plays the format of the first stream it tries, as `liveSession` orders
-        // them, recently failed ones last, and only streams of that format.
-        const format = streams
-          .flatMap(({ stream }) => stream ?? [])
-          .toSorted((a, b) => Number(failed.has(a.url)) - Number(failed.has(b.url)))[0]?.format;
-
-        if (!format || !shareable(format, repair)) return [];
-
-        return streams.flatMap(({ id, stream }) => {
-          if (stream?.format !== format) return [];
-          const key = streamKey(channel.subscriptionId, source.revision, channel.id, id, stream);
-
-          return key !== null && captures.reading(key) ? [key] : [];
-        });
+        return key !== null && captures.reading(key) ? [key] : [];
       });
+    };
 
     /**
      * Fails unless `source` is still saved with the login it had: what was looked up under a
@@ -4233,10 +4224,13 @@ function make(deps: PlaybackDeps) {
         readonly savedAudio?: TrackChoice | null;
         readonly turn?: number | undefined;
         readonly owner?: ActiveProfile | undefined;
-        /** A capture of the channel the session will read, as `readingOf` found. */
-        readonly joining?: string;
-        /** Snapshot of recently failed upstream URLs shared with `readingOf`. */
-        readonly failed?: ReadonlySet<string>;
+        /** Admits the resolved stream snapshot before closing any active session. */
+        readonly before?: (
+          source: Source,
+          streams: readonly (Awaited<ReturnType<Provider["liveStream"]>> & {
+            readonly id: string;
+          })[],
+        ) => Effect.Effect<string | undefined, Failed>;
       },
       receiver: ReceiverTarget | null,
       pane?: {
@@ -4257,10 +4251,10 @@ function make(deps: PlaybackDeps) {
 
         const source = yield* subscriptions.sourceOf(channel.subscriptionId);
 
-        if (!pane) yield* closeAll;
+        if (!pane && !options.before) yield* closeAll;
 
-        if (!options.failed) pruneFailed();
-        const failed = options.failed ?? new Set(failedAt.keys());
+        pruneFailed();
+        const failed = new Set(failedAt.keys());
         const archive = options.archive ?? null;
 
         /** A stream of the channel: live, or its recording of `window`, with where that starts. */
@@ -4305,10 +4299,16 @@ function make(deps: PlaybackDeps) {
           (a, b) => Number(failed.has(a.url)) - Number(failed.has(b.url)),
         );
 
-        const joining = pane ? yield* pane.before(source, streams) : options.joining;
+        const joining = pane
+          ? yield* pane.before(source, streams)
+          : options.before
+            ? yield* options.before(source, streams)
+            : undefined;
 
-        if (pane) yield* whileSaved(source);
+        if (pane || options.before) yield* whileSaved(source);
         yield* standing;
+
+        if (!pane && options.before) yield* closeAll;
 
         const format = streams[0]?.format ?? "mpegts";
         // A recording starts where its streams' addresses say, the same moment for each.
@@ -5250,24 +5250,13 @@ function make(deps: PlaybackDeps) {
                   before: (source, streams) =>
                     Effect.gen(function* () {
                       yield* whileSaved(source);
-                      const format = streams[0]?.format;
 
-                      const joining =
-                        !captures || !format || !shareable(format, options.repair ?? false)
-                          ? []
-                          : streams.flatMap((stream) => {
-                              if (stream.format !== format) return [];
-
-                              const key = streamKey(
-                                admittedChannel.subscriptionId,
-                                source.revision,
-                                admittedChannel.id,
-                                stream.id,
-                                stream,
-                              );
-
-                              return key !== null && captures.reading(key) ? [key] : [];
-                            });
+                      const joining = joiningOf(
+                        admittedChannel,
+                        source,
+                        streams,
+                        options.repair ?? false,
+                      );
 
                       const saved = yield* subscriptions.list;
 
@@ -5391,24 +5380,22 @@ function make(deps: PlaybackDeps) {
               });
             }
 
-            pruneFailed();
-            const failed = new Set(failedAt.keys());
-
-            const joining = options.archive
-              ? []
-              : yield* readingOf(
-                  channel,
-                  options.variants?.length ? options.variants : [channel.id],
-                  options.repair ?? false,
-                  failed,
-                );
-
-            yield* coordination.reclaim(channel.subscriptionId, joining);
-
             const session = yield* liveSession(
               channel,
               decoders,
-              { ...options, ...(joining[0] && { joining: joining[0] }), failed },
+              {
+                ...options,
+                before: (source, streams) =>
+                  Effect.gen(function* () {
+                    const joining = options.archive
+                      ? []
+                      : joiningOf(channel, source, streams, options.repair ?? false);
+
+                    yield* coordination.reclaim(channel.subscriptionId, joining);
+
+                    return joining[0];
+                  }),
+              },
               null,
             );
 

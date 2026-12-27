@@ -1091,6 +1091,8 @@ async function start(): Promise<void> {
               return;
             }
 
+            if (change.kind === "unlocked") return;
+
             const { owner } = change;
 
             if (!owner || !unlockedFor(owner)) return;

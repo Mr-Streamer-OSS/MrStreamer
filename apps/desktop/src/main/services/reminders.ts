@@ -58,7 +58,7 @@ import {
   type RemindersFile,
 } from "../platform/reminders-file.ts";
 import { Library } from "./library.ts";
-import { AdmittedKids } from "./profile-policy.ts";
+import { AdmittedKids, allowsApproval } from "./profile-policy.ts";
 import { ProfileSessions } from "./profiles.ts";
 import { AdmittedSettings, admittedSettings, Settings } from "./preferences.ts";
 import { Subscriptions } from "./subscription.ts";
@@ -143,6 +143,10 @@ export class Reminders extends Context.Service<
 /** What the system said of a notice, handled in its turn. */
 type NoticeEvent = { readonly kind: keyof NoticeEvents; readonly id: string };
 
+type ViewerState = "admitted" | "standalone" | "unavailable";
+
+type AdultPolicy = "shown" | "hidden" | "unknown";
+
 function make(deps: RemindersDeps) {
   return Effect.gen(function* () {
     const subscriptions = yield* Subscriptions;
@@ -153,19 +157,21 @@ function make(deps: RemindersDeps) {
 
     // Standalone reminder runtimes predate profiles. The assembled desktop always supplies sessions.
     // A viewer whose policy can't be read is told of nothing.
-    const mayTell = (reminder: KeptReminder) =>
-      sessions._tag === "Some"
-        ? sessions.value.visibility.pipe(
-            Effect.map((viewer) =>
-              viewer.allows({
-                kind: "channel",
-                subscriptionId: reminder.subscriptionId,
-                id: reminder.channel,
-              }),
-            ),
-            Effect.catchTag("Failed", () => Effect.succeed(false)),
-          )
-        : Effect.succeed(true);
+    const mayTell = (viewer: ViewerState, reminder: KeptReminder) => {
+      if (viewer === "standalone" || sessions._tag === "None") return Effect.succeed(true);
+
+      if (viewer === "unavailable") return Effect.succeed(false);
+
+      return Effect.map(Effect.serviceOption(AdmittedKids), (policy) =>
+        policy._tag === "Some"
+          ? allowsApproval(policy.value.approved, {
+              kind: "channel",
+              subscriptionId: reminder.subscriptionId,
+              id: reminder.channel,
+            })
+          : false,
+      );
+    };
 
     const { notifier } = deps;
     const path = join(deps.dataDir, "reminders.json");
@@ -181,6 +187,8 @@ function make(deps: RemindersDeps) {
 
     /** Whether the file's refusal was logged, once a run. */
     let warned = false;
+    /** Whether the background loop hit a defect (e.g. transient subscription load error). */
+    let checkFailed = false;
     /** The reminders that told this run, and whether the window shows its notice of each. */
     const banners = new Map<string, boolean>();
     /** The reminders whose system notice is up. */
@@ -204,39 +212,69 @@ function make(deps: RemindersDeps) {
       (saved) => new Set(saved.map((each) => each.id)),
     );
 
-    const adultsShown: Effect.Effect<boolean, Failed> = Effect.gen(function* () {
-      const policy = yield* Effect.serviceOption(AdmittedKids);
+    /**
+     * Acquires profile admission (and its personal permit) before `turn`, matching IPC lock order
+     * so `eraseSource` / profile deletion can never deadlock with background reminder work.
+     */
+    const withViewer = <A, E>(
+      work: (viewer: ViewerState) => Effect.Effect<A, E>,
+    ): Effect.Effect<A, E> =>
+      Effect.gen(function* () {
+        const existing = yield* Effect.serviceOption(AdmittedSettings);
 
-      if (policy._tag === "Some" && policy.value.approved !== null) return false;
-      const admitted = yield* Effect.serviceOption(AdmittedSettings);
+        if (existing._tag === "Some") return yield* turn(work("admitted"));
 
-      if (admitted._tag === "Some") {
-        const viewer = yield* admittedSettings(settings);
+        if (sessions._tag === "None") return yield* turn(work("standalone"));
 
-        return (yield* viewer.get).adultTitles ?? false;
-      }
+        const admitted = yield* Effect.result(sessions.value.admit);
 
-      if (sessions._tag === "Some") {
-        return yield* sessions.value.admit.pipe(
-          Effect.flatMap((viewer) =>
-            viewer.approved !== null
-              ? Effect.succeed(false)
-              : viewer.run(
-                  Effect.flatMap(Settings, (personal) =>
-                    Effect.map(personal.get, (preferences) => preferences.adultTitles ?? false),
-                  ),
-                ),
+        if (admitted._tag === "Failure") return yield* turn(work("unavailable"));
+
+        const ran = yield* Effect.result(
+          admitted.success.run(
+            turn(
+              Effect.gen(function* () {
+                const current = yield* Effect.serviceOption(AdmittedSettings);
+
+                if (current._tag === "Some" && !current.value.current())
+                  return { kind: "stale" as const };
+
+                return { kind: "done" as const, result: yield* Effect.result(work("admitted")) };
+              }),
+            ),
           ),
-          Effect.catchCause(() => Effect.succeed(false)),
         );
-      }
 
-      return (yield* settings.get).adultTitles ?? false;
-    });
+        if (ran._tag === "Failure" || ran.success.kind === "stale")
+          return yield* turn(work("unavailable"));
 
-    const activeAdults: Effect.Effect<boolean> = adultsShown.pipe(
-      Effect.catchCause(() => Effect.succeed(false)),
-    );
+        return yield* ran.success.result._tag === "Success"
+          ? Effect.succeed(ran.success.result.success)
+          : Effect.fail(ran.success.result.failure);
+      });
+
+    /**
+     * Resolves the viewer's adult policy without taking profile locks. Distinguishes an explicit
+     * `"hidden"` policy from `"unknown"` (locked profile, unreadable policy/preferences, or stale
+     * admission) so unknown policy never permanently marks due adult reminders as missed.
+     */
+    const adultPolicy = (viewer: ViewerState): Effect.Effect<AdultPolicy> => {
+      if (viewer === "unavailable") return Effect.succeed("unknown");
+
+      return Effect.gen(function* () {
+        const policy = yield* Effect.serviceOption(AdmittedKids);
+
+        if (policy._tag === "Some" && policy.value.approved !== null) return "hidden" as const;
+
+        if (viewer === "admitted") {
+          const personal = yield* admittedSettings(settings);
+
+          return (yield* personal.get).adultTitles ? ("shown" as const) : ("hidden" as const);
+        }
+
+        return (yield* settings.get).adultTitles ? ("shown" as const) : ("hidden" as const);
+      }).pipe(Effect.catchCause(() => Effect.succeed("unknown" as const)));
+    };
 
     /** Writes `file` whole, or fails changing nothing. Once begun, it finishes. */
     const save = (file: RemindersFile) =>
@@ -256,7 +294,7 @@ function make(deps: RemindersDeps) {
      */
     const loaded = Effect.gen(function* () {
       if (store.kind === "read") return store.file;
-      const recovered = store.kind === "refused";
+      const recovered = store.kind === "refused" || checkFailed;
       const read = yield* Effect.promise(() => loadReminders(path));
 
       if (read.kind === "unreadable" || read.kind === "newer") {
@@ -330,12 +368,12 @@ function make(deps: RemindersDeps) {
     };
 
     /** Tells of `reminder`, told at `now`: in the window, and from the system unless for adults. */
-    const tell = (reminder: KeptReminder, now: number) =>
+    const tell = (viewer: ViewerState, reminder: KeptReminder, now: number) =>
       Effect.gen(function* () {
         banners.set(reminder.id, true);
         dirty = true;
 
-        if (reminder.adult || !notifier?.supported || !(yield* mayTell(reminder))) return;
+        if (reminder.adult || !notifier?.supported || !(yield* mayTell(viewer, reminder))) return;
         const late = lateMinutes(reminder.start, now);
         const channel = reminder.channelName;
         const { id } = reminder;
@@ -415,16 +453,20 @@ function make(deps: RemindersDeps) {
 
     /**
      * `reminder`, still to tell, as the guide stands now on `channel`, its channel as the lists
-     * show it now. One for adults while they are hidden learns nothing of its programme.
+     * show it now. One for adults while they are hidden or unknown learns nothing of its programme.
      */
-    const reread = (reminder: KeptReminder, channel: FoundChannel | undefined, adults: boolean) =>
+    const reread = (
+      reminder: KeptReminder,
+      channel: FoundChannel | undefined,
+      adults: AdultPolicy,
+    ) =>
       Effect.gen(function* () {
         const { subscriptionId } = reminder;
 
         if (!channel)
           return seen(reminder, (yield* catalogued(subscriptionId)) ? null : undefined, undefined);
 
-        if (!visible(channel, adults)) return seen(reminder, channel, undefined);
+        if (!visible(channel, adults === "shown")) return seen(reminder, channel, undefined);
         const answer = yield* guide.startingAt({ subscriptionId, id: channel.id }, reminder.start);
 
         return seen(
@@ -441,92 +483,107 @@ function make(deps: RemindersDeps) {
      * next check is due, or null while no reminder is kept and none needs one. Only runs in a
      * turn.
      */
-    const checkNow = Effect.gen(function* () {
-      const file = yield* loaded;
+    const checkNow = (viewer: ViewerState) =>
+      Effect.gen(function* () {
+        const file = yield* loaded;
 
-      if (!file) return null;
-      const now = yield* Clock.currentTimeMillis;
-      const saved = yield* savedIds;
-      const adults = yield* activeAdults;
+        if (!file) return null;
+        const now = yield* Clock.currentTimeMillis;
+        const saved = yield* savedIds;
+        const adults = yield* adultPolicy(viewer);
 
-      // What went, and what is past keeping, goes whether or not the file can be written.
-      const kept = file.reminders.filter(
-        (each) => saved.has(each.subscriptionId) && !expired(each, now),
-      );
+        // What went, and what is past keeping, goes whether or not the file can be written.
+        const kept = file.reminders.filter(
+          (each) => saved.has(each.subscriptionId) && !expired(each, now),
+        );
 
-      const unread = new Map([...file.unread].filter(([id]) => saved.has(id)));
-      const finders = new Map<string, (channelId: string) => LiveChannel | undefined>();
-      // Every reminder kept follows its channel, told or not; only those still to tell follow
-      // the guide and the clock, so one that told never tells again.
-      const known: KeptReminder[] = [];
-      const next: KeptReminder[] = [];
-      const due: KeptReminder[] = [];
+        const unread = new Map([...file.unread].filter(([id]) => saved.has(id)));
+        const finders = new Map<string, (channelId: string) => LiveChannel | undefined>();
+        // Every reminder kept follows its channel, told or not; only those still to tell follow
+        // the guide and the clock, so one that told never tells again.
+        const known: KeptReminder[] = [];
+        const next: KeptReminder[] = [];
+        const due: KeptReminder[] = [];
 
-      for (const each of kept) {
-        const channel = yield* channelNow(each, finders);
-        const listed = channel ? relisted(each, channel) : each;
-        known.push(listed);
+        for (const each of kept) {
+          const channel = yield* channelNow(each, finders);
+          const listed = channel ? relisted(each, channel) : each;
+          known.push(listed);
 
-        const current =
-          each.state.kind === "pending" || each.state.kind === "gone"
-            ? yield* reread(listed, channel, adults)
-            : listed;
+          const current =
+            each.state.kind === "pending" || each.state.kind === "gone"
+              ? yield* reread(listed, channel, adults)
+              : listed;
 
-        const { reminder, tells } = atTime(current, now, visible(current, adults));
-        next.push(reminder);
+          const { reminder, tells } =
+            adults === "unknown" && current.adult && now < current.stop
+              ? { reminder: current, tells: false }
+              : atTime(current, now, visible(current, adults === "shown"));
 
-        if (tells) due.push(reminder);
-      }
+          next.push(reminder);
 
-      const differs = (reminders: readonly KeptReminder[]) =>
-        reminders.length !== file.reminders.length ||
-        unread.size !== file.unread.size ||
-        reminders.some((each, at) => !isDeepStrictEqual(each, file.reminders[at]));
-
-      if (differs(next)) {
-        const changed = { reminders: next, unread };
-        const written = yield* Effect.result(save(changed));
-
-        if (written._tag === "Success") {
-          commit(changed);
-
-          for (const reminder of due) yield* tell(reminder, now);
-        } else {
-          // What went goes, and what the lists say of each channel holds, written or not: one
-          // filed for adults hides now. How each stands waits for a write.
-          if (differs(known)) commit({ reminders: known, unread });
-          yield* Effect.logWarning("[reminders] couldn't save a check; it is tried again");
+          if (tells) due.push(reminder);
         }
-      }
 
-      const current = store.kind === "read" ? store.file.reminders : [];
-      const byId = new Map(current.map((each) => [each.id, each]));
+        const differs = (reminders: readonly KeptReminder[]) =>
+          reminders.length !== file.reminders.length ||
+          unread.size !== file.unread.size ||
+          reminders.some((each, at) => !isDeepStrictEqual(each, file.reminders[at]));
 
-      // A notice goes with its programme and its subscription. A channel for adults keeps no
-      // system notice, even while adults show, and the window's goes while they're hidden.
-      for (const id of notices) {
-        const reminder = byId.get(id);
+        if (differs(next)) {
+          const changed = { reminders: next, unread };
+          const written = yield* Effect.result(save(changed));
 
-        if (!reminder || now >= reminder.stop || reminder.adult || !(yield* mayTell(reminder)))
-          closeNotice(id);
-      }
+          if (written._tag === "Success") {
+            commit(changed);
 
-      for (const id of banners.keys()) {
-        const reminder = byId.get(id);
+            for (const reminder of due) yield* tell(viewer, reminder, now);
+          } else {
+            // What went goes, and what the lists say of each channel holds, written or not: one
+            // filed for adults hides now. How each stands waits for a write.
+            if (differs(known)) commit({ reminders: known, unread });
+            yield* Effect.logWarning("[reminders] couldn't save a check; it is tried again");
+          }
+        }
 
-        if (!reminder || now >= reminder.stop || !visible(reminder, adults)) quiet(id);
-      }
+        const current = store.kind === "read" ? store.file.reminders : [];
+        const byId = new Map(current.map((each) => [each.id, each]));
 
-      return current.length === 0
-        ? null
-        : Math.min(nextAt(current, now) ?? Infinity, now + RESCAN_MS);
-    });
+        // A notice goes with its programme and its subscription. A channel for adults keeps no
+        // system notice, even while adults show, and the window's goes while they're hidden.
+        for (const id of notices) {
+          const reminder = byId.get(id);
+
+          if (
+            !reminder ||
+            now >= reminder.stop ||
+            reminder.adult ||
+            !(yield* mayTell(viewer, reminder))
+          )
+            closeNotice(id);
+        }
+
+        for (const id of banners.keys()) {
+          const reminder = byId.get(id);
+
+          if (
+            !reminder ||
+            now >= reminder.stop ||
+            (adults === "hidden" && !visible(reminder, false))
+          )
+            quiet(id);
+        }
+
+        return current.length === 0
+          ? null
+          : Math.min(nextAt(current, now) ?? Infinity, now + RESCAN_MS);
+      });
 
     /**
      * A notice clicked: the window is forward, and shows its notice again while it holds, by its
      * channel as the lists show it now, which a check may not have caught up with yet.
      */
-    const reopen = (id: string) =>
+    const reopen = (viewer: ViewerState, id: string) =>
       Effect.gen(function* () {
         if (notices.delete(id)) notifier?.close(id);
 
@@ -541,8 +598,8 @@ function make(deps: RemindersDeps) {
         if (
           now < reminder.stop &&
           (yield* savedIds).has(reminder.subscriptionId) &&
-          visible(reminder, yield* activeAdults) &&
-          (yield* mayTell(reminder))
+          visible(reminder, (yield* adultPolicy(viewer)) === "shown") &&
+          (yield* mayTell(viewer, reminder))
         ) {
           banners.set(id, true);
           dirty = true;
@@ -558,14 +615,46 @@ function make(deps: RemindersDeps) {
       }),
     );
 
+    const hasWork = turn(
+      Effect.map(
+        loaded,
+        (file) =>
+          file !== null && (file.reminders.length > 0 || notices.size > 0 || banners.size > 0),
+      ),
+    );
+
+    const runCheck = Effect.flatMap(hasWork, (needed) =>
+      needed
+        ? withViewer((viewer) =>
+            Effect.tap(checkNow(viewer), () =>
+              Effect.andThen(
+                Effect.sync(() => {
+                  checkFailed = false;
+                }),
+                publish,
+              ),
+            ),
+          )
+        : Effect.sync(() => {
+            checkFailed = false;
+
+            return null;
+          }),
+    );
+
     // One check after another: at the next due moment, at most a minute apart while any reminder
     // is kept, or at a wake.
     yield* Effect.forkScoped(
       Effect.gen(function* () {
         for (;;) {
-          const next = yield* turn(Effect.tap(checkNow, () => publish)).pipe(
+          const next = yield* runCheck.pipe(
             Effect.catchDefect((defect) =>
-              Effect.as(Effect.logWarning("[reminders] checking failed", defect), null),
+              Effect.gen(function* () {
+                checkFailed = true;
+                yield* Effect.logWarning("[reminders] checking failed", defect);
+
+                return (yield* Clock.currentTimeMillis) + RESCAN_MS;
+              }),
             ),
           );
 
@@ -589,21 +678,40 @@ function make(deps: RemindersDeps) {
           Effect.flatMap(sessions.value.changes, (changes) =>
             Stream.runForEach(changes, (change) =>
               change.kind === "active"
-                ? turn(
-                    Effect.gen(function* () {
-                      const file = store.kind === "read" ? store.file.reminders : [];
-                      const adults = yield* activeAdults;
+                ? Effect.flatMap(
+                    turn(
+                      Effect.sync(
+                        () =>
+                          (store.kind === "read" && store.file.reminders.length > 0) ||
+                          notices.size > 0 ||
+                          banners.size > 0,
+                      ),
+                    ),
+                    (needed) =>
+                      needed
+                        ? Effect.andThen(
+                            withViewer((viewer) =>
+                              Effect.gen(function* () {
+                                const file = store.kind === "read" ? store.file.reminders : [];
+                                const adults = yield* adultPolicy(viewer);
 
-                      for (const reminder of file) {
-                        if (!(yield* mayTell(reminder))) closeNotice(reminder.id);
+                                for (const reminder of file) {
+                                  if (!(yield* mayTell(viewer, reminder))) closeNotice(reminder.id);
 
-                        if (!visible(reminder, adults)) quiet(reminder.id);
-                      }
+                                  if (adults === "hidden" && !visible(reminder, false))
+                                    quiet(reminder.id);
+                                }
 
-                      yield* publish;
-                    }),
+                                yield* publish;
+                              }),
+                            ),
+                            wake,
+                          )
+                        : Effect.void,
                   )
-                : Effect.void,
+                : change.kind === "unlocked"
+                  ? wake
+                  : Effect.void,
             ),
           ),
         ),
@@ -612,43 +720,48 @@ function make(deps: RemindersDeps) {
     yield* Effect.forkScoped(
       Effect.forever(
         Effect.flatMap(Queue.take(events), (event) =>
-          turn(
-            Effect.gen(function* () {
-              if (event.kind === "clicked") yield* reopen(event.id);
-              else if (event.kind === "failed") {
-                notices.delete(event.id);
-                dirty ||= !failedNotice;
-                failedNotice = true;
-              } else {
-                dirty ||= failedNotice;
-                failedNotice = false;
-              }
+          event.kind === "clicked"
+            ? withViewer((viewer) => Effect.andThen(reopen(viewer, event.id), publish))
+            : turn(
+                Effect.gen(function* () {
+                  if (event.kind === "failed") {
+                    notices.delete(event.id);
+                    dirty ||= !failedNotice;
+                    failedNotice = true;
+                  } else {
+                    dirty ||= failedNotice;
+                    failedNotice = false;
+                  }
 
-              yield* publish;
-            }),
-          ),
+                  yield* publish;
+                }),
+              ),
         ),
       ),
     );
 
     return {
-      list: turn(
+      list: withViewer((viewer) =>
         Effect.gen(function* () {
           const file = yield* usable;
           const now = yield* Clock.currentTimeMillis;
           const saved = yield* savedIds;
-          const adults = yield* adultsShown;
+          const adults = yield* adultPolicy(viewer);
 
           // Hiding adults takes their notices down for good: showing them again brings none back.
           // They never had a system notice, and the window no longer lists them.
-          for (const reminder of file.reminders)
-            if (!visible(reminder, adults)) banners.delete(reminder.id);
+          if (adults === "hidden") {
+            for (const reminder of file.reminders)
+              if (!visible(reminder, false)) banners.delete(reminder.id);
+          }
 
           return {
             reminders: file.reminders
               .filter(
                 (each) =>
-                  saved.has(each.subscriptionId) && visible(each, adults) && !expired(each, now),
+                  saved.has(each.subscriptionId) &&
+                  visible(each, adults === "shown") &&
+                  !expired(each, now),
               )
               .toSorted((a, b) => a.start - b.start || a.channelName.localeCompare(b.channelName))
               .map((each) => shownAs(each, now)),
@@ -658,7 +771,7 @@ function make(deps: RemindersDeps) {
       ),
 
       set: (channel: OwnedId, start: number) =>
-        turn(
+        withViewer((viewer) =>
           Effect.gen(function* () {
             const file = yield* usable;
             const { subscriptionId } = channel;
@@ -679,7 +792,8 @@ function make(deps: RemindersDeps) {
 
             if (start <= now) return yield* refused("started");
 
-            if (!visible(found, yield* adultsShown)) return yield* refused("not-in-guide");
+            if (!visible(found, (yield* adultPolicy(viewer)) === "shown"))
+              return yield* refused("not-in-guide");
             const answer = yield* guide.startingAt({ subscriptionId, id: found.id }, start);
 
             if (answer.kind !== "found") return yield* refused("not-in-guide");
@@ -748,7 +862,7 @@ function make(deps: RemindersDeps) {
         ),
 
       check: Effect.andThen(
-        turn(Effect.tap(checkNow, () => publish)),
+        Effect.asVoid(runCheck),
         // The loop's next wait counts from here.
         wake,
       ),

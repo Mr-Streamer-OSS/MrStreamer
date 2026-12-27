@@ -798,7 +798,7 @@ it("applies the active viewer profile's adult policy to reminders, including adu
     const programme = (guideId: string, start: string, stop: string, title: string) =>
       `<programme start="20261002${start}00 +0200" stop="20261002${stop}00 +0200" channel="${guideId}"><title>${title}</title></programme>`;
 
-    return `<?xml version="1.0"?><tv>${programme("afterhours.adult", "2030", "2130", "Late One")}${programme("afterhours.adult", "2130", "2230", "Late Two")}${programme(channel.guideId!, "2230", "2330", "Later Adult")}</tv>`;
+    return `<?xml version="1.0"?><tv>${programme("afterhours.adult", "2030", "2130", "Late One")}${programme("afterhours.adult", "2130", "2230", "Late Two")}${programme(channel.guideId!, "2230", "2300", "Later Adult")}${programme(channel.guideId!, "2300", "2345", "Later Adult Next")}</tv>`;
   };
 
   const f = await fixture({
@@ -880,6 +880,25 @@ it("applies the active viewer profile's adult policy to reminders, including adu
     },
   });
 
+  // While Main still hides adult titles and Second Adult shows them, background check reads
+  // updated adult guide entries under the active adult profile's settings.
+  f.provider.serveGuide(
+    `<?xml version="1.0"?><tv><programme start="20261002203000 +0200" stop="20261002213000 +0200" channel="afterhours.adult"><title>Late One</title></programme><programme start="20261002213000 +0200" stop="20261002223000 +0200" channel="afterhours.adult"><title>Late Two Updated</title></programme><programme start="20261002223000 +0200" stop="20261002230000 +0200" channel="${channel.guideId!}"><title>Later Adult</title></programme><programme start="20261002230000 +0200" stop="20261002234500 +0200" channel="${channel.guideId!}"><title>Later Adult Next</title></programme></tv>`,
+  );
+  await f.app.runPromise(f.guide.refresh(f.source.id));
+  await f.app.runPromise(f.reminders.check);
+  expect(await f.call(secondOn, "reminders.list", undefined)).toMatchObject({
+    ok: true,
+    value: {
+      reminders: expect.arrayContaining([
+        expect.objectContaining({
+          title: "Late Two Updated",
+          status: { kind: "changed", was: "Late Two" },
+        }),
+      ]),
+    },
+  });
+
   await f.app.runPromise(TestClock.setTime(now + 80 * 60_000));
   await f.app.runPromise(f.reminders.check);
   expect(shown).toEqual([]);
@@ -888,7 +907,7 @@ it("applies the active viewer profile's adult policy to reminders, including adu
     value: {
       reminders: expect.arrayContaining([
         expect.objectContaining({
-          title: "Late Two",
+          title: "Late Two Updated",
           status: { kind: "told", at: now + 80 * 60_000 },
           banner: true,
         }),
@@ -939,12 +958,156 @@ it("applies the active viewer profile's adult policy to reminders, including adu
     ok: true,
     value: { reminders: [] },
   });
+  // 23:00 ("Later Adult Next") is a valid future programme in the guide; Kids must still be
+  // refused because the approved channel is now classified adult.
   expect(
     await f.call(kidActive, "reminders.set", {
       channel: { subscriptionId: f.source.id, id: String(channel.streamId) },
-      start: now + 145 * 60_000,
+      start: now + 170 * 60_000,
     }),
-  ).toMatchObject({ ok: false });
+  ).toMatchObject({ ok: false, error: { kind: "reminder", reason: "not-in-guide" } });
+
+  const mainVerifies = await f.app.runPromise(f.sessions.switch(f.adult.id, kidActive, "1234"));
+  expect(
+    await f.call(mainVerifies, "reminders.set", {
+      channel: { subscriptionId: f.source.id, id: String(channel.streamId) },
+      start: now + 170 * 60_000,
+    }),
+  ).toMatchObject({ ok: true, value: { title: "Later Adult Next" } });
+});
+
+it("never deadlocks when eraseSource, admitted reminders.list, and background reminders.check overlap", async () => {
+  const now = Date.parse("2026-10-02T20:10:00+02:00");
+
+  const guideXml = () =>
+    '<?xml version="1.0"?><tv><programme start="20261002203000 +0200" stop="20261002213000 +0200" channel="afterhours.adult"><title>Late Overlap</title></programme></tv>';
+
+  const f = await fixture({ now, adultChannels: true, guideXml });
+  await f.app.runPromise(f.guide.refresh(f.source.id));
+
+  const mainAdmission = await f.app.runPromise(f.sessions.admitFor(f.adult));
+  await f.app.runPromise(
+    mainAdmission.run(mainAdmission.services.settings.update({ adultTitles: true })),
+  );
+
+  expect(
+    await f.call(f.adult, "reminders.set", {
+      channel: { subscriptionId: f.source.id, id: "4000" },
+      start: now + 20 * 60_000,
+    }),
+  ).toMatchObject({ ok: true });
+
+  // Pause inside `reminders.check` while it holds `turn` so an admitted `reminders.list`
+  // (holding the profile's personal permit) and `eraseSource` (holding the profile lifecycle lock)
+  // contend concurrently.
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const originalLookup = f.library.lookup;
+  let paused = false;
+
+  const lookupSpy = vi.spyOn(f.library, "lookup").mockImplementation((subscriptionId) => {
+    if (paused) return originalLookup(subscriptionId);
+    paused = true;
+
+    return Effect.gen(function* () {
+      entered.resolve();
+      yield* Effect.promise(() => release.promise);
+
+      return yield* originalLookup(subscriptionId);
+    });
+  });
+
+  const checking = f.app.runPromise(f.reminders.check);
+  await entered.promise;
+
+  // Hold the profile's personal permit while waiting on reminders' `turn`, then start eraseSource.
+  const admittedForList = await f.app.runPromise(f.sessions.admitFor(f.adult));
+  const listing = f.app.runPromise(admittedForList.run(f.reminders.list));
+  const erasing = f.app.runPromise(f.sessions.eraseSource(`${f.provider.url}|demo`));
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  release.resolve();
+  lookupSpy.mockRestore();
+
+  const [listed] = await Promise.all([listing, checking, erasing]);
+  expect(listed.reminders).toHaveLength(1);
+});
+
+it("keeps due adult reminders pending while the active profile is PIN-locked and tells them on unlock", async () => {
+  const now = Date.parse("2026-10-02T20:10:00+02:00");
+
+  const guideXml = () =>
+    '<?xml version="1.0"?><tv><programme start="20261002203000 +0200" stop="20261002213000 +0200" channel="afterhours.adult"><title>Locked Adult Show</title></programme></tv>';
+
+  const f = await fixture({ now, adultChannels: true, guideXml });
+  await f.app.runPromise(f.guide.refresh(f.source.id));
+
+  const mainAdmission = await f.app.runPromise(f.sessions.admitFor(f.adult));
+  await f.app.runPromise(
+    mainAdmission.run(mainAdmission.services.settings.update({ adultTitles: true })),
+  );
+
+  expect(
+    await f.call(f.adult, "reminders.set", {
+      channel: { subscriptionId: f.source.id, id: "4000" },
+      start: now + 20 * 60_000,
+    }),
+  ).toMatchObject({ ok: true });
+
+  await f.app.runPromise(
+    f.sessions.edit({
+      id: f.adult.id,
+      current: f.adult,
+      newPin: "5678",
+      requirePin: true,
+    }),
+  );
+
+  await f.app.dispose();
+
+  // Restart at the programme's start time: Main starts PIN-locked, so adult policy is unknown.
+  const restarted = runtimeFor(
+    mainLayer({
+      ...testConfig(f.dataDir),
+      profiles: {
+        consent: { read: Effect.succeed(true), write: () => Effect.void },
+        stopInteractive: () => Effect.void,
+      },
+    }).pipe(
+      Layer.provideMerge(
+        Layer.effectDiscard(TestClock.setTime(now + 20 * 60_000)).pipe(
+          Layer.provideMerge(TestClock.layer({ warningDelay: "1 day" })),
+        ),
+      ),
+    ),
+  );
+
+  const sessions = await restarted.runPromise(ProfileSessions);
+  const reminders = await restarted.runPromise(Reminders);
+  const lockedSession = await restarted.runPromise(sessions.session);
+  expect(lockedSession.locked).toBe(true);
+
+  await restarted.runPromise(reminders.check);
+
+  // While locked, UI list hides adult reminders and the due adult reminder stays pending on disk.
+  expect((await restarted.runPromise(reminders.list)).reminders).toEqual([]);
+  const onDisk = await readFile(join(f.dataDir, "reminders.json"), "utf8");
+  expect(onDisk).toContain('"kind":"pending"');
+  expect(onDisk).not.toContain('"kind":"missed"');
+
+  // Unlocking five minutes later wakes the reminder loop and tells the still-running programme.
+  await restarted.runPromise(TestClock.setTime(now + 25 * 60_000));
+  await restarted.runPromise(sessions.switch(lockedSession.owner.id, lockedSession.owner, "5678"));
+
+  await vi.waitFor(async () => {
+    expect((await restarted.runPromise(reminders.list)).reminders).toMatchObject([
+      {
+        title: "Locked Adult Show",
+        status: { kind: "told", at: now + 25 * 60_000 },
+        banner: true,
+      },
+    ]);
+  });
 });
 
 it("selects approved versions before grouping, artwork, counts and paging without replacing the household catalogue", async () => {

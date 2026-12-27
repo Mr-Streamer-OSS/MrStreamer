@@ -746,5 +746,19 @@ describe("explicit title search fallback", () => {
       subtitles: epSub,
     };
     expect(await client.subdlSearch(keys.subdl, episode, signal())).toHaveLength(1);
+
+    // A null `name` in a TMDB-id search response must not reject the reply as unavailable.
+    reply = {
+      status: true,
+      results: [{ tmdb_id: 123, type: "movie", name: null }],
+      subtitles: movieSub,
+    };
+    expect(
+      await client.subdlSearch(
+        keys.subdl,
+        { kind: "movie", tmdbId: 123, languages: ["en"] },
+        signal(),
+      ),
+    ).toHaveLength(1);
   });
 });

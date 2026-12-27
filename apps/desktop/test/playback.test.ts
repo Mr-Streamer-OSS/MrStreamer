@@ -3444,9 +3444,28 @@ describe("pane playback", () => {
     expect(captures.reading(keyB)).toBe(true);
 
     try {
-      // Within two minutes of A failing, reopening still shares B's recording capture.
+      // Within two minutes of A failing, reopening still shares B's recording capture and
+      // resolves each variant only once even if the playlist would change on a second read.
       nowSpy.mockReturnValue(startNow + 60_000);
+      const originalLiveStream = source.provider.liveStream.bind(source.provider);
+      const liveStreamCalls = new Map<string, number>();
+
+      const liveStreamSpy = vi
+        .spyOn(source.provider, "liveStream")
+        .mockImplementation(async (id, signal) => {
+          const count = (liveStreamCalls.get(id) ?? 0) + 1;
+          liveStreamCalls.set(id, count);
+          const stream = await originalLiveStream(id, signal);
+
+          return count > 1 && id === primary!.id
+            ? { ...stream, url: `${origin}/primary.m3u8?rotated=${count}` }
+            : stream;
+        });
+
       const shared = await playback.open(channel, LINUX, { variants });
+      liveStreamSpy.mockRestore();
+      expect(liveStreamCalls.get(primary!.id)).toBe(1);
+      expect(liveStreamCalls.get(backup!.id)).toBe(1);
       expect(shared.format).toBe("mpegts");
       const sharedRead = await firstBytes(shared.url);
       expect(sharedRead.status).toBe(200);

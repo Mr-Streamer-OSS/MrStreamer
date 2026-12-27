@@ -929,4 +929,28 @@ describe("several subscriptions", () => {
       }
     },
   );
+
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "fails and retries when scanning the added subscriptions directory is transiently refused",
+    async () => {
+      const { dataDir, create, original, beside } = await two();
+      // Without subscriptions.json, settle() relies on scanning subscriptions/ to discover `beside`.
+      await rm(join(dataDir, "subscriptions.json"));
+      const addedDir = join(dataDir, "subscriptions");
+      await chmod(addedDir, 0);
+
+      try {
+        const restarted = await create();
+        await expect(restarted.list()).rejects.toThrow();
+
+        await chmod(addedDir, 0o700);
+        expect(await restarted.list()).toMatchObject([
+          { server: original.server, username: original.username },
+          { id: beside.id },
+        ]);
+      } finally {
+        await chmod(addedDir, 0o700).catch(() => {});
+      }
+    },
+  );
 });

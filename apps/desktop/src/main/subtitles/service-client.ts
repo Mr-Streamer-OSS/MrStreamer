@@ -57,7 +57,7 @@ const SubDLReply = lazy(() =>
     "results?": type({
       "tmdb_id?": "number | null",
       type: "'movie' | 'tv'",
-      "name?": "string <= 1024",
+      "name?": "(string <= 1024) | null",
       "year?": "number | null",
     })
       .array()

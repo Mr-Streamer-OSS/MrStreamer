@@ -106,6 +106,7 @@ const PROFILE_OPERATIONS = Number.MAX_SAFE_INTEGER;
 
 type ProfileUpdate =
   | { readonly kind: "active"; readonly active: ActiveProfile }
+  | { readonly kind: "unlocked"; readonly active: ActiveProfile }
   | { readonly kind: "viewing"; readonly owner: ActiveProfile | null; readonly sequence: number }
   | {
       readonly kind: "watchlist" | "lists" | "collections" | "follows" | "erased";
@@ -879,7 +880,11 @@ export function makeProfiles({
             }
 
             if (id === active.id && configuredFor === id) {
+              const unlockedNow = locked;
               locked = false;
+
+              if (unlockedNow)
+                yield* PubSub.publish(events, { kind: "unlocked", active: { ...active } });
 
               return { ...active };
             }

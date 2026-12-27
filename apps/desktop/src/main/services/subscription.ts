@@ -401,7 +401,10 @@ function make(deps: SubscriptionDeps) {
         readRegistry(registryPath),
         readdir(addedDir).then(
           (names) => names.filter((name) => FOLDER.test(name)).sort(),
-          () => [],
+          (cause: unknown) => {
+            if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return [];
+            throw cause;
+          },
         ),
       ]);
 
