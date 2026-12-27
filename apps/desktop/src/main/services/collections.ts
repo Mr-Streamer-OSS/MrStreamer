@@ -192,6 +192,16 @@ export function makeCollections(
 
         return { total: list.members.length, members: list.members.slice(offset, offset + limit) };
       }),
+    /** The manual lists that hold `title`. */
+    memberships: (visibility: CollectionVisibility, title: CollectionIdentity) =>
+      Effect.map(read(visibility), (lists) =>
+        lists.flatMap((list) =>
+          isManual(list) &&
+          list.members.some((member) => collectionKey(member) === collectionKey(title))
+            ? [list.id]
+            : [],
+        ),
+      ),
     change: (visibility: CollectionVisibility, change: CollectionChange) =>
       Effect.gen(function* () {
         const captured = yield* attempt(() => capture(visibility));
@@ -476,23 +486,8 @@ export class Collections extends Context.Service<
         memberships: (title) =>
           Effect.gen(function* () {
             const { module, visibility } = yield* request([title], false);
-            const lists = yield* module.list(visibility);
-            const ids: string[] = [];
 
-            for (const list of lists) {
-              if (!isManual(list)) continue;
-
-              for (let offset = 0; offset < list.total; offset += 200) {
-                const page = yield* module.page(visibility, list.id, offset, 200);
-
-                if (page.members.some((member) => collectionKey(member) === collectionKey(title))) {
-                  ids.push(list.id);
-                  break;
-                }
-              }
-            }
-
-            return ids;
+            return yield* module.memberships(visibility, title);
           }),
         change: (input) =>
           Effect.gen(function* () {

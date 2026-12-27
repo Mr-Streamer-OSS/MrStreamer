@@ -101,6 +101,7 @@ import * as Stream from "effect/Stream";
 import {
   indexRecording,
   recordingFile,
+  serialQueue,
   type RecordingFile,
   type RecordingExtent,
   type RecordingIndex,
@@ -446,6 +447,21 @@ function finalOf(
   };
 }
 
+const unexpected = (detail: PlainKey) =>
+  new Failed({ error: { kind: "unexpected", detail: t(detail) } });
+
+/** A start that was stopped before it captured. */
+const stoppedError = () =>
+  new Failed({
+    error: { kind: "stream", failure: { kind: "network", detail: t("Stopped.") } },
+  });
+
+const isPresent = (path: string) =>
+  stat(path).then(
+    () => true,
+    () => false,
+  );
+
 function make(deps: RecordingsDeps) {
   return Effect.gen(function* () {
     const personal = yield* copyProgress;
@@ -502,11 +518,7 @@ function make(deps: RecordingsDeps) {
     // might not name.
     const storageUsable = readKeptStorage
       ? Effect.void
-      : Effect.fail(
-          new Failed({
-            error: { kind: "unexpected", detail: t("Recording settings could not be read.") },
-          }),
-        );
+      : Effect.fail(unexpected("Recording settings could not be read."));
 
     const records = new Map<string, StoredRecording>();
     /**
@@ -605,8 +617,7 @@ function make(deps: RecordingsDeps) {
         return (await isThere(placeOf(record), record.mark)) ? failed : null;
       });
 
-    const unreadable = () =>
-      new Failed({ error: { kind: "unexpected", detail: t("Recordings could not be read.") } });
+    const unreadable = () => unexpected("Recordings could not be read.");
 
     const usable = read.kind === "read" ? Effect.void : Effect.fail(unreadable());
     /**
@@ -678,12 +689,7 @@ function make(deps: RecordingsDeps) {
 
       // A recording's folder without its record, as a failed start leaves one (see the header):
       // only once recordings.json is there to say so, and in a chosen folder only one it marked.
-      const listed = yield* Effect.promise(() =>
-        stat(path).then(
-          () => true,
-          () => false,
-        ),
-      );
+      const listed = yield* Effect.promise(() => isPresent(path));
 
       for (const folder of listed ? new Set([root, storage.folder ?? root]) : []) {
         const entries = yield* Effect.promise(() =>
@@ -792,10 +798,7 @@ function make(deps: RecordingsDeps) {
             void rm(folderOf(record), { recursive: true, force: true }).catch(() => {});
           }
         },
-        catch: () =>
-          new Failed({
-            error: { kind: "unexpected", detail: t("Recordings could not be saved.") },
-          }),
+        catch: () => unexpected("Recordings could not be saved."),
       }).pipe(
         // Every retained record is written each time: what couldn't be kept before is now.
         Effect.tap(() =>
@@ -892,10 +895,7 @@ function make(deps: RecordingsDeps) {
       const observation = Symbol();
       observations.set(record.id, observation);
 
-      const there = await stat(fileOf(record)).then(
-        () => true,
-        () => false,
-      );
+      const there = await isPresent(fileOf(record));
 
       if (observations.get(record.id) !== observation) return { there, changed: false };
 
@@ -1180,6 +1180,12 @@ function make(deps: RecordingsDeps) {
         return written._tag === "Failure" ? written.failure : null;
       });
 
+    type BeginOptions = StartOptions &
+      Pick<StoredRecording, "scheduled"> & {
+        readonly title?: string;
+        readonly resumes?: StoredRecording;
+      };
+
     interface StartHooks {
       readonly onStage?: (stage: "stream" | "disk") => void;
       readonly onAdmitted?: (admitted: boolean) => void;
@@ -1194,11 +1200,7 @@ function make(deps: RecordingsDeps) {
     const begin = (
       channel: OwnedId,
       stop: number,
-      options: StartOptions &
-        Pick<StoredRecording, "scheduled"> & {
-          readonly title?: string;
-          readonly resumes?: StoredRecording;
-        },
+      options: BeginOptions,
       controller: AbortController,
       settle: () => void,
       hooks?: StartHooks,
@@ -1220,18 +1222,11 @@ function make(deps: RecordingsDeps) {
 
         const halted = () => Boolean(stopped()) || controller.signal.aborted;
 
-        const stoppedFailure = new Failed({
-          error: { kind: "stream", failure: { kind: "network", detail: t("Stopped.") } },
-        });
+        const stoppedFailure = stoppedError();
 
-        const notThere = new Failed({
-          error: {
-            kind: "unexpected",
-            detail: t(
-              "The folder for recordings isn't there. Connect its drive, or choose it again in Settings.",
-            ),
-          },
-        });
+        const notThere = unexpected(
+          "The folder for recordings isn't there. Connect its drive, or choose it again in Settings.",
+        );
 
         // Stopped since it was asked to go on: it asks the provider nothing.
         if (halted()) return yield* stoppedFailure;
@@ -1267,9 +1262,7 @@ function make(deps: RecordingsDeps) {
         // A disk without room records nothing, asks the provider nothing and holds no connection
         // for it.
         if (!(yield* roomIn(folder)))
-          return yield* new Failed({
-            error: { kind: "unexpected", detail: t("There isn't enough free space to record.") },
-          });
+          return yield* unexpected("There isn't enough free space to record.");
 
         if (halted()) return yield* stoppedFailure;
         hooks?.onStage?.("stream");
@@ -1482,13 +1475,8 @@ function make(deps: RecordingsDeps) {
               ? cause
               : cause instanceof CaptureFailure
                 ? new Failed({ error: { kind: "stream", failure: cause.failure } })
-                : new Failed({
-                    error: {
-                      kind: "unexpected",
-                      // The system's own words name paths and codes, not what to do.
-                      detail: t("The recording couldn't be written to this computer."),
-                    },
-                  }),
+                : // The system's own words name paths and codes, not what to do.
+                  unexpected("The recording couldn't be written to this computer."),
         }).pipe(
           // No yield separates the deadline/cancellation check from activation: a missed or
           // cancelled occurrence cannot become active between these two decisions.
@@ -1592,11 +1580,7 @@ function make(deps: RecordingsDeps) {
     const start = (
       channel: OwnedId,
       stop: number,
-      options: StartOptions &
-        Pick<StoredRecording, "scheduled"> & {
-          readonly title?: string;
-          readonly resumes?: StoredRecording;
-        } = {},
+      options: BeginOptions = {},
       controller = new AbortController(),
       hooks?: StartHooks,
     ) =>
@@ -1604,11 +1588,7 @@ function make(deps: RecordingsDeps) {
         // Nothing starts as the app closes or an update restarts it, nor by itself as the
         // computer sleeps.
         if (closing || held || (asleep !== null && (options.resumes || options.scheduled)))
-          return Effect.fail(
-            new Failed({
-              error: { kind: "stream", failure: { kind: "network", detail: t("Stopped.") } },
-            }),
-          );
+          return Effect.fail(stoppedError());
         // Starting from before its first wait, so a removal, its Stop or the app's close stops it
         // at any step.
         const { promise: done, resolve } = Promise.withResolvers<void>();
@@ -1724,12 +1704,9 @@ function make(deps: RecordingsDeps) {
     const rulesPath = join(root, "rules.json");
     let rules = yield* Effect.promise(() => readRules(rulesPath));
 
-    const ruleFailure = (detail: PlainKey) =>
-      new Failed({ error: { kind: "unexpected", detail: t(detail) } });
-
     const rulesUsable = Effect.suspend(() =>
       rules === null
-        ? Effect.fail(ruleFailure("Recording rules could not be read."))
+        ? Effect.fail(unexpected("Recording rules could not be read."))
         : schedulesUsable,
     );
 
@@ -1737,7 +1714,7 @@ function make(deps: RecordingsDeps) {
       Effect.tap(
         Effect.tryPromise({
           try: () => writeRules(rulesPath, next),
-          catch: () => ruleFailure("Recording rules could not be saved."),
+          catch: () => unexpected("Recording rules could not be saved."),
         }),
         () =>
           Effect.sync(() => {
@@ -1766,11 +1743,7 @@ function make(deps: RecordingsDeps) {
       usable,
       readKept.kind === "read"
         ? Effect.void
-        : Effect.fail(
-            new Failed({
-              error: { kind: "unexpected", detail: t("Schedules could not be read.") },
-            }),
-          ),
+        : Effect.fail(unexpected("Schedules could not be read.")),
     );
 
     /** One check, or change of the schedules, at a time. */
@@ -1939,10 +1912,7 @@ function make(deps: RecordingsDeps) {
               schedulesPath,
               [...items].filter((each) => !isRuleSchedule(each.id)),
             ),
-          catch: () =>
-            new Failed({
-              error: { kind: "unexpected", detail: t("Schedules could not be saved.") },
-            }),
+          catch: () => unexpected("Schedules could not be saved."),
         }),
       );
 
@@ -1968,12 +1938,12 @@ function make(deps: RecordingsDeps) {
         for (const subscriptionId of new Set(plan.channels.map((each) => each.subscriptionId))) {
           const available = status.find((each) => each.subscriptionId === subscriptionId);
 
-          if (!available) return yield* ruleFailure("This rule's subscription is no longer there.");
+          if (!available) return yield* unexpected("This rule's subscription is no longer there.");
 
           // Availability describes only the subscription's own guide. Global XMLTV
           // sources can supply its channels even when that own guide is absent.
           if (available.availability !== "available" && available.supplied.length === 0)
-            return yield* ruleFailure("This rule's guide could not be read.");
+            return yield* unexpected("This rule's guide could not be read.");
 
           const page = yield* guide.searchPage({
             from: Date.now(),
@@ -2698,6 +2668,18 @@ function make(deps: RecordingsDeps) {
         return Effect.sync(() => controller.signal.removeEventListener("abort", abort));
       });
 
+      /** Whether how the start ended no longer matters: a cancelled one is forgotten too. */
+      const superseded = () => {
+        const { reason } = controller.signal;
+
+        if (reason === "deadline" || reason === "asleep") return true;
+
+        if (reason !== "cancelled" && schedules.has(schedule.id)) return false;
+        forgetOccurrence(key);
+
+        return true;
+      };
+
       const { plan } = schedule;
       Effect.runFork(
         Effect.gen(function* () {
@@ -2752,14 +2734,7 @@ function make(deps: RecordingsDeps) {
         }).pipe(
           Effect.match({
             onSuccess: (answer) => {
-              if (controller.signal.reason === "deadline" || controller.signal.reason === "asleep")
-                return;
-
-              if (controller.signal.reason === "cancelled" || !schedules.has(schedule.id)) {
-                forgetOccurrence(key);
-
-                return;
-              }
+              if (superseded()) return;
 
               if (answer === null || answer.kind === "started") why.delete(key);
               else why.set(key, "busy");
@@ -2767,14 +2742,7 @@ function make(deps: RecordingsDeps) {
             // This computer's when unexpected, as a file it couldn't write; else the stream's,
             // a lost login included.
             onFailure: ({ error }) => {
-              if (controller.signal.reason === "deadline" || controller.signal.reason === "asleep")
-                return;
-
-              if (controller.signal.reason === "cancelled" || !schedules.has(schedule.id)) {
-                forgetOccurrence(key);
-
-                return;
-              }
+              if (superseded()) return;
 
               why.set(key, error.kind === "unexpected" ? "disk" : "stream");
             },
@@ -2782,14 +2750,7 @@ function make(deps: RecordingsDeps) {
           // A defect, as a capture folder this computer won't remove, is this computer's too.
           Effect.catchDefect(() =>
             Effect.sync(() => {
-              if (controller.signal.reason === "deadline" || controller.signal.reason === "asleep")
-                return;
-
-              if (controller.signal.reason === "cancelled" || !schedules.has(schedule.id)) {
-                forgetOccurrence(key);
-
-                return;
-              }
+              if (superseded()) return;
 
               why.set(key, "disk");
             }),
@@ -3339,10 +3300,7 @@ function make(deps: RecordingsDeps) {
         const { id } = record;
         yield* Effect.tryPromise({
           try: () => rm(folderOf(record), { recursive: true, force: true }),
-          catch: () =>
-            new Failed({
-              error: { kind: "unexpected", detail: t("The recording couldn't be deleted.") },
-            }),
+          catch: () => unexpected("The recording couldn't be deleted."),
         });
         observations.set(id, Symbol());
         missing.add(id);
@@ -3535,46 +3493,33 @@ function make(deps: RecordingsDeps) {
         return Number.isFinite(next) ? next : null;
       });
 
-    const checkOnce = scheduling(checkNow).pipe(
-      Effect.catchDefect((defect) =>
-        Effect.andThen(
-          Effect.logWarning("[recordings] checking schedules failed", defect),
-          Effect.sync(() => Date.now() + CHECK_MS),
+    /** `turn`, tried again after CHECK_MS when it breaks. */
+    const retried = <R>(turn: Effect.Effect<number | null, never, R>, message: string) =>
+      turn.pipe(
+        Effect.catchDefect((defect) =>
+          Effect.andThen(
+            Effect.logWarning(message, defect),
+            Effect.sync(() => Date.now() + CHECK_MS),
+          ),
         ),
-      ),
-    );
+      );
 
-    yield* Effect.forkScoped(
+    /** Runs `turn` again and again, each time once `wakes` asks or the time it answered comes. */
+    const worker = <R>(turn: Effect.Effect<number | null, never, R>, wakes: Queue.Dequeue<void>) =>
       Effect.gen(function* () {
         for (;;) {
-          const next = yield* checkOnce;
+          const next = yield* turn;
           yield* next === null
             ? Queue.take(wakes)
             : Effect.raceFirst(Effect.sleep(Math.max(0, next - Date.now())), Queue.take(wakes));
         }
-      }),
-    );
+      });
+
+    const checkOnce = retried(scheduling(checkNow), "[recordings] checking schedules failed");
+    yield* Effect.forkScoped(worker(checkOnce, wakes));
 
     const retentionWorker = yield* Effect.forkDetach(
-      Effect.gen(function* () {
-        for (;;) {
-          const next = yield* retaining(retainNow()).pipe(
-            Effect.catchDefect((defect) =>
-              Effect.andThen(
-                Effect.logWarning("[recordings] retention failed", defect),
-                Effect.sync(() => Date.now() + CHECK_MS),
-              ),
-            ),
-          );
-
-          yield* next === null
-            ? Queue.take(retentionWakes)
-            : Effect.raceFirst(
-                Effect.sleep(Math.max(0, next - Date.now())),
-                Queue.take(retentionWakes),
-              );
-        }
-      }),
+      worker(retried(retaining(retainNow()), "[recordings] retention failed"), retentionWakes),
     );
 
     // Request cancellation without joining stalled filesystem work. The worker keeps its
@@ -3644,10 +3589,7 @@ function make(deps: RecordingsDeps) {
         const now = Date.now();
         const was = id === undefined ? undefined : schedules.get(id);
 
-        if (id !== undefined && !was)
-          return yield* new Failed({
-            error: { kind: "unexpected", detail: t("This schedule is no longer there.") },
-          });
+        if (id !== undefined && !was) return yield* unexpected("This schedule is no longer there.");
 
         // Reconciling would put the rule's plan back: an airing a rule found changes with its rule.
         if (id !== undefined && isRuleSchedule(id))
@@ -3761,10 +3703,7 @@ function make(deps: RecordingsDeps) {
           const next = change(storage);
           yield* Effect.tryPromise({
             try: () => writeStorage(storagePath, next),
-            catch: () =>
-              new Failed({
-                error: { kind: "unexpected", detail: t("Recording settings could not be saved.") },
-              }),
+            catch: () => unexpected("Recording settings could not be saved."),
           });
           storage = next;
           measured.clear();
@@ -3828,17 +3767,8 @@ function make(deps: RecordingsDeps) {
       };
 
       // Assign revisions in observation order, including reads made by EOF waiters.
-      let tail = Promise.resolve();
-
-      const read = (signal?: AbortSignal) => {
-        const next = tail.then(() => readCurrent(signal));
-        tail = next.then(
-          () => undefined,
-          () => undefined,
-        );
-
-        return next;
-      };
+      const queued = serialQueue();
+      const read = (signal?: AbortSignal) => queued(() => readCurrent(signal));
 
       const source: RecordingFile = {
         read,
@@ -4085,18 +4015,10 @@ function make(deps: RecordingsDeps) {
 
             if (!record) return;
 
-            if (isLive(record))
-              return yield* new Failed({
-                error: { kind: "unexpected", detail: t("Stop the recording before deleting it.") },
-              });
+            if (isLive(record)) return yield* unexpected("Stop the recording before deleting it.");
 
             if (protection.has(id))
-              return yield* new Failed({
-                error: {
-                  kind: "unexpected",
-                  detail: t("Take protection off before deleting it."),
-                },
-              });
+              return yield* unexpected("Take protection off before deleting it.");
             yield* settleRecorded(record);
             yield* playback.closeCopy(id);
             yield* deleteRecord(record);
@@ -4108,29 +4030,16 @@ function make(deps: RecordingsDeps) {
             yield* usable;
             const record = records.get(id);
 
-            if (!record)
-              return yield* new Failed({
-                error: { kind: "unexpected", detail: t("This recording is no longer there.") },
-              });
+            if (!record) return yield* unexpected("This recording is no longer there.");
 
             if (record.status.kind === "missed")
-              return yield* new Failed({
-                error: {
-                  kind: "unexpected",
-                  detail: t("A missed recording has no copy to protect."),
-                },
-              });
+              return yield* unexpected("A missed recording has no copy to protect.");
 
             if (protection.has(id) === on) return;
 
             const intact =
               on && record.retentionDeleting
-                ? yield* Effect.promise(() =>
-                    stat(fileOf(record)).then(
-                      () => true,
-                      () => false,
-                    ),
-                  )
+                ? yield* Effect.promise(() => isPresent(fileOf(record)))
                 : false;
 
             // Tentative protection and intent changes belong to the same write transaction:
@@ -4174,10 +4083,7 @@ function make(deps: RecordingsDeps) {
 
           // With retention's own check in one step each (see `retire`): either it deletes this one
           // first and playback refuses it, or retention keeps it.
-          if (removing.has(id))
-            return yield* new Failed({
-              error: { kind: "unexpected", detail: t("This recording is no longer there.") },
-            });
+          if (removing.has(id)) return yield* unexpected("This recording is no longer there.");
           played.add(id);
 
           if (retentionFailures.delete(id)) yield* publish;
@@ -4202,9 +4108,7 @@ function make(deps: RecordingsDeps) {
               catch: failedWith,
             })).layout
           )
-            return yield* new Failed({
-              error: { kind: "unexpected", detail: t("It is still recording.") },
-            });
+            return yield* unexpected("It is still recording.");
 
           return {
             id,
@@ -4262,9 +4166,7 @@ function make(deps: RecordingsDeps) {
           const record = records.get(id);
 
           if (!record || record.status.kind === "missed")
-            return yield* new Failed({
-              error: { kind: "unexpected", detail: t("This recording is no longer there.") },
-            });
+            return yield* unexpected("This recording is no longer there.");
           const key = JSON.stringify([owner.owner.id, id]);
           const watchedAt = Date.now();
 
@@ -4414,10 +4316,10 @@ function make(deps: RecordingsDeps) {
               yield* findRuleMatches(plan, yield* guide.status);
               const was = rules?.find((each) => each.id === id);
 
-              if (id && !was) return yield* ruleFailure("This recording rule is no longer there.");
+              if (id && !was) return yield* unexpected("This recording rule is no longer there.");
 
               if (!was && (rules?.length ?? 0) >= RECORDING_RULE_LIMITS.rules)
-                return yield* ruleFailure("The recording rule limit was reached.");
+                return yield* unexpected("The recording rule limit was reached.");
 
               const rule: KeptRule = {
                 id: id ?? randomUUID(),
@@ -4466,7 +4368,7 @@ function make(deps: RecordingsDeps) {
             yield* rulesUsable;
             const rule = rules?.find((each) => each.id === id);
 
-            if (!rule) return yield* ruleFailure("This recording rule is no longer there.");
+            if (!rule) return yield* unexpected("This recording rule is no longer there.");
             yield* look;
             const { remove, held } = retentionOf(id, retention, retentionFrom(rule, existing));
 
@@ -4494,7 +4396,7 @@ function make(deps: RecordingsDeps) {
                 const was = rules?.find((each) => each.id === id);
 
                 if (!rules || !was)
-                  return yield* ruleFailure("This recording rule is no longer there.");
+                  return yield* unexpected("This recording rule is no longer there.");
                 const { retention: _was, ...rest } = was;
 
                 const next: KeptRule = retention
@@ -4511,7 +4413,7 @@ function make(deps: RecordingsDeps) {
                     (each) => !seen.includes(each.id),
                   )
                 )
-                  return yield* ruleFailure("The recordings to delete changed. Preview again.");
+                  return yield* unexpected("The recordings to delete changed. Preview again.");
 
                 yield* persistRules(rules.map((each) => (each.id === id ? next : each)));
 

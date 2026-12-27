@@ -4,7 +4,7 @@
 // the loopback proxy work unchanged, and the request's address is never read: one session reads
 // one exact path, which never leaves the main process.
 import { H264_CODECS } from "@mrstreamer/contracts/playback";
-import { createReadStream } from "node:fs";
+import { createReadStream, type BigIntStats } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 
@@ -137,6 +137,54 @@ export interface RecordingIndex extends RecordingFile {
   advance(bytes: number, going: () => boolean): Promise<void>;
 }
 
+/**
+ * Runs each read once every one before it has settled, whatever came of it. A `signal` gives up
+ * waiting at once; its read still keeps its turn.
+ */
+export function serialQueue() {
+  let tail = Promise.resolve();
+
+  return <A>(run: () => Promise<A>, signal?: AbortSignal): Promise<A> => {
+    const next = tail.then(run);
+
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    if (!signal) return next;
+
+    return new Promise<A>((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+
+      if (signal.aborted) abort();
+      void next.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    });
+  };
+}
+
+/** Throws unless `found` is still the file `extent` pinned, with all its committed bytes. */
+function assertPinned(found: BigIntStats, extent: RecordingExtent) {
+  if (
+    !found.isFile() ||
+    found.dev.toString() !== extent.device ||
+    found.ino.toString() !== extent.inode ||
+    found.size < extent.bytes
+  )
+    throw new Error("Recording file is missing, replaced or truncated.");
+}
+
+/** Checks the file now at `path` against `extent`, reporting cancellation after a successful stat. */
+async function statPinned(path: string, extent: RecordingExtent, signal?: AbortSignal) {
+  const found = await stat(path, { bigint: true }).catch(() => {
+    throw new Error("Recording file cannot be read.");
+  });
+
+  signal?.throwIfAborted();
+  assertPinned(found, extent);
+}
+
 /** Pins incarnation and rejects regressing extent/revision or disappearance for every consumer. */
 export function recordingFile(path: string, source: RecordingFile): RecordingFile {
   let previous: RecordingExtent | undefined;
@@ -169,32 +217,16 @@ export function recordingFile(path: string, source: RecordingFile): RecordingFil
     return extent;
   };
 
-  let tail = Promise.resolve();
+  const queued = serialQueue();
 
-  const read = (signal?: AbortSignal) => {
-    const next = tail.then(async () => {
+  const read = (signal?: AbortSignal) =>
+    queued(async () => {
       signal?.throwIfAborted();
       const extent = await source.read(signal);
       signal?.throwIfAborted();
 
       return verify(extent);
-    });
-
-    tail = next.then(
-      () => undefined,
-      () => undefined,
-    );
-
-    if (!signal) return next;
-
-    return new Promise<RecordingExtent>((resolve, reject) => {
-      const abort = () => reject(signal.reason);
-      signal.addEventListener("abort", abort, { once: true });
-
-      if (signal.aborted) abort();
-      void next.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-    });
-  };
+    }, signal);
 
   return {
     read,
@@ -279,17 +311,7 @@ function recordingRequest(
           signal.throwIfAborted();
 
           // Verify the pinned extent on disk without joining the media index's scan queue.
-          const found = await stat(path, { bigint: true }).catch(() => {
-            throw new Error("Recording file cannot be read.");
-          });
-
-          if (
-            !found.isFile() ||
-            found.dev.toString() !== current.device ||
-            found.ino.toString() !== current.inode ||
-            found.size < current.bytes
-          )
-            throw new Error("Recording file is missing, replaced or truncated.");
+          await statPinned(path, current);
           const available = Math.min(current.bytes, end) - position;
 
           if (available > 0) {
@@ -375,7 +397,8 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
   let publishedTables: readonly RecordingTable[] = [];
   /** The clock wrapped, or there were too many points: no access point is published again. */
   let refused = false;
-  let tail = Promise.resolve();
+  /** Runs its work once every scan asked for before it has ended. */
+  const queued = serialQueue();
 
   const recordAccess = (from: number, pts: number, tableLayout: Inspection) => {
     if (access.length >= ACCESS_LIMIT) refused = true;
@@ -438,19 +461,7 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
     if ((extent.mediaRevision ?? 0) > 0) uncertain = true;
 
     if (position >= extent.bytes) {
-      const found = await stat(path, { bigint: true }).catch(() => {
-        throw new Error("Recording file cannot be read.");
-      });
-
-      signal?.throwIfAborted();
-
-      if (
-        !found.isFile() ||
-        found.dev.toString() !== extent.device ||
-        found.ino.toString() !== extent.inode ||
-        found.size < extent.bytes
-      )
-        throw new Error("Recording file is missing, replaced or truncated.");
+      await statPinned(path, extent, signal);
 
       return;
     }
@@ -459,14 +470,7 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
     const file = await open(path, "r");
 
     try {
-      const found = await file.stat({ bigint: true });
-
-      if (
-        found.dev.toString() !== extent.device ||
-        found.ino.toString() !== extent.inode ||
-        found.size < extent.bytes
-      )
-        throw new Error("Recording file is missing, replaced or truncated.");
+      assertPinned(await file.stat({ bigint: true }), extent);
 
       const chunkSize = Math.min(SCAN_CHUNK_BYTES, end - position);
       const buffer = Buffer.allocUnsafe(188 + chunkSize);
@@ -685,37 +689,14 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
     }
   };
 
-  /** Runs `work` once every scan asked for before it has ended. */
-  const queued = <A>(work: () => Promise<A>) => {
-    const next = tail.then(work);
-
-    tail = next.then(
-      () => undefined,
-      () => undefined,
-    );
-
-    return next;
-  };
-
-  const indexed = (signal?: AbortSignal) => {
-    const next = queued(async () => {
+  const indexed = (signal?: AbortSignal) =>
+    queued(async () => {
       signal?.throwIfAborted();
       const extent = await source.read(signal);
       await scan(extent, signal);
 
       return resultFor(extent);
-    });
-
-    if (!signal) return next;
-
-    return new Promise<RecordingExtent>((resolve, reject) => {
-      const abort = () => reject(signal.reason);
-      signal.addEventListener("abort", abort, { once: true });
-
-      if (signal.aborted) abort();
-      void next.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-    });
-  };
+    }, signal);
 
   return {
     read: indexed,

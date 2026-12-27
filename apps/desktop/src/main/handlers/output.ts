@@ -1,4 +1,5 @@
 import type { Profiles } from "../platform/profile-store.ts";
+import type { PlaybackControl } from "@mrstreamer/contracts/analytics";
 import { ownedId } from "@mrstreamer/contracts/subscription";
 import { observeOpen } from "../analytics/playback.ts";
 import { streamsOf } from "./streams.ts";
@@ -50,6 +51,12 @@ export function outputHandlers({
   >;
   readonly pickList: HandlersFor<"output">["output.pick"];
 }): HandlersFor<"output"> {
+  /** The control `measurement` names, while it is still the current one. */
+  const currentControl = (measurement: PlaybackControl | undefined, frame: string | null) =>
+    measurement && analytics.isPlaybackControlCurrent(measurement.control, frame)
+      ? measurement.control
+      : undefined;
+
   return {
     "output.status": () => output.status,
     "output.scan": ({ on }) => Effect.as(output.scan(on), null),
@@ -63,10 +70,7 @@ export function outputHandlers({
     ) => {
       const token = analytics.admitPlayback("live", measurement, frame);
 
-      const control =
-        measurement && analytics.isPlaybackControlCurrent(measurement.control, frame)
-          ? measurement.control
-          : undefined;
+      const control = currentControl(measurement, frame);
 
       return Effect.flatMap(profiles.active, (owner) =>
         observeOpen(
@@ -94,10 +98,7 @@ export function outputHandlers({
     "output.openTitle": ({ title, since, measurement }, frame) => {
       const token = analytics.admitPlayback("vod", measurement, frame);
 
-      const control =
-        measurement && analytics.isPlaybackControlCurrent(measurement.control, frame)
-          ? measurement.control
-          : undefined;
+      const control = currentControl(measurement, frame);
 
       return Effect.flatMap(profiles.active, (owner) =>
         observeOpen(
@@ -125,10 +126,7 @@ export function outputHandlers({
     ) => {
       analytics.admitPlayback("vod", measurement, frame);
 
-      const control =
-        measurement && analytics.isPlaybackControlCurrent(measurement.control, frame)
-          ? measurement.control
-          : undefined;
+      const control = currentControl(measurement, frame);
 
       const failedBeforeLoad = analytics.receiverLoadFailureObserver(control, frame);
 
