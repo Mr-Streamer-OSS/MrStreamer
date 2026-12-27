@@ -18,6 +18,7 @@ import { SymbolView, type SFSymbol } from "expo-symbols";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActionSheetIOS,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -50,7 +51,7 @@ import { useRead, type Loaded } from "./read.ts";
 import { tabSides, useContentWidth } from "./content-width.ts";
 import { useStore } from "./store.ts";
 import { members, retryTitles, useRoster } from "./account.ts";
-import { describeError } from "./errors.ts";
+import { appError, describeError } from "./errors.ts";
 import { Docked, loadingStatus, Placeholder, PlaceholderLines, Placeholders } from "./loading.tsx";
 import { openDetails, versionOf } from "./resume.ts";
 import { SeriesDownloadRow } from "./series-download-row.tsx";
@@ -414,7 +415,19 @@ function Details({
             symbol={saved ? "bookmark.fill" : "bookmark"}
             label={saved ? t("Saved") : t("Save")}
             compact
-            onPress={() => (saved ? removeTitle(title) : saveTitle(title))}
+            onPress={() => {
+              try {
+                if (saved) removeTitle(title);
+                else saveTitle(title);
+              } catch (cause) {
+                Alert.alert(
+                  saved
+                    ? t("Couldn't remove {name}", { name: title.title })
+                    : t("Couldn't save {name}", { name: title.title }),
+                  describeError(appError(cause)),
+                );
+              }
+            }}
             testID="details-save"
           />
           {title.kind === "movie" ? (

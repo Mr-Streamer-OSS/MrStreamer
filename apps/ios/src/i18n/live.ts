@@ -97,6 +97,12 @@ export const t = catalogue(
     Edit: "Edit",
     "No favourites yet.": "No favourites yet.",
     "Star a channel in Live.": "Star a channel in Live.",
+    "Couldn't read your viewing history.": "Couldn't read your viewing history.",
+    "Your viewing history was saved by a newer version of Mr. Streamer.":
+      "Your viewing history was saved by a newer version of Mr. Streamer.",
+    "Nothing was changed. Try again.": "Nothing was changed. Try again.",
+    "Update Mr. Streamer to open it. Nothing was changed.":
+      "Update Mr. Streamer to open it. Nothing was changed.",
     "Move up": "Move up",
     "Move down": "Move down",
     "Move {name} up": "Move {name} up",
@@ -283,6 +289,12 @@ export const t = catalogue(
       Edit: "Bewerken",
       "No favourites yet.": "Nog geen favorieten.",
       "Star a channel in Live.": "Geef een zender in Live een ster.",
+      "Couldn't read your viewing history.": "Je kijkgeschiedenis kon niet worden gelezen.",
+      "Your viewing history was saved by a newer version of Mr. Streamer.":
+        "Je kijkgeschiedenis is bewaard door een nieuwere versie van Mr. Streamer.",
+      "Nothing was changed. Try again.": "Er is niets gewijzigd. Probeer het opnieuw.",
+      "Update Mr. Streamer to open it. Nothing was changed.":
+        "Werk Mr. Streamer bij om dit te openen. Er is niets gewijzigd.",
       "Move up": "Omhoog",
       "Move down": "Omlaag",
       "Move {name} up": "{name} omhoog",
@@ -474,6 +486,12 @@ export const t = catalogue(
       Edit: "Modifier",
       "No favourites yet.": "Pas encore de favoris.",
       "Star a channel in Live.": "Ajoutez une étoile à une chaîne dans Direct.",
+      "Couldn't read your viewing history.": "Impossible de lire votre historique de visionnage.",
+      "Your viewing history was saved by a newer version of Mr. Streamer.":
+        "Votre historique de visionnage a été enregistré par une version plus récente de Mr. Streamer.",
+      "Nothing was changed. Try again.": "Rien n’a été modifié. Réessayez.",
+      "Update Mr. Streamer to open it. Nothing was changed.":
+        "Mettez à jour Mr. Streamer pour l’ouvrir. Rien n’a été modifié.",
       "Move up": "Monter",
       "Move down": "Descendre",
       "Move {name} up": "Monter {name}",
@@ -660,6 +678,12 @@ export const t = catalogue(
       Edit: "Bearbeiten",
       "No favourites yet.": "Noch keine Favoriten.",
       "Star a channel in Live.": "Markiere einen Sender in Live mit einem Stern.",
+      "Couldn't read your viewing history.": "Dein Wiedergabeverlauf konnte nicht gelesen werden.",
+      "Your viewing history was saved by a newer version of Mr. Streamer.":
+        "Dein Wiedergabeverlauf wurde von einer neueren Version von Mr. Streamer gespeichert.",
+      "Nothing was changed. Try again.": "Es wurde nichts geändert. Versuch es erneut.",
+      "Update Mr. Streamer to open it. Nothing was changed.":
+        "Aktualisiere Mr. Streamer, um ihn zu öffnen. Es wurde nichts geändert.",
       "Move up": "Nach oben",
       "Move down": "Nach unten",
       "Move {name} up": "{name} nach oben",
@@ -845,6 +869,12 @@ export const t = catalogue(
       Edit: "Editar",
       "No favourites yet.": "Aún no hay favoritos.",
       "Star a channel in Live.": "Marca un canal con una estrella en En directo.",
+      "Couldn't read your viewing history.": "No se pudo leer tu historial de reproducción.",
+      "Your viewing history was saved by a newer version of Mr. Streamer.":
+        "Tu historial de reproducción lo guardó una versión más reciente de Mr. Streamer.",
+      "Nothing was changed. Try again.": "No se ha cambiado nada. Vuelve a intentarlo.",
+      "Update Mr. Streamer to open it. Nothing was changed.":
+        "Actualiza Mr. Streamer para abrirlo. No se ha cambiado nada.",
       "Move up": "Subir",
       "Move down": "Bajar",
       "Move {name} up": "Subir {name}",

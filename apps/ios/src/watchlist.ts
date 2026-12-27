@@ -1,6 +1,8 @@
-import { type } from "arktype";
-import { lazy } from "@mrstreamer/contracts/lazy";
+import { AppFailure } from "@mrstreamer/contracts/errors";
+import type { Json } from "@mrstreamer/contracts/json";
+import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import type { Title, TitleKind } from "@mrstreamer/contracts/ondemand";
+import type { FileRead } from "@mrstreamer/contracts/persisted-file";
 import { ownedId } from "@mrstreamer/contracts/subscription";
 import type { IndexedCatalogue } from "@mrstreamer/core/ondemand/catalogue";
 import {
@@ -13,11 +15,20 @@ import {
   type SavedMember,
   type SavedTitle,
 } from "@mrstreamer/core/ondemand/watchlist";
+import type { OnDemandCatalogue } from "@mrstreamer/core/provider";
+import { type } from "arktype";
 import { useMemo } from "react";
 import type { Member } from "./account.ts";
-import type { OnDemandCatalogue } from "@mrstreamer/core/provider";
 import { excludedSaved } from "./content-policy.ts";
-import { readJson, removeJson, writeJson } from "./files.ts";
+import {
+  isJsonObject,
+  isNewerVersion,
+  readJsonResult,
+  removeJson,
+  writeJson,
+  type StorageFailure,
+  type StorageStatus,
+} from "./files.ts";
 import { store, useStore } from "./store.ts";
 
 // The watchlist: movies and whole series saved to watch later, apart from how far anything got.
@@ -37,9 +48,10 @@ import { store, useStore } from "./store.ts";
 // taken out by the records it was shown with (`removeEntry`), found again in the watchlist as it
 // stands then.
 //
-// Private beta 2 kept its one subscription's record in watchlist.json. Until the first change
-// writes watchlists.json, that record is read from there; the old file stays as it was for an
-// older build.
+// Private beta 2 kept its one subscription's record in watchlist.json. Only when watchlists.json
+// is confirmed absent is that record read from there; an unreadable, malformed or newer
+// watchlists.json never falls back to watchlist.json, stays untouched on disk, refuses writes, and
+// reloads cleanly on retry.
 
 const FILE = "watchlists.json";
 const LEGACY = "watchlist.json";
@@ -66,6 +78,8 @@ const Legacy = lazy(() =>
   type({ version: "1", subscriptionId: "string", entries: Saved().array() }),
 );
 
+type LegacyFile = Infer<typeof Legacy>;
+
 interface Accounts {
   readonly accounts: Readonly<Record<string, readonly SavedTitle[]>>;
 }
@@ -74,6 +88,7 @@ interface Accounts {
 export type WatchlistEntry = readonly SavedMember[];
 
 const saved = store<Accounts>({ accounts: {} });
+const status = store<StorageStatus>({ kind: "ready" });
 
 /** The saved subscriptions in their order: only their records show. */
 const owners = store<readonly string[]>([]);
@@ -106,21 +121,126 @@ function catalogueOf(member: Member | undefined): OnDemandCatalogue | null {
       : null;
 }
 
-function load() {
-  if (loaded) return;
-  loaded = true;
-  const current = Watchlists()(readJson(FILE));
-  const legacy = current instanceof type.errors ? Legacy()(readJson(LEGACY)) : null;
+function decodeWatchlists(
+  raw: Json,
+): Exclude<FileRead<Accounts["accounts"], StorageFailure>, { readonly kind: "missing" }> {
+  if (!isJsonObject(raw)) return { kind: "unreadable", error: "unreadable" };
 
-  if (!(current instanceof type.errors)) saved.set({ accounts: current.accounts });
-  else if (legacy && !(legacy instanceof type.errors)) {
-    saved.set({ accounts: { [legacy.subscriptionId]: legacy.entries } });
+  if (isNewerVersion(raw)) return { kind: "newer", error: "newer" };
+
+  if (!isJsonObject(raw["accounts"] ?? null)) return { kind: "unreadable", error: "unreadable" };
+  const parsed = Watchlists()(raw);
+
+  if (parsed instanceof type.errors) return { kind: "unreadable", error: "unreadable" };
+
+  return { kind: "read", value: parsed.accounts };
+}
+
+function decodeLegacy(
+  raw: Json,
+): Exclude<FileRead<LegacyFile, StorageFailure>, { readonly kind: "missing" }> {
+  if (!isJsonObject(raw)) return { kind: "unreadable", error: "unreadable" };
+
+  if (isNewerVersion(raw)) return { kind: "newer", error: "newer" };
+  const parsed = Legacy()(raw);
+
+  if (parsed instanceof type.errors) return { kind: "unreadable", error: "unreadable" };
+
+  return { kind: "read", value: parsed };
+}
+
+const watchlistUnavailable = (reason: StorageFailure) =>
+  new AppFailure({
+    kind: "unexpected",
+    detail:
+      reason === "newer"
+        ? "Your watchlist was saved by a newer version of Mr. Streamer. Nothing was changed."
+        : "Your watchlist couldn't be read. Nothing was changed.",
+  });
+
+function readFromDisk(): StorageStatus {
+  loaded = true;
+  const current = readJsonResult(FILE, decodeWatchlists, () => "unreadable" as const);
+
+  if (current.kind === "read") {
+    saved.set({ accounts: current.value });
+    given = Math.max(given, highest(current.value));
+    const ready: StorageStatus = { kind: "ready" };
+    status.set(ready);
+
+    return ready;
   }
 
-  given = highest(saved.get().accounts);
+  if (current.kind === "unreadable" || current.kind === "newer") {
+    saved.set({ accounts: {} });
+    const failed: StorageStatus = { kind: "failed", reason: current.kind };
+    status.set(failed);
+
+    return failed;
+  }
+
+  // Only when watchlists.json is confirmed absent may legacy beta 2 watchlist.json be read.
+  const legacy = readJsonResult(LEGACY, decodeLegacy, () => "unreadable" as const);
+
+  if (legacy.kind === "read") {
+    const accounts = { [legacy.value.subscriptionId]: legacy.value.entries };
+    saved.set({ accounts });
+    given = Math.max(given, highest(accounts));
+    const ready: StorageStatus = { kind: "ready" };
+    status.set(ready);
+
+    return ready;
+  }
+
+  if (legacy.kind === "unreadable" || legacy.kind === "newer") {
+    saved.set({ accounts: {} });
+    const failed: StorageStatus = { kind: "failed", reason: legacy.kind };
+    status.set(failed);
+
+    return failed;
+  }
+
+  saved.set({ accounts: {} });
+  given = Math.max(given, highest(saved.get().accounts));
+  const ready: StorageStatus = { kind: "ready" };
+  status.set(ready);
+
+  return ready;
+}
+
+function load() {
+  if (loaded) return;
+  readFromDisk();
+}
+
+function ensureReady(): void {
+  if (!loaded || status.get().kind !== "ready") readFromDisk();
+  const current = status.get();
+
+  if (current.kind !== "ready") throw watchlistUnavailable(current.reason);
+}
+
+/** Whether watchlists.json read cleanly or failed and is holding writes back. */
+export const useWatchlistStatus = (): StorageStatus => useStore(status);
+
+/** The same, for owners outside React. */
+export function watchlistStatus(): StorageStatus {
+  load();
+
+  return status.get();
+}
+
+/** Retries reading watchlists.json after a read failure; loads saved entries once readable. */
+export function retryWatchlist(): boolean {
+  if (loaded && status.get().kind === "ready") return true;
+
+  return readFromDisk().kind === "ready";
 }
 
 function write(accounts: Accounts["accounts"]) {
+  const current = status.get();
+
+  if (current.kind !== "ready") throw watchlistUnavailable(current.reason);
   writeJson(FILE, { version: 1, accounts });
   alignmentPending = false;
   saved.set({ accounts });
@@ -136,16 +256,16 @@ export function setWatchlistOwners(ids: readonly string[]) {
 
 /** Deletes what a removed subscription saved, when its history goes with it. */
 export function eraseWatchlist(subscriptionId: string) {
-  load();
+  ensureReady();
   write(
     Object.fromEntries(
       Object.entries(saved.get().accounts).filter(([owner]) => owner !== subscriptionId),
     ),
   );
   // The old file must not bring it back to an older build either.
-  const legacy = Legacy()(readJson(LEGACY));
+  const legacy = readJsonResult(LEGACY, decodeLegacy, () => "unreadable" as const);
 
-  if (!(legacy instanceof type.errors) && legacy.subscriptionId === subscriptionId) {
+  if (legacy.kind === "read" && legacy.value.subscriptionId === subscriptionId) {
     removeJson(LEGACY);
   }
 }
@@ -189,6 +309,7 @@ export function savedEntry(
  */
 export function saveTitle(title: Title) {
   if (title.adult) return;
+  ensureReady();
   const { accounts } = saved.get();
   const ids = owners.get();
 
@@ -223,6 +344,7 @@ export function saveTitle(title: Title) {
 
 /** Takes a title's entry out, with what every subscription saved of it. */
 export function removeTitle(title: Title) {
+  ensureReady();
   const entry = savedEntry(currentWatchlist(), title);
 
   if (entry) removeEntry(entry);
@@ -239,6 +361,7 @@ export type SavedRef = Pick<SavedMember, "subscriptionId" | "id">;
  * when the file won't take the change, and the watchlist stays as it was.
  */
 export function removeEntry(refs: readonly SavedRef[]) {
+  ensureReady();
   const { accounts } = saved.get();
 
   const entry = entries(accounts, owners.get()).find((members) =>
@@ -407,6 +530,9 @@ export function alignWatchlist(
     readonly catalogue: OnDemandCatalogue;
   }[] = [],
 ) {
+  load();
+
+  if (status.get().kind !== "ready") return;
   const { accounts } = saved.get();
   let next: Record<string, readonly SavedTitle[]> | null = null;
 

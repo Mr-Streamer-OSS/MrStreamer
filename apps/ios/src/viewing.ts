@@ -1,9 +1,9 @@
-import { isCallable } from "../../../packages/contracts/src/callable.ts";
-import { type as arkType } from "arktype";
-import type { Json } from "@mrstreamer/contracts/json";
 import { AppFailure } from "@mrstreamer/contracts/errors";
+import type { Json } from "@mrstreamer/contracts/json";
+import { lazy } from "@mrstreamer/contracts/lazy";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import type { Title, TitleDetails, TitleRef } from "@mrstreamer/contracts/ondemand";
+import type { FileRead } from "@mrstreamer/contracts/persisted-file";
 import { ownedKey, type OwnedId } from "@mrstreamer/contracts/subscription";
 import type {
   EpisodeMark,
@@ -13,6 +13,7 @@ import type {
   TitleProgress,
   Viewing,
 } from "@mrstreamer/contracts/viewing";
+import { defined } from "@mrstreamer/core/defined";
 import { failedWith, Failed } from "@mrstreamer/core/failure";
 import { seriesEpisodeSeasons } from "@mrstreamer/core/ondemand/details";
 import { seriesIdentity } from "@mrstreamer/core/viewing/marks";
@@ -26,12 +27,20 @@ import {
   ViewingStore,
   type EpisodeRef,
 } from "@mrstreamer/core/viewing/service";
+import { type as arkType } from "arktype";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
-import { readJson, writeJson } from "./files.ts";
+import {
+  isJsonObject,
+  isNewerVersion,
+  readJsonResult,
+  writeJson,
+  type StorageFailure,
+  type StorageStatus,
+} from "./files.ts";
 import { store, useStore } from "./store.ts";
 import {
   favouriteOf,
@@ -40,8 +49,8 @@ import {
   reconcile,
   sameMembership,
   type Membership,
+  type ReadMembership,
 } from "./viewing-membership.ts";
-import { defined } from "@mrstreamer/core/defined";
 
 // Favourite channels, how far movies and episodes got, the episodes marked by hand and Continue
 // watching: core's viewing record service, the desktop's own rules, over core's in-memory store,
@@ -62,9 +71,62 @@ import { defined } from "@mrstreamer/core/defined";
 // the channels listed now alone, until a provider's history is deleted: as this build can't tell
 // which part was that provider's, that write drops all of it. Starring, unstarring and reordering
 // are decided and written before their promise is answered, so the screens' checks of a moment
-// before still hold.
+// before still hold. An unreadable, malformed or newer viewing.json is kept untouched on disk,
+// refuses writes and reloads cleanly when retried in the same process.
 
 const FILE = "viewing.json";
+
+const AccountEnvelope = lazy(() =>
+  arkType({
+    state: { favourites: "string[]", recent: "string[]" },
+    sequence: "number",
+    placed: {
+      favourites: arkType.Record("string", "number"),
+      recent: arkType.Record("string", "number"),
+    },
+    rows: "object[]",
+    removals: arkType.Record("string", "number"),
+    series: arkType.Record("string", "object"),
+    "films?": arkType.Record("string", "object"),
+  }),
+);
+
+const ViewingEnvelope = lazy(() =>
+  arkType({
+    version: "1",
+    sequence: "number",
+    receipts: "string[]",
+    "receiptEvents?": arkType.Record("string", "object[]"),
+    imported: "boolean",
+    accounts: arkType.Record("string", AccountEnvelope()),
+  }),
+);
+
+interface DecodedViewing {
+  readonly snapshot: ViewingSnapshot;
+  readonly kept: ReadMembership;
+}
+
+function decodeViewing(
+  raw: Json,
+): Exclude<FileRead<DecodedViewing, StorageFailure>, { readonly kind: "missing" }> {
+  if (!isJsonObject(raw)) return { kind: "unreadable", error: "unreadable" };
+
+  if (isNewerVersion(raw)) return { kind: "newer", error: "newer" };
+
+  if (!isJsonObject(raw["accounts"] ?? null)) return { kind: "unreadable", error: "unreadable" };
+  const parsed = ViewingEnvelope()(raw);
+
+  if (parsed instanceof arkType.errors) return { kind: "unreadable", error: "unreadable" };
+
+  return {
+    kind: "read",
+    value: {
+      snapshot: raw as ViewingSnapshot,
+      kept: readMembership("favouriteMembership" in raw ? raw.favouriteMembership : undefined),
+    },
+  };
+}
 
 /** The saved subscriptions' ids, in their order; set by account.ts. */
 let owners: readonly string[] = [];
@@ -91,62 +153,57 @@ let catalogue: ViewingCatalogue = {
 };
 
 const viewing = store<Viewing | null>(null);
+const status = store<StorageStatus>({ kind: "ready" });
 
-/** The record as it stands; null before it was first read or without a subscription. */
+/** The record as it stands; null before it was first read, on read failure, or without a subscription. */
 export const useViewing = () => useStore(viewing);
 
 /** The record as the screens have it, for handlers outside React. */
 export const currentViewing = () => viewing.get();
 
-/** viewing.json as this launch read it. */
-const json = readJson(FILE);
-const read: unknown = json;
+/** Whether viewing.json read cleanly or failed and is keeping existing disk data untouched. */
+export const useViewingStatus = () => useStore(status);
 
-function snapshot(): ViewingSnapshot | null {
-  return read &&
-    arkType.keywords.object.root.allows(read) &&
-    !isCallable(read) &&
-    "version" in read &&
-    read.version === 1
-    ? (read as ViewingSnapshot)
-    : null;
-}
-
-/** The favourites' memory as read: another build's, or one not to trust, is only carried. */
-const kept = readMembership(
-  json &&
-    arkType.keywords.object.root.allows(json) &&
-    !isCallable(json) &&
-    "favouriteMembership" in json
-    ? json.favouriteMembership
-    : undefined,
-);
+/** The same, for owners outside React. */
+export const viewingStatus = () => status.get();
 
 /** Whether favourites may go by the memory: none read, or one this build reads. */
-const remembers = kept.kind !== "kept";
+let remembers = true;
 
 /**
  * The memory this build can't read, written back as it is, until a provider's history is erased:
  * that write leaves it out, as it can't tell what of it was that provider's.
  */
-let carried: Json | undefined = kept.kind === "kept" ? kept.value : undefined;
+let carried: Json | undefined = undefined;
 
 /** Set while a provider's history is erased, for that write alone. */
 let erasing = false;
 
 /** The record as the file holds it: what was read, then each snapshot written. */
-let base: ViewingSnapshot | null = snapshot();
+let base: ViewingSnapshot | null = null;
 
-/** Whether the last written record has this account, before an erase drops carried memory. */
+/**
+ * Whether the last written record has this account, before an erase drops carried memory.
+ * Fails closed when viewing.json could not be read so cleanup does not skip erasure.
+ */
 export const viewingHolds = (subscriptionId: string): boolean =>
-  base !== null && Object.hasOwn(base.accounts, subscriptionId);
+  status.get().kind !== "ready" || (base !== null && Object.hasOwn(base.accounts, subscriptionId));
 
 /**
  * Which stream ids were seen together: what the file holds, and any grouping the catalogue
  * showed since that the file refused, until a write takes it. Never what a refused change of the
  * record would have made it.
  */
-let membership: Membership = kept.kind === "read" ? kept.membership : {};
+let membership: Membership = {};
+
+const viewingUnavailable = (reason: StorageFailure) =>
+  new AppFailure({
+    kind: "unexpected",
+    detail:
+      reason === "newer"
+        ? "Your viewing history was saved by a newer version of Mr. Streamer. Nothing was changed."
+        : "Your viewing history couldn't be read. Nothing was changed.",
+  });
 
 /** Each account's favourites as `snapshot` holds them: its own stream ids. */
 const favouritesIn = (snapshot: ViewingSnapshot) =>
@@ -164,6 +221,9 @@ const fileOf = (snapshot: ViewingSnapshot, next: Membership) => ({
  * the change.
  */
 function save(next: ViewingSnapshot) {
+  const current = status.get();
+
+  if (current.kind !== "ready") throw viewingUnavailable(current.reason);
   const after = remembers ? reconcile(membership, favouritesIn(next), channels) : membership;
   writeJson(FILE, fileOf(next, after));
   base = next;
@@ -177,7 +237,7 @@ function save(next: ViewingSnapshot) {
  * record as last written. A write the file refuses keeps it in memory for the next one.
  */
 function observe() {
-  if (!remembers || !base) return;
+  if (status.get().kind !== "ready" || !remembers || !base) return;
   const after = reconcile(membership, favouritesIn(base), channels);
 
   if (sameMembership(after, membership)) return;
@@ -194,59 +254,116 @@ function observe() {
 const favourite = (subscriptionId: string) =>
   Effect.sync(() => favouriteOf(subscriptionId, membership[subscriptionId] ?? [], channels));
 
-const layer = ViewingRecord.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      Layer.sync(ViewingStore, () => memoryViewingStore({ snapshot: base, save })),
-      Layer.succeed(ViewingAccount, {
-        // The record key is the subscription's id, which comes back when an account is added
-        // again, so nothing is ever rekeyed.
-        owners: Effect.sync(() =>
-          owners.map((subscriptionId) => ({
-            subscriptionId,
-            key: subscriptionId,
-            original: false,
-          })),
-        ),
-      }),
-      // Read when the record is: the channels shown then, so favourites show by them.
-      Layer.succeed(ViewingChannels, {
-        lookup: (subscriptionId) =>
-          Effect.sync(() => {
-            const shown = channels;
+function buildRuntime(snapshot: ViewingSnapshot | null, hasMemory: boolean) {
+  const layer = ViewingRecord.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.sync(ViewingStore, () => memoryViewingStore({ snapshot, save })),
+        Layer.succeed(ViewingAccount, {
+          // The record key is the subscription's id, which comes back when an account is added
+          // again, so nothing is ever rekeyed.
+          owners: Effect.sync(() =>
+            owners.map((subscriptionId) => ({
+              subscriptionId,
+              key: subscriptionId,
+              original: false,
+            })),
+          ),
+        }),
+        // Read when the record is: the channels shown then, so favourites show by them.
+        Layer.succeed(ViewingChannels, {
+          lookup: (subscriptionId) =>
+            Effect.sync(() => {
+              const shown = channels;
 
-            return (id: string) => shown.get(ownedKey({ subscriptionId, id }));
-          }),
-        ...defined({ favourite: remembers ? favourite : undefined }),
-      }),
-      Layer.succeed(ViewingSeries, {
-        identity: (series) =>
-          Effect.tryPromise({
-            try: async () => seriesIdentity(series, await catalogue.series(series)),
-            catch: failedWith,
-          }),
-        seasons: (series) =>
-          Effect.tryPromise({
-            try: async () => {
-              const title = await catalogue.series(series);
+              return (id: string) => shown.get(ownedKey({ subscriptionId, id }));
+            }),
+          ...defined({ favourite: hasMemory ? favourite : undefined }),
+        }),
+        Layer.succeed(ViewingSeries, {
+          identity: (series) =>
+            Effect.tryPromise({
+              try: async () => seriesIdentity(series, await catalogue.series(series)),
+              catch: failedWith,
+            }),
+          seasons: (series) =>
+            Effect.tryPromise({
+              try: async () => {
+                const title = await catalogue.series(series);
 
-              if (!title) throw new AppFailure({ kind: "title-not-found", titleId: series.id });
-              const found = await catalogue.details({ ...title, ...series });
+                if (!title) throw new AppFailure({ kind: "title-not-found", titleId: series.id });
+                const found = await catalogue.details({ ...title, ...series });
 
-              return found.kind === "series" ? seriesEpisodeSeasons(found) : [];
-            },
-            catch: failedWith,
-          }),
-      }),
-      Layer.succeed(LegacyViewing, { take: Effect.succeed(null), drop: Effect.void }),
+                return found.kind === "series" ? seriesEpisodeSeasons(found) : [];
+              },
+              catch: failedWith,
+            }),
+        }),
+        Layer.succeed(LegacyViewing, { take: Effect.succeed(null), drop: Effect.void }),
+      ),
     ),
-  ),
-);
+  );
 
-const runtime = ManagedRuntime.make(layer);
+  const built = ManagedRuntime.make(layer);
+  // Built now, in one go, so a favourite's change, which runs in one go, never finds it half built.
+  built.runSyncExit(Effect.void);
 
-// Built now, in one go, so a favourite's change, which runs in one go, never finds it half built.
-runtime.runSyncExit(Effect.void);
+  return built;
+}
+
+let runtime: ReturnType<typeof buildRuntime> | null = null;
+
+function loadViewing(): StorageStatus {
+  const result = readJsonResult(FILE, decodeViewing, () => "unreadable" as const);
+
+  if (result.kind === "unreadable" || result.kind === "newer") {
+    remembers = true;
+    carried = undefined;
+    base = null;
+    membership = {};
+    runtime = null;
+    const failed: StorageStatus = { kind: "failed", reason: result.kind };
+    status.set(failed);
+    viewing.set(null);
+
+    return failed;
+  }
+
+  if (result.kind === "missing") {
+    remembers = true;
+    carried = undefined;
+    base = null;
+    membership = {};
+    runtime = buildRuntime(null, true);
+  } else {
+    const { snapshot, kept } = result.value;
+    remembers = kept.kind !== "kept";
+    carried = kept.kind === "kept" ? kept.value : undefined;
+    base = snapshot;
+    membership = kept.kind === "read" ? kept.membership : {};
+    runtime = buildRuntime(snapshot, remembers);
+  }
+
+  const ready: StorageStatus = { kind: "ready" };
+  status.set(ready);
+
+  return ready;
+}
+
+loadViewing();
+
+function ensureReady(): ReturnType<typeof buildRuntime> {
+  if (runtime) return runtime;
+  const next = loadViewing();
+
+  if (next.kind === "ready" && runtime) {
+    observe();
+
+    return runtime;
+  }
+
+  throw viewingUnavailable(next.kind === "failed" ? next.reason : "unreadable");
+}
 
 type Call<A> = (record: ViewingRecord["Service"]) => Effect.Effect<A, Failed>;
 
@@ -264,7 +381,7 @@ function outcome<A>(exit: Exit.Exit<A, Failed>): A {
 
 /** Runs a call of the record; rejects with an `AppFailure` for the error it failed with. */
 async function run<A>(call: Call<A>) {
-  return outcome(await runtime.runPromiseExit(withRecord(call)));
+  return outcome(await ensureReady().runPromiseExit(withRecord(call)));
 }
 
 /**
@@ -277,10 +394,23 @@ let generation = 0;
 async function refresh() {
   const asked = generation;
 
-  if (owners.length === 0) return viewing.set(null);
-  const read = await run((record) => record.state);
+  if (owners.length === 0 || !runtime) return viewing.set(null);
+  const read = outcome(await runtime.runPromiseExit(withRecord((record) => record.state)));
 
   if (asked === generation) viewing.set(read);
+}
+
+/** Retries reading viewing.json after a read failure; loads and publishes saved data once readable. */
+export async function retryViewing(): Promise<boolean> {
+  if (status.get().kind === "ready") return true;
+  const next = loadViewing();
+
+  if (next.kind !== "ready") return false;
+  observe();
+  generation++;
+  await refresh();
+
+  return true;
 }
 
 const changes = new Set<Promise<unknown>>();
@@ -345,10 +475,11 @@ export function serveViewing(lists: ViewingCatalogue) {
  * changed, when the file won't take it.
  */
 export async function eraseViewing(subscriptionId: string): Promise<void> {
+  const ready = ensureReady();
   erasing = true;
 
   try {
-    outcome(runtime.runSyncExit(withRecord((record) => record.erase(subscriptionId))));
+    outcome(ready.runSyncExit(withRecord((record) => record.erase(subscriptionId))));
   } finally {
     erasing = false;
   }
@@ -362,7 +493,8 @@ export async function eraseViewing(subscriptionId: string): Promise<void> {
  * changed, when the record refuses it or the file won't take it; resolves once the screens read it.
  */
 async function changeNow(call: Call<unknown>): Promise<void> {
-  outcome(runtime.runSyncExit(withRecord(call)));
+  const ready = ensureReady();
+  outcome(ready.runSyncExit(withRecord(call)));
   await refresh();
 }
 

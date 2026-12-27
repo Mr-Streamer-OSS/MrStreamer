@@ -119,6 +119,16 @@ export const t = catalogue(
     "Remove from Watchlist": "Remove from Watchlist",
     "Nothing saved yet.": "Nothing saved yet.",
     "Save a movie or series from its details.": "Save a movie or series from its details.",
+    "Couldn't read your watchlist.": "Couldn't read your watchlist.",
+    "Your watchlist was saved by a newer version of Mr. Streamer.":
+      "Your watchlist was saved by a newer version of Mr. Streamer.",
+    "Couldn't read your saved state.": "Couldn't read your saved state.",
+    "Your app state was saved by a newer version of Mr. Streamer.":
+      "Your app state was saved by a newer version of Mr. Streamer.",
+    "Nothing was changed. Try again.": "Nothing was changed. Try again.",
+    "Update Mr. Streamer to open it. Nothing was changed.":
+      "Update Mr. Streamer to open it. Nothing was changed.",
+    "Couldn't save {name}": "Couldn't save {name}",
     "kind.movie": "Movie",
     "kind.series": "Series",
     Details: "Details",
@@ -287,6 +297,16 @@ export const t = catalogue(
       "Remove from Watchlist": "Van de kijklijst verwijderen",
       "Nothing saved yet.": "Nog niets bewaard.",
       "Save a movie or series from its details.": "Bewaar een film of serie vanuit de details.",
+      "Couldn't read your watchlist.": "Je kijklijst kon niet worden gelezen.",
+      "Your watchlist was saved by a newer version of Mr. Streamer.":
+        "Je kijklijst is bewaard door een nieuwere versie van Mr. Streamer.",
+      "Couldn't read your saved state.": "Je bewaarde status kon niet worden gelezen.",
+      "Your app state was saved by a newer version of Mr. Streamer.":
+        "Je appstatus is bewaard door een nieuwere versie van Mr. Streamer.",
+      "Nothing was changed. Try again.": "Er is niets gewijzigd. Probeer het opnieuw.",
+      "Update Mr. Streamer to open it. Nothing was changed.":
+        "Werk Mr. Streamer bij om dit te openen. Er is niets gewijzigd.",
+      "Couldn't save {name}": "{name} kon niet worden bewaard",
       "kind.movie": "Film",
       "kind.series": "Serie",
       Details: "Details",
@@ -456,6 +476,16 @@ export const t = catalogue(
       "Nothing saved yet.": "Rien d'enregistré pour l'instant.",
       "Save a movie or series from its details.":
         "Enregistrez un film ou une série depuis ses détails.",
+      "Couldn't read your watchlist.": "Impossible de lire votre liste À voir.",
+      "Your watchlist was saved by a newer version of Mr. Streamer.":
+        "Votre liste À voir a été enregistrée par une version plus récente de Mr. Streamer.",
+      "Couldn't read your saved state.": "Impossible de lire votre état enregistré.",
+      "Your app state was saved by a newer version of Mr. Streamer.":
+        "L’état de votre app a été enregistré par une version plus récente de Mr. Streamer.",
+      "Nothing was changed. Try again.": "Rien n’a été modifié. Réessayez.",
+      "Update Mr. Streamer to open it. Nothing was changed.":
+        "Mettez à jour Mr. Streamer pour l’ouvrir. Rien n’a été modifié.",
+      "Couldn't save {name}": "Impossible d’enregistrer {name}",
       "kind.movie": "Film",
       "kind.series": "Série",
       Details: "Détails",
@@ -626,6 +656,16 @@ export const t = catalogue(
       "Nothing saved yet.": "Noch nichts gespeichert.",
       "Save a movie or series from its details.":
         "Speichere einen Film oder eine Serie in den Details.",
+      "Couldn't read your watchlist.": "Deine Merkliste konnte nicht gelesen werden.",
+      "Your watchlist was saved by a newer version of Mr. Streamer.":
+        "Deine Merkliste wurde von einer neueren Version von Mr. Streamer gespeichert.",
+      "Couldn't read your saved state.": "Dein gespeicherter Stand konnte nicht gelesen werden.",
+      "Your app state was saved by a newer version of Mr. Streamer.":
+        "Dein App-Stand wurde von einer neueren Version von Mr. Streamer gespeichert.",
+      "Nothing was changed. Try again.": "Es wurde nichts geändert. Versuch es erneut.",
+      "Update Mr. Streamer to open it. Nothing was changed.":
+        "Aktualisiere Mr. Streamer, um es zu öffnen. Es wurde nichts geändert.",
+      "Couldn't save {name}": "{name} konnte nicht gespeichert werden",
       "kind.movie": "Film",
       "kind.series": "Serie",
       Details: "Details",
@@ -797,6 +837,16 @@ export const t = catalogue(
       "Remove from Watchlist": "Quitar de Mi lista",
       "Nothing saved yet.": "Aún no has guardado nada.",
       "Save a movie or series from its details.": "Guarda una película o serie desde sus detalles.",
+      "Couldn't read your watchlist.": "No se pudo leer tu lista.",
+      "Your watchlist was saved by a newer version of Mr. Streamer.":
+        "Tu lista la guardó una versión más reciente de Mr. Streamer.",
+      "Couldn't read your saved state.": "No se pudo leer tu estado guardado.",
+      "Your app state was saved by a newer version of Mr. Streamer.":
+        "El estado de tu app lo guardó una versión más reciente de Mr. Streamer.",
+      "Nothing was changed. Try again.": "No se ha cambiado nada. Vuelve a intentarlo.",
+      "Update Mr. Streamer to open it. Nothing was changed.":
+        "Actualiza Mr. Streamer para abrirlo. No se ha cambiado nada.",
+      "Couldn't save {name}": "No se pudo guardar {name}",
       "kind.movie": "Película",
       "kind.series": "Serie",
       Details: "Detalles",

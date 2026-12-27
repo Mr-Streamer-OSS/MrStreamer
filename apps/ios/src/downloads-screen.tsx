@@ -23,7 +23,12 @@ import {
   showActions,
   waitingTurn,
 } from "./download-controls.tsx";
-import { playDownload, useDownloads } from "./downloads.ts";
+import {
+  playDownload,
+  retryDownloads,
+  useDownloads,
+  useDownloadsStorageStatus,
+} from "./downloads.ts";
 import { Glass } from "./glass.tsx";
 import { useLocale } from "./i18n/catalogue.ts";
 import { t } from "./i18n/downloads.ts";
@@ -58,6 +63,7 @@ export function DownloadsScreen({
   // Drawn again in a new language where it stands; the queue and its order are left as they are.
   const locale = useLocale();
   const list = useDownloads();
+  const storageStatus = useDownloadsStorageStatus();
 
   const sections = useMemo(
     () =>
@@ -72,6 +78,26 @@ export function DownloadsScreen({
 
   // Those waiting their turn, in order: Move leaves out the first's up and the last's down.
   const line = useMemo(() => list.items.filter(waitingTurn), [list.items]);
+
+  if (storageStatus.kind === "failed") {
+    return (
+      <View style={styles.screen} testID="downloads-storage-error">
+        <Notice
+          failure={{
+            headline:
+              storageStatus.reason === "newer"
+                ? t("Your downloads were saved by a newer version of Mr. Streamer.")
+                : t("Couldn't read your downloads."),
+            advice:
+              storageStatus.reason === "newer"
+                ? t("Update Mr. Streamer to open them. Nothing was changed.")
+                : t("Nothing was changed. Try again."),
+          }}
+          actions={[{ label: t("Try again"), onPress: () => void retryDownloads() }]}
+        />
+      </View>
+    );
+  }
 
   const storage = [
     list.bytes > 0 ? t("{size} on this device", { size: formatBytes(list.bytes) }) : null,

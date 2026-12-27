@@ -683,11 +683,16 @@ describe("Demo through the production lifecycle", () => {
     expect(disk("downloads.json.next").textSync()).toContain("d-unknown");
   });
 
-  it("starts from a valid empty .next without requiring an absent main", async () => {
+  it("refuses to fall back past a corrupt main to a valid empty .next, and recovers .next when main is absent", async () => {
     disk("downloads.json").writeSync("{broken");
     save("downloads.json.next", { version: 1, items: [], forgetting: [] });
-    const app = await launch();
-    expect(await app.startDemo()).toEqual({ kind: "started" });
+    const blocked = await launch();
+    expect(await blocked.startDemo()).toEqual({ kind: "incomplete", pending: ["downloads"] });
+    expect(disk("downloads.json").textSync()).toBe("{broken");
+
+    disk("downloads.json").delete();
+    const recovered = await launch();
+    expect(await recovered.startDemo()).toEqual({ kind: "started" });
   });
 
   it("does not infer missing documents when storage existence itself fails", async () => {

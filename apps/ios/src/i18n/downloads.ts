@@ -30,6 +30,17 @@ export const t = catalogue(
     "Nothing downloaded yet.": "Nothing downloaded yet.",
     "Download a movie or an episode from its details.":
       "Download a movie or an episode from its details.",
+    "Couldn't read your downloads.": "Couldn't read your downloads.",
+    "Your downloads were saved by a newer version of Mr. Streamer.":
+      "Your downloads were saved by a newer version of Mr. Streamer.",
+    "Nothing was changed. Try again.": "Nothing was changed. Try again.",
+    "Update Mr. Streamer to open them. Nothing was changed.":
+      "Update Mr. Streamer to open them. Nothing was changed.",
+    "Try again": "Try again",
+    "Your downloads couldn't be read. Nothing was changed.":
+      "Your downloads couldn't be read. Nothing was changed.",
+    "Your downloads were saved by a newer version of Mr. Streamer. Nothing was changed.":
+      "Your downloads were saved by a newer version of Mr. Streamer. Nothing was changed.",
     "Provider removed, copy kept": "Provider removed, copy kept",
     "season {season} episode {episode}": "season {season} episode {episode}",
     "special {episode}": "special {episode}",
@@ -179,6 +190,17 @@ export const t = catalogue(
       "Nothing downloaded yet.": "Nog niets gedownload.",
       "Download a movie or an episode from its details.":
         "Download een film of aflevering vanuit de details.",
+      "Couldn't read your downloads.": "Je downloads konden niet worden gelezen.",
+      "Your downloads were saved by a newer version of Mr. Streamer.":
+        "Je downloads zijn bewaard door een nieuwere versie van Mr. Streamer.",
+      "Nothing was changed. Try again.": "Er is niets gewijzigd. Probeer het opnieuw.",
+      "Update Mr. Streamer to open them. Nothing was changed.":
+        "Werk Mr. Streamer bij om ze te openen. Er is niets gewijzigd.",
+      "Try again": "Opnieuw proberen",
+      "Your downloads couldn't be read. Nothing was changed.":
+        "Je downloads konden niet worden gelezen. Er is niets gewijzigd.",
+      "Your downloads were saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Je downloads zijn bewaard door een nieuwere versie van Mr. Streamer. Er is niets gewijzigd.",
       "Provider removed, copy kept": "Provider verwijderd, kopie bewaard",
       "season {season} episode {episode}": "seizoen {season} aflevering {episode}",
       "special {episode}": "special {episode}",
@@ -333,6 +355,17 @@ export const t = catalogue(
       "Nothing downloaded yet.": "Rien de téléchargé pour l'instant.",
       "Download a movie or an episode from its details.":
         "Téléchargez un film ou un épisode depuis sa fiche.",
+      "Couldn't read your downloads.": "Impossible de lire vos téléchargements.",
+      "Your downloads were saved by a newer version of Mr. Streamer.":
+        "Vos téléchargements ont été enregistrés par une version plus récente de Mr. Streamer.",
+      "Nothing was changed. Try again.": "Rien n’a été modifié. Réessayez.",
+      "Update Mr. Streamer to open them. Nothing was changed.":
+        "Mettez à jour Mr. Streamer pour les ouvrir. Rien n’a été modifié.",
+      "Try again": "Réessayer",
+      "Your downloads couldn't be read. Nothing was changed.":
+        "Impossible de lire vos téléchargements. Rien n’a été modifié.",
+      "Your downloads were saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Vos téléchargements ont été enregistrés par une version plus récente de Mr. Streamer. Rien n’a été modifié.",
       "Provider removed, copy kept": "Fournisseur supprimé, copie conservée",
       "season {season} episode {episode}": "saison {season} épisode {episode}",
       "special {episode}": "spécial {episode}",
@@ -486,6 +519,17 @@ export const t = catalogue(
       "Nothing downloaded yet.": "Noch nichts heruntergeladen.",
       "Download a movie or an episode from its details.":
         "Lade einen Film oder eine Folge aus den Details herunter.",
+      "Couldn't read your downloads.": "Deine Downloads konnten nicht gelesen werden.",
+      "Your downloads were saved by a newer version of Mr. Streamer.":
+        "Deine Downloads wurden von einer neueren Version von Mr. Streamer gespeichert.",
+      "Nothing was changed. Try again.": "Es wurde nichts geändert. Versuch es erneut.",
+      "Update Mr. Streamer to open them. Nothing was changed.":
+        "Aktualisiere Mr. Streamer, um sie zu öffnen. Es wurde nichts geändert.",
+      "Try again": "Erneut versuchen",
+      "Your downloads couldn't be read. Nothing was changed.":
+        "Deine Downloads konnten nicht gelesen werden. Es wurde nichts geändert.",
+      "Your downloads were saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Deine Downloads wurden von einer neueren Version von Mr. Streamer gespeichert. Es wurde nichts geändert.",
       "Provider removed, copy kept": "Anbieter entfernt, Kopie behalten",
       "season {season} episode {episode}": "Staffel {season} Folge {episode}",
       "special {episode}": "Special {episode}",
@@ -635,6 +679,17 @@ export const t = catalogue(
       "Nothing downloaded yet.": "Aún no has descargado nada.",
       "Download a movie or an episode from its details.":
         "Descarga una película o un episodio desde su ficha.",
+      "Couldn't read your downloads.": "No se pudieron leer tus descargas.",
+      "Your downloads were saved by a newer version of Mr. Streamer.":
+        "Tus descargas las guardó una versión más reciente de Mr. Streamer.",
+      "Nothing was changed. Try again.": "No se ha cambiado nada. Vuelve a intentarlo.",
+      "Update Mr. Streamer to open them. Nothing was changed.":
+        "Actualiza Mr. Streamer para abrirlas. No se ha cambiado nada.",
+      "Try again": "Reintentar",
+      "Your downloads couldn't be read. Nothing was changed.":
+        "No se pudieron leer tus descargas. No se ha cambiado nada.",
+      "Your downloads were saved by a newer version of Mr. Streamer. Nothing was changed.":
+        "Tus descargas las guardó una versión más reciente de Mr. Streamer. No se ha cambiado nada.",
       "Provider removed, copy kept": "Proveedor quitado, copia conservada",
       "season {season} episode {episode}": "temporada {season} episodio {episode}",
       "special {episode}": "especial {episode}",
@@ -779,6 +834,8 @@ const KEPT = [
   "The pause couldn't be kept.",
   "The download couldn't be resumed.",
   "The new order couldn't be kept.",
+  "Your downloads couldn't be read. Nothing was changed.",
+  "Your downloads were saved by a newer version of Mr. Streamer. Nothing was changed.",
 ] as const satisfies readonly Parameters<typeof t>[0][];
 
 /**

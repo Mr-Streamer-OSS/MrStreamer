@@ -29,7 +29,7 @@ import type { Channel } from "./library.ts";
 import { useDockInset } from "./loading.tsx";
 import { channelStatus, usePlayback } from "./playback.ts";
 import { anchorOf, ChannelLogo, colors, Notice, TextButton, useRowHeight } from "./ui.tsx";
-import { reorderFavourites } from "./viewing.ts";
+import { reorderFavourites, retryViewing, useViewingStatus } from "./viewing.ts";
 
 // Every favourite, of every provider, in the order the viewer gave them: pushed on Live from its
 // Favourites row, and on Home from its row's heading. A row plays its channel in Watch; its star
@@ -80,6 +80,7 @@ export function FavouritesEntry() {
 export function FavouritesScreen() {
   const locale = useLocale();
   const favourites = useFavourites();
+  const viewingStatus = useViewingStatus();
   const catalogue = useCatalogue();
   const inset = useDockInset();
   const height = useRowHeight();
@@ -91,6 +92,26 @@ export function FavouritesScreen() {
     open.current = draft;
   }, [draft]);
   useEffect(() => () => void (open.current = null), []);
+
+  if (viewingStatus.kind === "failed") {
+    return (
+      <View style={styles.screen} testID="viewing-storage-error">
+        <Notice
+          failure={{
+            headline:
+              viewingStatus.reason === "newer"
+                ? t("Your viewing history was saved by a newer version of Mr. Streamer.")
+                : t("Couldn't read your viewing history."),
+            advice:
+              viewingStatus.reason === "newer"
+                ? t("Update Mr. Streamer to open it. Nothing was changed.")
+                : t("Nothing was changed. Try again."),
+          }}
+          actions={[{ label: t("Try again"), onPress: () => void retryViewing() }]}
+        />
+      </View>
+    );
+  }
 
   if (!favourites) return <View style={styles.screen} />;
   const library = catalogue.kind === "ready" ? catalogue.library : null;
