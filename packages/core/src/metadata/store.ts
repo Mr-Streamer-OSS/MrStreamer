@@ -33,6 +33,12 @@ const SERVICES = 12;
 /** Pages read per service and kind, 20 titles each: its most popular 5,000. */
 const SERVICE_PAGES = 250;
 
+/**
+ * Services read at once, each page by page. A page is several times a title's answer: with more
+ * than these, the crawl takes enough of a 2 Mbit/s line that a stream playing on it falls behind.
+ */
+const SERVICES_AT_ONCE = 3;
+
 /** Requests in a row TMDB didn't answer before a run stops: offline, or TMDB down. */
 const GIVE_UP_AFTER = 3 * PARALLEL;
 
@@ -266,6 +272,27 @@ export function metadataStore(deps: MetadataDeps) {
     return saving;
   }
 
+  /** Takes the next start PER_SECOND allows, after any wait TMDB asked for: how long until then. */
+  function takeTurn(): number {
+    const at = Math.max(slot, now(), pausedUntil);
+    slot = at + 1000 / PER_SECOND;
+
+    return at - now();
+  }
+
+  /** Waits for a turn, and for a later one if TMDB asks to wait meanwhile. False once cancelled. */
+  async function turn(signal: AbortSignal): Promise<boolean> {
+    let paused: number;
+
+    do {
+      paused = pausedUntil;
+
+      if (!(await delay(takeTurn(), signal))) return false;
+    } while (pausedUntil > paused);
+
+    return true;
+  }
+
   /**
    * Runs `task` for each item, PARALLEL at a time, at most PER_SECOND starts a second, until
    * the run is cancelled.
@@ -280,8 +307,7 @@ export function metadataStore(deps: MetadataDeps) {
     const lane = async () => {
       while (next < items.length && !refused && !unreachable() && !signal.aborted) {
         const item = items[next++] as T;
-        const wait = Math.max(0, slot - now(), pausedUntil - now());
-        slot = Math.max(slot, now()) + 1000 / PER_SECOND;
+        const wait = takeTurn();
 
         if (wait > 0 && !(await delay(wait, signal))) return;
 
@@ -336,7 +362,8 @@ export function metadataStore(deps: MetadataDeps) {
         // Every request waits when TMDB asks to, not only this one.
         if (failure.kind === "busy") pausedUntil = Math.max(pausedUntil, now() + wait);
 
-        if (tries < 2 && !(await delay(wait, signal))) return null;
+        // A retry takes its turn like any request.
+        if (tries < 2 && !((await delay(wait, signal)) && (await turn(signal)))) return null;
       }
     }
 
@@ -442,38 +469,45 @@ export function metadataStore(deps: MetadataDeps) {
     const lists: Record<TmdbKind, (StreamingService & { ids: string[] })[]> = { movie: [], tv: [] };
 
     for (const kind of ["movie", "tv"] as const) {
+      if (!(await turn(signal))) return;
       const services = await ask(signal, () => client.services(kind, deps.region, signal));
 
       if (!services || services === "missing" || signal.aborted) return;
-
-      for (const service of services.slice(0, SERVICES)) {
-        const ids: string[] = [];
-
-        for (let page = 1, pages = 1; page <= Math.min(pages, SERVICE_PAGES); page++) {
-          if (signal.aborted || refused || unreachable()) return;
-
-          const found = await ask(signal, () =>
-            client.onService(kind, service.id, deps.region, page, signal),
-          );
-
-          // An exhausted transient failure abandons this crawl: partial membership must not
-          // replace a complete snapshot or receive another week of freshness. A missing page
-          // is terminal for this service only, as before.
-          if (!found || signal.aborted) return;
-
-          if (found === "missing") break;
-          ids.push(...found.ids);
-          pages = found.pages;
-
-          if (!(await delay(1000 / PER_SECOND, signal))) return;
-        }
-
-        lists[kind].push({ ...service, ids });
-      }
+      lists[kind] = services.slice(0, SERVICES).map((service) => ({ ...service, ids: [] }));
     }
 
+    const failed = new AbortController();
+    const crawling = AbortSignal.any([signal, failed.signal]);
+
+    const waiting = (["movie", "tv"] as const)
+      .flatMap((kind) => lists[kind].map((service) => ({ kind, service })))
+      .values();
+
+    const lane = async () => {
+      for (const { kind, service } of waiting) {
+        for (let page = 1, pages = 1; page <= Math.min(pages, SERVICE_PAGES); page++) {
+          if (!(await turn(crawling))) return;
+
+          const found = await ask(crawling, () =>
+            client.onService(kind, service.id, deps.region, page, crawling),
+          );
+
+          // An exhausted transient failure abandons this crawl, the other services with it:
+          // partial membership must not replace a complete snapshot or receive another week of
+          // freshness. A missing page is terminal for this service only, as before.
+          if (!found) return failed.abort();
+
+          if (found === "missing") break;
+          service.ids.push(...found.ids);
+          pages = found.pages;
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: SERVICES_AT_ONCE }, lane));
+
     // Even the final request can settle after a new wanted list or language takes over.
-    if (signal.aborted || refused) return;
+    if (crawling.aborted || refused) return;
     file.services = { region: deps.region, at: now(), ...lists };
     changed("content", true);
   }

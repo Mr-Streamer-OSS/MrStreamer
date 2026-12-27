@@ -523,17 +523,19 @@ describe("metadata closure and replacement boundaries", () => {
       vi.useFakeTimers();
       const cancelled = vi.fn();
 
-      const request = (signal?: AbortSignal) =>
-        new Promise<never>((_resolve, reject) => {
-          signal?.addEventListener(
-            "abort",
-            () => {
-              cancelled();
-              reject(signal.reason);
-            },
-            { once: true },
-          );
-        });
+      const request = vi.fn(
+        (signal?: AbortSignal) =>
+          new Promise<never>((_resolve, reject) => {
+            signal?.addEventListener(
+              "abort",
+              () => {
+                cancelled();
+                reject(signal.reason);
+              },
+              { once: true },
+            );
+          }),
+      );
 
       const client: Tmdb = {
         ...clientWith(async () => answer()),
@@ -555,9 +557,10 @@ describe("metadata closure and replacement boundaries", () => {
 
       const { store, saved } = open(client, initial);
       store.want([title()]);
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(request).toHaveBeenCalled();
       await store.close();
-      expect(cancelled).toHaveBeenCalledTimes(1);
+      expect(cancelled).toHaveBeenCalledTimes(request.mock.calls.length);
       expect(saved()?.services).toEqual(initial.services);
       expect([...store.services("movie")[0]!.ids]).toEqual(["old"]);
       expect(store.status().refused).toBe(false);
@@ -581,6 +584,32 @@ describe("metadata closure and replacement boundaries", () => {
     await store.close();
     expect(vi.getTimerCount()).toBe(0);
     expect(store.status().refused).toBe(false);
+  });
+
+  it("starts at most 40 title requests a second, retries included", async () => {
+    vi.useFakeTimers();
+    const starts: number[] = [];
+    const failed = new Set<string>();
+
+    const details = vi.fn<Tmdb["details"]>(async (_kind, id) => {
+      starts.push(Date.now());
+
+      if (Number(id) % 10 > 0 || failed.has(id)) return answer();
+      failed.add(id);
+      throw new TmdbError({ kind: "unavailable", detail: "HTTP 500" });
+    });
+
+    const { store } = open(clientWith(details));
+    store.want(Array.from({ length: 200 }, (_, i) => title(String(i + 1))));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(store.status()).toMatchObject({ known: 200, fetching: false });
+    expect(starts).toHaveLength(220);
+
+    for (const from of starts) {
+      expect(starts.filter((at) => at >= from && at < from + 1000).length).toBeLessThanOrEqual(40);
+    }
+
+    await store.close();
   });
 
   it("uses at most eight concurrent requests and cancels every one at shutdown", async () => {
