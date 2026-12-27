@@ -4,7 +4,7 @@ import * as React from "react";
 import type { Locale } from "@mrstreamer/contracts/language";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import type { ObservedTrackSnapshot } from "expo-video";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Playing } from "../src/playback.ts";
 import { keychain } from "./keychain.ts";
 
@@ -26,6 +26,10 @@ const native = vi.hoisted(() => ({
     pick: (index: number) => void;
   }>,
 }));
+
+const globalHost: { expo?: unknown } = globalThis;
+const hadExpo = Object.prototype.hasOwnProperty.call(globalHost, "expo");
+const previousExpo = globalHost.expo;
 
 Object.assign(globalThis, {
   expo: {
@@ -197,6 +201,11 @@ afterEach(async () => {
   await stop();
   native.nowPlaying = null;
   setLanguage({ locale: "en-US", formats: "en-US" });
+});
+
+afterAll(() => {
+  if (hadExpo) globalHost.expo = previousExpo;
+  else delete globalHost.expo;
 });
 
 /** Watch shows `movie` playing, at 1.5×, its Dutch sound chosen. */

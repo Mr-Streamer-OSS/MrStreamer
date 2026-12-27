@@ -27,12 +27,16 @@ vi.mock("react-native", async () => (await import("./react-native.ts")).reactNat
 
 vi.mock("expo-symbols", () => ({ SymbolView: () => null }));
 
-vi.mock("expo-router", () => ({
-  useLocalSearchParams: () => scenario.params,
-  useNavigation: () => ({
+vi.mock("expo-router", () => {
+  const navigation = {
     setOptions: (options: ScreenOptions) => scenario.options.push(options),
-  }),
-}));
+  };
+
+  return {
+    useLocalSearchParams: () => scenario.params,
+    useNavigation: () => navigation,
+  };
+});
 
 vi.mock("../src/guides-screen.tsx", () => ({
   GuideMapScreen: () => null,
