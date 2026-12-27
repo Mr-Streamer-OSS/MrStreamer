@@ -592,6 +592,7 @@ export const de: Translation = {
   "{count} days left": { one: "noch {count} Tag", other: "noch {count} Tage" },
   "Not reported": "Nicht gemeldet",
   "{active} in use": "{active} in Gebrauch",
+  "Up to {max}": "Bis zu {max}",
   "{active} of {max} in use": "{active} von {max} in Gebrauch",
   "just now": "gerade eben",
   "{minutes} min ago": "vor {minutes} Min.",

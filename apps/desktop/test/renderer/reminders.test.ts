@@ -9,11 +9,14 @@ import { act, createElement, Fragment } from "react";
 import { queryView } from "./mount.ts";
 import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
+import { defaultPreferences } from "@mrstreamer/contracts/preferences";
 import type { Reminder, ReminderList } from "@mrstreamer/contracts/reminders";
 import { formatDate } from "@mrstreamer/core/i18n";
 import { useUi } from "../../src/renderer/src/app/ui-store.ts";
 import { ReminderBanners } from "../../src/renderer/src/features/reminders/ReminderBanners.tsx";
 import { RemindersMenu } from "../../src/renderer/src/features/reminders/RemindersMenu.tsx";
+import { selectProfileOwner } from "../../src/renderer/src/lib/ipc.ts";
+import { syncPreferences, updatePreferences } from "../../src/renderer/src/lib/preferences.ts";
 import { syncReminders } from "../../src/renderer/src/lib/reminders.ts";
 import { player } from "../../src/renderer/src/player/player.ts";
 
@@ -58,6 +61,7 @@ let unmount = () => {};
 
 afterEach(() => {
   unmount();
+  selectProfileOwner(null);
   player.reset();
 });
 
@@ -96,6 +100,7 @@ async function shown(list: ReminderList, before: () => void = () => {}) {
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const stop = syncReminders(client);
+  const stopPreferences = syncPreferences(client, () => {});
   const mounted = queryView(client);
   const { container } = mounted;
 
@@ -110,6 +115,7 @@ async function shown(list: ReminderList, before: () => void = () => {}) {
   await mounted.render(tree(true));
   unmount = () => {
     mounted.unmount();
+    stopPreferences();
     stop();
   };
 
@@ -124,6 +130,7 @@ async function shown(list: ReminderList, before: () => void = () => {}) {
     )!;
 
   return {
+    client,
     bell,
     /** The main process's list is now `next`, and it hasn't said so yet. */
     serve: (next: ReminderList) => {
@@ -328,6 +335,61 @@ describe("reminders", () => {
     expect(watch?.disabled).toBe(true);
     await page.click("Dismiss", page.banner()!);
     expect(ipc.argsOf("reminders.dismiss")).toEqual([{ id: "Late Film" }]);
+  });
+
+  it("refetches reminders when a non-default adult profile changes its preferences", async () => {
+    const adultProfile = { id: "adult-2", revision: 1 };
+    const otherProfile = { id: "adult-3", revision: 1 };
+
+    const page = await shown(
+      {
+        notifications: null,
+        reminders: [reminder("Adult Late Show", 30), reminder("Evening News", 60)],
+      },
+      () => selectProfileOwner(adultProfile),
+    );
+
+    await page.open();
+    await ready(() =>
+      expect(page.rows().map(([title]) => title)).toEqual(["Adult Late Show", "Evening News"]),
+    );
+
+    // Another profile's preference change must not refetch or disturb this profile's reminders.
+    const callsBefore = ipc.argsOf("reminders.list").length;
+    await act(async () => {
+      ipc.emit("profiles.preferencesChanged", {
+        owner: otherProfile,
+        snapshot: ipc.snapshot({ ...defaultPreferences, adultTitles: false }),
+      });
+    });
+    await page.settled();
+    expect(ipc.argsOf("reminders.list")).toHaveLength(callsBefore);
+
+    // Toggling "For adults" off on this adult profile emits profiles.preferencesChanged.
+    page.serve({ notifications: null, reminders: [reminder("Evening News", 60)] });
+    await act(async () => {
+      ipc.emit("profiles.preferencesChanged", {
+        owner: adultProfile,
+        snapshot: ipc.snapshot({ ...defaultPreferences, adultTitles: false }),
+      });
+    });
+
+    await ready(() => expect(page.rows().map(([title]) => title)).toEqual(["Evening News"]));
+
+    // Toggling adultTitles back on via updatePreferences also invalidates cached reminders.
+    const toggled = ipc.snapshot({ ...defaultPreferences, adultTitles: true });
+    ipc.answer("preferences.update", () => toggled);
+    page.serve({
+      notifications: null,
+      reminders: [reminder("Adult Late Show", 30), reminder("Evening News", 60)],
+    });
+    await act(async () => {
+      await updatePreferences({ adultTitles: true }, page.client, adultProfile);
+    });
+
+    await ready(() =>
+      expect(page.rows().map(([title]) => title)).toEqual(["Adult Late Show", "Evening News"]),
+    );
   });
 });
 

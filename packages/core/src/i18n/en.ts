@@ -574,6 +574,7 @@ export const en = {
   "{count} days left": { one: "{count} day left", other: "{count} days left" },
   "Not reported": "Not reported",
   "{active} in use": "{active} in use",
+  "Up to {max}": "Up to {max}",
   "{active} of {max} in use": "{active} of {max} in use",
   "just now": "just now",
   "{minutes} min ago": "{minutes} min ago",

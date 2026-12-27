@@ -85,6 +85,8 @@ function applyChanges(
       // Keep only the last availability answer while titles are discarded and read again.
       void client.cancelQueries({ queryKey: ["watchlist", "availability"] });
       void client.invalidateQueries({ queryKey: ["watchlist", "availability"] });
+      void client.cancelQueries({ queryKey: ["reminders"] });
+      void client.invalidateQueries({ queryKey: ["reminders"] });
     }
 
     if (adult || titles) {

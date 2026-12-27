@@ -606,6 +606,7 @@ export const fr: Translation = {
   },
   "Not reported": "Non communiqué",
   "{active} in use": "{active} utilisée(s)",
+  "Up to {max}": "Jusqu'à {max}",
   "{active} of {max} in use": "{active} sur {max} utilisées",
   "just now": "à l'instant",
   "{minutes} min ago": "il y a {minutes} min",

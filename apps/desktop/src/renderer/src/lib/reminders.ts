@@ -15,7 +15,7 @@ import type { Reminder, ReminderList } from "@mrstreamer/contracts/reminders";
 import { ownedId } from "@mrstreamer/contracts/subscription";
 import { t } from "@mrstreamer/core/i18n";
 import { appError, describeError } from "./errors.ts";
-import { call, listen } from "./ipc.ts";
+import { call, currentProfile, listen, profileOwner } from "./ipc.ts";
 
 export const remindersQuery = () =>
   queryOptions({
@@ -35,11 +35,19 @@ export function syncReminders(client: QueryClient): () => void {
     void client.cancelQueries({ queryKey }).then(() => client.invalidateQueries({ queryKey }));
 
   const stopChanges = listen("reminders.changed", read);
-  const stopPreferences = listen("preferences.changed", read);
+
+  const stopPreferences = listen("preferences.changed", () => {
+    if (profileOwner() === null) read();
+  });
+
+  const stopProfilePreferences = listen("profiles.preferencesChanged", ({ owner }) => {
+    if (currentProfile(owner)) read();
+  });
 
   return () => {
     stopChanges();
     stopPreferences();
+    stopProfilePreferences();
   };
 }
 
