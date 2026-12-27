@@ -27,12 +27,13 @@ import type { Json, JsonObject } from "../packages/contracts/src/json.ts";
 // dependency-free files, by relative path.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { packageVersion } from "../packages/contracts/src/package-version.ts";
 import { formatVersion, parseVersion } from "../packages/contracts/src/version.ts";
+import { output, summary } from "./actions-output.ts";
 import { readZipEntry } from "./zip.ts";
 
 /**
@@ -593,20 +594,6 @@ function github(): GitHub {
         .filter(Boolean);
     },
   };
-}
-
-function output(values: Record<string, string>): void {
-  const lines = Object.entries(values).map(([key, value]) => `${key}=${value}`);
-  console.log(lines.join("\n"));
-  const file = process.env["GITHUB_OUTPUT"];
-
-  if (file) appendFileSync(file, `${lines.join("\n")}\n`);
-}
-
-function summary(markdown: string): void {
-  const file = process.env["GITHUB_STEP_SUMMARY"];
-
-  if (file) appendFileSync(file, `${markdown}\n`);
 }
 
 async function main(): Promise<void> {

@@ -42,10 +42,11 @@ import type { Json } from "../packages/contracts/src/json.ts";
 // The Store job runs it with plain node and installs no packages, so it imports only node: modules
 // and dependency-free files, by relative path.
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import { comparePackageVersions } from "../packages/contracts/src/package-version.ts";
+import { output, summary } from "./actions-output.ts";
 import {
   isRecord,
   readStoreRelease,
@@ -1470,12 +1471,6 @@ function cleaner(secrets: readonly string[]): (text: string) => string {
       .slice(0, 400);
 }
 
-function summary(markdown: string): void {
-  const file = process.env["GITHUB_STEP_SUMMARY"];
-
-  if (file) appendFileSync(file, `${markdown}\n`);
-}
-
 /** What each stage means for the people waiting for the release. */
 const VERDICTS: Record<Stage, string> = {
   live: "Live: Microsoft has published it.",
@@ -1513,14 +1508,14 @@ function report(outcome: Outcome, fine: readonly Stage[]): void {
       ...outcome.remarks.map((remark) => `- ${remark}`),
     ].join("\n"),
   );
-  const output = process.env["GITHUB_OUTPUT"];
-
-  if (output) {
-    appendFileSync(
-      output,
-      `submission-id=${outcome.submissionId ?? ""}\nstatus=${outcome.status ?? ""}\nstage=${outcome.stage}\n`,
-    );
-  }
+  output(
+    {
+      "submission-id": outcome.submissionId ?? "",
+      status: outcome.status ?? "",
+      stage: outcome.stage,
+    },
+    { log: false },
+  );
 
   if (!fine.includes(outcome.stage)) throw new StoreError([verdict, ...outcome.remarks].join(" "));
   console.log(`::notice::Microsoft Store, ${outcome.version}: ${verdict}`);
