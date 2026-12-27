@@ -4,9 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { indexCatalogue } from "@mrstreamer/core/ondemand/catalogue";
 import { collections } from "@mrstreamer/core/ondemand/collections";
+import type { TitleMetadata } from "@mrstreamer/core/metadata/tmdb";
 import type { OnDemandCatalogue, ProviderTitle } from "@mrstreamer/core/provider";
 import { browseCollection } from "../src/library/browse.ts";
-import { libraryModel, type LibrarySource } from "../src/library/model.ts";
+import { libraryModel, type LibrarySource, type MetadataPort } from "../src/library/model.ts";
 import { chosenVersion, versionMemory } from "../src/library/versions.ts";
 import { about, fixture } from "./library-fixture.ts";
 
@@ -113,6 +114,36 @@ function slowly() {
 
 const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+const facts = (genres: readonly number[]): TitleMetadata => ({
+  genres,
+  language: "en",
+  popularity: 1,
+  rating: 8,
+  votes: 200,
+  collection: null,
+  backdrop: null,
+});
+
+/** A metadata port that answers for every title with `get`. */
+const metadataOf = (port: {
+  revision(): number;
+  get(): TitleMetadata | null;
+  services?(): void;
+}): MetadataPort => ({
+  revision: port.revision,
+  subscribe: () => () => {},
+  about: async () => null,
+  facts: {
+    get: port.get,
+    name: () => null,
+    services: () => {
+      port.services?.();
+
+      return [];
+    },
+  },
+});
+
 describe("Android library lists worked out in tasks", () => {
   it("keeps the last lists while newer ones are worked out between other tasks", async () => {
     const clock = slowly();
@@ -191,8 +222,9 @@ describe("Android library lists worked out in tasks", () => {
     }
   });
 
-  it("stops for newer metadata, keeping the last collections until the newest are ready", async () => {
-    const clock = slowly();
+  it("finishes what newer metadata interrupts, shows it, then makes the newest a moment later", async () => {
+    vi.useFakeTimers();
+    slowly();
 
     try {
       let revision = 0;
@@ -203,53 +235,259 @@ describe("Android library lists worked out in tasks", () => {
         sources: () => [source],
         language: () => "en",
         now: () => 9,
-        metadata: {
+        metadata: metadataOf({
           revision: () => revision,
-          subscribe: () => () => {},
-          about: async () => null,
-          facts: {
-            get: () => {
-              reads++;
+          get: () => {
+            if (revision > 0 && ++reads === 500) revision = 2;
 
-              if (revision === 1 && reads === 1150) revision = 2;
-
-              return {
-                genres: [[18], [35], [27]][revision] ?? [],
-                language: "en",
-                popularity: 1,
-                rating: 8,
-                votes: 200,
-                collection: null,
-                backdrop: null,
-              };
-            },
-            name: () => null,
-            services: () => [],
+            return facts([[18], [35], [27]][revision] ?? []);
           },
-        },
+        }),
       });
 
-      const genres = () =>
-        model
-          .made("movie")
-          .genres()
-          .map((genre) => genre.name);
+      const seen: string[] = [];
 
-      await model.refresh();
-      expect(genres()).toEqual(["Drama"]);
-      const seen = new Set<string>();
+      const read = () => {
+        // Made while the metadata changed, a list can hold both; the older never comes back.
+        const genre = model.made("movie").genres().at(-1)?.name;
+
+        if (genre && genre !== seen.at(-1)) seen.push(genre);
+      };
+
+      model.state.subscribe(read);
+      const done = model.refresh();
+      await vi.advanceTimersByTimeAsync(200);
+      await done;
+      expect(seen).toEqual(["Drama"]);
+
       revision = 1;
+      read();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(seen).toHaveLength(2);
+      expect(reads).toBe(1000);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(reads).toBe(1000);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(model.made("movie").genres()).toMatchObject([{ name: "Horror", count: 1000 }]);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
 
-      while (!seen.has("Horror")) {
-        for (const genre of genres()) seen.add(genre);
-        await turn();
+  it("ends a refresh, and tells what failed, however much metadata keeps arriving", async () => {
+    vi.useFakeTimers();
+    slowly();
+
+    try {
+      let revision = 0;
+      let arriving = false;
+      let offline = false;
+
+      const source = listing("a", async () => {
+        if (offline) throw new Error("Offline");
+
+        return films("Film", 400);
+      });
+
+      const model = libraryModel({
+        sources: () => [source],
+        language: () => "en",
+        now: () => 9,
+        metadata: metadataOf({
+          revision: () => revision,
+          get: () => {
+            if (arriving) revision++;
+
+            return null;
+          },
+        }),
+      });
+
+      model.state.subscribe(() => model.made("movie"));
+      const first = model.refresh();
+      await vi.advanceTimersByTimeAsync(200);
+      await first;
+      arriving = true;
+      revision++;
+      offline = true;
+      const second = model.refresh();
+      await vi.advanceTimersByTimeAsync(200);
+      await second;
+      expect(model.state.get()).toMatchObject({ loading: false, failures: ["a"] });
+      expect(model.made("movie").size("all")).toBe(400);
+      model.dispose();
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it("makes New again at intervals, not for each title that leaves it", async () => {
+    vi.useFakeTimers({ now: 1793700000000 });
+
+    try {
+      const week = 7 * 86_400_000;
+      const lists = films("Film", 2000);
+
+      // Added 10 ms apart, so each leaves New this week 10 ms after the one before.
+      const movies = lists.movies.map((row, at) => ({
+        ...row,
+        addedAt: Date.now() - week + 1000 + Math.floor(at / 2) * 10,
+      }));
+
+      const source = listing("a", async () => ({ ...lists, movies }));
+      const model = libraryModel({ sources: () => [source], language: () => "en" });
+      let told = 0;
+      const left = () => model.made("movie").size("new-week");
+      model.state.subscribe(() => (told++, left()));
+      const done = model.refresh();
+      await vi.advanceTimersByTimeAsync(100);
+      await done;
+      expect(left()).toBe(2000);
+      told = 0;
+      await vi.advanceTimersByTimeAsync(1000);
+      left();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(told).toBe(1);
+      expect(left()).toBeLessThan(2000);
+
+      // A screen that is drawn every tenth of a second while they leave.
+      for (let at = 0; at < 250; at++) {
+        left();
+        await vi.advanceTimersByTimeAsync(100);
       }
 
-      expect([...seen]).toEqual(["Drama", "Horror"]);
-      expect(reads).toBeLessThan(2300);
+      expect(told).toBeLessThan(10);
+      expect(left()).toBe(0);
     } finally {
-      clock.mockRestore();
+      vi.useRealTimers();
     }
+  });
+
+  it("shows no title that newer lists keep for adults, from the moment they are in", async () => {
+    const lists = films("Film", 300);
+    let adult = false;
+
+    const source = listing("a", async () => ({
+      ...lists,
+      movies: lists.movies.map((row, at) => (at < 2 ? { ...row, adult } : row)),
+    }));
+
+    const model = libraryModel({ sources: () => [source], language: () => "en" });
+    await model.refresh();
+    const key = "movie:tmdb:Film-0";
+    expect(model.title("movie", key)?.title).toBe("Film 0");
+    adult = true;
+    const told: (readonly [boolean, number])[] = [];
+
+    model.state.subscribe(() =>
+      told.push([model.title("movie", key) !== undefined, model.made("movie").size("all")]),
+    );
+
+    await model.refresh();
+    // Loading over the last lists, then nothing until the newer ones are worked out.
+    expect(told).toEqual([
+      [true, 300],
+      [false, 0],
+      [false, 299],
+    ]);
+  });
+
+  it("drops a login's titles once another replaces it, but not once it goes missing", async () => {
+    const asked: number[] = [];
+    let reader: object | undefined = { login: 1 };
+    let lists = Promise.resolve(films("First", 200));
+
+    const model = libraryModel({
+      sources: () => {
+        const source = listing("a", () => lists);
+
+        return [reader ? { ...source, reader } : source];
+      },
+      language: () => "en",
+      metadata: {
+        ...metadataOf({ revision: () => 0, get: () => null }),
+        want: (titles) => asked.push(titles.length),
+      },
+    });
+
+    await model.refresh();
+    await vi.waitFor(() => expect(asked).toEqual([200]));
+    const title = model.made("movie").list("all")[0]!;
+    reader = undefined;
+    expect(model.made("movie").size("all")).toBe(200);
+
+    let answer!: (lists: OnDemandCatalogue) => void;
+    lists = new Promise((resolve) => (answer = resolve));
+    reader = { login: 2 };
+    expect(model.made("movie").size("all")).toBe(0);
+    expect(model.title("movie", title.key)).toBeUndefined();
+    const done = model.refresh();
+    expect(asked).toEqual([200, 0]);
+    answer(films("Second", 100));
+    await done;
+    expect(model.made("movie").list("all")[0]?.title).toContain("Second");
+  });
+
+  it("asks TMDB in a new language only with that language's dates", async () => {
+    let language = "en";
+    const asked: string[] = [];
+    const lists = films("Film", 1);
+
+    const source = listing("a", async () => ({
+      ...lists,
+      // The Dutch version counts for both viewers, the English one only for the English.
+      movies: lists.movies.map((row, at) => ({ ...row, addedAt: at ? 100 : 200 })),
+    }));
+
+    const model = libraryModel({
+      sources: () => [source],
+      language: () => language,
+      metadata: {
+        ...metadataOf({ revision: () => 0, get: () => null }),
+        want: (titles, spoken) =>
+          asked.push(`${spoken} ${titles.map((title) => title.addedAt).join()}`),
+      },
+    });
+
+    await model.refresh();
+    await vi.waitFor(() => expect(asked).toEqual(["en 200"]));
+    language = "nl";
+    model.syncMetadata();
+    await vi.waitFor(() => expect(asked).toEqual(["en 200", "nl 100"]));
+  });
+
+  it("tells nobody anything once it is replaced", async () => {
+    let sources = [listing("a", async () => films("Film", 5))];
+    const model = libraryModel({ sources: () => sources, language: () => "en" });
+    await model.refresh();
+    let told = 0;
+    model.state.subscribe(() => told++);
+    sources = [];
+    model.made("movie");
+    model.dispose();
+    await turn();
+    expect(told).toBe(0);
+  });
+
+  it("makes what shows of no lists once, however often screens read it", async () => {
+    let reads = 0;
+    let sources = ["gone", "stays"].map((id) => listing(id, async () => films(id, 5)));
+
+    const model = libraryModel({
+      sources: () => sources,
+      language: () => "en",
+      metadata: metadataOf({ revision: () => 0, get: () => null, services: () => reads++ }),
+    });
+
+    await model.refresh();
+    sources = sources.slice(1);
+    const before = reads;
+
+    for (let at = 0; at < 20; at++) expect(model.made("movie").size("all")).toBe(0);
+    expect(reads).toBe(before);
+    await vi.waitFor(() => expect(model.made("movie").size("all")).toBe(5));
   });
 
   it("shows new lists although metadata keeps arriving while they are ranked", async () => {
@@ -728,7 +966,9 @@ it("expires rolling New collections as the clock advances", async () => {
   await vi.waitFor(() => expect(model.made("movie").list("new-week")).toHaveLength(0));
   expect(model.made("movie").list("new-month")).toHaveLength(43);
   now += 31 * 86400000;
-  await vi.waitFor(() => expect(model.made("movie").list("new-month")).toHaveLength(0));
+  await vi.waitFor(() => expect(model.made("movie").list("new-month")).toHaveLength(0), {
+    timeout: 5000,
+  });
 });
 
 it("lets two open details calls finish with their provider and TMDB facts", async () => {

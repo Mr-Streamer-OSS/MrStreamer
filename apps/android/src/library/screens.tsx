@@ -106,11 +106,17 @@ function useMargins() {
   return { width, rail, inset: rail ? 24 : 16 };
 }
 
+/**
+ * Opens a title's details from a row that shows it. A row can be of lists since replaced: one that
+ * now lists the title for adults only, or no longer, opens nothing, as on iOS.
+ */
 function openTitle(
+  model: LibraryModel,
   destination: DestinationRoute,
   title: Title,
   requested: boolean | { readonly subscriptionId: string; readonly id: string } = false,
 ) {
+  if (model.title(title.kind, title.key)?.adult !== false) return;
   const chosen = requested === true ? title : requested === false ? undefined : requested;
 
   router.push({
@@ -373,7 +379,7 @@ export function BrowseScreen({
         : (readableFallbackVersion(listed, isReadable, savedVersions().get(title.key)) ??
           (requested && !hasReadable));
 
-    openTitle(destination, title, chosen);
+    openTitle(model, destination, title, chosen);
   };
 
   const body = !made.size("all") ? (
@@ -1658,12 +1664,11 @@ interface Found {
   }[];
 }
 
-const unasked: Found = { query: "", results: [] };
-
 /**
  * What the last finished search found, worked out in tasks so typing never waits for it: newer
  * text, pages or lists stop a search under way, and what it would replace shows until then. Null
- * before the first of the lists there are. Without text, the names every search reads are prepared.
+ * without text, or before the first search of the lists there are. Without text, the names every
+ * search reads are prepared.
  */
 function useFound(
   model: LibraryModel,
@@ -1672,7 +1677,7 @@ function useFound(
   { movie, series }: Readonly<Record<TitleKind, number>>,
 ): Found | null {
   const { revision } = useStore(model.state);
-  const [found, setFound] = useState<Found | null>(query ? null : unasked);
+  const [found, setFound] = useState<Found | null>(null);
   useEffect(() => {
     let wanted = true;
 
@@ -1689,14 +1694,14 @@ function useFound(
       return { query, results };
     }
 
-    if (!listed) setFound(null);
-    else if (query)
+    if (listed && query)
       void inTasks(search(), () => wanted).then((next) => {
         if (next && wanted) setFound(next);
       });
     else {
-      setFound(unasked);
-      void inTasks(model.searchNamesSteps(), () => wanted);
+      setFound(null);
+
+      if (listed) void inTasks(model.searchNamesSteps(), () => wanted);
     }
 
     return () => {
@@ -1704,7 +1709,7 @@ function useFound(
     };
   }, [model, revision, listed, query, movie, series]);
 
-  return query ? found : unasked;
+  return query ? found : null;
 }
 
 export function SearchScreen({ model: injected }: { model?: LibraryModel }) {
@@ -1770,10 +1775,8 @@ export function SearchScreen({ model: injected }: { model?: LibraryModel }) {
       </View>
       {!listed ? (
         <ListRecovery model={model} empty={t("Nothing here.")} />
-      ) : !found ? (
-        <Recovery message={t("Loading…")} />
-      ) : found.query && !results.length ? (
-        <Recovery message={t("Nothing here.")} />
+      ) : query && !results.length ? (
+        <Recovery message={t(found?.query === query ? "Nothing here." : "Loading…")} />
       ) : (
         <ScrollView
           keyboardShouldPersistTaps="handled"
@@ -1810,7 +1813,7 @@ export function SearchScreen({ model: injected }: { model?: LibraryModel }) {
                     key={title.key}
                     title={title}
                     inset={inset}
-                    onPress={() => openTitle(destination, title)}
+                    onPress={() => openTitle(model, destination, title)}
                   />
                 ))}
                 {total > titles.length ? (
@@ -1818,7 +1821,7 @@ export function SearchScreen({ model: injected }: { model?: LibraryModel }) {
                     label={more}
                     onPress={() => {
                       // The next page of what shows, not of a query still being searched.
-                      if (found.query === query)
+                      if (found?.query === query)
                         router.setParams({
                           [kind === "movie" ? "moviesPage" : "seriesPage"]: String(pages + 1),
                         });

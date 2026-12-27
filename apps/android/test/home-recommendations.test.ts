@@ -767,6 +767,7 @@ describe("Android Home TMDB movie recommendations", () => {
 
   it("skips adult titles in libraryModel.details() TMDB lookups", async () => {
     const about = vi.fn(async () => null);
+    const reader = {};
 
     const model = libraryModel({
       language: () => "en",
@@ -779,7 +780,7 @@ describe("Android Home TMDB movie recommendations", () => {
         {
           id: "source",
           label: "Test",
-          reader: {},
+          reader,
           catalogue: async () =>
             makeCatalogue([
               { id: "a1", name: "Adult Title", tmdbId: "777", addedAt: 1000, adult: true },

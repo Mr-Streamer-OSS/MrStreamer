@@ -277,7 +277,7 @@ it("keeps Search's last results while newer text is searched, and never shows ol
   draw();
   await turn();
   expect(slices("Movie 41")).toBeGreaterThan(0);
-  expect(shown.textContent).toBe(empty);
+  expect(shown.textContent).toBe(`${empty}Loading…`);
   release("Movie 41");
   await until(() => expect(shown.textContent).toContain("Movie 41"));
   const last = shown.textContent;
@@ -315,6 +315,113 @@ it("says a search found nothing only once it has looked", async () => {
   expect(shown.textContent).not.toContain("Nothing here.");
   release("Nowhere");
   await until(() => expect(shown.textContent).toContain("Nothing here."));
+
+  // What came up empty says nothing about newer text.
+  route.params.query = "Movie";
+  act(() => root?.render(createElement(SearchScreen, { model })));
+  expect(shown.textContent).toContain("Loading…");
+  expect(shown.textContent).not.toContain("Nothing here.");
+  release("Movie");
+  await until(() => expect(shown.textContent).toContain("Movie 0"));
+});
+
+it("doesn't open a title from a row of older lists once it is for adults only", async () => {
+  const { source } = fixture(undefined, true);
+  const lists = await source.catalogue();
+  let adult = false;
+
+  const model = libraryModel({
+    sources: () => [
+      {
+        ...source,
+        catalogue: async () => ({
+          ...lists,
+          movies: lists.movies.map((row, at) => ({
+            ...row,
+            tmdbId: null,
+            adult: !at && adult,
+          })),
+        }),
+      },
+    ],
+    language: () => "en",
+  });
+
+  await model.refresh();
+  const title = model.made("movie").list("all")[0]!;
+  const { model: held, release } = heldSearch(model);
+
+  // What a row still on screen reads once the lists changed under it.
+  const later = { ...held, title: () => ({ ...title, adult: true }) };
+  release(title.title);
+
+  for (const [screen, params] of [
+    [SearchScreen, { query: title.title }],
+    [BrowseScreen, { tab: "all" }],
+  ] as const) {
+    route.params = { ...params };
+    const now = show(createElement(screen, { kind: "movie", model: held }));
+    await until(() => expect(now.textContent).toContain(title.title));
+    press(now, title.title);
+    expect(route.opened).toHaveLength(1);
+    act(() => root?.unmount());
+    route.opened = [];
+    route.params = { ...params };
+    const shown = show(createElement(screen, { kind: "movie", model: later }));
+    await until(() => expect(shown.textContent).toContain(title.title));
+    press(shown, title.title);
+    expect(route.opened).toEqual([]);
+    act(() => root?.unmount());
+  }
+
+  adult = true;
+  await model.refresh();
+  expect(model.title("movie", title.key)?.adult).toBe(true);
+  const { titles } = model.search("movie", title.title, 3);
+  expect(titles.map((each) => each.key)).not.toContain(title.key);
+});
+
+it("offers Try again when working the lists out fails, and shows them once it doesn't", async () => {
+  const { source } = fixture(undefined, true);
+  let broken = true;
+
+  const model = libraryModel({
+    sources: () => [source],
+    language: () => "en",
+    metadata: {
+      revision: () => 0,
+      subscribe: () => () => {},
+      about: async () => null,
+      facts: {
+        get: () => {
+          if (broken) throw new Error("Broken");
+
+          return null;
+        },
+        name: () => null,
+        services: () => [],
+      },
+    },
+  });
+
+  const shown = show(createElement(BrowseScreen, { kind: "movie", model }));
+  await act(() => model.refresh());
+  expect(shown.textContent).toContain("Couldn't load movies and series from Test provider.");
+  await act(async () => press(shown, "Try again"));
+  await until(() => expect(shown.textContent).toContain("Couldn't load"));
+  broken = false;
+  await act(async () => press(shown, "Try again"));
+  await until(() => expect(shown.textContent).toContain("Movie 0"));
+  expect(shown.textContent).not.toContain("Couldn't");
+
+  // Without a refresh, the next read tries again too, and takes back what it said.
+  broken = true;
+  await act(() => model.refresh());
+  expect(shown.textContent).toContain("Couldn't update movies and series from Test provider.");
+  expect(shown.textContent).toContain("Movie 0");
+  broken = false;
+  model.made("movie");
+  await until(() => expect(shown.textContent).not.toContain("Couldn't"));
 });
 
 it("restores a paged search once the lists load, without calling it empty before", async () => {

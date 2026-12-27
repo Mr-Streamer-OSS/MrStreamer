@@ -1,4 +1,6 @@
 import type { Title, TitleKind, TitleDetails } from "@mrstreamer/contracts/ondemand";
+import { ownedKey } from "@mrstreamer/contracts/subscription";
+import { adultIn } from "@mrstreamer/core/adult";
 import type { OnDemandCatalogue, ProviderDetails } from "@mrstreamer/core/provider";
 import {
   indexCatalogue,
@@ -11,7 +13,6 @@ import {
 import {
   collections,
   collectionRows,
-  collectionSort,
   collectionSteps,
   rowIds,
   type Collections,
@@ -22,7 +23,7 @@ import { movieDetails, seriesDetails } from "@mrstreamer/core/ondemand/details";
 import type { TitleAbout, TitleMetadata } from "@mrstreamer/core/metadata/tmdb";
 import type { metadataStore, Wanted } from "@mrstreamer/core/metadata/store";
 import { TMDB_EXPIRE_MS } from "@mrstreamer/core/metadata/policy";
-import { finish, type Steps } from "@mrstreamer/core/steps";
+import { finish, pacer, type Steps } from "@mrstreamer/core/steps";
 import { store } from "../platform/store.ts";
 import { inTasks } from "../platform/tasks.ts";
 
@@ -73,6 +74,15 @@ export interface DetailState {
   readonly metadataFailed: boolean;
 }
 
+/** One source's lists, and the login that read them. */
+interface Listed extends CatalogueSource {
+  readonly reader: object | undefined;
+}
+
+/** A login entered again takes what the one before it listed with it; one gone missing doesn't. */
+const replaced = (each: Listed, source: LibrarySource) =>
+  source.reader !== undefined && source.reader !== each.reader;
+
 /** A kind's collections, and the metadata revision they were made with. */
 interface Made {
   readonly revision: number;
@@ -81,29 +91,63 @@ interface Made {
 
 /** What screens read, changed as one: the index, the lists it was made of and its collections. */
 interface Shown {
-  readonly lists: readonly CatalogueSource[];
+  readonly lists: readonly Listed[];
   readonly index: IndexedCatalogue;
   readonly movie: Made;
   readonly series: Made;
 }
 
-const sameLists = (a: readonly CatalogueSource[], b: readonly CatalogueSource[]) =>
+const sameLists = (a: readonly Listed[], b: readonly Listed[]) =>
   a.length === b.length &&
   a.every(
     (each, at) =>
       each.subscriptionId === b[at]?.subscriptionId && each.catalogue === b[at].catalogue,
   );
 
+/** Whether `lists` keep for adults what `index` still shows as any other title. */
+function* restrictsSteps(
+  index: IndexedCatalogue,
+  { subscriptionId, catalogue }: CatalogueSource,
+): Steps<boolean> {
+  const due = pacer();
+
+  for (const [kind, categories, rows] of [
+    ["movie", catalogue.movieCategories, catalogue.movies],
+    ["series", catalogue.seriesCategories, catalogue.series],
+  ] as const) {
+    const { byId } = kindOf(index, kind);
+    const isAdult = adultIn(categories);
+
+    for (const row of byId.size > 0 ? rows : []) {
+      if (due()) yield;
+
+      if (isAdult(row) && byId.get(ownedKey({ subscriptionId, id: row.id }))?.adult === false)
+        return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * How far apart metadata or the time alone has collections made again, after a first time at once:
+ * titles a provider added in a row leave New as closely together. Core tells of metadata as often.
+ */
+const AGAIN_MS = 3000;
+
 /** Collections with every list a tab or Home opens on already sorted, each in a step of its own. */
 function* openedSteps(source: CollectionSource): Steps<Collections> {
   const made = yield* collectionSteps(source);
 
-  for (const id of ["all", "4k", "popular"] as const) {
-    yield;
-    made.list(id, collectionSort(id));
-  }
+  const opened = new Set([
+    "all" as const,
+    "4k" as const,
+    "popular" as const,
+    ...rowIds(made, "for-you", null),
+    ...rowIds(made, "new", null),
+  ]);
 
-  for (const id of new Set([...rowIds(made, "for-you", null), ...rowIds(made, "new", null)])) {
+  for (const id of opened) {
     yield;
     made.list(id);
   }
@@ -121,7 +165,7 @@ export function libraryModel(options: {
   now?: () => number;
 }) {
   const state = store<ListState>({ loading: true, failures: [], needsLogin: [], revision: 0 });
-  const kept = new Map<string, OnDemandCatalogue>();
+  const kept = new Map<string, Listed>();
   const abouts = new Map<string, { at: number; value: TitleAbout | null }>();
   const provided = new Map<string, ProviderDetails>();
 
@@ -135,12 +179,14 @@ export function libraryModel(options: {
   const now = options.now ?? Date.now;
   let generation = 0;
   let metadataTimer: ReturnType<typeof setTimeout> | undefined;
+  let againTimer: ReturnType<typeof setTimeout> | undefined;
+  let againAt = 0;
 
-  const listed = (): CatalogueSource[] =>
-    options.sources().flatMap((s) => {
-      const catalogue = kept.get(s.id);
+  const listed = (): Listed[] =>
+    options.sources().flatMap((source) => {
+      const each = kept.get(source.id);
 
-      return catalogue ? [{ subscriptionId: s.id, catalogue }] : [];
+      return each && !replaced(each, source) ? [each] : [];
     });
 
   const revision = () => options.metadata?.revision() ?? 0;
@@ -187,16 +233,21 @@ export function libraryModel(options: {
     };
   }
 
+  let empty: Shown | null = null;
+
   /** What shows of no lists at all, which takes no work. */
   function nothing(): Shown {
-    const index = indexCatalogue([], options.language());
+    const language = options.language();
+
+    if (empty?.index.language === language && empty.movie.revision === revision()) return empty;
+    const index = indexCatalogue([], language);
 
     const none = (kind: TitleKind): Made => ({
       revision: revision(),
       value: collections(sourceFor(index, kind)),
     });
 
-    return { lists: [], index, movie: none("movie"), series: none("series") };
+    return (empty = { lists: [], index, movie: none("movie"), series: none("series") });
   }
 
   let shown = nothing();
@@ -206,14 +257,16 @@ export function libraryModel(options: {
   /** How the refresh ended whose lists are being worked out, told once they show. */
   let ended: Pick<ListState, "loading" | "failures" | "needsLogin"> | null = null;
 
+  /** Sources told as failed because their lists couldn't be worked out, until they are. */
+  let unmade: readonly string[] = [];
+
   /** Whether these are still the lists the sources have, and the viewer's language. */
-  const stands = (lists: readonly CatalogueSource[], language: string) =>
+  const stands = (lists: readonly Listed[], language: string) =>
     language === options.language() && sameLists(lists, listed());
 
   const holds = (made: Made) => made.revision === revision() && made.value.validAt(now());
 
-  const current = () =>
-    stands(shown.lists, shown.index.language) && holds(shown.movie) && holds(shown.series);
+  const listsStand = () => stands(shown.lists, shown.index.language);
 
   /** `kind`'s collections of `index`: those that show while they hold, else made again. */
   async function make(index: IndexedCatalogue, kind: TitleKind, wanted: () => boolean) {
@@ -222,17 +275,14 @@ export function libraryModel(options: {
     if (before && holds(before)) return before;
     const read = revision();
 
-    // The first collections of new lists are finished whatever metadata arrives meanwhile, so
-    // answers that keep coming can't hold the titles back; the next read has them made again.
-    const value = await inTasks(
-      openedSteps(sourceFor(index, kind)),
-      () => wanted() && (!before || read === revision()),
-    );
+    // Finished whatever metadata arrives meanwhile, so answers that keep coming never hold back
+    // what they show; a later read has them made again.
+    const value = await inTasks(openedSteps(sourceFor(index, kind)), wanted);
 
     return value && { revision: read, value };
   }
 
-  /** What the lists show now. Work on what was replaced meanwhile stops, and starts over. */
+  /** What the lists show now. Work on lists or a language replaced meanwhile starts over. */
   async function workOut(): Promise<Shown | null> {
     while (!disposed) {
       const lists = listed();
@@ -241,9 +291,7 @@ export function libraryModel(options: {
       if (lists.length === 0) return nothing();
       const wanted = () => !disposed && stands(lists, language);
 
-      const index = stands(shown.lists, shown.index.language)
-        ? shown.index
-        : await inTasks(indexSteps(lists, language), wanted);
+      const index = listsStand() ? shown.index : await inTasks(indexSteps(lists, language), wanted);
 
       const movie = index && (await make(index, "movie", wanted));
       const series = movie && (await make(index, "series", wanted));
@@ -263,39 +311,82 @@ export function libraryModel(options: {
   /** Brings what shows up to date in tasks: one piece of work at a time, whoever asks. */
   function settle(): Promise<void> {
     working ??= (async () => {
-      let next: Shown | null;
+      const before = shown.index;
+      const next = await workOut().catch(() => "failed" as const);
+      // Before anyone is told: a listener that finds this out of date already starts another.
+      working = null;
 
-      try {
-        next = await workOut();
-      } finally {
-        // Before anyone is told: a listener that finds this out of date already starts another.
-        working = null;
+      if (disposed || !next) return;
+
+      if (next === "failed" ? listsStand() : next.index === before)
+        againAt = performance.now() + AGAIN_MS;
+
+      if (next === "failed") {
+        // What showed stays, and the refresh it was for ends as one whose lists didn't load.
+        if (!ended) return;
+        const { failures } = ended;
+
+        unmade = options
+          .sources()
+          .flatMap(({ id, label }) => (kept.has(id) && !failures.includes(label) ? [label] : []));
+        ended = { ...ended, failures: [...failures, ...unmade] };
+      } else {
+        shown = next;
+
+        if (unmade.length > 0) {
+          const { loading, needsLogin, failures } = state.get();
+          const others = failures.filter((label) => !unmade.includes(label));
+          ended ??= { loading, needsLogin, failures: others };
+          unmade = [];
+        }
+
+        // A refresh asks for its titles itself, once every source has answered.
+        if (next.index !== before && !state.get().loading) askSoon();
       }
 
-      if (!next) return;
-      shown = next;
       publish();
     })();
 
     return working;
   }
 
-  /**
-   * What the lists show, never worked out while a screen draws: what showed before stays until
-   * the newer is ready. A removed source's titles don't: nothing shows until the rest are ready.
-   */
-  function showing(): Shown {
-    if (!current()) void settle();
-    const ids = new Set(options.sources().map((s) => s.id));
+  /** Has collections that no longer hold made again, unless the lists did so a moment ago. */
+  function holdUp() {
+    if (holds(shown.movie) && holds(shown.series)) return;
+    const wait = againAt - performance.now();
 
-    return shown.lists.every((each) => ids.has(each.subscriptionId)) ? shown : nothing();
+    if (wait <= 0) void settle();
+    else
+      againTimer ??= setTimeout(() => {
+        againTimer = undefined;
+        showing();
+      }, wait);
   }
 
   /**
-   * Sends non-adult listed titles with TMDB ids to the metadata port, newest first: those of the
-   * lists last worked out that a source still lists, so a removed source's leave demand at once.
+   * What the lists show, never worked out while a screen draws: what showed before stays until
+   * the newer is ready. The titles of a source removed, or of a login since replaced, don't:
+   * nothing shows until the rest are ready.
    */
-  function syncMetadata() {
+  function showing(): Shown {
+    if (!disposed) {
+      if (listsStand()) holdUp();
+      else void settle();
+    }
+
+    const sources = options.sources();
+
+    const allowed = (each: Listed) =>
+      sources.some((source) => source.id === each.subscriptionId && !replaced(each, source));
+
+    return shown.lists.every(allowed) ? shown : nothing();
+  }
+
+  /**
+   * Asks the metadata port for the non-adult listed titles with TMDB ids, newest first: those of
+   * the lists last worked out that a source still lists, so a removed source's leave demand at once.
+   */
+  function ask() {
     if (!options.metadata?.want) return;
     const wanted: Wanted[] = [];
 
@@ -312,7 +403,22 @@ export function libraryModel(options: {
       }
     }
 
-    options.metadata.want(wanted, options.language());
+    options.metadata.want(wanted, shown.index.language);
+  }
+
+  /** Asks after the render pass that shows the titles. */
+  function askSoon() {
+    if (!options.metadata?.want) return;
+    metadataTimer ??= setTimeout(() => {
+      metadataTimer = undefined;
+      ask();
+    }, 0);
+  }
+
+  /** Asks for the titles in the viewer's language, which dates them by the versions that suit it. */
+  function syncMetadata() {
+    if (shown.index.language === options.language()) ask();
+    else void settle();
   }
 
   const catalogue = () => showing().index;
@@ -328,11 +434,8 @@ export function libraryModel(options: {
     dispose() {
       disposed = true;
       generation += 1;
-
-      if (metadataTimer !== undefined) {
-        clearTimeout(metadataTimer);
-        metadataTimer = undefined;
-      }
+      clearTimeout(metadataTimer);
+      clearTimeout(againTimer);
     },
     reader(id: string) {
       return options.sources().find((s) => s.id === id)?.reader;
@@ -344,32 +447,51 @@ export function libraryModel(options: {
     async refresh() {
       const run = ++generation;
 
-      if (metadataTimer !== undefined) {
-        clearTimeout(metadataTimer);
-        metadataTimer = undefined;
-      }
-
+      clearTimeout(metadataTimer);
+      metadataTimer = undefined;
       ended = null;
       state.set((s) => ({ ...s, loading: true }));
       const active = options.sources();
       let removed = false;
 
-      for (const id of kept.keys()) {
-        if (!active.some((s) => s.id === id)) {
-          kept.delete(id);
-          removed = true;
-        }
+      for (const [id, each] of kept) {
+        const source = active.find((source) => source.id === id);
+
+        if (source && !replaced(each, source)) continue;
+        kept.delete(id);
+        removed = true;
       }
 
-      if (removed) syncMetadata();
+      if (removed) ask();
 
       const results = await Promise.all(
         active.map(async (source) => {
           try {
-            const result = await source.catalogue();
+            const each = {
+              subscriptionId: source.id,
+              reader: source.reader,
+              catalogue: await source.catalogue(),
+            };
 
-            if (run === generation && options.sources().some((s) => s.id === source.id))
-              kept.set(source.id, result);
+            const wanted = () => run === generation;
+            let index: IndexedCatalogue;
+            let restricts: boolean | null;
+
+            // What shows may be replaced while it is looked through.
+            do {
+              index = shown.index;
+              restricts = await inTasks(restrictsSteps(index, each), wanted);
+            } while (index !== shown.index && wanted());
+
+            if (wanted() && options.sources().some((s) => s.id === source.id)) {
+              kept.set(source.id, each);
+
+              // As on iOS: a title that is only for adults now leaves with the lists that show it.
+              if (restricts) {
+                shown = nothing();
+                state.set((s) => ({ ...s, revision: s.revision + 1 }));
+              }
+            }
 
             return null;
           } catch {
@@ -385,18 +507,13 @@ export function libraryModel(options: {
         needsLogin: active.filter((s) => s.needsLogin).map((s) => s.label),
       };
 
-      // Loading ends with the lists ready to show, not with the work of them still to come.
-      if (current()) publish();
+      // Loading ends with the lists ready to show, not with the work of them still to come. What
+      // metadata changes in the same lists doesn't hold it up.
+      if (listsStand()) publish();
       else await settle();
 
-      if (run === generation && options.metadata?.want) {
-        // Defer metadata demand until after the lists' render pass completes.
-        metadataTimer = setTimeout(() => {
-          metadataTimer = undefined;
-
-          if (run === generation) syncMetadata();
-        }, 0);
-      }
+      // Defer metadata demand until after the lists' render pass completes.
+      if (run === generation) askSoon();
     },
     /** The browse tabs that have titles, in their order. */
     tabs(kind: TitleKind) {
@@ -408,8 +525,7 @@ export function libraryModel(options: {
           ["new", collectionRows(c, "new", null).length > 0],
           ["genres", c.genres().length > 0],
           ["services", c.services().length > 0],
-          // The list the tab opens on, which is sorted already.
-          ["4k", c.list("4k", collectionSort("4k")).length > 0],
+          ["4k", c.size("4k") > 0],
           ["all", c.size("all") > 0],
         ] as const
       ).flatMap(([tab, shown]) => (shown ? [tab] : []));
