@@ -411,15 +411,14 @@ function make(deps: DownloadsDeps) {
     };
 
     // Cleanup is durable independently of the playable copy. An unavailable old volume must
-    // not prohibit another move or deletion. New folders carry a token across remounts; legacy
-    // markers retain their conservative parent check and may need manual cleanup.
+    // not prohibit another move or deletion. Moved folders carry a token across remounts.
     const deferCleanup = (record: StoredDownload) => {
       const pending: PendingCleanup[] = [];
 
       if (record.moveTo)
         pending.push({
           path: join(record.moveTo, record.moveId ?? record.id),
-          ...defined({ token: record.moveToken, device: record.moveDevice }),
+          ...defined({ token: record.moveToken }),
         });
 
       if (record.moveFrom)
@@ -457,7 +456,7 @@ function make(deps: DownloadsDeps) {
             }
           } else if (item.mark) {
             if ((await readMark(parentPath)) !== item.mark) continue;
-          } else if (!item.device || item.device !== `${parent.dev}:${parent.ino}`) continue;
+          } else continue;
           await rm(item.path, { recursive: true, force: true });
           const after = await stat(parentPath);
 
@@ -1397,7 +1396,6 @@ function make(deps: DownloadsDeps) {
         });
 
         if (!parent.isDirectory()) throw moveError("Destination unavailable");
-        const moveDevice = `${parent.dev}:${parent.ino}`;
         const free = await disk.free(destination);
 
         if (free !== null && record.size !== null && free < record.size)
@@ -1416,7 +1414,7 @@ function make(deps: DownloadsDeps) {
         await syncDirectory(source);
         update(
           id,
-          (latest) => ({ ...latest, moveTo: destination, moveId, moveDevice, moveToken: token }),
+          (latest) => ({ ...latest, moveTo: destination, moveId, moveToken: token }),
           true,
         );
 
@@ -2273,7 +2271,6 @@ function within(parent: string, path: string): boolean {
 function unmarked({
   moveTo: _moveTo,
   moveId: _moveId,
-  moveDevice: _moveDevice,
   moveToken: _moveToken,
   ...rest
 }: StoredDownload): StoredDownload {

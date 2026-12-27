@@ -92,8 +92,6 @@ const Stored = lazy(() =>
     "folderId?": "string",
     /** UUID reserved before creating an incomplete move target. */
     "moveId?": "string",
-    /** Device and inode of the selected destination when the move was admitted. */
-    "moveDevice?": "string",
     /** Old folder to clean only after the new location is durably committed. */
     "moveFrom?": "string",
     "moveToken?": "string",
@@ -149,7 +147,6 @@ const Cleanup = type({
   path: "string > 0",
   "token?": "string",
   "mark?": "string",
-  "device?": "string",
 });
 
 export type PendingCleanup = typeof Cleanup.infer;

@@ -4568,6 +4568,93 @@ it("says Downloads can't be opened in the interface language picked since the st
   expect(await readdir(join(dataDir, "downloads"))).toEqual([kept]);
 });
 
+it("recovers v0.0.24 move and cleanup rows that also name a parent device", async () => {
+  const { dataDir, ids } = await withCopies([null]);
+  const destination = await tempDir();
+  const token = randomUUID();
+  const moveId = randomUUID();
+  const target = join(destination, moveId);
+  const pendingTarget = join(destination, randomUUID());
+
+  for (const folder of [target, pendingTarget]) {
+    await mkdir(folder);
+    await writeFile(join(folder, ".mrstreamer-owner"), token);
+  }
+
+  // The parent's identity as it was before a remount: only the token still names the folders.
+  const device = "1:2";
+  const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+
+  try {
+    db.prepare(
+      `update downloads set record = json_set(record, '$.moveTo', ?, '$.moveId', ?,
+        '$.moveDevice', ?, '$.moveToken', ?) where id = ?`,
+    ).run(destination, moveId, device, token, ids[0]!);
+    db.prepare("insert into download_cleanup (path, record) values (?, ?)").run(
+      pendingTarget,
+      JSON.stringify({ path: pendingTarget, token, device }),
+    );
+  } finally {
+    db.close();
+  }
+
+  const started = await app(dataDir);
+
+  try {
+    expect((await started.downloads.list()).items.map((copy) => copy.id)).toEqual(ids);
+    expect(await readdir(destination)).toEqual([]);
+  } finally {
+    await started.quit();
+  }
+
+  const after = new DatabaseSync(join(dataDir, "mrstreamer.db"), { readOnly: true });
+
+  try {
+    expect(after.prepare("select path from download_cleanup").all()).toEqual([]);
+    const row = after.prepare("select record from downloads where id = ?").get(ids[0]!);
+    const saved = JSON.parse(String(row?.["record"]));
+    expect(saved.moveTo).toBeUndefined();
+    expect(saved.moveId).toBeUndefined();
+    expect(saved.moveToken).toBeUndefined();
+  } finally {
+    after.close();
+  }
+});
+
+it("never deletes a pending folder without an ownership token or folder mark", async () => {
+  const { dataDir, ids } = await withCopies([null]);
+  const destination = await tempDir();
+  const folder = join(destination, randomUUID());
+  await mkdir(folder);
+  await writeFile(join(folder, "kept"), "kept");
+  const parent = await stat(destination);
+  const record = JSON.stringify({ path: folder, device: `${parent.dev}:${parent.ino}` });
+  const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+
+  try {
+    db.prepare("insert into download_cleanup (path, record) values (?, ?)").run(folder, record);
+  } finally {
+    db.close();
+  }
+
+  const started = await app(dataDir);
+
+  try {
+    expect((await started.downloads.list()).items.map((copy) => copy.id)).toEqual(ids);
+    expect(await readFile(join(folder, "kept"), "utf8")).toBe("kept");
+  } finally {
+    await started.quit();
+  }
+
+  const after = new DatabaseSync(join(dataDir, "mrstreamer.db"), { readOnly: true });
+
+  try {
+    expect(after.prepare("select record from download_cleanup").get()?.["record"]).toBe(record);
+  } finally {
+    after.close();
+  }
+});
+
 it("explains malformed download_cleanup records in every interface language without parser details, preserves bytes, and recovers after reopen", async () => {
   const started = await connected();
   const { provider, subscriptionId, downloads, dataDir, find } = started;
