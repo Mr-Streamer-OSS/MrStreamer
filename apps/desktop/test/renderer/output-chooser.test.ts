@@ -722,4 +722,50 @@ describe("a Mac with Google Cast turned on", () => {
       vi.useRealTimers();
     }
   });
+
+  it.each(["receiver", "lost"] as const)(
+    "does not duplicate a retained %s Cast receiver as Gone when discovery drops it",
+    async (kind) => {
+      const { Receivers } = await import("../../src/renderer/src/features/watch/Output.tsx");
+      const tvA: Receiver = { id: "tv-a", kind: "cast", name: "Living Room TV" };
+
+      const activeOutput: Output =
+        kind === "receiver"
+          ? { kind: "receiver", receiver: tvA, volume: null, media: null, failure: null }
+          : { kind: "lost", receiver: tvA, failure: { kind: "unreachable" } };
+
+      await act(async () => {
+        ipc.emit("output.changed", {
+          ...status(activeOutput),
+          offers: ["cast"],
+          receivers: [tvA],
+        });
+      });
+
+      const root = createRoot(container);
+      unmount = () => act(() => root.unmount());
+      await act(async () => {
+        root.render(
+          createElement(Receivers, {
+            onDone: () => {},
+            onSystemList: () => {},
+          }),
+        );
+      });
+
+      expect(choices()).toEqual(["This computer", "Living Room TV"]);
+
+      // Discovery drops the retained receiver while it is still active/lost.
+      await act(async () => {
+        ipc.emit("output.changed", {
+          ...status(activeOutput),
+          offers: ["cast"],
+          receivers: [],
+        });
+      });
+
+      expect(choices()).toEqual(["This computer", "Living Room TV"]);
+      expect(choices()).not.toContain("Living Room TVGone");
+    },
+  );
 });

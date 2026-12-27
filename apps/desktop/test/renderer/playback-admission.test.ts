@@ -3138,3 +3138,54 @@ it("does not close another menu opened while Save layout is pending", async () =
     client.clear();
   }
 });
+
+it("still flashes a failed layout save after SaveLayout unmounts, without calling onMenu", async () => {
+  const { SaveLayout } =
+    await import("../../src/renderer/src/features/watch/multiview/LayoutMenu.tsx");
+
+  const { useFlash } = await import("../../src/renderer/src/features/watch/flash-state.ts");
+
+  ipc.prefer({ multiviewLayouts: [] });
+  await openPaneFixture();
+  paneGroup.add("2", { ...channel, id: "second" });
+  await settle();
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = queryView(client);
+  const onMenu = vi.fn();
+  useFlash.setState({ text: null, at: 0, note: null });
+
+  try {
+    await view.render(createElement(SaveLayout, { menu: "save-layout", onMenu }));
+    await settle();
+
+    const input = document.querySelector<HTMLInputElement>("#multiview-layout-name");
+    expect(input).not.toBeNull();
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setValue?.call(input, "Sports");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const saveReply = ipc.hold("preferences.update");
+    const form = input!.closest("form")!;
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    // Viewer switches to Single view, unmounting SaveLayout before the save fails.
+    view.unmount();
+
+    await act(async () => {
+      saveReply.reject({ kind: "unexpected", detail: "disk full" });
+      await settle();
+    });
+
+    expect(useFlash.getState().text).toBe("Couldn't save. Try again.");
+    expect(onMenu).not.toHaveBeenCalled();
+  } finally {
+    useFlash.setState({ text: null, at: 0, note: null });
+    view.unmount();
+    client.clear();
+  }
+});

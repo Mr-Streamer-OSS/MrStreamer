@@ -175,7 +175,6 @@ export function Receivers({
   // Counted from when the list opened.
   const opened = useRef(Date.now()).current;
   const looking = useElapsed(opened) ?? 0;
-  const gone = useGone(status.receivers);
   const current = output.kind === "receiver" || output.kind === "lost" ? output.receiver : null;
   const target = output.kind === "connecting" ? output.receiver : null;
 
@@ -188,6 +187,8 @@ export function Receivers({
       ? [current]
       : []),
   ];
+
+  const gone = useGone(receivers);
 
   const nothing = receivers.length === 0 && gone.length === 0;
 
