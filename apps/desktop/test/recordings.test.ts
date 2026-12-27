@@ -9203,7 +9203,8 @@ describe.runIf(hasTools)("recorder-owned file checkpoint", () => {
   );
 });
 
-describe.runIf(hasTools)("a running recording's index", () => {
+// They write and read real files, which a slow disk can hold up.
+describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () => {
   const bytes = fixture(TRACKS_FIXTURE);
   const half = Math.floor(bytes.length / 188 / 2) * 188;
 

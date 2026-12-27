@@ -1,6 +1,6 @@
 import { mount, ui } from "./guide-grid-fixture.ts";
 import { act, createElement as h } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import { guideFixture } from "./guide-fixture.ts";
 import { GuideGrid, t } from "../src/guide/grid.tsx";
@@ -87,8 +87,17 @@ it("translates guide browsing and search copy into Dutch", () => {
   }
 });
 
+/** Stops the clock at noon: a day's last hour has no room for the programmes these tests list. */
+function noon() {
+  const at = new Date(2026, 9, 24, 12).getTime();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(at);
+  onTestFinished(() => clock.mockRestore());
+
+  return at;
+}
+
 it("keeps first-page programmes if the second read fails and offers Schedule and Retry", async () => {
-  const now = Date.now();
+  const now = noon();
   ui.schedule.mockImplementation(async (_key, _day, cursor) => {
     if (cursor) throw new Error("disk");
 
@@ -237,7 +246,7 @@ it("uses an available external guide for an M3U row", async () => {
 });
 
 it("keeps the page cursor on an empty refused second page", async () => {
-  const now = Date.now();
+  const now = noon();
   ui.schedule.mockImplementation(async (_key, _day, cursor) =>
     cursor
       ? { programmes: [], cursor: null }

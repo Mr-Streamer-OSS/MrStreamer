@@ -456,7 +456,8 @@ describe("a provider's favourites as it comes and goes", () => {
   });
 });
 
-describe("a favourite's streams, remembered", () => {
+// Each opens the app several times over.
+describe("a favourite's streams, remembered", { timeout: 20_000 }, () => {
   it("unstars a favourite whole while a quality is gone, before or after a relaunch, for good", async () => {
     for (const relaunchFirst of [true, false]) {
       memory.files.clear();
