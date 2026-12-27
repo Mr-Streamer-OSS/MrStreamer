@@ -1300,9 +1300,7 @@ function make(deps: OutputDeps) {
           if (!connection?.volume) return Effect.void;
 
           return told(() =>
-            connection.setVolume({
-              ...defined({ level: volume.level, muted: volume.muted }),
-            }),
+            connection.setVolume(defined({ level: volume.level, muted: volume.muted })),
           );
         }),
 

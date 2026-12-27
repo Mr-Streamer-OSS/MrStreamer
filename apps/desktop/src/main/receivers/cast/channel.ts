@@ -319,16 +319,10 @@ export function openChannel(options: ChannelOptions): Promise<Channel> {
   let quiet = false;
   const read = messageReader();
 
-  // The receiver's certificate is not verified, and the connection proves nothing about who
-  // answers. A Cast receiver presents a self-signed certificate that chains to no public CA, so
-  // ordinary TLS verification has nothing to check it against. What tells a real receiver from
-  // an impostor is Cast's device authentication (urn:x-cast:com.google.cast.tv.deviceauth): the
-  // receiver signs a challenge with a key that Google's device CA certified. Verifying that
-  // takes the CA's certificates and the exchange itself, which a sender outside Google's SDK
-  // would have to ship, and this one doesn't: it never asks. So TLS here only keeps the channel
-  // from being read in passing, and whatever answers the browse on the local network is taken
-  // for the receiver. It gets what a receiver gets: an address on this computer with a token
-  // for one load, and the title's name and picture. No provider address and no login goes to a
+  // Cast receivers use self-signed certificates that chain to no public CA, and this sender never
+  // asks for device authentication, so nothing proves who answers on the local network. TLS here
+  // only keeps the channel from being read in passing; receivers only get a local-network address
+  // with a one-load token and the title's name and picture. No provider address or login goes to a
   // receiver.
   const socket = connect({ host: options.host, port: options.port, rejectUnauthorized: false });
   socket.setNoDelay(true);

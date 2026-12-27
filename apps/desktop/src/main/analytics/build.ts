@@ -21,10 +21,7 @@ export function analyticsReleaseConfiguration(options: {
   return {
     releaseBuild: true,
     capture: {
-      endpoint:
-        host === "https://eu.i.posthog.com"
-          ? "https://eu.i.posthog.com/i/v0/e/"
-          : "https://us.i.posthog.com/i/v0/e/",
+      endpoint: `${host}/i/v0/e/`,
       projectToken,
     },
   };

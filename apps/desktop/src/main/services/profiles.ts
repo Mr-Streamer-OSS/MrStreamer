@@ -8,22 +8,19 @@ import { Collections } from "./collections.ts";
 import { SeriesFollows } from "./series-follows.ts";
 import { type } from "arktype";
 import {
+  DEFAULT_PROFILE_ID,
   KidsProfilePolicySchema,
   isMainProfile,
+  sameProfile,
+  type ActiveProfile,
   type KidsPolicy,
   type KidsApproval,
   type LocalProfile,
   type ProfilePicture,
   type ProfileSession,
 } from "@mrstreamer/contracts/profiles";
-import { transaction } from "../platform/database.ts";
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { rm } from "node:fs/promises";
-import {
-  DEFAULT_PROFILE_ID,
-  sameProfile,
-  type ActiveProfile,
-} from "@mrstreamer/contracts/profiles";
 import {
   ViewingStore,
   ViewingRecord,
@@ -59,13 +56,12 @@ import {
 import { Subscriptions, type SavedSubscription } from "./subscription.ts";
 import type { UsageObservers } from "../analytics/observers.ts";
 import * as Layer from "effect/Layer";
-import { Database, databaseLayer } from "../platform/database.ts";
+import { Database, databaseLayer, transaction } from "../platform/database.ts";
 import { observedViewingStoreLayer } from "../platform/viewing-store.ts";
 
 /**
  * Construct once for an admitted owner and retain the returned services for late reads, writes
- * and retries. No operation looks up the active viewer. This is a storage seam, not permission
- * to activate another profile; playback and event routing must be isolated before enabling it.
+ * and retries. No operation looks up the active viewer.
  */
 export function personalStoresLayer({
   dataDir,
@@ -143,8 +139,7 @@ export interface ProfileAdmission {
 }
 
 /**
- * Backend lifecycle only. Callers must complete playback/event/query isolation before exposing
- * create or switch. Switching requires an explicit interactive cleanup callback and leaves
+ * Backend lifecycle only. Switching requires an explicit interactive cleanup callback and leaves
  * household services and their runtimes alone.
  */
 export function makeProfiles({
@@ -447,9 +442,8 @@ export function makeProfiles({
             watchlist.profileChanges ?? Stream.map(watchlist.changes, () => null),
             (owner) => PubSub.publish(events, { kind: "watchlist", owner }),
           ),
-          Stream.runForEach(
-            lists.profileChanges ?? Stream.map(lists.changes, () => null),
-            (owner) => PubSub.publish(events, { kind: "lists", owner }),
+          Stream.runForEach(lists.profileChanges, (owner) =>
+            PubSub.publish(events, { kind: "lists", owner }),
           ),
           // Background reconciliation has no request admission; this handle owns its store.
           Stream.runForEach(follows.profileChanges, (owner) =>

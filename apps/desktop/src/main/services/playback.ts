@@ -161,7 +161,6 @@ import {
   type Need,
   type SubtitleEntry,
   type SubtitleHistory,
-  type TrackIndex,
 } from "../playback/subtitle-history.ts";
 import {
   firstPacketTime,
@@ -171,7 +170,6 @@ import {
   subtitleOutput,
   titlePlan,
   type TitleProbe,
-  type SubtitleOutput,
   type TitleRun,
 } from "../playback/title.ts";
 import {
@@ -179,7 +177,6 @@ import {
   UPSTREAM_LIMITS,
   upstreamSlot,
   type Progress,
-  type UpstreamLimits,
   type UpstreamSlot,
 } from "../playback/upstream.ts";
 import { Subscriptions, type Source } from "./subscription.ts";
@@ -614,8 +611,6 @@ export interface PlaybackDeps {
   readonly recovery?: Partial<RecoveryLimits>;
   /** How long a local copied-picture start waits without read-forward progress, in ms. */
   readonly runStartMs?: number;
-  /** When that reading gets the provider, when not as usual. */
-  readonly upstream?: Partial<UpstreamLimits>;
   /**
    * For a receiver's title, when not as usual: how long a run goes on with nothing asked of it,
    * how long a request waits for a segment and for a segment's subtitles, in ms, and how much of
@@ -667,7 +662,6 @@ export interface PaneRequest {
   readonly channel: OwnedId;
   readonly owner: ActiveProfile;
   readonly epoch: number;
-  readonly revision: number;
   readonly order: number;
 }
 
@@ -935,7 +929,6 @@ function make(deps: PlaybackDeps) {
     const scope = yield* Effect.scope;
     const sessions = new Map<string, Session>();
     const paneRequests = new Map<PaneId, PaneRequest>();
-    let paneRevision = 0;
     const arrivals = new Map<string, PaneArrival>();
 
     const arrivalKey = (arrival: PaneArrival) =>
@@ -2617,7 +2610,7 @@ function make(deps: PlaybackDeps) {
 
               if (type) forwarded["content-type"] = type;
 
-              if (whole && held !== null && position !== null) {
+              if (whole && position !== null) {
                 total = held.size;
                 forwarded["content-length"] = String(total - position);
                 forwarded["content-range"] = `bytes ${position}-${total - 1}/${total}`;
@@ -3327,7 +3320,7 @@ function make(deps: PlaybackDeps) {
         return;
       }
 
-      const codec = codecOf(output);
+      const codec = output.kind === "packets" ? output.codec : "";
       const page = optionalNumber(url.searchParams.get("page"));
       response.writeHead(200, {
         "Content-Type": "application/x-ndjson; charset=utf-8",
@@ -3614,7 +3607,6 @@ function make(deps: PlaybackDeps) {
       }
 
       const listed = layout.cues.flatMap((cue) => (cue.track === entry.number ? [cue.time] : []));
-      const index: TrackIndex | null = listed.length === 0 ? null : { times: listed };
       /** The file has been stepped through from its start to the position. */
       let whole = false;
 
@@ -3624,7 +3616,7 @@ function make(deps: PlaybackDeps) {
         if (entries) return { entries, upTo: need.upTo, origin: probe.origin };
 
         if (whole || tries >= SCANS_LIMIT) throw new Unavailable("limit");
-        const stretch = nextScan(history, need, index, tries);
+        const stretch = nextScan(history, need, listed, tries);
         await select(
           session,
           probe,
@@ -4484,7 +4476,7 @@ function make(deps: PlaybackDeps) {
               reading: () => session.reading > 0,
               progress: () => session.progress,
             },
-            { ...UPSTREAM_LIMITS, ...deps.upstream },
+            UPSTREAM_LIMITS,
           ),
           meter: rateMeter(),
           identity: sourceIdentity(),
@@ -4987,7 +4979,6 @@ function make(deps: PlaybackDeps) {
             ...arrival,
             arrival,
             channel: Object.freeze({ ...channel }),
-            revision: ++paneRevision,
           });
 
           paneRequests.set(arrival.paneId, request);
@@ -5016,7 +5007,6 @@ function make(deps: PlaybackDeps) {
               owner,
               channel,
               epoch: yield* coordination.current,
-              revision: 0,
               order: 0,
             });
 
@@ -5064,7 +5054,6 @@ function make(deps: PlaybackDeps) {
               owner,
               channel,
               epoch: yield* coordination.current,
-              revision: 0,
               order: 0,
             })
           );
@@ -5106,7 +5095,6 @@ function make(deps: PlaybackDeps) {
             channel: Object.freeze({ ...channel }),
             owner: Object.freeze({ ...owner }),
             epoch,
-            revision: ++paneRevision,
             order,
           });
 
@@ -5647,11 +5635,6 @@ function make(deps: PlaybackDeps) {
         }),
     };
   });
-}
-
-/** What the player is told of how a subtitle track comes: the decoder for packets, none for text. */
-function codecOf(output: SubtitleOutput): string {
-  return output.kind === "packets" ? output.codec : "";
 }
 
 /**
