@@ -726,8 +726,8 @@ it("keeps a reopened Manage profiles open when a closed visit's household PIN sa
   const trigger = ui.named(triggerName);
 
   await ui.press(t("Manage profiles"));
-  await vi.waitFor(() => expect(ui.named(t("Set"))).toBeDefined());
-  await ui.press(t("Set"));
+  await vi.waitFor(() => expect(ui.named(t("householdPin.set"))).toBeDefined());
+  await ui.press(t("householdPin.set"));
   await vi.waitFor(() => expect(passwords()).toHaveLength(2));
   await enterPins("1234");
   const earlierSave = ipc.hold("profiles.setPolicy");
@@ -740,7 +740,7 @@ it("keeps a reopened Manage profiles open when a closed visit's household PIN sa
   try {
     await ui.press(triggerName);
     await ui.press(t("Manage profiles"));
-    await vi.waitFor(() => expect(ui.named(t("Set"))).toBeDefined());
+    await vi.waitFor(() => expect(ui.named(t("householdPin.set"))).toBeDefined());
     const dialog = document.querySelector('[role="dialog"]');
     await act(async () => {
       earlierSave.resolve({ protected: true, profiles: [] });
@@ -1396,3 +1396,63 @@ it("retains confirmed navigation and data for the current viewer when a subscrip
   await menu().press(t("Retry"));
   await vi.waitFor(() => expect(document.querySelector("[role=alert]")).toBeNull());
 });
+
+it.each([
+  {
+    locale: "de-DE",
+    noPin: "Noch keine Haushalts-PIN",
+    action: "Festlegen",
+    status: "Festgelegt",
+  },
+  {
+    locale: "nl-NL",
+    noPin: "Nog geen gezinspincode",
+    action: "Instellen",
+    status: "Ingesteld",
+  },
+  {
+    locale: "fr-FR",
+    noPin: "Pas encore de code PIN du foyer",
+    action: "Définir",
+    status: "Défini",
+  },
+  {
+    locale: "es-ES",
+    noPin: "Aún no hay PIN del hogar",
+    action: "Definir",
+    status: "Definido",
+  },
+] as const)(
+  "uses an action verb to set a missing household PIN in $locale while keeping the status label for existing profile PINs",
+  async ({ locale, noPin, action, status }) => {
+    const language: InterfaceLanguage = {
+      choice: locale,
+      system: "en-US",
+      locale,
+      formats: locale,
+    };
+
+    ipc.always("language.get", language);
+    applyLanguage(language);
+    ipc.always("profiles.list", [
+      { id: A.id, name: "Default", deleting: false, pin: true, requirePin: true },
+    ]);
+    ipc.always("profiles.policy", { protected: false, profiles: [] });
+    await openMenu();
+    const ui = menu();
+
+    await ui.press(t("Manage profiles"));
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+    const dialog = document.querySelector('[role="dialog"]')!;
+    await vi.waitFor(() => expect(dialog.textContent).toContain(noPin));
+
+    expect(ui.named(action)).toBeDefined();
+    expect(ui.named(status)).toBeUndefined();
+    // The selected profile already has its own PIN, so its status badge still uses the status word.
+    expect(
+      [...dialog.querySelectorAll("*")].some(
+        (el) => el.children.length === 0 && el.textContent?.trim() === status,
+      ),
+    ).toBe(true);
+  },
+);

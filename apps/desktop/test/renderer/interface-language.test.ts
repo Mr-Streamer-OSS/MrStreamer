@@ -2,15 +2,18 @@
 // Settings > General's Interface language: System default names what it follows, each language is
 // listed by its own name, and a pick shows the window's text in it at once, while titles, sound
 // and subtitles keep their own languages.
-import { ipc } from "./support.ts";
+import { ipc, SAVED } from "./support.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { queryView } from "./mount.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InterfaceLanguage } from "@mrstreamer/contracts/language";
 import { setLanguage } from "@mrstreamer/core/i18n";
+import { resetForProfile, setBrowsing } from "../../src/renderer/src/app/ui-store.ts";
 import { GeneralSection } from "../../src/renderer/src/features/settings/GeneralSection.tsx";
+import { TitlesPage } from "../../src/renderer/src/features/titles/TitlesPage.tsx";
 import { useLocale } from "../../src/renderer/src/app/language.ts";
+import { queries } from "../../src/renderer/src/lib/queries.ts";
 
 const english: InterfaceLanguage = {
   choice: "system",
@@ -34,6 +37,7 @@ beforeEach(() => {
 
 afterEach(() => {
   unmount();
+  resetForProfile();
   setLanguage(english);
   document.documentElement.lang = "en";
   vi.useRealTimers();
@@ -108,4 +112,36 @@ describe("Interface language", () => {
     ]);
     expect(ipc.methods()).not.toContain("preferences.update");
   });
+
+  it.each([
+    { locale: "nl-NL", credit: "Waar titels te streamen zijn, van JustWatch." },
+    { locale: "de-DE", credit: "Wo Titel gestreamt werden, laut JustWatch." },
+    { locale: "fr-FR", credit: "Les plateformes de streaming des titres, par JustWatch." },
+    { locale: "es-ES", credit: "Dónde se emiten los títulos, según JustWatch." },
+  ] as const)(
+    "translates the JustWatch credit on the Services tab in $locale",
+    async ({ locale, credit }) => {
+      ipc.reset();
+      setLanguage({ locale, formats: locale });
+      setBrowsing("movie", (place) => ({ ...place, tab: "services" }));
+      ipc.always("subscription.list", [SAVED]);
+      ipc.always("ondemand.status", { lists: [], metadata: null });
+      ipc.always("ondemand.tiles", [
+        { id: "service:8", name: "Netflix", count: 12, artworkUrl: null },
+      ]);
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(queries.subscriptions().queryKey, [SAVED]);
+      const mounted = queryView(client);
+      const { container } = mounted;
+      unmount = mounted.unmount;
+      await mounted.render(createElement(TitlesPage, { kind: "movie", active: false }));
+
+      await vi.waitFor(async () => {
+        await settle();
+        expect(container.textContent).toContain("Netflix");
+        expect(container.textContent).toContain(credit);
+        expect(container.textContent).not.toContain("Where titles stream, from JustWatch.");
+      });
+    },
+  );
 });
