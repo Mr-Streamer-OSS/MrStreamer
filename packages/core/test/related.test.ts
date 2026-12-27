@@ -25,22 +25,20 @@ const title = (id: string, overrides: Partial<Title> = {}): Title => ({
 });
 
 const facts = (name: string, categoryIds: readonly string[]) =>
-  relatedProviderFacts([
-    {
-      id: "row",
-      name,
-      categoryIds,
-      releaseDate: null,
-      posterUrl: null,
-      backdropUrl: null,
-      rating: null,
-      addedAt: null,
-      adult: false,
-      container: null,
-    },
-  ]).get("row")!;
+  relatedProviderFacts({
+    id: "row",
+    name,
+    categoryIds,
+    releaseDate: null,
+    posterUrl: null,
+    backdropUrl: null,
+    rating: null,
+    addedAt: null,
+    adult: false,
+    container: null,
+  });
 
-const version = { subscriptionId: "home", id: "opened" };
+const version = { subscriptionId: "home", id: "opened", tags: [] };
 
 describe("available related titles", () => {
   it("ranks shared genres and original language before provider fallbacks across saved owners", () => {
@@ -120,7 +118,7 @@ describe("available related titles", () => {
       titles: [
         opened,
         title("alternate", { key: opened.key }),
-        title("alias", { versions: [{ ...version, tags: [] }] }),
+        title("alias", { versions: [version] }),
         title("adult", { adult: true }),
         title("series", { kind: "series" }),
         ...Array.from({ length: 30 }, (_, n) => title(`pick${n}`)),
@@ -131,6 +129,62 @@ describe("available related titles", () => {
     expect(found.titles.map(({ title }) => title.id)).toEqual(
       Array.from({ length: 12 }, (_, n) => `pick${n}`),
     );
+  });
+
+  it("finds the closest titles however far down the list, behind rows of weaker matches", () => {
+    const opened = title("opened", { genres: ["Drama", "Crime"], originalLanguage: "nl" });
+
+    const row = (name: string, overrides: Partial<Title>) =>
+      Array.from({ length: 12 }, (_, n) => title(`${name}${n}`, overrides));
+
+    const found = relatedTitles({
+      opened,
+      version,
+      provider: (each) => facts(each.id, ["films"]),
+      titles: [
+        ...row("category", {}),
+        ...row("one", { genres: ["Crime", "Comedy"] }),
+        ...row("spoken", { genres: ["Drama"], originalLanguage: "nl" }),
+        ...row("both", { genres: ["Crime", "Drama"], originalLanguage: "en" }),
+        title("closest", { genres: ["Crime", "Drama"], originalLanguage: "nl" }),
+        title("equal", { genres: ["Drama", "Crime"], originalLanguage: "nl" }),
+      ],
+    });
+
+    expect(found.titles.map(({ title, reason }) => [title.id, reason])).toEqual([
+      ["closest", "Crime, Drama · Dutch"],
+      ["equal", "Drama, Crime · Dutch"],
+      ...Array.from({ length: 10 }, (_, n) => [`both${n}`, "Crime, Drama"]),
+    ]);
+  });
+
+  it("puts a category match found late ahead of a full row of similar names", () => {
+    const found = relatedTitles({
+      opened: title("opened"),
+      version,
+      provider: (each) =>
+        facts(
+          each.id === "category" ? "Desert Storm" : "Quiet Harbour",
+          each.id === "category" || each.id === "opened" ? ["films"] : [],
+        ),
+      titles: [...Array.from({ length: 14 }, (_, n) => title(`name${n}`)), title("category")],
+    });
+
+    expect(found.titles.map(({ title, reason }) => [title.id, reason])).toEqual([
+      ["category", "Same category"],
+      ...Array.from({ length: 11 }, (_, n) => [`name${n}`, "Similar name"]),
+    ]);
+  });
+
+  it("offers a title once, also when the list repeats it before the row is full", () => {
+    const found = relatedTitles({
+      opened: title("opened"),
+      version,
+      provider: (each) => facts(each.id, ["films"]),
+      titles: [title("first"), title("first"), title("second"), title("first")],
+    });
+
+    expect(found.titles.map(({ title }) => title.id)).toEqual(["first", "second"]);
   });
 
   it("opens the matching provider's exact version of a merged fallback", () => {

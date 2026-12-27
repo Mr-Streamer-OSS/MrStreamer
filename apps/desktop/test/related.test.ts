@@ -299,6 +299,57 @@ http://127.0.0.1/neighbour.mp4
     }
   });
 
+  it("passes over watched titles for adults, and matches by the first row and the version watched", async () => {
+    const provider = await fakeProvider({ titles: 24 });
+    const runtime = runtimeFor(mainLayer(testConfig(await tempDir())));
+    const subscriptions = await promised(runtime, Subscriptions);
+    const service = await promised(runtime, OnDemand);
+    const own = await subscriptions.add(demoLogin(provider));
+    const template = provider.titles.movies.find((movie) => !movie.adult)!;
+
+    const row = (id: number, categoryId: string, overrides: Partial<typeof template> = {}) => ({
+      ...template,
+      id,
+      name: `Film ${id}`,
+      categoryId,
+      added: template.added - id,
+      ...overrides,
+    });
+
+    provider.serveTitles((all) => ({
+      ...all,
+      movies: [
+        ...[1, 2].map((id) => row(id, "505", { adult: true })),
+        // One film: its Dutch version is listed among the Dutch films, its English one elsewhere.
+        row(10, "503", { name: "Film 10 (EN)", tmdb: "500" }),
+        row(11, "502", { name: "Film 10 (NL)", tmdb: "500" }),
+        row(20, "502"),
+        row(21, "503"),
+        // Repeats an id under another category: the first row is the one shown.
+        row(21, "502"),
+        row(22, "503"),
+      ],
+    }));
+    await service.refresh(own.id);
+
+    const watched = (...ids: number[]) =>
+      ids.map((id) => ({
+        kind: "movie" as const,
+        version: { subscriptionId: own.id, id: String(id) },
+      }));
+
+    const offered = async (...ids: number[]) =>
+      (await service.recommendations(watched(...ids))).map(({ title }) => title.id);
+
+    expect(await offered(1, 2)).toEqual([]);
+    // Three watched films give recommendations, and those for adults aren't among the three.
+    expect(await offered(1, 2, 11, 21)).toEqual(["20", "22"]);
+    expect(await offered(99, 10)).toEqual(["21", "22"]);
+    // Both versions are one film, so it is offered for neither, and the other films still are.
+    expect(await offered(11, 10)).toEqual(["20"]);
+    expect(await offered(20)).toEqual(["11"]);
+  });
+
   it("reuses available fallback facts and follows raw-list replacement after refresh", async () => {
     const provider = await fakeProvider({ titles: 24 });
     const runtime = runtimeFor(mainLayer(testConfig(await tempDir())));
