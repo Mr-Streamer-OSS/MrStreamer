@@ -31,32 +31,36 @@ function setup(source = false, budget = vi.fn(async () => true)) {
   }) => void;
 
   let report!: (status: TvStatus) => void;
+  let loadCalls = 0;
   let lose!: (why: "lost" | "stopped") => void;
 
   const stop = vi.fn(async () => {}),
     revoke = vi.fn(async () => {});
 
   const loaded = { play: vi.fn(), pause: vi.fn(), seek: vi.fn(), stop };
+  const setVolume = vi.fn();
 
-  const link = {
-    tv,
-    volume: { get: () => null, subscribe: () => () => {} },
-    setVolume: vi.fn(),
-    close: vi.fn(async () => {}),
-    lost: new Promise<"lost" | "stopped">((resolve) => {
-      lose = resolve;
-    }),
-    load: vi.fn(async (_media, status) => {
-      report = status;
+  const makeLink = () =>
+    ({
+      tv,
+      volume: { get: () => null, subscribe: () => () => {} },
+      setVolume,
+      close: vi.fn(async () => {}),
+      lost: new Promise<"lost" | "stopped">((resolve) => {
+        lose = resolve;
+      }),
+      load: vi.fn(async (_media, status) => {
+        report = status;
+        loadCalls++;
 
-      return loaded;
-    }),
-  } satisfies TvLink;
+        return loaded;
+      }),
+    }) satisfies TvLink;
 
   sender.connect.mockImplementation(async (_tv, preflight) => {
     await preflight?.();
 
-    return link;
+    return makeLink();
   });
   sender.serve.mockResolvedValue({
     address: "http://relay.invalid/opaque/0.mp4",
@@ -120,7 +124,7 @@ function setup(source = false, budget = vi.fn(async () => true)) {
     ...output,
     local,
     command: (event: Parameters<typeof command>[0]) => command(event),
-    volume: link.setVolume,
+    volume: setVolume,
     ready,
     tracks: (value: {
       attempt: string;
@@ -129,6 +133,7 @@ function setup(source = false, budget = vi.fn(async () => true)) {
     report: (status: TvStatus) => report(status),
     lose: (why: "lost" | "stopped") => lose(why),
     loadSent: () => report !== undefined,
+    loadCalls: () => loadCalls,
     leave,
     loaded,
     revoke,
@@ -493,4 +498,198 @@ it("clamps finite output volume and rejects nonfinite input before the sender", 
   for (const value of [-2, 0.35, 3, NaN, Infinity, -Infinity]) f.cast.setVolume(value);
   expect(f.volume.mock.calls).toEqual([[0], [0.35], [1]]);
   await f.cast.cancel();
+});
+
+it.each([
+  ["failed", 44000],
+  ["stopped", 43000],
+  ["ended", 100000],
+  ["lost", 43000],
+  ["foreground", 43000],
+] as const)(
+  "keeps playback detached and recoverable when %s happens during remoteOutput",
+  async (event, expectedPositionMs) => {
+    const f = setup();
+    const pendingRemote = Promise.withResolvers<boolean>();
+    f.local.remoteOutput.mockReturnValueOnce(pendingRemote.promise);
+
+    const { selected } = await connecting(f);
+    f.report({ state: "playing", time: 43, duration: 100 });
+    await vi.waitFor(() => expect(f.local.remoteOutput).toHaveBeenCalledOnce());
+
+    const observedDuringStop: Array<{
+      readonly phase: Observation["phase"];
+      readonly state: ReturnType<typeof f.cast.state.get>;
+    }> = [];
+
+    const stopListening = f.native.addListener("onState", (observation) => {
+      observedDuringStop.push({ phase: observation.phase, state: f.cast.state.get() });
+    });
+
+    if (event === "failed") f.report({ state: "failed", time: 44, duration: 100 });
+    else if (event === "stopped") f.report({ state: "stopped", time: null, duration: null });
+    else if (event === "ended") f.report({ state: "ended", time: 100, duration: 100 });
+    else if (event === "lost") f.lose("lost");
+    else {
+      f.leave();
+      // Watch's TvDialog calls cancel() when it sees a non-detached foreground stop.
+      void f.cast.cancel();
+    }
+
+    pendingRemote.resolve(true);
+    expect(await selected).toBe(false);
+    stopListening.remove();
+
+    expect(observedDuringStop).toEqual([
+      {
+        phase: event === "ended" ? "ended" : "failed",
+        state: { kind: "stopped", tv, reason: event, detached: true },
+      },
+    ]);
+
+    expect(f.cast.state.get()).toEqual({
+      kind: "stopped",
+      tv,
+      reason: event,
+      detached: true,
+    });
+    expect(await f.native.pause("one")).toBe(false);
+    expect(f.local.pause).not.toHaveBeenCalled();
+
+    expect(await f.cast.playHere()).toBe(true);
+    expect(f.local.localOutput).toHaveBeenCalledWith("one", expectedPositionMs);
+    expect(f.cast.state.get()).toEqual({ kind: "local" });
+
+    expect(await f.native.pause("one")).toBe(true);
+    expect(await f.native.resume("one")).toBe(true);
+    expect(await f.native.seek("one", 50000)).toBe(true);
+    expect(f.local.pause).toHaveBeenCalledWith("one");
+    expect(f.local.resume).toHaveBeenCalledWith("one");
+    expect(f.local.seek).toHaveBeenCalledWith("one", 50000);
+
+    const again = f.cast.select(tv);
+    await vi.waitFor(() => expect(f.loadCalls()).toBe(2));
+    f.report({ state: "playing", time: 50, duration: 100 });
+    expect(await again).toBe(true);
+    expect(f.cast.state.get()).toEqual({ kind: "remote", tv });
+  },
+);
+
+it("restores local output if cancel races with a succeeding remoteOutput", async () => {
+  const f = setup();
+  const pendingRemote = Promise.withResolvers<boolean>();
+  f.local.remoteOutput.mockReturnValueOnce(pendingRemote.promise);
+
+  const { selected } = await connecting(f);
+  f.report({ state: "playing", time: 43, duration: 100 });
+  await vi.waitFor(() => expect(f.local.remoteOutput).toHaveBeenCalledOnce());
+
+  const cancelled = f.cast.cancel();
+  pendingRemote.resolve(true);
+  expect(await selected).toBe(false);
+  await cancelled;
+
+  expect(f.local.localOutput).toHaveBeenCalledWith("one", 43000);
+  expect(f.cast.state.get()).toEqual({ kind: "local" });
+  expect(await f.native.pause("one")).toBe(true);
+  expect(f.local.pause).toHaveBeenCalledWith("one");
+});
+
+it("deduplicates concurrent cancel and playHere restores and retains confirmed TV position on retry", async () => {
+  const f = setup();
+  const pendingRemote = Promise.withResolvers<boolean>();
+  const pendingLocal = Promise.withResolvers<boolean>();
+  f.local.remoteOutput.mockReturnValueOnce(pendingRemote.promise);
+  f.local.localOutput.mockReturnValueOnce(pendingLocal.promise);
+
+  const { selected } = await connecting(f);
+  f.report({ state: "playing", time: 43, duration: 100 });
+  await vi.waitFor(() => expect(f.local.remoteOutput).toHaveBeenCalledOnce());
+
+  const cancelled = f.cast.cancel();
+  pendingRemote.resolve(true);
+  await vi.waitFor(() => expect(f.local.localOutput).toHaveBeenCalledOnce());
+
+  // A concurrent playHere while the cancel restore is in flight must share it, not race it.
+  const returning = f.cast.playHere();
+  pendingLocal.resolve(false);
+  expect(await selected).toBe(false);
+  await cancelled;
+  expect(await returning).toBe(false);
+  expect(f.local.localOutput).toHaveBeenCalledTimes(1);
+  expect(f.cast.state.get()).toEqual({ kind: "stopped", tv, reason: "restore", detached: true });
+
+  // Retrying Play here must keep the confirmed 43s TV position instead of reverting to 42s.
+  f.local.localOutput.mockResolvedValueOnce(true);
+  expect(await f.cast.playHere()).toBe(true);
+  expect(f.local.localOutput).toHaveBeenLastCalledWith("one", 43000);
+  expect(f.cast.state.get()).toEqual({ kind: "local" });
+});
+
+it("keeps playback detached and recoverable when a replacement admit fails to drain during remoteOutput", async () => {
+  const f = setup();
+  const pendingRemote = Promise.withResolvers<boolean>();
+  f.local.remoteOutput.mockReturnValueOnce(pendingRemote.promise);
+  f.revoke.mockRejectedValue(new Error("reader still open"));
+
+  const { selected } = await connecting(f);
+  f.report({ state: "playing", time: 43, duration: 100 });
+  await vi.waitFor(() => expect(f.local.remoteOutput).toHaveBeenCalledOnce());
+
+  await expect(
+    f.native.admit({
+      attempt: "two",
+      path: "/owned/second.mp4",
+      url: "file:///owned/second.mp4",
+      headers: {},
+      format: "progressive",
+      mode: "file",
+      sourceId: "provider",
+      startMs: 0,
+    }),
+  ).rejects.toThrow("reader still open");
+
+  pendingRemote.resolve(true);
+  expect(await selected).toBe(false);
+
+  // Replacement never committed, so attempt "one" remains detached and recoverable via Play here.
+  expect(f.local.admit).toHaveBeenCalledTimes(1);
+  expect(f.cast.state.get()).toEqual({ kind: "stopped", tv, reason: "restore", detached: true });
+  expect(await f.native.pause("one")).toBe(false);
+  expect(f.local.pause).not.toHaveBeenCalled();
+
+  f.revoke.mockResolvedValue();
+  expect(await f.cast.playHere()).toBe(true);
+  expect(f.local.localOutput).toHaveBeenCalledWith("one", 43000);
+  expect(f.cast.state.get()).toEqual({ kind: "local" });
+  expect(await f.native.pause("one")).toBe(true);
+  expect(f.local.pause).toHaveBeenCalledWith("one");
+});
+
+it("does not leave remote stuck true when a newer admit replaces an attempt during remoteOutput", async () => {
+  const f = setup();
+  const pendingRemote = Promise.withResolvers<boolean>();
+  f.local.remoteOutput.mockReturnValueOnce(pendingRemote.promise);
+
+  const { selected } = await connecting(f);
+  f.report({ state: "playing", time: 43, duration: 100 });
+  await vi.waitFor(() => expect(f.local.remoteOutput).toHaveBeenCalledOnce());
+
+  await f.native.admit({
+    attempt: "two",
+    path: "/owned/second.mp4",
+    url: "file:///owned/second.mp4",
+    headers: {},
+    format: "progressive",
+    mode: "file",
+    sourceId: "provider",
+    startMs: 0,
+  });
+  pendingRemote.resolve(true);
+  expect(await selected).toBe(false);
+
+  expect(f.local.localOutput).not.toHaveBeenCalled();
+  expect(f.cast.state.get()).toEqual({ kind: "local" });
+  expect(await f.native.pause("two")).toBe(true);
+  expect(f.local.pause).toHaveBeenCalledWith("two");
 });

@@ -5,7 +5,8 @@ import type { EpisodeAbout, TitleAbout } from "@mrstreamer/core/metadata/tmdb";
 import type { ProviderDetails } from "@mrstreamer/core/provider";
 import { type, type Type } from "arktype";
 import { Directory, File, Paths } from "expo-file-system";
-import { holds, loginFrom, safeUrl, URL_LENGTH, type SourceLogin } from "./login-safety.ts";
+import { encoded, Finite, MaybeFinite, queued, Url } from "./cache-file.ts";
+import { holds, loginFrom, safeUrl, type SourceLogin } from "./login-safety.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 // Title and season details the app has opened, kept in Caches/details so a launch shows them
@@ -84,18 +85,7 @@ const folder = () => new Directory(Paths.cache, "details");
 const providers = () => new Directory(folder(), "providers");
 const tmdbFolder = () => new Directory(folder(), "tmdb");
 
-/** A name part: letters, digits and "-" as they are, every other UTF-16 unit as "_" and hex. */
-const encoded = (text: string) =>
-  text.replace(/[^A-Za-z0-9-]/g, (unit) => `_${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
-
 const subscriptionFolder = (id: string) => new Directory(providers(), encoded(id));
-
-const Finite = lazy(() =>
-  type("number").narrow((value, ctx) => Number.isFinite(value) || ctx.mustBe("a finite number")),
-);
-
-const MaybeFinite = lazy(() => Finite().or("null"));
-const Url = lazy(() => type(`string <= ${URL_LENGTH}`).or("null"));
 
 const Person = lazy(() =>
   type({ "+": "reject", name: "string", character: "string | null", profile: "string | null" }),
@@ -215,23 +205,6 @@ const Records = {
     }),
   ),
 };
-
-/** The last operation of each queue still under way: a subscription's, or a TMDB file's. */
-const queues = new Map<string, Promise<unknown>>();
-
-/**
- * Runs `operation` once the queue's earlier ones have finished; answers `fallback` when it fails.
- * A queue is forgotten once its last operation settles, keeping none of what it answered.
- */
-function queued<A>(queue: string, fallback: A, operation: () => Promise<A>) {
-  const run = (queues.get(queue) ?? Promise.resolve()).then(operation).catch(() => fallback);
-  queues.set(queue, run);
-  void run.then(() => {
-    if (queues.get(queue) === run) queues.delete(queue);
-  });
-
-  return run;
-}
 
 /**
  * The records on disk, by address, with their bytes and when each was written: counted from the

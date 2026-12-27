@@ -151,6 +151,56 @@ it("registers Details for the app lifetime, saves settled progress and reconcile
   expect(scenario.listeners.size).toBe(0);
 });
 
+it("saves progress of a movie that started without Details, found by the version that plays", async () => {
+  const f = fixture();
+  await f.model.refresh();
+  scenario.model = f.model;
+  const { player } = await import("../src/player/instance.ts");
+  const stop = startViewing();
+
+  try {
+    await expect.poll(() => viewing.state.get().kind).toBe("ready");
+
+    const intent = {
+      kind: "title",
+      sourceId: "source",
+      media: "movie",
+      id: "31",
+      container: "mp4",
+      title: "Movie 21",
+    } as const;
+
+    const settle = (id: string) => {
+      const at = { intent: { ...intent, id }, positionMs: 300_000, durationMs: 1_800_000 };
+      player.state.set({
+        kind: "playing",
+        attempt: id,
+        phase: "paused",
+        bufferedMs: 0,
+        live: false,
+        seekable: true,
+        speed: 1,
+        tracks: [],
+        failure: null,
+        ...at,
+      });
+
+      for (const listener of scenario.listeners) listener({ phase: "paused", ...at });
+    };
+
+    settle("not listed");
+    settle("31");
+    await expect
+      .poll(() => viewing.state.get().viewing?.continueWatching.map((each) => each.title))
+      .toEqual([{ kind: "movie", subscriptionId: "source", id: "31" }]);
+  } finally {
+    player.state.set({ kind: "idle" });
+    stop();
+    await viewing.dispose();
+    scenario.saved = null;
+  }
+});
+
 it("clears only this provider's favourites through Live and retries a failed lists read", async () => {
   const f = fixture();
   await f.model.refresh();

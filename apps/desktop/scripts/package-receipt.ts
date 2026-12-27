@@ -9,9 +9,9 @@ import { unzipSync } from "fflate";
 import { PLATFORMS, platformFiles } from "@mrstreamer/contracts/release-files";
 import { packageVersion } from "./msix-version.ts";
 
-const Sha = type(/^[0-9a-f]{40}$/);
-const Hash = type(/^[0-9a-f]{64}$/);
-const Id = type("number.integer > 0").narrow(Number.isSafeInteger);
+export const Sha = type(/^[0-9a-f]{40}$/);
+export const Hash = type(/^[0-9a-f]{64}$/);
+export const Id = type("number.integer > 0").narrow(Number.isSafeInteger);
 const FileName = type(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
 const AppVersion = type(/^\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?$/);
 const Target = type.enumerated(...PLATFORMS);
@@ -68,7 +68,7 @@ function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Package receipt: ${message}`);
 }
 
-function hash(bytes: Uint8Array): string {
+export function hash(bytes: Uint8Array | string): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 

@@ -79,7 +79,7 @@ function audioFirst(packet: Uint8Array, audioPid: number): void {
 }
 
 /** CRC-32/MPEG-2, the checksum of every PSI section. */
-function crc32(bytes: Uint8Array): number {
+export function crc32(bytes: Uint8Array): number {
   let crc = 0xffffffff;
 
   for (const byte of bytes) {

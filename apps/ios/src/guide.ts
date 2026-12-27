@@ -69,6 +69,8 @@ interface Entry {
   readonly source: GuideOrigin | undefined;
   part?: Part;
   generation: Generation | null;
+  /** When the provider last answered that it has no guide, fresh for FRESH. */
+  noneAt: number;
   failedAt: number;
   refresh?: Promise<void>;
   refreshAbort?: AbortController;
@@ -142,6 +144,8 @@ export function createGuide(
   const versions = new Map<string, number>();
   const attachFailedAt = new Map<string, number>();
   const attaching = new Map<string, GuideOrigin>();
+  /** Keys whose native store was revoked on `{ kind: "none" }` before `forget` failed. */
+  const pendingForget = new Set<string>();
   let sequence = 0;
   let era = 0;
   let foreground = true;
@@ -175,15 +179,23 @@ export function createGuide(
     now() - g.fetchedAt <= MAX_AGE &&
     g.fetchedAt - now() <= 600_000;
 
+  const freshNone = (at: number) => at !== -Infinity && now() - at < FRESH && at - now() <= 600_000;
+
   const status = (key: string) => state.get().get(key) ?? EMPTY;
 
   const update = (key: string, change: Partial<GuideStatus> = {}) => {
-    const g = entries.get(key)?.generation ?? null;
+    const entry = entries.get(key);
+    const g = entry?.generation ?? null;
+
+    const fresh =
+      (usable(g) && g !== null && now() - g.fetchedAt < FRESH) ||
+      (entry !== undefined && freshNone(entry.noneAt));
+
     state.set(
       new Map(state.get()).set(key, {
         ...status(key),
         fetchedAt: g?.fetchedAt ?? null,
-        stale: !usable(g) || (g !== null && now() - g.fetchedAt >= FRESH),
+        stale: !fresh,
         ...change,
       }),
     );
@@ -382,32 +394,49 @@ export function createGuide(
 
         if (request.kind === "none") {
           // Only an authoritative provider answer clears availability.
-          native.revoke(key);
+          if (entry.generation !== null || entry.noneAt === -Infinity) {
+            pendingForget.add(key);
+            native.revoke(key);
+            const forgotten = await native.forget(key).catch(() => false);
 
-          if (!(await native.forget(key))) throw new GuideFault("disk");
+            if (forgotten) pendingForget.delete(key);
 
-          if (!stands(key, entry)) return;
+            if (!stands(key, entry)) return;
 
-          try {
-            entry.activation = await native.attach(key, source.revision);
-          } catch {
-            if (stands(key, entry)) {
-              cancelEntry(entry);
-              entries.delete(key);
-              attachFailedAt.set(key, now());
-              update(key, { availability: "none", activity: "idle", error: "unavailable" });
+            try {
+              entry.activation = await native.attach(key, source.revision);
+            } catch {
+              if (stands(key, entry)) {
+                cancelEntry(entry);
+                entries.delete(key);
+                attachFailedAt.set(key, now());
+                update(key, {
+                  availability: forgotten ? "none" : "unknown",
+                  activity: "idle",
+                  error: "unavailable",
+                });
+              }
+
+              return;
             }
 
-            return;
+            if (!stands(key, entry)) return;
+            pendingForget.delete(key);
+            entry.generation = forgotten ? null : entry.activation.generation;
+            invalidate(entry);
+
+            if (!forgotten) throw new GuideFault("disk");
           }
 
-          if (!stands(key, entry)) return;
-          entry.generation = null;
-          invalidate(entry);
-          update(key, { availability: "none" });
+          entry.noneAt = now();
+          entry.failedAt = -Infinity;
+          update(key, { availability: "none", error: null });
 
           return;
         }
+
+        // The provider now names a guide address, so a failed download must stay stale for backoff.
+        entry.noneAt = -Infinity;
 
         const result = await ingest(
           native,
@@ -667,6 +696,7 @@ export function createGuide(
       entries.clear();
       attachFailedAt.clear();
       attaching.clear();
+      pendingForget.clear();
       withdrawAll();
 
       try {
@@ -691,6 +721,7 @@ export function createGuide(
             activation: value.activation,
             source: undefined,
             generation: value.activation.generation,
+            noneAt: -Infinity,
             failedAt: -Infinity,
             jobs: new Set(),
           };
@@ -726,6 +757,7 @@ export function createGuide(
           activating: true,
           source,
           generation: before.generation,
+          noneAt: -Infinity,
           failedAt: -Infinity,
           jobs: new Set(),
           ...defined({ part: before.part }),
@@ -739,7 +771,16 @@ export function createGuide(
 
       try {
         connect();
-        const activation = await port().attach(key, source.revision);
+        const native = port();
+
+        if (pendingForget.has(key)) {
+          if (!(await native.forget(key))) throw new GuideFault("disk");
+          pendingForget.delete(key);
+
+          if (originOf(key) !== source || versions.get(key) !== version || cycle !== era) return;
+        }
+
+        const activation = await native.attach(key, source.revision);
 
         if (originOf(key) !== source || versions.get(key) !== version || cycle !== era) return;
 
@@ -747,6 +788,7 @@ export function createGuide(
           activation,
           source,
           generation: activation.generation,
+          noneAt: -Infinity,
           failedAt: -Infinity,
           jobs: new Set(),
         };
@@ -975,6 +1017,7 @@ export function createGuide(
       entries.delete(key);
       attachFailedAt.delete(key);
       attaching.delete(key);
+      pendingForget.delete(key);
       parts.delete(key);
       state.set(new Map([...state.get()].filter(([id]) => id !== key)));
 

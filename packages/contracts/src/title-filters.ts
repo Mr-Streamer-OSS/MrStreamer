@@ -1,5 +1,6 @@
 // Library filters use provider hints and tracks read on this device as separate sources.
 import { type } from "arktype";
+import type { AppError } from "./errors.ts";
 import { lazy, type Infer } from "./lazy.ts";
 
 export const QUALITY_HINTS = ["4k", "full-hd", "hd", "sd", "unknown"] as const;
@@ -34,4 +35,6 @@ export interface FilterOptions {
   readonly verified: readonly { readonly kind: "audio" | "subtitles"; readonly language: string }[];
   /** Current exact files whose tracks have been read, not the number of titles or episodes. */
   readonly files: number;
+  /** Present when local verified-track records could not be read; other options remain valid. */
+  readonly verifiedError?: AppError;
 }

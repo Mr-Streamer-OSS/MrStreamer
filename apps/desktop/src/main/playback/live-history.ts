@@ -25,6 +25,9 @@ export const PIECE_BYTES = PACKET * 22_000;
  */
 export const TEMPORARY_BYTES = 2 * 1024 ** 3;
 
+/** How long a piece is kept after its first byte arrived, while the history retains by time. */
+const RETENTION_MS = 30 * 60_000;
+
 /** Full pieces that may wait in memory for the disk. */
 const MEMORY_PIECES = 2;
 
@@ -51,8 +54,6 @@ export interface HistoryBudget {
   readonly pieceBytes: number;
   /** Bytes the disk keeps free: below that, a piece stays in memory only. */
   readonly keepFree: number;
-  /** Retention duration, bounded to one hour. Defaults to thirty minutes. */
-  readonly retentionMs?: number | undefined;
 }
 
 /** The answer to a read: bytes from the offset, or that it is ahead of what arrived or evicted. */
@@ -206,10 +207,7 @@ export function historyStore(budget: HistoryBudget) {
       budget.pieceBytes,
       (bytes) => (leaving += bytes),
       needed,
-      () =>
-        retaining()
-          ? Math.max(0, Math.min(budget.retentionMs ?? 30 * 60_000, 60 * 60_000))
-          : Infinity,
+      () => (retaining() ? RETENTION_MS : Infinity),
     );
 
     histories.add(state);

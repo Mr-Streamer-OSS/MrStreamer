@@ -1,5 +1,6 @@
 import type { Viewing } from "@mrstreamer/contracts/viewing";
 import type { Title } from "@mrstreamer/contracts/ondemand";
+import { sameOwned } from "@mrstreamer/contracts/subscription";
 import { draftOf } from "../live/model.ts";
 import { sources } from "../bootstrap/sources.ts";
 import { library } from "../library/runtime.ts";
@@ -11,6 +12,7 @@ import { writeJson } from "../platform/storage.ts";
 import { store } from "../platform/store.ts";
 import type { Settled } from "../player/player.ts";
 import { readViewing } from "./storage.ts";
+import { titleWith } from "./titles.ts";
 import { viewingOwner, titleRef } from "./viewing.ts";
 import { isSaved, type Continuing } from "./model.ts";
 import { t } from "./copy.ts";
@@ -377,15 +379,9 @@ export function startViewing(): () => void {
 
           if (entry) known.set(key, { ...entry, since });
           else if (intent.media === "movie") {
-            const played = (v: { subscriptionId: string; id: string }) =>
-              v.subscriptionId === intent.sourceId && v.id === intent.id;
-
-            const title = library()
-              .made("movie")
-              .list("all", "title")
-              .find((title) => title.versions.some(played));
-
-            const version = title?.versions.find(played);
+            const played = { subscriptionId: intent.sourceId, id: intent.id };
+            const title = titleWith(library().made("movie"), played);
+            const version = title?.versions.find((v) => sameOwned(v, played));
 
             if (title && version)
               known.set(key, {

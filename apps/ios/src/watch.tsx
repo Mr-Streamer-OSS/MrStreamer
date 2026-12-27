@@ -964,6 +964,8 @@ function TvVolume() {
       </View>
       <View
         style={styles.scrub}
+        pointerEvents="box-only"
+        hitSlop={{ left: 7, right: 7 }}
         onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width || 1)}
         accessible
         accessibilityRole="adjustable"
@@ -1232,6 +1234,8 @@ function Scrubber() {
       </Text>
       <View
         style={styles.scrub}
+        pointerEvents="box-only"
+        hitSlop={{ left: 7, right: 7 }}
         onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width || 1)}
         accessible
         accessibilityRole="adjustable"

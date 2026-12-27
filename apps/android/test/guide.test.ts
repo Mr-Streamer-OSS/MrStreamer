@@ -221,6 +221,124 @@ describe("Android guide public service", () => {
     await Promise.resolve();
     expect(request).toHaveBeenCalledTimes(calls);
   });
+  it.each(["false", "reject"] as const)(
+    "keeps Retry and automatic refresh working after forget fails (%s) on an authoritative none",
+    async (failure) => {
+      let clock = at;
+      const { native, control } = guideFixture();
+
+      const source: GuideOrigin = {
+        revision: 1,
+        login: [],
+        provider: { liveGuideRequest: async () => ({ kind: "none" }) },
+      };
+
+      control.activations.set("source", {
+        lease: "old",
+        generation: { id: "good", fetchedAt: at, until: at + 86400_000 },
+      });
+
+      const forget = vi.spyOn(native, "forget");
+
+      if (failure === "false") forget.mockResolvedValueOnce(false);
+      else forget.mockRejectedValueOnce(new Error("io"));
+
+      const owner = createGuide(
+        () => native,
+        () => clock,
+        () => source,
+      );
+
+      await owner.attach("source");
+      await owner.refresh("source");
+      expect(owner.status("source")).toMatchObject({
+        availability: "available",
+        activity: "idle",
+        fetchedAt: at,
+        error: "disk",
+      });
+
+      // Explicit Retry must not fail with "busy" on a revoked lease.
+      await owner.refresh("source");
+      expect(owner.status("source")).toMatchObject({
+        availability: "none",
+        activity: "idle",
+        fetchedAt: null,
+        error: null,
+      });
+
+      // Automatic refresh after backoff also recovers when forget fails once.
+      const stale = at - 7 * 3600_000;
+      control.activations.set("stale-source", {
+        lease: "stale-old",
+        generation: { id: "stale-good", fetchedAt: stale, until: at + 86400_000 },
+      });
+
+      if (failure === "false") forget.mockResolvedValueOnce(false);
+      else forget.mockRejectedValueOnce(new Error("io"));
+
+      await owner.attach("stale-source");
+      await vi.waitFor(() =>
+        expect(owner.status("stale-source")).toMatchObject({
+          availability: "available",
+          activity: "idle",
+          fetchedAt: stale,
+          error: "disk",
+        }),
+      );
+
+      clock += 15 * 60_000;
+      owner.foreground();
+      await vi.waitFor(() =>
+        expect(owner.status("stale-source")).toMatchObject({
+          availability: "none",
+          activity: "idle",
+          fetchedAt: null,
+          error: null,
+        }),
+      );
+    },
+  );
+  it("drops the revoked lease if re-attach also fails after forget fails on an authoritative none", async () => {
+    const { native, control } = guideFixture();
+
+    const source: GuideOrigin = {
+      revision: 1,
+      login: [],
+      provider: { liveGuideRequest: async () => ({ kind: "none" }) },
+    };
+
+    control.activations.set("source", {
+      lease: "old",
+      generation: { id: "good", fetchedAt: at, until: at + 86400_000 },
+    });
+
+    const owner = createGuide(
+      () => native,
+      () => at,
+      () => source,
+    );
+
+    await owner.attach("source");
+    vi.spyOn(native, "forget").mockResolvedValueOnce(false);
+    vi.spyOn(native, "attach").mockRejectedValueOnce(new Error("disk"));
+
+    await owner.refresh("source");
+    expect(owner.status("source")).toMatchObject({
+      availability: "unknown",
+      activity: "idle",
+      fetchedAt: null,
+      error: "disk",
+    });
+
+    await owner.refresh("source");
+    expect(owner.status("source")).toMatchObject({
+      availability: "none",
+      activity: "idle",
+      fetchedAt: null,
+      error: null,
+    });
+  });
   it("builds destination-local routes from stable identities", () => {
     const channel = { sourceId: "xtream:fixture", channelId: "one/two" };
     expect(scheduleHref("(live)", channel)).toBe(

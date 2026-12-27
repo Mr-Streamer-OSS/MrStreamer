@@ -592,7 +592,7 @@ describe("iOS provider registry recovery", () => {
 
       // Mutations refuse without touching storage or Keychain.
       await expect(app.account.add({ server: one.url, ...ONE })).rejects.toThrow();
-      await expect(app.account.startDemo()).resolves.toEqual({
+      await expect(app.account.resetDemo()).resolves.toEqual({
         kind: "refused",
         reason: "registry-refused",
       });

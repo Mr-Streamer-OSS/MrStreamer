@@ -7,6 +7,7 @@ import { Logo } from "../../components/Logo.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { useDownloads } from "../../lib/downloads.ts";
 import { appError, describeError } from "../../lib/errors.ts";
+import { RecoveryAlert } from "../downloads/DownloadsPage.tsx";
 import { ProfileMenu } from "../profiles/ProfileMenu.tsx";
 import { WINDOW_BAR } from "../../../../shared/window-bar.ts";
 import { player } from "../../player/player.ts";
@@ -59,28 +60,18 @@ export function ConnectScreen() {
       </div>
       <div className="w-[26rem] pb-12" style={{ paddingTop: WINDOW_BAR.height + 16 }}>
         {failed.length > 0 && (
-          <div role="alert" className="mb-6 flex items-center gap-3 text-sm">
-            <div className="min-w-0 flex-1 wrap-anywhere text-destructive select-text">
-              {failed.map(({ name, list }) => (
-                <p key={name}>
-                  {name} · {describeError(appError(list.error))}
-                </p>
-              ))}
-              <p className="mt-1 text-muted-foreground">
-                {t("If Retry fails, quit and reopen Mr. Streamer.")}
+          <RecoveryAlert
+            className="mb-6"
+            message={failed.map(({ name, list }) => (
+              <p key={name}>
+                {name} · {describeError(appError(list.error))}
               </p>
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={failed.some(({ list }) => list.isFetching)}
-              onClick={() => {
-                for (const { list } of failed) void list.refetch();
-              }}
-            >
-              {t("Retry")}
-            </Button>
-          </div>
+            ))}
+            busy={failed.some(({ list }) => list.isFetching)}
+            onRetry={() => {
+              for (const { list } of failed) void list.refetch();
+            }}
+          />
         )}
         <Logo className="mb-7 size-14" />
         <h1 className="mb-2 text-4xl font-semibold tracking-tight">

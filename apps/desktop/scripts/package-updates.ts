@@ -1,6 +1,5 @@
 // Read-only release preparation. Publication and installed acceptance belong to the runbooks.
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,6 +9,7 @@ import { type } from "arktype";
 import { platformFiles, releaseFiles } from "@mrstreamer/contracts/release-files";
 import { compareVersions, formatVersion, parseVersion } from "@mrstreamer/contracts/version";
 import { releaseSources } from "./licences.ts";
+import { Hash, Id, Sha, hash } from "./package-receipt.ts";
 import { restGitHub, type GitHub } from "../test/e2e/installed-upgrade-packages.ts";
 
 const REPOSITORY = "Mr-Streamer-OSS/MrStreamer";
@@ -17,9 +17,6 @@ const MANAGED_UPDATES_COMMIT = "3f8b06939023f95717de2b216f1c1a8f1736aeec";
 const MINIMUM_VERSION = "0.0.18";
 const STABLE_NOTICE = "Verified stable release";
 const ROOT = resolve(import.meta.dirname, "../../..");
-const Sha = type(/^[0-9a-f]{40}$/);
-const Hash = type(/^[0-9a-f]{64}$/);
-const Id = type("number.integer > 0").narrow(Number.isSafeInteger);
 const VerifiedAsset = type({ name: "string", id: Id, bytes: Id, sha256: Hash, url: "string" });
 
 const Native = type({
@@ -58,8 +55,6 @@ const PreparationFile = Preparation.and({
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Refused: ${message}`);
 }
-
-const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 
 function validateStableVersion(versionText: string) {
   const version = parseVersion(versionText);

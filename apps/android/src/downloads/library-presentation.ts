@@ -35,20 +35,28 @@ function presented(row: DownloadRow): [string, DownloadPresentation["icon"]] {
 }
 
 /** Exact provider file identity keeps other episodes and versions independent. */
-export function libraryDownload(
+export function libraryDownloadRow(
   rows: readonly DownloadRow[],
   media: MediaIdentity,
-  act: (row: DownloadRow, action: LibraryAction) => void,
-): DownloadPresentation | undefined {
+): DownloadRow | undefined {
   const id = media.kind === "movie" ? media.titleId : media.episodeId;
 
-  const row = rows.find(
+  return rows.find(
     (entry) =>
       entry.sourceId === media.sourceId &&
       entry.kind === media.kind &&
       entry.mediaId === id &&
       (!media.version.container || entry.container === media.version.container),
   );
+}
+
+/** Exact provider file identity keeps other episodes and versions independent. */
+export function libraryDownload(
+  rows: readonly DownloadRow[],
+  media: MediaIdentity,
+  act: (row: DownloadRow, action: LibraryAction) => void,
+): DownloadPresentation | undefined {
+  const row = libraryDownloadRow(rows, media);
 
   if (!row) return undefined;
   const [text, icon] = presented(row);

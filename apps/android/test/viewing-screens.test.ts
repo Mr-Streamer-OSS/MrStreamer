@@ -542,6 +542,7 @@ it("opens All for the fallback shelf in the All tab's default order", async () =
     model
       .made("movie")
       .list("all", "added")
+      .slice(0, 20)
       .map((title) => ({ ...title, rating: null })),
   );
   const shown = show(createElement(HomeScreen));

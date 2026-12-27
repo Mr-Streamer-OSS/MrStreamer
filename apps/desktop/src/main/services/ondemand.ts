@@ -89,7 +89,7 @@ import type {
   WorkerStatus,
 } from "../ondemand/protocol.ts";
 import { DetailCache, type ProviderDetailKey, type DetailKey } from "../platform/detail-cache.ts";
-import { VerifiedFiles } from "../platform/verified-files.ts";
+import { VerifiedFiles, type VerifiedFile } from "../platform/verified-files.ts";
 import {
   Settings,
   viewingPreferences,
@@ -1411,17 +1411,42 @@ function make(deps: OnDemandDeps) {
       });
 
     /** No provider reads: cached episode listings must still belong to the saved source and lists. */
-    const knownFiles = (kind: TitleKind, onlyRead = false) =>
+    const knownFilesWithStatus = (
+      kind: TitleKind,
+      options: {
+        readonly onlyRead?: boolean;
+        readonly verified?: "required" | "report" | "optional" | "skip";
+      } = {},
+    ) =>
       Effect.gen(function* () {
+        const { onlyRead = false, verified = "required" } = options;
         const files: KnownFile[] = [];
+        let verifiedError: AppError | undefined;
         const now = yield* Clock.currentTimeMillis;
         const viewer = yield* language;
         const found = details.size > 0 ? yield* held : [];
 
         for (const source of yield* listed) {
-          const known = yield* verifiedFiles
-            .read(source.key, source.fileRevision)
-            .pipe(Effect.orElseSucceed(() => []));
+          let known: readonly VerifiedFile[];
+
+          if (verified === "skip") {
+            known = [];
+          } else if (verified === "optional") {
+            known = yield* verifiedFiles
+              .read(source.key, source.fileRevision)
+              .pipe(Effect.orElseSucceed(() => []));
+          } else if (verified === "report") {
+            const read = yield* Effect.result(verifiedFiles.read(source.key, source.fileRevision));
+
+            if (read._tag === "Failure") {
+              verifiedError ??= read.failure.error;
+              known = [];
+            } else {
+              known = read.success;
+            }
+          } else {
+            known = yield* verifiedFiles.read(source.key, source.fileRevision);
+          }
 
           if (kind === "movie") {
             const loaded = [...details.values()].filter(
@@ -1556,8 +1581,16 @@ function make(deps: OnDemandDeps) {
           }
         }
 
-        return files;
+        return { files, ...defined({ verifiedError }) };
       });
+
+    const knownFiles = (
+      kind: TitleKind,
+      options: {
+        readonly onlyRead?: boolean;
+        readonly verified?: "required" | "optional" | "skip";
+      } = {},
+    ) => Effect.map(knownFilesWithStatus(kind, options), ({ files }) => files);
 
     const watchedFiles = (
       kind: TitleKind,
@@ -1637,7 +1670,7 @@ function make(deps: OnDemandDeps) {
         }
 
         if (kind === "series") {
-          const files = yield* knownFiles(kind);
+          const files = yield* knownFiles(kind, { verified: "skip" });
 
           for (const version of versions) {
             const exact = files.filter(
@@ -1672,24 +1705,27 @@ function make(deps: OnDemandDeps) {
       });
 
     /** One read of validated observations decorates each season without joining rows by id. */
-    const episodeObserver = Effect.map(knownFiles("series", true), (known) => {
-      const files = new Map(known.map((file) => [ownedKey(file), file.tracks]));
+    const episodeObserver = Effect.map(
+      knownFiles("series", { onlyRead: true, verified: "optional" }),
+      (known) => {
+        const files = new Map(known.map((file) => [ownedKey(file), file.tracks]));
 
-      return <E extends Episode>(episode: E) => ({
-        ...episode,
-        ...defined({
-          versions: episode.versions
-            ? episode.versions.map((version) => {
-                const tracks = files.get(
-                  ownedKey({ subscriptionId: episode.subscriptionId, id: version.id }),
-                );
+        return <E extends Episode>(episode: E) => ({
+          ...episode,
+          ...defined({
+            versions: episode.versions
+              ? episode.versions.map((version) => {
+                  const tracks = files.get(
+                    ownedKey({ subscriptionId: episode.subscriptionId, id: version.id }),
+                  );
 
-                return tracks ? { ...version, observed: { files: 1, ...tracks } } : version;
-              })
-            : undefined,
-        }),
-      });
-    });
+                  return tracks ? { ...version, observed: { files: 1, ...tracks } } : version;
+                })
+              : undefined,
+          }),
+        });
+      },
+    );
 
     /** Decorates exact alternate files only from already validated local episode observations. */
     const observedEpisodes = <E extends Episode>(episodes: readonly E[]) =>
@@ -1922,7 +1958,13 @@ function make(deps: OnDemandDeps) {
               // Collections already read their store; ordinary discovery never depends on it.
               if (retention !== undefined)
                 ruleCacheSize = Number.isFinite(retention) ? Math.max(2, Math.floor(retention)) : 2;
-              const files = filters ? yield* knownFiles(kind) : undefined;
+
+              const files = filters
+                ? yield* knownFiles(kind, {
+                    verified: filters.verified ? "required" : "optional",
+                  })
+                : undefined;
+
               const watched = yield* watchedFiles(kind, filters, owners, language);
 
               return yield* rulePage({
@@ -1943,7 +1985,12 @@ function make(deps: OnDemandDeps) {
         loaded(
           (owners, language) =>
             Effect.gen(function* () {
-              const files = filters ? yield* knownFiles(kind) : undefined;
+              const files = filters
+                ? yield* knownFiles(kind, {
+                    verified: filters.verified ? "required" : "optional",
+                  })
+                : undefined;
+
               const watched = yield* watchedFiles(kind, filters, owners, language);
 
               return yield* call("searchKind", {
@@ -1961,13 +2008,19 @@ function make(deps: OnDemandDeps) {
         Effect.gen(function* () {
           const saved = yield* listed;
 
-          return yield* call("filterOptions", {
+          const { files, verifiedError } = yield* knownFilesWithStatus(kind, {
+            verified: "report",
+          });
+
+          const options = yield* call("filterOptions", {
             owners: saved.map(ownerOf),
             language: yield* language,
             kind,
-            files: yield* knownFiles(kind),
+            files,
             adults: (yield* preferences).adultTitles ?? false,
           });
+
+          return { ...options, ...defined({ verifiedError }) };
         }),
 
       details: (kind: TitleKind, version: OwnedId) =>
@@ -2058,7 +2111,7 @@ function make(deps: OnDemandDeps) {
                     kind,
                     versions,
                     alone,
-                    files: yield* knownFiles(kind, true),
+                    files: yield* knownFiles(kind, { onlyRead: true, verified: "optional" }),
                   });
                 }),
               new Set(versions.map((version) => version.subscriptionId)),

@@ -5,6 +5,7 @@
 // time, in display order, and the program table lists that stream from the first picture with
 // captions on. A channel without captions passes unchanged.
 import { captionsInPicture } from "@mrstreamer/core/subtitles/captions";
+import { crc32 } from "./program-table.ts";
 
 const PACKET = 188;
 const SYNC = 0x47;
@@ -319,19 +320,6 @@ function ptsBytes(pts: number): number[] {
 
 function u16(value: number): number[] {
   return [(value >> 8) & 0xff, value & 0xff];
-}
-
-/** CRC-32/MPEG-2, the checksum of every PSI section. */
-function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-
-  for (const byte of bytes) {
-    crc ^= byte << 24;
-
-    for (let bit = 0; bit < 8; bit++) crc = crc & 0x80000000 ? (crc << 1) ^ 0x04c11db7 : crc << 1;
-  }
-
-  return crc >>> 0;
 }
 
 /** The parts joined in one new array; a sole part is returned as it is, never copied. */

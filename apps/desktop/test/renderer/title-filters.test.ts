@@ -857,3 +857,97 @@ it("returns to Add rule after cancelling its last offered rule", async () => {
     expect(document.activeElement).toBe(returned);
   });
 });
+
+it("keeps healthy options usable on a verifiedError, disables only Verified with Try again, and shows Try again on collection/search errors", async () => {
+  const page = await mount();
+
+  // Partial failure: healthy quality/language options stay usable while Verified reports verifiedError + Try again.
+  ipc.always("ondemand.filterOptions", {
+    ...options,
+    verified: [],
+    files: 0,
+    verifiedError: {
+      kind: "unexpected",
+      detail: "Verified tracks couldn't be read.",
+    },
+  });
+  await act(async () => {
+    await page.client.invalidateQueries({ queryKey: queries.titleFilterOptions("movie").queryKey });
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  await page.until(() => {
+    expect(page.container.textContent).toContain("Verified tracks couldn't be read.");
+    expect(page.container.textContent).toContain("Try again");
+    expect(page.group("Quality").querySelector<HTMLButtonElement>("button")?.disabled).toBe(false);
+    expect(page.group("Language").querySelector<HTMLButtonElement>("button")?.disabled).toBe(false);
+    expect(page.group("Verified").querySelector<HTMLButtonElement>("button")?.disabled).toBe(true);
+  });
+
+  // Healthy Quality filter still works while verified_files is failing.
+  ipc.always("ondemand.collection", {
+    name: "All",
+    titles: [film],
+    total: 1,
+    unfiltered: 10,
+  });
+  await page.click("4K", "Quality");
+  await page.until(() => expect(page.container.textContent).toContain("1 of 10"));
+
+  // Retrying filterOptions recovers Verified.
+  ipc.always("ondemand.filterOptions", {
+    ...options,
+    verified: [{ kind: "audio", language: "en" }],
+    files: 1,
+  });
+  await page.click("Try again");
+  await page.until(() => {
+    expect(page.container.textContent).not.toContain("Verified tracks couldn't be read.");
+    expect(page.group("Verified").querySelector<HTMLButtonElement>("button")?.disabled).toBe(false);
+  });
+
+  // Fail collection under a Verified filter: shows error + Try again, not empty verified message.
+  ipc.refuse("ondemand.collection", {
+    kind: "unexpected",
+    detail: "Verified tracks couldn't be read.",
+  });
+  await page.click("English sound", "Verified");
+  await page.until(() => {
+    expect(page.container.textContent).toContain("Verified tracks couldn't be read.");
+    expect(page.container.textContent).toContain("Try again");
+    expect(page.container.textContent).not.toContain("No titles match these filters.");
+  });
+
+  ipc.always("ondemand.collection", {
+    name: "All",
+    titles: [film],
+    total: 1,
+    unfiltered: 10,
+  });
+  await page.click("Try again");
+  await page.until(() => expect(page.container.textContent).toContain("1 of 10"));
+
+  // Fail searchKind under a Verified filter: shows error + Try again, not empty verified message.
+  ipc.refuse("ondemand.searchKind", {
+    kind: "unexpected",
+    detail: "Verified tracks couldn't be read.",
+  });
+  await act(async () => {
+    useUi.setState((state) => ({
+      browsing: { ...state.browsing, movie: { ...state.browsing.movie, query: "night" } },
+    }));
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  await page.until(() => {
+    expect(page.container.textContent).toContain("Verified tracks couldn't be read.");
+    expect(page.container.textContent).toContain("Try again");
+    expect(page.container.textContent).not.toContain("No titles match these filters.");
+  });
+
+  ipc.always("ondemand.searchKind", {
+    titles: [film],
+    total: 1,
+    unfiltered: 10,
+  });
+  await page.click("Try again");
+  await page.until(() => expect(page.container.textContent).toContain("1 movie"));
+});

@@ -1479,13 +1479,12 @@ describe("live captures", () => {
     }
   });
 
-  it("expires retained arrival time even below the disk cap and limits retention to an hour", async () => {
+  it("expires retained arrival time even below the disk cap, after thirty minutes", async () => {
     const store = historyStore({
       folder: await tempDir(),
       bytes: 4096,
       pieceBytes: 188,
       keepFree: 0,
-      retentionMs: 120 * 60_000,
     });
 
     const history = store.create();
@@ -1494,13 +1493,13 @@ describe("live captures", () => {
     try {
       now.mockReturnValue(1_000);
       history.append(new Uint8Array(188));
-      now.mockReturnValue(1_000 + 59 * 60_000);
+      now.mockReturnValue(1_000 + 29 * 60_000);
       history.append(new Uint8Array(1));
       expect(history.bounds()!.start).toBe(1_000);
-      now.mockReturnValue(1_001 + 60 * 60_000);
+      now.mockReturnValue(1_001 + 30 * 60_000);
       history.append(new Uint8Array(1));
       expect(await history.read(0)).toBe("evicted");
-      expect(history.bounds()!.start).toBe(1_000 + 59 * 60_000);
+      expect(history.bounds()!.start).toBe(1_000 + 29 * 60_000);
       expect(history.offsetAt(1_000)).toBe(188);
     } finally {
       now.mockRestore();
@@ -1516,9 +1515,9 @@ describe("live captures", () => {
       bytes: 4096,
       pieceBytes: 188,
       keepFree: 0,
-      retentionMs: 10_000,
     }).create();
 
+    const minute = 60_000;
     const now = vi.spyOn(Date, "now");
 
     const arrive = async (time: number, oldest: number) => {
@@ -1529,13 +1528,13 @@ describe("live captures", () => {
     };
 
     try {
-      await arrive(100_000, 0);
-      await arrive(90_000, 0);
-      await arrive(95_000, 0);
+      await arrive(300 * minute, 0);
+      await arrive(270 * minute, 0);
+      await arrive(285 * minute, 0);
       // The second piece is too old now, and goes with the one before it.
-      await arrive(100_001, 188 * 2);
-      await arrive(105_000, 188 * 2);
-      await arrive(105_001, 188 * 3);
+      await arrive(300 * minute + 1, 188 * 2);
+      await arrive(315 * minute, 188 * 2);
+      await arrive(315 * minute + 1, 188 * 3);
     } finally {
       now.mockRestore();
       await history.close();

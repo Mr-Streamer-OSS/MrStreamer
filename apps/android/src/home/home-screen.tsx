@@ -30,7 +30,7 @@ import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import { ProgressDialog } from "./feedback.tsx";
 import { useHome, useOnNow } from "./hooks.ts";
-import type { Continuing } from "./model.ts";
+import { SHELF_MOVIES, type Continuing } from "./model.ts";
 import { resumeEntry, viewing, type WatchlistRow } from "./index.ts";
 import {
   ChannelLine,
@@ -686,7 +686,7 @@ export function HomeScreen() {
           ))
       ) : (
         <Shelf inset={inset}>
-          {home.movies.slice(0, 20).map((title) => (
+          {home.movies.slice(0, SHELF_MOVIES).map((title) => (
             <Poster key={title.key} title={title} width={TILE} onPress={() => openMovie(title)} />
           ))}
         </Shelf>
