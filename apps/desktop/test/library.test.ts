@@ -21,7 +21,7 @@ import {
 } from "./support.ts";
 import { defined } from "@mrstreamer/core/defined";
 import { playlistGroupId } from "@mrstreamer/core/playlist/import";
-import type { ProviderChannel } from "@mrstreamer/core/provider";
+import type { LiveCatalogue, ProviderCategory, ProviderChannel } from "@mrstreamer/core/provider";
 import { fallbackAfter, type LiveChannel } from "@mrstreamer/contracts/library";
 import { RESTORE_CHANNEL } from "@mrstreamer/contracts/preferences";
 
@@ -488,7 +488,7 @@ describe("live library", () => {
     });
 
     // One for every field, so that a field added later is compared too.
-    const fields = {
+    const channelFields = {
       id: { stream_id: 4 },
       name: { name: "UK: Channel 4 HD" },
       number: { num: 9 },
@@ -499,15 +499,26 @@ describe("live library", () => {
       catchupDays: { tv_archive_duration: 3 },
     } satisfies Record<keyof ProviderChannel, Partial<ReturnType<typeof channel>>>;
 
-    for (const next of [
-      ...Object.values(fields).map(last),
-      last({ category_ids: [1, 2] }),
-      { channels: channels.toReversed(), categories },
-      { channels: [...channels, channel(4)], categories },
-      { channels: channels.slice(0, 2), categories },
-      { channels, categories: [category(1, "UK | Films"), category(2, "UK | Sports")] },
-      { channels, categories: [...categories, category(3, "UK | Kids")] },
-    ]) {
+    const categoryFields = {
+      id: [category(1, "UK | News"), category(3, "UK | Sports")],
+      name: [category(1, "UK | Films"), category(2, "UK | Sports")],
+    } satisfies Record<keyof ProviderCategory, typeof categories>;
+
+    const changed = {
+      channels: [
+        ...Object.values(channelFields).map(last),
+        last({ category_ids: [1, 2] }),
+        { channels: channels.toReversed(), categories },
+        { channels: [...channels, channel(4)], categories },
+        { channels: channels.slice(0, 2), categories },
+      ],
+      categories: [
+        ...Object.values(categoryFields).map((each) => ({ channels, categories: each })),
+        { channels, categories: [...categories, category(3, "UK | Kids")] },
+      ],
+    } satisfies Record<keyof LiveCatalogue, (typeof lists)[]>;
+
+    for (const next of Object.values(changed).flat()) {
       lists = { channels, categories };
       await library.refresh(id);
       const before = await shown(library);

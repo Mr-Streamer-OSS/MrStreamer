@@ -998,7 +998,8 @@ function index(file: CatalogueFile, subscriptionId: string, outdated: boolean): 
 /**
  * The catalogue just fetched in `file`. Indexing a large one holds up the main process for a
  * second, so when `previous` was made from exactly these channels and categories, its index and
- * lists are kept and only what says when and how they were fetched is new.
+ * lists are kept and only what says when and how they were fetched is new. The index shares its
+ * text with the lists it was made from, so holding the new ones beside it would take more memory.
  */
 function reindex(
   file: CatalogueFile,
