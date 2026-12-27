@@ -177,6 +177,8 @@ class GuideTest {
         assertEquals(title, listOf(title), titles(index.search(ids, listOf(words), at, 20)))
         assertEquals(title, listOf(title), titles(index.search(ids, title.split(" "), at, 20)))
       }
+      // Punctuation around a searched word adds no space to look for before a title's first word.
+      assertEquals(listOf("THE NEWS at 10"), titles(index.search(ids, listOf("(THE)"), at, 20)))
       // Every word has to be there, letters and numbers of any script count, and words stay apart.
       for (words in listOf(listOf("the", "uk"), listOf("𐐨𐐨"), listOf("፳"), listOf("klate")))
         assertEquals("$words", emptyList<Any>(), titles(index.search(ids, words, at, 20)))
