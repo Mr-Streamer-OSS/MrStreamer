@@ -10,30 +10,26 @@ import { type } from "arktype";
 import { platformFiles, releaseFiles } from "@mrstreamer/contracts/release-files";
 import { compareVersions, formatVersion, parseVersion } from "@mrstreamer/contracts/version";
 import { releaseSources } from "./licences.ts";
-import { packageArtifacts, resolvePackageReceipt, type PackageRequest } from "./package-receipt.ts";
 import { restGitHub, type GitHub } from "../test/e2e/installed-upgrade-packages.ts";
 
 const REPOSITORY = "Mr-Streamer-OSS/MrStreamer";
 const MANAGED_UPDATES_COMMIT = "3f8b06939023f95717de2b216f1c1a8f1736aeec";
 const MINIMUM_VERSION = "0.0.18";
-const CANDIDATE_NOTICE = "CANDIDATE TEST ONLY. NEVER PUBLISH.";
+const STABLE_NOTICE = "Verified stable release";
 const ROOT = resolve(import.meta.dirname, "../../..");
 const Sha = type(/^[0-9a-f]{40}$/);
 const Hash = type(/^[0-9a-f]{64}$/);
 const Id = type("number.integer > 0").narrow(Number.isSafeInteger);
 const VerifiedAsset = type({ name: "string", id: Id, bytes: Id, sha256: Hash, url: "string" });
-const ArtifactProof = type({ id: Id, name: "string", sha256: Hash, expiresAt: "string" });
-const ReceiptProof = type({ attempt: Id, receipt: ArtifactProof, package: ArtifactProof });
 
 const Native = type({
   makepkg: "string",
   srcinfo: Hash,
-  vercmp: type({ candidate: "string", stable: "string", result: "-1" }).or("null"),
 });
 
 const Preparation = type({
   schema: "1",
-  mode: "'stable' | 'candidate'",
+  mode: "'stable'",
   repository: type.enumerated(REPOSITORY),
   version: "string",
   tag: "string",
@@ -43,19 +39,15 @@ const Preparation = type({
   checksums: { sha256: Hash, entries: Id },
   assets: { dmg: VerifiedAsset, deb: VerifiedAsset },
   license: { sha256: Hash },
-  candidate: type({
-    run: { id: Id, number: Id, event: "'schedule' | 'workflow_dispatch'", headCommit: Sha },
-    receipts: { "mac-arm64": ReceiptProof, "linux-x64": ReceiptProof },
-  }).or("null"),
 });
 
 type Preparation = typeof Preparation.infer;
 
 const PreparationFile = Preparation.and({
-  notice: type.enumerated("Verified stable release", CANDIDATE_NOTICE),
+  notice: type.enumerated(STABLE_NOTICE),
   arch: {
     pkgname: "'mrstreamer-bin'",
-    pkgver: type(/^\d+\.\d+\.\d+(?:alpha\d{8}\.\d+)?$/),
+    pkgver: type(/^\d+\.\d+\.\d+$/),
     pkgrel: Id,
   },
   homebrew: { token: "'mr-streamer'", version: "string" },
@@ -63,47 +55,26 @@ const PreparationFile = Preparation.and({
   native: Native.or("null"),
 });
 
-export type PreparationRequest =
-  { mode: "stable"; version: string } | { mode: "candidate"; version: string; run: number };
-
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Refused: ${message}`);
 }
 
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 
-function requestVersion(request: PreparationRequest) {
-  const version = parseVersion(request.version);
-  check(version && formatVersion(version) === request.version, "Use a bare canonical version.");
-  const stable = { ...version, nightly: null };
-  check(compareVersions(stable, parseVersion(MINIMUM_VERSION)!) >= 0, "Requires 0.0.18 or newer.");
-  check(
-    !!version.nightly === (request.mode === "candidate"),
-    "Version channel does not match mode.",
-  );
-
-  if (request.mode === "candidate") {
-    check(formatVersion(stable) === MINIMUM_VERSION, "Candidate tests require a 0.0.18 nightly.");
-    Id.assert(request.run);
-    Id.assert(version.nightly!.run);
-  }
+function validateStableVersion(versionText: string) {
+  const version = parseVersion(versionText);
+  check(version && formatVersion(version) === versionText, "Use a bare canonical version.");
+  check(!version.nightly, "Requires a stable version.");
+  check(compareVersions(version, parseVersion(MINIMUM_VERSION)!) >= 0, "Requires 0.0.18 or newer.");
 
   return version;
 }
 
-function archPkgver(version: string) {
-  return version.replace("-nightly.", "alpha");
-}
-
-/** Verifies published release facts and bytes, plus the exact successful CI receipts for a candidate. */
-export async function preparePackages(
-  github: GitHub,
-  request: PreparationRequest,
-  now = Date.now(),
-): Promise<Preparation> {
-  const version = requestVersion(request);
+/** Verifies published stable release facts and bytes. */
+export async function preparePackages(github: GitHub, version: string): Promise<Preparation> {
+  validateStableVersion(version);
   check(github.repository === REPOSITORY, "Unexpected repository.");
-  const tag = `v${request.version}`;
+  const tag = `v${version}`;
 
   const release = type({
     tag_name: "string",
@@ -124,7 +95,7 @@ export async function preparePackages(
   check(
     release.tag_name === tag &&
       !release.draft &&
-      release.prerelease === (request.mode === "candidate") &&
+      !release.prerelease &&
       release.published_at &&
       Number.isFinite(Date.parse(release.published_at)),
     "Release tag/channel is not published as requested.",
@@ -163,17 +134,14 @@ export async function preparePackages(
       join(root, "scripts/build-ffmpeg.sh"),
       await content("apps/desktop/scripts/build-ffmpeg.sh"),
     );
-    await writeFile(join(root, "package.json"), JSON.stringify({ version: request.version }));
+    await writeFile(join(root, "package.json"), JSON.stringify({ version }));
     // An older tag config incompatible with today's parser fails closed.
     sources = await releaseSources(root);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 
-  const expected = new Set([
-    ...releaseFiles(request.version),
-    ...sources.map((source) => source.file),
-  ]);
+  const expected = new Set([...releaseFiles(version), ...sources.map((source) => source.file)]);
 
   const names = release.assets.map((asset) => asset.name);
   check(
@@ -235,105 +203,20 @@ export async function preparePackages(
     return { sha256: sums.facts.sha256, entries: entries.size };
   })();
 
-  const dmgName = platformFiles(request.version, "mac-arm64").find((name) =>
-    name.endsWith(".dmg"),
-  )!;
+  const dmgName = platformFiles(version, "mac-arm64").find((name) => name.endsWith(".dmg"))!;
 
-  const debName = platformFiles(request.version, "linux-x64").find((name) =>
-    name.endsWith(".deb"),
-  )!;
+  const debName = platformFiles(version, "linux-x64").find((name) => name.endsWith(".deb"))!;
 
   const dmg = (await download(dmgName)).facts;
   const deb = (await download(debName)).facts;
   const license = await content("LICENSE");
   check(license.length > 0, "Upstream LICENSE is empty.");
-  let candidate: Preparation["candidate"] = null;
-
-  if (request.mode === "candidate") {
-    const run = type({
-      id: Id,
-      run_number: Id,
-      path: "string",
-      head_repository: { full_name: "string" },
-      head_branch: "string",
-      event: "'schedule' | 'workflow_dispatch'",
-      status: "string",
-      conclusion: "string | null",
-      head_sha: Sha,
-    }).assert(await github.json(`/actions/runs/${request.run}`));
-
-    check(
-      run.id === request.run &&
-        run.path === ".github/workflows/release.yml" &&
-        run.head_repository.full_name === REPOSITORY &&
-        run.head_branch === "main" &&
-        run.status === "completed" &&
-        run.conclusion === "success" &&
-        run.head_sha === source &&
-        run.run_number === version.nightly!.run,
-      "Candidate run does not match the successful published nightly source/workflow.",
-    );
-    const artifacts = await packageArtifacts(github, request.run);
-
-    const proof = async (platform: "mac-arm64" | "linux-x64", asset: typeof dmg) => {
-      const prefix = `package-receipt-${platform}-direct-${request.version}-attempt-`;
-
-      const matches = artifacts.filter(
-        (artifact) =>
-          artifact.name.startsWith(prefix) && /^[1-9]\d*$/.test(artifact.name.slice(prefix.length)),
-      );
-
-      check(matches.length === 1, `Expected one unambiguous ${platform} receipt attempt.`);
-      const attempt = Id.assert(Number(matches[0]!.name.slice(prefix.length)));
-
-      const receiptRequest: PackageRequest = {
-        sourceCommit: source,
-        workflowCommit: source,
-        appVersion: request.version,
-        packageVersion: request.version,
-        platform,
-        distribution: "direct",
-        run: { id: request.run, attempt, headCommit: source },
-      };
-
-      const resolved = await resolvePackageReceipt(github, receiptRequest, artifacts, now);
-      const file = resolved.receipt.files.find((file) => file.name === asset.name);
-      check(
-        file && file.sha256 === asset.sha256 && file.bytes === asset.bytes,
-        `${platform} published bytes do not match the package receipt.`,
-      );
-
-      return {
-        attempt,
-        receipt: {
-          id: resolved.receiptArtifact.id,
-          name: resolved.receiptArtifact.name,
-          sha256: resolved.receiptArtifact.digest!.slice(7),
-          expiresAt: resolved.receiptArtifact.expires_at,
-        },
-        package: {
-          id: resolved.artifact.id,
-          name: resolved.artifact.name,
-          sha256: resolved.archiveSha256,
-          expiresAt: resolved.artifact.expires_at,
-        },
-      };
-    };
-
-    candidate = {
-      run: { id: run.id, number: run.run_number, event: run.event, headCommit: source },
-      receipts: {
-        "mac-arm64": await proof("mac-arm64", dmg),
-        "linux-x64": await proof("linux-x64", deb),
-      },
-    };
-  }
 
   return Preparation.assert({
     schema: 1,
-    mode: request.mode,
+    mode: "stable",
     repository: REPOSITORY,
-    version: request.version,
+    version,
     tag,
     sourceCommit: source,
     managedUpdatesCommit: MANAGED_UPDATES_COMMIT,
@@ -341,7 +224,6 @@ export async function preparePackages(
     checksums,
     assets: { dmg, deb },
     license: { sha256: hash(license) },
-    candidate,
   });
 }
 
@@ -360,17 +242,9 @@ export function renderRecipes(
   pkgrel: number,
   templates: Awaited<ReturnType<typeof readTemplates>>,
 ) {
-  check(
-    (preparation.mode === "candidate") === (preparation.candidate !== null),
-    "Candidate proof does not match preparation mode.",
-  );
-  requestVersion(
-    preparation.mode === "candidate"
-      ? { mode: "candidate", version: preparation.version, run: preparation.candidate!.run.id }
-      : { mode: "stable", version: preparation.version },
-  );
+  validateStableVersion(preparation.version);
   Id.assert(pkgrel);
-  const notice = preparation.mode === "candidate" ? CANDIDATE_NOTICE : "Verified stable release";
+  const notice = STABLE_NOTICE;
 
   const substitute = (input: string, values: Record<string, string>) => {
     const markers = input.match(/@[A-Za-z_][A-Za-z0-9_]*@|\{\{[^{}\r\n]*\}\}/g) ?? [];
@@ -388,23 +262,21 @@ export function renderRecipes(
 
   return {
     notice,
-    arch: { pkgname: "mrstreamer-bin" as const, pkgver: archPkgver(preparation.version), pkgrel },
+    arch: { pkgname: "mrstreamer-bin" as const, pkgver: preparation.version, pkgrel },
     homebrew: { token: "mr-streamer" as const, version: preparation.version },
     pkgbuild: substitute(templates.pkgbuild, {
       "@PREPARATION_NOTICE@": notice,
-      "@PKGVER@": archPkgver(preparation.version),
+      "@PKGVER@": preparation.version,
       "@PKGREL@": String(pkgrel),
       "@UPSTREAM_VERSION@": preparation.version,
       "@SOURCE_COMMIT@": preparation.sourceCommit,
       "@DEB_SHA256@": preparation.assets.deb.sha256,
       "@LICENSE_SHA256@": preparation.license.sha256,
     }),
-    cask:
-      (preparation.mode === "candidate" ? `# ${notice}\n` : "") +
-      substitute(templates.cask, {
-        "{{VERSION}}": preparation.version,
-        "{{SHA256}}": preparation.assets.dmg.sha256,
-      }),
+    cask: substitute(templates.cask, {
+      "{{VERSION}}": preparation.version,
+      "{{SHA256}}": preparation.assets.dmg.sha256,
+    }),
   };
 }
 
@@ -452,19 +324,10 @@ export async function generateSrcinfo(dir: string, env: NodeJS.ProcessEnv = proc
     JSON.parse(await readFile(join(dir, "preparation.json"), "utf8")),
   );
 
-  check(
-    (receipt.mode === "candidate") === (receipt.candidate !== null),
-    "Candidate proof does not match preparation mode.",
-  );
-
-  const version = requestVersion(
-    receipt.mode === "candidate"
-      ? { mode: "candidate", version: receipt.version, run: receipt.candidate!.run.id }
-      : { mode: "stable", version: receipt.version },
-  );
+  validateStableVersion(receipt.version);
 
   check(
-    receipt.arch.pkgver === archPkgver(receipt.version),
+    receipt.arch.pkgver === receipt.version,
     "Recorded pkgver does not match upstream version.",
   );
   check(
@@ -477,7 +340,7 @@ export async function generateSrcinfo(dir: string, env: NodeJS.ProcessEnv = proc
       return execFileSync(file, args, { cwd: dir, env, encoding: "utf8" });
     } catch (error) {
       throw new Error(
-        `Native preparation incomplete: ${file} ${args.join(" ")} failed. Run srcinfo in a clean Arch environment with makepkg and vercmp.`,
+        `Native preparation incomplete: ${file} ${args.join(" ")} failed. Run srcinfo in a clean Arch environment with makepkg.`,
         { cause: error },
       );
     }
@@ -501,16 +364,6 @@ export async function generateSrcinfo(dir: string, env: NodeJS.ProcessEnv = proc
       first("sha256sums") === receipt.assets.deb.sha256,
     "Native .SRCINFO does not match the verified version/revision/deb URL/hash.",
   );
-  let vercmp: (typeof Native.infer)["vercmp"] = null;
-
-  if (version.nightly) {
-    const stable = formatVersion({ ...version, nightly: null });
-    check(
-      native("vercmp", [receipt.arch.pkgver, stable]).trim() === "-1",
-      "Candidate pkgver must sort below matching stable.",
-    );
-    vercmp = { candidate: receipt.arch.pkgver, stable, result: -1 };
-  }
 
   try {
     await writeFile(join(dir, ".SRCINFO"), srcinfo, { flag: "wx" });
@@ -522,7 +375,7 @@ export async function generateSrcinfo(dir: string, env: NodeJS.ProcessEnv = proc
     );
   }
 
-  receipt.native = { makepkg, srcinfo: hash(srcinfo), vercmp };
+  receipt.native = { makepkg, srcinfo: hash(srcinfo) };
   const temporary = await mkdtemp(join(dir, ".preparation-"));
 
   try {
@@ -541,8 +394,6 @@ async function main() {
     allowPositionals: true,
     options: {
       version: { type: "string" },
-      candidate: { type: "string" },
-      run: { type: "string" },
       out: { type: "string" },
       pkgrel: { type: "string" },
       dir: { type: "string" },
@@ -563,16 +414,8 @@ async function main() {
   }
 
   check(
-    positionals[0] === "render" && values.out && !values.dir,
-    "Use render --version <stable> --out <new-directory>, or --candidate <nightly> --run <id>.",
-  );
-  check(
-    (values.version !== undefined) !== (values.candidate !== undefined),
-    "Choose exactly one of --version and --candidate.",
-  );
-  check(
-    values.candidate !== undefined || values.run === undefined,
-    "--run is only valid with --candidate.",
+    positionals[0] === "render" && values.version && values.out && !values.dir,
+    "Use render --version <stable> --out <new-directory>.",
   );
 
   const positive = (value: string | undefined, name: string) => {
@@ -581,12 +424,7 @@ async function main() {
     return Id.assert(Number(value));
   };
 
-  const request: PreparationRequest =
-    values.candidate !== undefined
-      ? { mode: "candidate", version: values.candidate, run: positive(values.run, "--run") }
-      : { mode: "stable", version: values.version! };
-
-  requestVersion(request);
+  validateStableVersion(values.version);
   const pkgrel = positive(values.pkgrel ?? "1", "--pkgrel");
   check(
     !lstatSync(values.out, { throwIfNoEntry: false }),
@@ -600,7 +438,7 @@ async function main() {
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
 
-  const preparation = await preparePackages(restGitHub(REPOSITORY, token), request);
+  const preparation = await preparePackages(restGitHub(REPOSITORY, token), values.version);
   const templates = await readTemplates();
 
   const receipt = await writePreparation(
