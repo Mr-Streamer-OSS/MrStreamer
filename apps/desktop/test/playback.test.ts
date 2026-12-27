@@ -1541,7 +1541,7 @@ describe("live captures", () => {
     }
   });
 
-  it("answers a rewound reader and one at the live edge from the piece being filled", async () => {
+  it("answers readers at the live edge, rewound and far behind from the piece being filled", async () => {
     const history = historyStore({
       folder: await tempDir(),
       bytes: 4_000_000,
@@ -1550,16 +1550,22 @@ describe("live captures", () => {
     }).create();
 
     const sent = Uint8Array.from({ length: 700_000 }, (_, at) => at * 31 + (at >> 8));
-    const readers = [0, 1000, 1448, 300_000].map((from) => ({ from, cursor: from }));
+    const sizes = [188, 1448, 1, 1448, 600_000, 1316, 7, 1448];
+
+    // Some read each chunk as it arrives, others only once all are in the piece.
+    const readers = [1, sizes.length].flatMap((after) =>
+      [0, 1000, 1448, 300_000].map((from) => ({ after, from, cursor: from })),
+    );
+
     let arrived = 0;
 
     try {
       // Packets as a slow line brings them, and one chunk larger than a read answers.
-      for (const size of [188, 1448, 1, 1448, 600_000, 1316, 7, 1448]) {
+      for (const [index, size] of sizes.entries()) {
         history.append(sent.subarray(arrived, arrived + size));
         arrived += size;
 
-        for (const reader of readers) {
+        for (const reader of readers.filter(({ after }) => index + 1 >= after)) {
           for (;;) {
             const read = await history.read(reader.cursor);
 
@@ -1568,6 +1574,7 @@ describe("live captures", () => {
               break;
             }
 
+            expect(read.length).toBeGreaterThan(0);
             expect(read.length).toBeLessThanOrEqual(256 * 1024);
             const expected = sent.subarray(reader.cursor, reader.cursor + read.length);
             expect(Buffer.compare(read, expected)).toBe(0);

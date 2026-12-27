@@ -306,7 +306,7 @@ class HistoryState {
       const expired = this.pieces.findLast((piece) => piece.at < cutoff);
 
       if (expired) void this.evictThrough(expired);
-      this.oldest = Math.min(...this.pieces.map((piece) => piece.at));
+      this.oldest = this.pieces.reduce((oldest, { at }) => Math.min(oldest, at), Infinity);
     }
 
     // Once the view leaves, a continuing recording need not keep consumed files until the
@@ -419,10 +419,13 @@ class HistoryState {
 
     if (piece.chunks) {
       // From the end, where a reader at the live edge finds its bytes among thousands of chunks.
+      // An index, as a reader far behind passes them all: a callback for each takes four times as long.
+      let index = piece.chunks.length;
       let at = piece.bytes;
-      const chunk = piece.chunks.findLast((each) => (at -= each.length) <= within)!;
 
-      return chunk.subarray(within - at, within - at + READ_BYTES);
+      while (at > within) at -= piece.chunks[--index]!.length;
+
+      return piece.chunks[index]!.subarray(within - at, within - at + READ_BYTES);
     }
 
     if (!piece.file) return "evicted";
