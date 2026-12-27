@@ -40,7 +40,7 @@ import { IconButton } from "../ui/icon-button.tsx";
 import { Sheet } from "../ui/sheet.tsx";
 import { colors } from "../ui/theme.ts";
 import { useStore } from "../platform/store.ts";
-import * as storage from "../platform/storage.ts";
+import { readJsonResult, writeJson } from "../platform/storage.ts";
 import { browseCollection, type BrowseChoices, type BrowsedCollection } from "./browse.ts";
 import { useLocale } from "./catalogue.ts";
 import { t } from "./i18n.ts";
@@ -95,7 +95,7 @@ const tabs = {
 const BESIDE = 840;
 
 let memory: ReturnType<typeof versionMemory> | undefined;
-const savedVersions = () => (memory ??= versionMemory(storage));
+const savedVersions = () => (memory ??= versionMemory({ readJson: readJsonResult, writeJson }));
 
 /** Phones keep Paper A's 16dp margins; beside the rail, from 600dp, they are 24dp. */
 function useMargins() {
@@ -1184,17 +1184,44 @@ export function DetailsScreen({ model: injected }: { model?: LibraryModel }) {
 
   const kind = params.kind === "series" || params.kind === "movie" ? params.kind : undefined;
   const title = kind ? model.title(kind, params.title ?? "") : undefined;
+  const versions = savedVersions();
+  const versionState = useStore(versions.state);
+  const example = title ? isExample(title.subscriptionId) : false;
   const [menu, setMenu] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+
+  const [failedSave, setFailedSave] = useState<{
+    readonly titleKey: string;
+    readonly next: string | null;
+    readonly revision: number;
+  } | null>(null);
+
   const [attempt, setAttempt] = useState(0);
   const [answer, setAnswer] = useState<{ key: string; state: DetailState } | null>(null);
   const manual = params.version === "automatic" ? null : params.version;
+  const remembered = title && !example ? versions.get(title.key) : undefined;
+  const versionRevision = title ? (versionState.revisions[title.key] ?? 0) : 0;
+
+  const failedSaveValid =
+    !example &&
+    title !== undefined &&
+    failedSave !== null &&
+    failedSave.titleKey === title.key &&
+    failedSave.revision === versionRevision &&
+    (failedSave.next === null || title.versions.some((v) => ownedKey(v) === failedSave.next));
+
+  useEffect(() => {
+    if (title && !example) versions.read();
+  }, [versions, title?.key, example]);
+
+  useEffect(() => {
+    if (failedSave && !failedSaveValid) setFailedSave(null);
+  }, [failedSave, failedSaveValid]);
 
   const version = title
     ? chosenVersion(title, {
         manual,
         requested: params.requested,
-        remembered: savedVersions().get(title.key),
+        remembered,
       })
     : undefined;
 
@@ -1232,18 +1259,34 @@ export function DetailsScreen({ model: injected }: { model?: LibraryModel }) {
       )
     : [];
 
+  const savePick = (titleKey: string, next: string | null) => {
+    const result = versions.set(titleKey, next);
+
+    setFailedSave(
+      result.kind === "written"
+        ? null
+        : { titleKey, next, revision: versions.state.get().revisions[titleKey] ?? 0 },
+    );
+  };
+
+  const retrySave = () => {
+    if (!failedSave || !failedSaveValid) {
+      setFailedSave(null);
+
+      return;
+    }
+
+    savePick(failedSave.titleKey, failedSave.next);
+  };
+
   const pick = (next: string | null) => {
     // Accepting a version, even the one shown, ends what a bulk download's sheet reviewed.
     stopSeriesDownloads("version");
 
     if (!title) return;
 
-    try {
-      if (!isExample(title.subscriptionId)) savedVersions().set(title.key, next);
-      setSaveFailed(false);
-    } catch {
-      setSaveFailed(true);
-    }
+    if (example) setFailedSave(null);
+    else savePick(title.key, next);
 
     router.setParams({ version: next ?? "automatic" });
     setMenu(false);
@@ -1266,7 +1309,7 @@ export function DetailsScreen({ model: injected }: { model?: LibraryModel }) {
 
   const automatic =
     manual === null ||
-    ![manual, params.requested, savedVersions().get(title.key)].some((key) =>
+    ![manual, params.requested, remembered].some((key) =>
       title.versions.some((v) => ownedKey(v) === key),
     );
 
@@ -1381,7 +1424,14 @@ export function DetailsScreen({ model: injected }: { model?: LibraryModel }) {
           onPress={viewing.watchlist(shown).activate}
         />
       ) : null}
-      {saveFailed ? <DetailNotice message={t("Couldn't save version.")} /> : null}
+      {failedSaveValid ? (
+        <DetailNotice message={t("Couldn't save version.")} onRetry={retrySave} />
+      ) : !example && versionState.kind === "failed" ? (
+        <DetailNotice
+          message={t("Couldn't read saved versions.")}
+          onRetry={() => versions.read()}
+        />
+      ) : null}
       {!details ? <DetailNotice message={t("Loading…")} /> : null}
       {details?.providerFailed ? (
         <DetailNotice
