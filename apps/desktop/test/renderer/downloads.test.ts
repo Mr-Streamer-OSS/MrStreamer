@@ -239,6 +239,145 @@ describe("the Downloads page", () => {
   });
 });
 
+describe("the Downloads page while something downloads", () => {
+  const transfer = (received: number) =>
+    download({
+      id: "running",
+      name: "Dune: Part Two",
+      status: { kind: "transferring", received, size: 100, rate: null, restarted: false },
+    });
+
+  const episode = (series: number, number: number) =>
+    download({
+      id: `s${series}e${number}`,
+      name: `Series ${series}`,
+      title: {
+        kind: "episode",
+        id: `s${series}e${number}`,
+        seriesId: `s${series}`,
+        season: 1,
+        episode: number,
+      },
+      series: `s${series}`,
+    });
+
+  /** The whole list, every download in it a new object, as each of main's events brings it. */
+  const event = (items: readonly Download[], series: DownloadList["series"] = {}) =>
+    structuredClone({ ...list(items), series });
+
+  const listed = { seasons: [{ number: 1, episodes: [1, 2, 3] }], sourceOrder: false };
+
+  it("spends a transfer's progress on its own row, not on every copy and series below", async () => {
+    const copies = Array.from({ length: 50 }, (_, index) =>
+      download({ id: `copy${index}`, name: `Copy ${index}` }),
+    );
+
+    const groups = Array.from({ length: 100 }, (_, index) => index);
+    const episodes = groups.flatMap((group) => [episode(group, 1), episode(group, 3)]);
+    const series = Object.fromEntries(groups.map((group) => [`s${group}`, listed]));
+    const sent = (received: number) => event([transfer(received), ...copies, ...episodes], series);
+    ipc.always("downloads.list", sent(10));
+    let took = 0;
+    let whole = 0;
+
+    const page = await show(
+      createElement(
+        Profiler,
+        {
+          id: "page",
+          onRender: (_id, _phase, spent, all) => {
+            took += spent;
+            whole = all;
+          },
+        },
+        createElement(DownloadsPage),
+      ),
+      "[data-download]",
+    );
+
+    // How long an update took, of how long drawing the whole page takes: the least of several, as
+    // anything else this computer does meanwhile only adds to one.
+    let share = Infinity;
+
+    for (let received = 11; received <= 18; received++) {
+      took = 0;
+      await changed(sent(received), () => page.textContent?.includes(`${received}%`) === true);
+      share = Math.min(share, took / whole);
+    }
+
+    expect(page.querySelectorAll("[data-download]")).toHaveLength(251);
+    expect(share).toBeLessThan(0.08);
+  });
+
+  it("shows what changed of the other rows as an update brings it", async () => {
+    const before = [transfer(10), download(), episode(1, 1), episode(1, 3)];
+    ipc.always("downloads.list", event(before, { s1: listed }));
+    const page = await show(createElement(DownloadsPage), "[data-download]");
+    const text = (selector: string) => page.querySelector(selector)?.textContent ?? "";
+    expect(text('[data-series="s1"]')).toContain("Home IPTV · 2 episodes · 1 season · 4.6 GB");
+    expect(text('[data-series="s1"]')).toContain("S1 E2 isn't on this computer");
+
+    // Watched on, renamed, its subscription removed and its file gone, one row at a time.
+    const next: Download[] = [...before];
+    next[1] = download({ progress: { position: 3900, duration: 6360 } });
+    await changed(event(next, { s1: listed }), () =>
+      text('[data-download="d1"]').includes("41 min"),
+    );
+
+    next[1] = download({ name: "Vies antérieures", subscription: null });
+    await changed(event(next, { s1: listed }), () =>
+      text('[data-download="d1"]').includes("Subscription removed, copy kept"),
+    );
+    expect(text('[data-download="d1"]')).toContain("Vies antérieures");
+    expect(text('[data-download="d1"]')).not.toContain("41 min");
+
+    next[3] = { ...episode(1, 3), status: { kind: "missing" } };
+    await changed(event(next, { s1: listed }), () =>
+      text('[data-download="s1e3"]').includes("The file is no longer on this computer."),
+    );
+
+    // Only what the series lists changed: none of its copies did.
+    const longer = { seasons: [{ number: 1, episodes: [1, 2, 9, 3] }], sourceOrder: false };
+    await changed(event(next, { s1: longer }), () =>
+      text('[data-series="s1"]').includes("S1 E2 to S1 E9 aren't on this computer"),
+    );
+  });
+
+  it("says its rows and series in the language picked while it is open", async () => {
+    const language = (locale: "en-US" | "nl-NL", formats: string) => ({ locale, formats }) as const;
+    const queued = download({ id: "next", status: { kind: "queued" } });
+    ipc.always(
+      "downloads.list",
+      event([transfer(10), queued, download(), episode(1, 1), episode(1, 3)], { s1: listed }),
+    );
+
+    // As the root does, which draws the page again but gives its rows nothing new.
+    function Localized() {
+      useLocale();
+
+      return createElement(DownloadsPage);
+    }
+
+    const page = await show(createElement(Localized), "[data-download]");
+    const text = (selector: string) => page.querySelector(selector)?.textContent ?? "";
+    expect(text('[data-download="d1"]')).toContain("2.3 GB");
+
+    try {
+      // Another region writes its numbers its own way, in the same language.
+      act(() => setLanguage(language("en-US", "nl-BE")));
+      expect(text('[data-download="d1"]')).toContain("2,3 GB");
+      expect(text('[data-series="s1"]')).toContain("4,6 GB");
+
+      act(() => setLanguage(language("nl-NL", "nl-NL")));
+      expect(text('[data-download="next"]')).toContain("In de wachtrij");
+      expect(text('[data-download="d1"]')).toContain("Offline kijken");
+      expect(text('[data-series="s1"]')).toContain("Seizoen 1");
+    } finally {
+      act(() => setLanguage(language("en-US", "en-US")));
+    }
+  });
+});
+
 describe("a series' copies on the Downloads page", () => {
   /** An episode of "Severance" of the test subscription, downloaded by this build. */
   const episode = (id: string, season: number, number: number, over: Partial<Download> = {}) =>
