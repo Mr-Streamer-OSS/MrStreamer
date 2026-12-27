@@ -294,17 +294,6 @@ function make(deps: DownloadsDeps) {
       return (await readMark(folder)) ?? undefined;
     };
 
-    // Never mint a marker at startup: an empty mount point may sit at the path while the drive is
-    // away. Read any existing marker on disk, falling back to a known record's mark for that path.
-    let selectedFolderMark: string | undefined =
-      selectedFolder === root
-        ? undefined
-        : yield* Effect.promise(() =>
-            readMark(selectedFolder)
-              .then((mark) => mark ?? undefined)
-              .catch(() => undefined),
-          );
-
     // Without a complete startup inventory nothing can be queued or listed. A later successful
     // read cannot validate files skipped at startup; a new start must check them. A refused
     // recovery save below also latches its original failure until the next start retries it.
@@ -325,10 +314,27 @@ function make(deps: DownloadsDeps) {
 
     for (const record of inventory?.records ?? []) records.set(record.id, record);
 
+    // Prefer persisted identity (from existing records or pending cleanups for this folder) over
+    // whatever `.mrstreamer-storage` sits on disk at launch, so a replacement drive mounted at the
+    // same path cannot override the chosen folder's identity. Never mint a marker at startup.
+    let selectedFolderMark: string | undefined =
+      selectedFolder === root
+        ? undefined
+        : ([...records.values()].find(
+            (record) => record.directory === selectedFolder && record.directoryMark !== undefined,
+          )?.directoryMark ??
+          (loadedCleanup._tag === "Success"
+            ? loadedCleanup.success.find(
+                (item) => join(item.path, "..") === selectedFolder && item.mark !== undefined,
+              )?.mark
+            : undefined));
+
     if (selectedFolder !== root && selectedFolderMark === undefined) {
-      selectedFolderMark = [...records.values()].find(
-        (record) => record.directory === selectedFolder && record.directoryMark !== undefined,
-      )?.directoryMark;
+      selectedFolderMark = yield* Effect.promise(() =>
+        readMark(selectedFolder)
+          .then((mark) => mark ?? undefined)
+          .catch(() => undefined),
+      );
     }
 
     /** Copies whose file is gone, as last looked: looked at again as the window asks for the list. */
@@ -1673,10 +1679,20 @@ function make(deps: DownloadsDeps) {
           const kept = yield* aboutOf(raw, subscriptionId);
           const owners = yield* accounts;
           const busy = yield* coordination.busy;
+          const probedFolder = selectedFolder;
+
+          const liveMark =
+            probedFolder === root
+              ? undefined
+              : yield* Effect.promise(() =>
+                  readMark(probedFolder)
+                    .then((mark) => mark ?? undefined)
+                    .catch(() => undefined),
+                );
 
           // Both took a while. A removal drains unfinished downloads while the subscription is
           // excluded, before deleting its login. Check its source again and use an existing copy
-          // if the same title was added meanwhile.
+          // if the same title was added meanwhile — with no await before publishing `record`.
           if (!(yield* subscriptions.stands(source))) {
             return yield* new Failed({ error: { kind: "no-subscription" } });
           }
@@ -1685,28 +1701,22 @@ function make(deps: DownloadsDeps) {
 
           if (added) return yield* answer(added);
 
-          const liveMark =
-            selectedFolder === root
-              ? undefined
-              : yield* Effect.promise(() =>
-                  readMark(selectedFolder)
-                    .then((mark) => mark ?? undefined)
-                    .catch(() => undefined),
-                );
+          const effectiveMark = selectedFolder === probedFolder ? liveMark : undefined;
 
           if (
             selectedFolder !== root &&
             selectedFolderMark === undefined &&
-            liveMark !== undefined
+            effectiveMark !== undefined
           ) {
-            selectedFolderMark = liveMark;
+            selectedFolderMark = effectiveMark;
           }
 
           const record: StoredDownload = {
             id: randomUUID(),
             ...defined({
               directory: selectedFolder === root ? undefined : selectedFolder,
-              directoryMark: selectedFolder === root ? undefined : (selectedFolderMark ?? liveMark),
+              directoryMark:
+                selectedFolder === root ? undefined : (selectedFolderMark ?? effectiveMark),
             }),
             account: source.key,
             subscriptionId,
@@ -1759,16 +1769,33 @@ function make(deps: DownloadsDeps) {
 
           if (record.state !== "failed") return;
 
-          if (
+          if (removing.has(id) || moving.has(id)) throw moveError("Copy is busy");
+
+          const recovered =
             record.size !== null &&
             record.size > 0 &&
-            (await disk.size(mediaOf(record))) === record.size
+            (await disk.size(mediaOf(record))) === record.size;
+
+          // Re-verify live state after awaiting disk.size so a concurrent remove cannot be undone.
+          const latest = records.get(id);
+
+          if (!latest) throw notFound();
+
+          if (latest.state !== "failed") return;
+
+          if (removing.has(id) || moving.has(id)) throw moveError("Copy is busy");
+
+          if (
+            recovered &&
+            latest.size !== null &&
+            latest.size === record.size &&
+            latest.directory === record.directory
           ) {
-            const { failure: _failure, pausedAt: _pausedAt, order: _order, ...rest } = record;
+            const { failure: _failure, pausedAt: _pausedAt, order: _order, ...rest } = latest;
             write({
               ...rest,
               state: "complete",
-              received: record.size,
+              received: latest.size,
               completedAt: Date.now(),
             });
             missing.delete(id);
@@ -1779,7 +1806,7 @@ function make(deps: DownloadsDeps) {
           }
 
           // Retry asks for the transfer, so a pause an older build kept through the failure goes.
-          const { failure: _failure, pausedAt: _pausedAt, ...rest } = record;
+          const { failure: _failure, pausedAt: _pausedAt, ...rest } = latest;
           write({ ...rest, state: "queued" });
           tell();
           wake();

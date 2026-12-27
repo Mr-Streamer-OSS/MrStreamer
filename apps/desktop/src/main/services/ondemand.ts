@@ -1961,7 +1961,7 @@ function make(deps: OnDemandDeps) {
 
               const files = filters
                 ? yield* knownFiles(kind, {
-                    verified: filters.verified ? "required" : "skip",
+                    verified: filters.verified ? "required" : "optional",
                   })
                 : undefined;
 
@@ -1987,7 +1987,7 @@ function make(deps: OnDemandDeps) {
             Effect.gen(function* () {
               const files = filters
                 ? yield* knownFiles(kind, {
-                    verified: filters.verified ? "required" : "skip",
+                    verified: filters.verified ? "required" : "optional",
                   })
                 : undefined;
 
