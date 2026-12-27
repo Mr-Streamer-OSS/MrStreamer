@@ -7,17 +7,11 @@ import {
   type Locale,
 } from "../../../../packages/contracts/src/language.ts";
 import { translate } from "../../../../packages/core/src/i18n.ts";
+import { byText, expect, replaceText, typeAhead } from "./helpers.ts";
 import type { Driver } from "./language.ts";
-
-const named = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
 
 const AUTOPLAY = `document.querySelector('[role=checkbox][aria-label="Next episode"]')`;
 const LANGUAGE = `document.querySelector('main section select:has(option[value="en-US"])')`;
-
-const expect = (condition: boolean, message: string) => {
-  if (!condition) throw new Error(message);
-};
 
 export async function nextEpisodeScenario(
   d: Driver,
@@ -48,21 +42,8 @@ export async function nextEpisodeScenario(
   const remaining = async () => /Plays in (\d+)/.exec(await endText())?.[1] ?? null;
 
   const openSettings = async () => {
-    d.action("Open Settings with the application shortcut");
-    const modifiers = process.platform === "darwin" ? 4 : 2;
-    await d.send("Input.dispatchKeyEvent", {
-      type: "rawKeyDown",
-      key: ",",
-      windowsVirtualKeyCode: 188,
-      modifiers,
-    });
-    await d.send("Input.dispatchKeyEvent", {
-      type: "keyUp",
-      key: ",",
-      windowsVirtualKeyCode: 188,
-      modifiers,
-    });
-    await d.click("Open Playback settings", named("nav button", translate(locale, "Playback")));
+    await d.key(",", 188, ["main"]);
+    await d.click("Open Playback settings", byText("nav button", translate(locale, "Playback")));
     await d.wait(() => d.exists(delay()));
   };
 
@@ -70,22 +51,7 @@ export async function nextEpisodeScenario(
     await d.wait(() => d.evaluate<boolean>(`!!${delay()} && !${delay()}.disabled`));
     await d.click(`Edit the delay to ${seconds}`, delay());
     await d.wait(() => d.evaluate<boolean>(`document.activeElement === ${delay()}`));
-    // Select the field text through the native editing shortcut.
-    await d.send("Input.dispatchKeyEvent", {
-      type: "rawKeyDown",
-      key: "a",
-      windowsVirtualKeyCode: 65,
-      modifiers: process.platform === "darwin" ? 4 : 2,
-      // CDP's macOS key injection needs the native editing command as well as Command-A.
-      commands: ["selectAll"],
-    });
-    await d.send("Input.dispatchKeyEvent", {
-      type: "keyUp",
-      key: "a",
-      windowsVirtualKeyCode: 65,
-      modifiers: process.platform === "darwin" ? 4 : 2,
-    });
-    await d.send("Input.insertText", { text: String(seconds) });
+    await replaceText(d.send, String(seconds));
     d.observed[`delay-input-${seconds}`] = await d.evaluate(`({
       value: ${delay()}.value, focused: document.activeElement === ${delay()}
     })`);
@@ -106,21 +72,18 @@ export async function nextEpisodeScenario(
     if (await d.exists(delay()))
       await d.click(
         "Close Settings with Back after cancelling delay editing",
-        named('[data-view="settings"] header button', translate(locale, "Back")),
+        byText('[data-view="settings"] header button', translate(locale, "Back")),
       );
     await d.wait(async () => !(await d.exists(delay())));
   };
 
   const pickLocale = async (next: Locale) => {
-    await d.click("Open General settings", named("nav button", translate(locale, "General")));
+    await d.click("Open General settings", byText("nav button", translate(locale, "General")));
     d.action(`Pick ${next} through Interface language`);
     await d.evaluate(`${LANGUAGE}.focus()`);
 
     // Native select type-ahead commits a single choice without intermediate language writes.
-    for (const char of LANGUAGE_NAMES[next].slice(0, 2)) {
-      await d.send("Input.dispatchKeyEvent", { type: "keyDown", key: char, text: char });
-      await d.send("Input.dispatchKeyEvent", { type: "keyUp", key: char });
-    }
+    await typeAhead(d, LANGUAGE_NAMES[next].slice(0, 2));
 
     await d.wait(() =>
       d.evaluate<boolean>(`document.documentElement.lang === ${JSON.stringify(next)}`),
@@ -128,7 +91,7 @@ export async function nextEpisodeScenario(
     locale = next;
     await d.click(
       "Return to Playback settings",
-      named("nav button", translate(locale, "Playback")),
+      byText("nav button", translate(locale, "Playback")),
     );
     await d.wait(() => d.exists(delay()));
   };
@@ -136,8 +99,8 @@ export async function nextEpisodeScenario(
   const playEpisode = async (episode: string) => {
     // Leaving playback returns to its still-open details, whose modal hides top navigation.
     if (!(await d.exists("document.querySelector('[role=dialog]')"))) {
-      await d.click("Open Series", named("header button", "Series"));
-      await d.click("Open All series", named("nav button", "All series"));
+      await d.click("Open Series", byText("header button", "Series"));
+      await d.click("Open All series", byText("nav button", "All series"));
       await d.click(
         "Open Formats details",
         `[...document.querySelectorAll('button[title]')].find(e => e.title.includes('Formats'))`,
@@ -156,7 +119,7 @@ export async function nextEpisodeScenario(
     );
     const season = Number(/^S(\d+)/.exec(episode)?.[1]);
     // The provider names season one in Dutch; the app names every season by its number.
-    await d.click(`Open season ${season}`, named("[role=dialog] button", `Season ${season}`));
+    await d.click(`Open season ${season}`, byText("[role=dialog] button", `Season ${season}`));
     await d.click(
       `Play ${episode}`,
       `document.querySelector('[aria-label="More for ${episode}"]')?.closest('.group')?.querySelector('button')`,
@@ -262,7 +225,7 @@ export async function nextEpisodeScenario(
   await closeSettings();
   expect((await remaining()) === held, "Release replaced the saved delay");
   await d.wait(async () => Number(await remaining()) < Number(held));
-  await d.click("Cancel the countdown", named("button", "Cancel"));
+  await d.click("Cancel the countdown", byText("button", "Cancel"));
   const cancelledFiles = files();
   await openSettings();
   await closeSettings();
@@ -354,15 +317,7 @@ export async function nextEpisodeScenario(
   const handoffHeld = files();
   await d.capture("handoff-countdown-held");
   await closeSettings();
-  d.action("Open global Search over the ended episode");
-
-  for (const type of ["rawKeyDown", "keyUp"])
-    await d.send("Input.dispatchKeyEvent", {
-      type,
-      key: "k",
-      windowsVirtualKeyCode: 75,
-      modifiers: process.platform === "darwin" ? 4 : 2,
-    });
+  await d.key("k", 75, ["main"]);
   await d.wait(() =>
     d.evaluate<boolean>("document.activeElement?.getAttribute('role') === 'combobox'"),
   );
@@ -393,7 +348,7 @@ export async function nextEpisodeScenario(
   await d.key("Escape", 27);
 
   if (await d.exists("document.querySelector('[role=dialog]')")) await d.key("Escape", 27);
-  await d.click("Return to Home's live preview", named("header button", "Home"));
+  await d.click("Return to Home's live preview", byText("header button", "Home"));
   await d.wait(() =>
     d.evaluate<boolean>(`document.querySelector('video')?.muted &&
       !document.querySelector('video').paused && document.querySelector('video').currentTime > 0.5`),
@@ -402,13 +357,13 @@ export async function nextEpisodeScenario(
   const homePreview = files();
   expect(homePreview.active === 1, "Home did not resume one preview reader");
   await d.capture("handoff-home-preview");
-  await d.click("Open Movies from the preview", named("header button", "Movies"));
-  await d.click("Open All movies", named("nav button", "All movies"));
+  await d.click("Open Movies from the preview", byText("header button", "Movies"));
+  await d.click("Open All movies", byText("nav button", "All movies"));
   await d.click(
     "Open the two-track movie",
     `[...document.querySelectorAll('button[title]')].find(e => e.title.includes('Two sound tracks'))`,
   );
-  await d.click("Play the movie over the preview", named('[role="dialog"] button', "Play"));
+  await d.click("Play the movie over the preview", byText('[role="dialog"] button', "Play"));
   await d.wait(() =>
     d.evaluate<boolean>(`!!document.querySelector('[data-view=title]') &&
       document.querySelector('video')?.videoWidth > 0 && document.querySelector('video').currentTime > 0.5`),
@@ -458,7 +413,7 @@ export async function nextEpisodeScenario(
   await d.key("Escape", 27);
 
   if (await d.exists("document.querySelector('[role=dialog]')")) await d.key("Escape", 27);
-  await d.click("Return to preview after closing the movie", named("header button", "Home"));
+  await d.click("Return to preview after closing the movie", byText("header button", "Home"));
   await d.wait(() =>
     d.evaluate<boolean>(`!document.querySelector('[data-view=title]') &&
       document.querySelector('video')?.muted && !document.querySelector('video').paused &&

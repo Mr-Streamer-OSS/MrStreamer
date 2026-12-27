@@ -2,10 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type as arkType } from "arktype";
 import { MultiviewLayout } from "../../../../packages/contracts/src/preferences.ts";
+import { byText, expect } from "./helpers.ts";
 import type { Driver } from "./language.ts";
-
-const named = (text: string, scope = "document") =>
-  `[...${scope}.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
 
 const labelled = (label: string) =>
   `document.querySelector('button[aria-label=${JSON.stringify(label)}]')`;
@@ -28,10 +26,6 @@ export async function multiviewScenario(
   d: Driver,
   streams: () => { requests: number; active: number },
 ) {
-  const check = (ok: boolean, message: string) => {
-    if (!ok) throw new Error(message);
-  };
-
   d.observed["multiviewLimits"] = [
     "Linux Xvfb development build with two synthetic streams; no native four-pane/resource qualification",
     "Video muted/volume properties prove routing, not audible sound or physical receiver behavior",
@@ -98,12 +92,12 @@ export async function multiviewScenario(
   const enter = async () => {
     await d.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 300, y: 500 });
     await d.click("Open More", labelled("More"));
-    await d.click("Enter Multiview", named("Multiview"));
+    await d.click("Enter Multiview", byText("button", "Multiview"));
     await d.wait(() => d.exists(group));
   };
 
   const add = async (name: string) => {
-    await d.click("Add channel", named("Add channel", group));
+    await d.click("Add channel", byText("button", "Add channel", group));
     await d.click(
       "Search channels",
       "document.querySelector('input[aria-label=\"Search channels\"]')",
@@ -131,7 +125,7 @@ export async function multiviewScenario(
   await d.wait(() => d.exists(labelled("Play")));
   const paused = await picture();
   const cursor = await d.evaluate<number>(`${timeline}.value * 1`);
-  check(paused.poster.startsWith("data:image/jpeg"), "Paused rewind has no retained picture");
+  expect(paused.poster.startsWith("data:image/jpeg"), "Paused rewind has no retained picture");
   const adoptedRequests = streams().requests;
   await enter();
   const adopted = await picture(pane(first));
@@ -142,27 +136,27 @@ export async function multiviewScenario(
     cursor,
     requests: streams().requests,
   };
-  check(
+  expect(
     adopted.poster === paused.poster && adopted.paused,
     "Entering multiview lost paused picture",
   );
-  check(
+  expect(
     await d.evaluate<boolean>(`${timeline}.value * 1 === ${cursor}`),
     "Entering multiview lost rewind cursor",
   );
-  check(streams().requests === adoptedRequests, "Adoption opened a new upstream");
+  expect(streams().requests === adoptedRequests, "Adoption opened a new upstream");
   await d.capture("adopted-paused-rewind");
   await d.click("Resume first pane", labelled("Play"));
   await add(second);
   await advancing("first-pane-advancing", pane(first));
   await advancing("second-pane-advancing", pane(second));
   const requests = streams().requests;
-  check(streams().active === 2, "Expected two upstream captures");
+  expect(streams().active === 2, "Expected two upstream captures");
   await d.click("Select second pane", `${pane(second)}.querySelector('[data-select]')`);
   await d.wait(() =>
     d.evaluate<boolean>(`${pane(second)}.getAttribute('aria-current') === 'true'`),
   );
-  check(
+  expect(
     await d.evaluate<boolean>(`(() => {
     const all=[...${group}.querySelectorAll('video')];
     return all.filter(v=>!v.muted && v.volume>0).length === 1 && !${pane(second)}.querySelector('video').muted;
@@ -174,7 +168,7 @@ export async function multiviewScenario(
   await d.wait(() =>
     d.evaluate<boolean>(`${pane(third)}?.textContent.includes('No stream free') ?? false`),
   );
-  check(
+  expect(
     streams().requests === requests && streams().active === 2,
     "Refusal changed upstream captures",
   );
@@ -182,20 +176,20 @@ export async function multiviewScenario(
   await d.capture("capacity-refusal");
   await d.click("Close refused pane", labelled(`Close ${third}`));
   await d.wait(() => d.evaluate<boolean>(`!${pane(third)}`));
-  await d.click("Save layout", named("Save layout"));
+  await d.click("Save layout", byText("button", "Save layout"));
   await d.click("Layout name", "document.querySelector('#multiview-layout-name')");
   await d.send("Input.insertText", { text: "Fixture pair" });
-  await d.click("Save named layout", named("Save"));
+  await d.click("Save named layout", byText("button", "Save"));
   await d.wait(() => d.evaluate<boolean>("!document.querySelector('#multiview-layout-name')"));
   const saved = await layouts();
-  check(
+  expect(
     saved.some((l) => l.name === "Fixture pair" && l.channels.length === 2),
     "Saved layout lacks channel IDs",
   );
   d.observed["savedLayouts"] = saved;
   await d.quit();
   await d.launch();
-  check(
+  expect(
     JSON.stringify(await layouts()) === JSON.stringify(saved),
     "Layout IDs/name changed on restart",
   );
@@ -210,17 +204,11 @@ export async function multiviewScenario(
     [" ", 32],
   ] as const) {
     await d.evaluate(`${layoutButton}.focus()`);
-    await d.send("Input.dispatchKeyEvent", {
-      type: "keyDown",
-      key,
-      windowsVirtualKeyCode: code,
-      text: key === "Enter" ? "\r" : " ",
-    });
-    await d.send("Input.dispatchKeyEvent", { type: "keyUp", key, windowsVirtualKeyCode: code });
+    await d.key(key, code);
     await d.wait(() =>
       d.evaluate<boolean>(`${layoutButton}.getAttribute('aria-expanded') === 'true'`),
     );
-    check(
+    expect(
       !(await d.exists("document.querySelector('[role=button] > span[title]')")),
       "Layout key opened Channels",
     );
@@ -263,14 +251,14 @@ export async function multiviewScenario(
   await d.wait(() => d.exists(labelled("Play")));
   const selected = await picture(pane(second));
   const singleCursor = await d.evaluate<number>(`${timeline}.value * 1`);
-  check(selected.poster.startsWith("data:image/jpeg"), "Selected pane has no paused picture");
+  expect(selected.poster.startsWith("data:image/jpeg"), "Selected pane has no paused picture");
   d.observed["beforeSingle"] = {
     cursor: singleCursor,
     paused: selected.paused,
     hasPoster: selected.poster.startsWith("data:image/jpeg"),
     streams: streams(),
   };
-  await d.click("Return Single view", named("Single view"));
+  await d.click("Return Single view", byText("button", "Single view"));
   await d.wait(() => d.evaluate<boolean>(`!${group}`));
   await d.capture("single-return-state");
   d.observed["singleReturnDOM"] = await d.evaluate(`(() => ({
@@ -282,16 +270,16 @@ export async function multiviewScenario(
   }))()`);
   d.observed["afterSingleStreams"] = streams();
   const single = await picture();
-  check(
+  expect(
     single.width > 0 && single.paused && single.poster === selected.poster,
     "Single view lost selected paused picture",
   );
-  check(
+  expect(
     await d.evaluate<boolean>(`${timeline}.value * 1 === ${singleCursor}`),
     "Single view lost rewind cursor",
   );
   await d.wait(async () => streams().active === 1);
-  check(streams().requests === singleRequests, "Single view opened an upstream");
+  expect(streams().requests === singleRequests, "Single view opened an upstream");
   d.observed["continuity"] = {
     adoptedRequests,
     requests: streams().requests,
@@ -307,7 +295,7 @@ export async function multiviewScenario(
   await add(first);
   await advancing("p04-peer-advancing", pane(first));
   await advancing("p04-selected-advancing", pane(second));
-  check(streams().active === 2, "P04 expected two upstream captures");
+  expect(streams().active === 2, "P04 expected two upstream captures");
   await d.click("Select P04 pane", `${pane(second)}.querySelector('[data-select]')`);
   await d.wait(() =>
     d.evaluate<boolean>(`${pane(second)}.getAttribute('aria-current') === 'true'`),
@@ -347,14 +335,14 @@ export async function multiviewScenario(
     throw new Error("P04 inconclusive: no unique distinct channel follows the selected pane");
   const p04Requests = streams().requests;
   await d.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 302, y: 500 });
-  await d.click("P04 Single view", named("Single view"));
+  await d.click("P04 Single view", byText("button", "Single view"));
   await d.key("ArrowDown", 40);
   await d.wait(() => d.evaluate<boolean>(`!${group}`));
   await advancing("p04-next-advancing");
   await d.wait(async () => streams().active === 1);
-  check(streams().requests > p04Requests, "P04 next channel opened no upstream");
+  expect(streams().requests > p04Requests, "P04 next channel opened no upstream");
   const shown = (await channelList()).find((r) => r.playing)?.name;
-  check(shown === next.name, "P04 plays another channel than the next one");
+  expect(shown === next.name, "P04 plays another channel than the next one");
   await d.capture("p04-next-channel");
   await d.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 303, y: 500 });
   await d.click("Pause P04 channel", labelled("Pause"));

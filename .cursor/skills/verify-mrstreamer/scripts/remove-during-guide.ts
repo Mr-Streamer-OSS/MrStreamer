@@ -7,6 +7,7 @@
 // nothing of the guide is left in the profile.
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { byText, minuteGuide, openRow } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 /** What the scenario needs of the fake provider's guide. */
@@ -51,29 +52,10 @@ export async function removeDuringGuideScenario(d: Driver, guide: ProviderGuide)
   await d.wait(async () => (await status()).state === "reading");
   d.observed["indexingAtStart"] = true;
   await d.click("Open Settings", "document.querySelector('header button[aria-pressed]')");
-  await d.click(
-    "Open Subscriptions",
-    `[...document.querySelectorAll('nav button')].find(b => b.textContent.trim() === 'Subscriptions')`,
-  );
+  await d.click("Open Subscriptions", byText("nav button", "Subscriptions"));
 
   // As the installed check does: a press while the list settles can go unseen.
-  for (let attempt = 1; ; attempt++) {
-    await d.click(
-      `Open the subscription (attempt ${attempt})`,
-      `(${ROW})?.querySelector('button')`,
-    );
-
-    const opened = await d
-      .wait(() => d.exists(`(${ROW})?.querySelector('[role=region]')`), 3000)
-      .then(
-        () => true,
-        () => false,
-      );
-
-    if (opened) break;
-
-    if (attempt === 3) throw new Error("The subscription's row didn't open.");
-  }
+  await openRow(d, "the subscription", ROW);
 
   await d.click(
     "Ask to remove it",
@@ -86,10 +68,7 @@ export async function removeDuringGuideScenario(d: Driver, guide: ProviderGuide)
   if (indexing !== "reading") throw new Error(`The guide was no longer being indexed: ${indexing}`);
   const asked = guide.requests();
   const began = performance.now();
-  await d.click(
-    "Confirm removal",
-    `[...(${ROW})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim() === "Remove")`,
-  );
+  await d.click("Confirm removal", byText("button", "Remove", ROW));
   await d.wait(() => d.exists("document.querySelector('form input')"), BACK_WITHIN_MS);
   d.observed["connectBackMs"] = Math.round(performance.now() - began);
   await d.capture("connect-after-removal");
@@ -108,25 +87,7 @@ export async function removeDuringGuideScenario(d: Driver, guide: ProviderGuide)
  * be indexed for several seconds, as on a slow disk.
  */
 function largeGuide(): string {
-  const stamp = (at: number) =>
-    `${new Date(at).toISOString().slice(0, 19).replace(/[-T:]/g, "")} +0000`;
+  const ids = Array.from({ length: 20 }, (_, channel) => `slow-${channel}.test`);
 
-  const first = Math.floor(Date.now() / 60_000) * 60_000;
-  const parts = ['<?xml version="1.0" encoding="utf-8"?><tv>'];
-
-  for (let channel = 0; channel < 20; channel++) {
-    const id = `slow-${channel}.test`;
-    parts.push(`<channel id="${id}"><display-name>${id}</display-name></channel>`);
-
-    for (let minute = 0; minute < 30_000; minute++) {
-      const start = first + minute * 60_000;
-      parts.push(
-        `<programme start="${stamp(start)}" stop="${stamp(start + 60_000)}" channel="${id}"><title>Slow ${minute % 97}</title></programme>`,
-      );
-    }
-  }
-
-  parts.push("</tv>");
-
-  return parts.join("\n");
+  return minuteGuide(ids, 30_000, Math.floor(Date.now() / 60_000) * 60_000, "Slow");
 }

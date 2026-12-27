@@ -5,6 +5,7 @@
 // the keys select its row; Escape then still leaves Live TV. The same rows again at 960 × 600,
 // and the playing dot beside the cut name once that channel plays.
 import { addBackup } from "./custom-lists.ts";
+import { byText, expect, size } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 /** The H.264 test channel's name in both fixtures, too long for the list's name column. */
@@ -15,10 +16,6 @@ const LONG_TITLE = LONG_NAME.slice("TEST | ".length);
 export function longNamed<C extends { readonly name: string }>(channel: C): C {
   return channel.name === "TEST | H.264 + AAC" ? { ...channel, name: LONG_NAME } : channel;
 }
-
-const check = (value: boolean, message: string, seen?: string) => {
-  if (!value) throw new Error(`${message}${seen === undefined ? "" : `: ${seen}`}`);
-};
 
 const ROWS = "[...document.querySelectorAll('main [data-index]')]";
 
@@ -59,10 +56,7 @@ export interface Row {
 
 export async function liveNamesScenario(d: Driver, fixture: { otherUrl: string }) {
   await addBackup(d, fixture.otherUrl);
-  await d.click(
-    "Open Live TV",
-    "[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'Live TV')",
-  );
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.click(
     "Open Provider lists",
     "[...document.querySelectorAll('[role=navigation] button')].find(b => b.title === 'Provider lists')",
@@ -77,20 +71,20 @@ export async function liveNamesScenario(d: Driver, fixture: { otherUrl: string }
   d.observed["browse"] = browse;
   const long = browse.filter((row) => row.name === LONG_NAME);
   const sources = long.map((row) => row.line.split(" · ")[0]);
-  check(
+  expect(
     long.every((row) => row.title === LONG_TITLE && row.nameClipped),
     "The long name isn't cut short in its cell",
-    JSON.stringify(long),
+    long,
   );
-  check(
+  expect(
     new Set(sources).size === 2 && sources.every(Boolean),
     "The two copies' lines don't lead with their own subscription",
-    JSON.stringify(sources),
+    sources,
   );
-  check(
+  expect(
     browse.every((row) => row.height === 3.5),
     "A row isn't 3.5rem high",
-    JSON.stringify(browse.map((row) => row.height)),
+    browse.map((row) => row.height),
   );
   await d.capture("names-browse");
 
@@ -107,19 +101,19 @@ export async function liveNamesScenario(d: Driver, fixture: { otherUrl: string }
   await pointAt(LONG_TITLE);
   await d.wait(() => d.exists(label(LONG_TITLE)), 5_000);
   d.observed["hoverLabel"] = await d.evaluate<string>(`${label(LONG_TITLE)}.innerText`);
-  check(
+  expect(
     d.observed["hoverLabel"] === `${LONG_TITLE}\n${long[0]!.line}`,
     "The label doesn't show the full displayed name and its metadata",
-    JSON.stringify(d.observed["hoverLabel"]),
+    d.observed["hoverLabel"],
   );
   await d.capture("names-hover-long");
   const short = browse.find((row) => !row.clipped && row.name !== LONG_NAME);
-  check(short !== undefined, "No row fits its cell");
+  expect(short !== undefined, "No row fits its cell");
   await pointAt(short!.title);
   await d.evaluate("new Promise(resolve => setTimeout(() => resolve(true), 1000))");
   const shortLabel = await d.exists(label(short!.title));
   d.observed["hoverShort"] = { title: short!.title, label: shortLabel };
-  check(!shortLabel, "A name that fits showed a label");
+  expect(!shortLabel, "A name that fits showed a label");
   d.action("Move the pointer off the list");
   await d.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 590 });
   await d.wait(async () => !(await d.exists(label(LONG_TITLE))), 5_000);
@@ -138,37 +132,27 @@ export async function liveNamesScenario(d: Driver, fixture: { otherUrl: string }
 
   const selected = (await rows()).find((row) => row.selected);
   d.observed["keyboardSelected"] = selected;
-  check(selected?.name === LONG_NAME, "Down didn't reach the long row", JSON.stringify(selected));
+  expect(selected?.name === LONG_NAME, "Down didn't reach the long row", selected);
   await d.wait(() => d.exists(label(LONG_TITLE)), 5_000);
   await d.capture("names-keyboard-long");
   await d.key("Escape", 27);
   await d.wait(async () => !(await d.exists("document.querySelector('main [data-name]')")));
-  check(!(await d.exists(label(LONG_TITLE))), "The label outlived the list");
+  expect(!(await d.exists(label(LONG_TITLE))), "The label outlived the list");
   d.observed["escapeLeftLiveTv"] = true;
 
   // The narrowest window keeps both lines in the same cell and row.
-  d.action("Size the page as the smallest window, 960 × 600");
-  await d.send("Emulation.setDeviceMetricsOverride", {
-    width: 960,
-    height: 600,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  await d.wait(() => d.evaluate<boolean>("innerWidth === 960 && innerHeight === 600"));
-  await d.click(
-    "Open Live TV",
-    "[...document.querySelectorAll('header button')].find(b => b.textContent.trim() === 'Live TV')",
-  );
+  await size(d, 960, 600);
+  await d.click("Open Live TV", byText("header button", "Live TV"));
   await d.wait(async () => (await rows()).some((row) => row.name === LONG_NAME));
   const narrow = await rows();
   d.observed["narrow"] = narrow;
-  check(
+  expect(
     narrow.every((row) => row.height === 3.5),
     "A narrow row isn't 3.5rem high",
-    JSON.stringify(narrow.map((row) => row.height)),
+    narrow.map((row) => row.height),
   );
   const narrowLong = narrow.filter((row) => row.name === LONG_NAME);
-  check(
+  expect(
     narrowLong.length === 2 &&
       narrowLong.every((row) => row.line.trim() && row.nameClipped) &&
       narrowLong
@@ -180,7 +164,7 @@ export async function liveNamesScenario(d: Driver, fixture: { otherUrl: string }
           .sort()
           .join("\n"),
     "The narrow long rows lost their clipped names or distinct metadata",
-    JSON.stringify(narrowLong),
+    narrowLong,
   );
 
   const narrowLayout = await d.evaluate<
@@ -205,7 +189,7 @@ export async function liveNamesScenario(d: Driver, fixture: { otherUrl: string }
     })`);
 
   d.observed["narrowLayout"] = narrowLayout;
-  check(
+  expect(
     narrowLayout.length === 2 &&
       narrowLayout.every(
         ({ name, cell, row, line }) =>
@@ -220,7 +204,7 @@ export async function liveNamesScenario(d: Driver, fixture: { otherUrl: string }
           line.contained,
       ),
     "The narrow metadata isn't visible below its name and contained in its cell and row",
-    JSON.stringify(narrowLayout),
+    narrowLayout,
   );
   await d.capture("names-narrow");
 
@@ -228,7 +212,7 @@ export async function liveNamesScenario(d: Driver, fixture: { otherUrl: string }
   await d.click("Watch the long channel", nameOf(LONG_TITLE));
   await d.wait(() => d.exists("document.querySelector('[data-view=watch]')"));
   await d.evaluate("new Promise(resolve => setTimeout(() => resolve(true), 1000))");
-  check(!(await d.exists(label(LONG_TITLE))), "The label shows over Watch");
+  expect(!(await d.exists(label(LONG_TITLE))), "The label shows over Watch");
   await d.capture("names-watch");
   await d.click(
     "Back to Live TV",
@@ -245,18 +229,14 @@ export async function liveNamesScenario(d: Driver, fixture: { otherUrl: string }
   );
 
   d.observed["playingDot"] = playing;
-  check(
-    playing.dot.right <= playing.cell.right,
-    "The playing dot left the name's cell",
-    JSON.stringify(playing),
-  );
-  check(
+  expect(playing.dot.right <= playing.cell.right, "The playing dot left the name's cell", playing);
+  expect(
     Math.abs(playing.dot.left - playing.name.right - playing.gap) <= 1 &&
       Math.abs(
         (playing.dot.top + playing.dot.bottom) / 2 - (playing.name.top + playing.name.bottom) / 2,
       ) <= 1,
     "The playing dot isn't beside the name on its first line",
-    JSON.stringify(playing),
+    playing,
   );
   await d.capture("names-playing");
 }

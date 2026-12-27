@@ -5,6 +5,7 @@ import type { Writable } from "node:stream";
 import type { FakeChannel } from "../../../../apps/desktop/test/fake-provider.ts";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { byText, expect, searchChannel, size } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 let fixtureEpoch = 0;
@@ -106,13 +107,6 @@ export function rewindStreams(channel: FakeChannel, out: Writable, signal: Abort
 
 const group = "document.querySelector('[data-live-timeline]')";
 
-const named = (text: string, scope = "document") =>
-  `[...${scope}.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
-
-const check = (value: boolean, message: string) => {
-  if (!value) throw new Error(message);
-};
-
 /** Disk bytes of this owned profile only. A failed read is a failed measurement. */
 async function bytes(folder: string): Promise<number> {
   const entries = await readdir(folder, { withFileTypes: true });
@@ -203,14 +197,7 @@ export async function liveRewindScenario(
     await d.capture(stage);
   };
 
-  await d.click("Open Search", "document.querySelector('button[aria-label=Search]')");
-  await d.send("Input.insertText", { text: "TEST | H.264 + AAC" });
-  await d.wait(() =>
-    d.evaluate<boolean>(
-      "document.querySelector('[aria-label=\"Search results\"] [aria-selected=true]')?.textContent.includes('H.264 + AAC') ?? false",
-    ),
-  );
-  await d.key("Enter", 13);
+  await searchChannel(d, "TEST | H.264 + AAC");
   await d.wait(() => d.exists(group));
   await picture("rewind-playing");
   await resources("playing");
@@ -220,19 +207,19 @@ export async function liveRewindScenario(
   await d.key("k", 75);
   await d.wait(() => d.exists(`${group}?.querySelector('button[aria-label=Play]')`));
   const pausedPoster = await d.evaluate<string>("document.querySelector('video').poster");
-  check(pausedPoster.startsWith("data:image/jpeg"), "Pause lost the decoded frame");
+  expect(pausedPoster.startsWith("data:image/jpeg"), "Pause lost the decoded frame");
   const end = await d.evaluate<number>(`${group}.querySelector('input').max * 1`);
   await d.wait(
     () => d.evaluate<boolean>(`${group}.querySelector('input').max * 1 > ${end + 12000}`),
     30_000,
   );
-  check(
+  expect(
     fixture.streams().requests === initial.requests && fixture.streams().active === 1,
     "Pause opened or ended the provider stream",
   );
   await d.wait(async () => (await bytes(join(d.profile, "live-history"))) > 0, 120_000);
   const frozen = await d.evaluate<string>("document.querySelector('video').poster");
-  check(frozen === pausedPoster, "The paused picture changed while capture advanced");
+  expect(frozen === pausedPoster, "The paused picture changed while capture advanced");
   await resources("paused-capturing");
   await d.capture("rewind-paused");
 
@@ -252,15 +239,15 @@ export async function liveRewindScenario(
   await d.key("k", 75);
   await picture("rewind-resumed");
   const resumed = await video();
-  check(
+  expect(
     Math.abs(resumed.identity - resumed.time - expectedIdentity(resumeTarget)) <= 5,
     "Resume decoded the wrong historical interval",
   );
-  check(resumed.end - resumed.cursor > 8000, "Resume jumped to live");
+  expect(resumed.end - resumed.cursor > 8000, "Resume jumped to live");
   await d.key("j", 74);
   await picture("rewind-j");
   const backward = await video();
-  check(
+  expect(
     Math.abs(
       backward.identity -
         backward.time -
@@ -271,7 +258,7 @@ export async function liveRewindScenario(
   await d.key("l", 76);
   await picture("rewind-l");
   const forward = await video();
-  check(
+  expect(
     Math.abs(
       forward.identity -
         forward.time -
@@ -288,8 +275,8 @@ export async function liveRewindScenario(
   await d.key("Home", 36);
   await picture("rewind-slider");
   const slider = await video();
-  check(slider.cursor - slider.start < 5000, "Slider Home did not commit its cursor");
-  check(
+  expect(slider.cursor - slider.start < 5000, "Slider Home did not commit its cursor");
+  expect(
     Math.abs(slider.identity - slider.time - expectedIdentity(slider.start)) <= 5,
     "Slider Home decoded the wrong historical interval",
   );
@@ -297,28 +284,18 @@ export async function liveRewindScenario(
   d.observed["sliderNextFocus"] = await d.evaluate<string>(
     "document.activeElement?.textContent ?? ''",
   );
-  await d.click("Go live", named("Go live", group));
+  await d.click("Go live", byText("button", "Go live", group));
   await picture("rewind-go-live");
-  await d.wait(() => d.evaluate<boolean>(`${named("Go live", group)}.disabled`));
+  await d.wait(() => d.evaluate<boolean>(`${byText("button", "Go live", group)}.disabled`));
   await resources("after-seeks");
-  check(fixture.streams().requests === initial.requests, "Seeking reopened the provider");
-  await d.send("Emulation.setDeviceMetricsOverride", {
-    width: 720,
-    height: 600,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  expect(fixture.streams().requests === initial.requests, "Seeking reopened the provider");
+  await size(d, 720, 600);
   await d.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 300, y: 400 });
   await d.capture("rewind-720");
   d.observed["layout720"] =
     await d.evaluate(`(() => { const r = ${group}.getBoundingClientRect(); return {
     width: innerWidth, left: r.left, right: r.right, overflow: ${group}.scrollWidth > ${group}.clientWidth }; })()`);
-  await d.send("Emulation.setDeviceMetricsOverride", {
-    width: 1280,
-    height: 800,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  await size(d, 1280, 800);
 
   if (process.env["REWIND_RECOVERY"] === "1") {
     const beforeRecovery = await video();
@@ -327,24 +304,28 @@ export async function liveRewindScenario(
     await d.wait(() => d.exists(`${group}?.querySelector('input')`), 60_000);
     await picture("rewind-recovered");
     const recovered = await video();
-    check(
+    expect(
       recovered.start > beforeRecovery.start,
       "Recovery mixed the old and new capture timelines",
     );
-    check(recovered.identity < 10, "Recovery decoded the old capture");
+    expect(recovered.identity < 10, "Recovery decoded the old capture");
     expectedRequests = fixture.streams().requests;
     d.observed["recovery"] = { beforeRecovery, recovered };
   }
 
   // Start a recording through the normal Live TV popover, then stop Watch from Recordings.
   await d.key("Escape", 27);
-  await d.click("Open Live TV", named("Live TV"));
-  await d.click("Record", named("Record"));
+  await d.click("Open Live TV", byText("button", "Live TV"));
+  await d.click("Record", byText("button", "Record"));
   await d.click(
     "Start recording",
-    named("Start recording", "document.querySelector('[role=dialog][aria-label=Record]')"),
+    byText(
+      "button",
+      "Start recording",
+      "document.querySelector('[role=dialog][aria-label=Record]')",
+    ),
   );
-  await d.wait(() => d.exists(named("Recording")), 60_000);
+  await d.wait(() => d.exists(byText("button", "Recording")), 60_000);
 
   const recordings = () =>
     d.evaluate<{ bytes: number; status: { kind: string } }[]>(`(async () => {
@@ -353,11 +334,11 @@ export async function liveRewindScenario(
 
   await d.click(
     "Open Recordings and close view history",
-    named("Recordings", "document.querySelector('header')"),
+    byText("button", "Recordings", "document.querySelector('header')"),
   );
   const from = (await recordings())[0]!.bytes;
   await d.wait(async () => (await recordings())[0]!.bytes > from, 30_000);
-  check(
+  expect(
     fixture.streams().active === 1 && fixture.streams().requests === expectedRequests,
     "View close stopped or duplicated attached recording",
   );

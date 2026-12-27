@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { GuideHost } from "../../../../apps/desktop/test/fake-guide-host.ts";
+import { byText, minuteGuide } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 /** How long after the start the address may take to be asked for. */
@@ -42,9 +43,6 @@ export async function movedGuideScenario(d: Driver, host: GuideHost): Promise<vo
       const read = await window.mrStreamer.invoke('guide.sources');
       return read.ok ? read.value : [];
     })()`);
-
-  const byText = (selector: string, text: string) =>
-    `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
 
   const field = `document.querySelector('input[aria-label="Address of an XMLTV guide"]')`;
 
@@ -173,25 +171,11 @@ export async function movedGuideScenario(d: Driver, host: GuideHost): Promise<vo
  * indexed for a few seconds.
  */
 function guide(label: string, id: string, channels: number): string {
-  const stamp = (at: number) =>
-    `${new Date(at).toISOString().slice(0, 19).replace(/[-T:]/g, "")} +0000`;
-
   const first = Math.floor(Date.now() / 60_000) * 60_000 - 60 * 60_000;
-  const parts = ['<?xml version="1.0" encoding="utf-8"?><tv>'];
 
-  for (let channel = 0; channel < channels; channel++) {
-    const named = channel === 0 ? id : `${label.toLowerCase()}-${channel}.filler`;
-    parts.push(`<channel id="${named}"><display-name>${named}</display-name></channel>`);
+  const ids = Array.from({ length: channels }, (_, channel) =>
+    channel === 0 ? id : `${label.toLowerCase()}-${channel}.filler`,
+  );
 
-    for (let minute = 0; minute < 10_000; minute++) {
-      const start = first + minute * 60_000;
-      parts.push(
-        `<programme start="${stamp(start)}" stop="${stamp(start + 60_000)}" channel="${named}"><title>${label} ${minute % 97}</title></programme>`,
-      );
-    }
-  }
-
-  parts.push("</tv>");
-
-  return parts.join("\n");
+  return minuteGuide(ids, 10_000, first, label);
 }

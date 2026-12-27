@@ -11,6 +11,8 @@
 // adult title's details, which head a chain at most. Removing the last subscription starts over.
 import type { FakeTitles } from "../../../../apps/desktop/test/fake-provider.ts";
 import { tmdbName } from "../../../../apps/desktop/test/fake-tmdb.ts";
+import { addBackup } from "./custom-lists.ts";
+import { byText, expect, openRow } from "./helpers.ts";
 import type { Driver } from "./language.ts";
 
 /** What the scenario needs of the two fixture providers. */
@@ -48,9 +50,6 @@ const A = "Origineel 90000";
 const B = "English 100002";
 const C = "Original 100004";
 
-const named = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
-
 const SHEET = `document.querySelector('[role=dialog]')`;
 
 /** The details' name, as the sheet is called. */
@@ -60,11 +59,11 @@ const RELATED = `[...document.querySelectorAll('[role=dialog] [aria-label="Also 
 const tile = (name: string) =>
   `${RELATED}.find(b => b.textContent.includes(${JSON.stringify(name)}))`;
 
-const BACK = named("[role=dialog] header button", "Back");
+const BACK = byText("[role=dialog] header button", "Back");
 const CLOSE = `document.querySelector('[role=dialog] button[aria-label="Close"]')`;
 const PLAY = `[...document.querySelectorAll('[role=dialog] button')].find(b => /^(Play|Resume)\\b/.test(b.textContent.trim()))`;
 const SCROLLER = `[...document.querySelectorAll('[role=dialog] div')].find(e => getComputedStyle(e).overflowY === 'auto')`;
-const season = (number: number) => named("[role=dialog] button[aria-pressed]", `Season ${number}`);
+const season = (number: number) => byText("[role=dialog] button[aria-pressed]", `Season ${number}`);
 const SETTINGS_PAGE = `document.querySelector('[data-view="settings"]')`;
 
 const ROW = (who: string) =>
@@ -76,10 +75,6 @@ const ONLY = `[...document.querySelectorAll('[data-view="settings"] li')].find(r
 /** The first poster of For you's first row, beside the row's All. */
 const POSTER = `[...document.querySelectorAll('section')].filter(s => s.querySelector('h2')).flatMap(s => [...s.querySelectorAll('button')]).find(b => !/^All\\b/.test(b.textContent.trim()))`;
 const ADULTS = `document.querySelector('[role="checkbox"][aria-label="For adults"]')`;
-
-const expect = (value: boolean, message: string) => {
-  if (!value) throw new Error(message);
-};
 
 export async function detailsBackScenario(d: Driver, fixture: DetailsBackFixture): Promise<void> {
   const name = () => d.evaluate<string | null>(NAME);
@@ -116,19 +111,6 @@ export async function detailsBackScenario(d: Driver, fixture: DetailsBackFixture
       return (a.getAttribute('aria-label') || a.textContent.trim()).slice(0, 60) + (a.closest('[role=dialog]') ? ' (sheet)' : ' (page)');
     })()`);
 
-  const pressWith = async (key: string, code: string, keyCode: number, modifiers: number) => {
-    d.action(`Press ${modifiers === 4 ? "Cmd+" : modifiers === 2 ? "Ctrl+" : ""}${key}`);
-
-    for (const type of ["rawKeyDown", "keyUp"])
-      await d.send("Input.dispatchKeyEvent", {
-        type,
-        key,
-        code,
-        windowsVirtualKeyCode: keyCode,
-        modifiers,
-      });
-  };
-
   /** Presses Tab until `target` has the keyboard, saying where it went when it never does. */
   const tabTo = async (label: string, target: string) => {
     const trail: string[] = [];
@@ -156,29 +138,12 @@ export async function detailsBackScenario(d: Driver, fixture: DetailsBackFixture
       `(${SHEET}?.querySelector('header button[aria-label="Settings"]') ?? document.querySelector('header button[aria-label="Settings"]'))`,
     );
     await d.wait(() => d.exists(SETTINGS_PAGE));
-    await d.click("Open Subscriptions", named("[data-view=settings] nav button", "Subscriptions"));
-  };
-
-  const openRow = async (who: string, row: string) => {
-    for (let attempt = 1; ; attempt++) {
-      await d.click(`Open ${who}'s row (attempt ${attempt})`, `(${row})?.querySelector('button')`);
-
-      const opened = await d
-        .wait(() => d.exists(`(${row})?.querySelector('[role=region]')`), 3000)
-        .then(
-          () => true,
-          () => false,
-        );
-
-      if (opened) return;
-
-      if (attempt === 3) throw new Error(`${who}'s row didn't open.`);
-    }
+    await d.click("Open Subscriptions", byText("[data-view=settings] nav button", "Subscriptions"));
   };
 
   const refreshBackup = async () => {
     await subscriptions();
-    await openRow("Backup", ROW("Backup"));
+    await openRow(d, "Backup", ROW("Backup"));
     const refresh = `(${ROW("Backup")})?.querySelector('button[aria-label="Refresh movies and series"]')`;
     await d.click("Refresh Backup's movies and series", refresh);
     await d.wait(() => d.evaluate<boolean>(`!(${refresh})?.disabled`), 60_000);
@@ -186,19 +151,16 @@ export async function detailsBackScenario(d: Driver, fixture: DetailsBackFixture
   };
 
   const remove = async (who: string, row: string) => {
-    await openRow(who, row);
+    await openRow(d, who, row);
     await d.click(
       `Ask to remove ${who}`,
       `[...(${row})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim().startsWith("Remove "))`,
     );
-    await d.click(
-      `Confirm the removal of ${who}`,
-      `[...(${row})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim() === "Remove")`,
-    );
+    await d.click(`Confirm the removal of ${who}`, byText("button", "Remove", row));
   };
 
   const leaveSettings = async () => {
-    await d.click("Back from Settings", named('[data-view="settings"] header button', "Back"));
+    await d.click("Back from Settings", byText('[data-view="settings"] header button', "Back"));
     await d.wait(async () => !(await d.exists(SETTINGS_PAGE)));
   };
 
@@ -209,7 +171,7 @@ export async function detailsBackScenario(d: Driver, fixture: DetailsBackFixture
     );
     await d.click(
       "Open Movies and series",
-      named("[data-view=settings] nav button", "Movies and series"),
+      byText("[data-view=settings] nav button", "Movies and series"),
     );
     await d.click(`${shown ? "Show" : "Hide"} titles for adults`, ADULTS);
     await d.wait(() =>
@@ -221,8 +183,8 @@ export async function detailsBackScenario(d: Driver, fixture: DetailsBackFixture
   };
 
   const openSeries = async (label: string, provider: string, tab = "All series") => {
-    await d.click("Open Series", named("header button", "Series"));
-    await d.click(`Open ${tab}`, named("nav button", tab));
+    await d.click("Open Series", byText("header button", "Series"));
+    await d.click(`Open ${tab}`, byText("nav button", tab));
     await d.click(
       `Open ${label} from its poster`,
       `[...document.querySelectorAll('button[title]')].find(b => b.title.includes(${JSON.stringify(provider)}))`,
@@ -258,22 +220,7 @@ export async function detailsBackScenario(d: Driver, fixture: DetailsBackFixture
   };
 
   // The second provider, added through Settings as a viewer adds one.
-  await d.click("Open Settings", "document.querySelector('header button[aria-pressed]')");
-  await d.click("Open Subscriptions", named("nav button", "Subscriptions"));
-  await d.click("Add the second fixture subscription", named("button", "Add subscription"));
-  await d.wait(() => d.evaluate<boolean>("document.querySelectorAll('form input').length === 4"));
-
-  for (const [index, text] of ["Backup", fixture.otherUrl, "demo", "demo"].entries()) {
-    await d.click(
-      `Fill second fixture field ${index + 1}`,
-      `document.querySelectorAll('form input')[${index}]`,
-    );
-    await d.send("Input.insertText", { text });
-  }
-
-  await d.click("Connect the second fixture", "document.querySelector('form button[type=submit]')");
-  await d.wait(() => d.exists(ROW("Backup")), 60_000);
-  await d.key("Escape", 27);
+  await addBackup(d, fixture.otherUrl, "Add the second fixture subscription");
   await d.wait(async () => !(await d.exists(SETTINGS_PAGE)));
 
   // A to B to C, then Back through B and A to the page.
@@ -374,8 +321,8 @@ export async function detailsBackScenario(d: Driver, fixture: DetailsBackFixture
 
   // Opened by keyboard from a poster: keyboard Back returns to the related title, and Escape
   // to the poster, also after search opened and closed over the details.
-  await d.click("Open Movies", named("header button", "Movies"));
-  await d.click("Open For you", named("nav button", "For you"));
+  await d.click("Open Movies", byText("header button", "Movies"));
+  await d.click("Open For you", byText("nav button", "For you"));
   await d.wait(() => d.exists(POSTER));
   const first = await metadataName(POSTER);
   await tabTo("For you's first poster", POSTER);
@@ -401,7 +348,7 @@ export async function detailsBackScenario(d: Driver, fixture: DetailsBackFixture
   expect(keyboardBack.focus, `Keyboard Back left the keyboard on ${await focused()}.`);
   await d.key("Enter", 13);
   await showing(second);
-  await pressWith("k", "KeyK", 75, process.platform === "darwin" ? 4 : 2);
+  await d.key("k", 75, ["main"]);
   await d.wait(() => d.evaluate<boolean>(`!!document.querySelector('[role=dialog] input')`));
   await d.key("Escape", 27);
   await d.wait(() => d.evaluate<boolean>(`!document.querySelector('[role=dialog] input')`));

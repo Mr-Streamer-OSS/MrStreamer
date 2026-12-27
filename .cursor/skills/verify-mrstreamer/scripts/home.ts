@@ -1,14 +1,12 @@
+import { byText, expect } from "./helpers.ts";
 import type { Driver } from "./language.ts";
-
-const byText = (selector: string, text: string) =>
-  `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
 
 const controls = "document.querySelector('section[aria-label=\"Customize Home\"]')";
 
-const check = (name: string) =>
-  `${byText("section[aria-label] li label", name)}?.querySelector('input')`;
+export const check = (name: string) =>
+  `${byText('section[aria-label="Customize Home"] li label', name)}?.querySelector('input')`;
 
-const move = (name: string, direction: string) =>
+export const move = (name: string, direction: string) =>
   `document.querySelector('button[aria-label="Move ${name} ${direction}"]')`;
 
 /** Personal Home through real pointer/key input; IPC is read-only evidence. */
@@ -40,10 +38,6 @@ export async function homeScenario(d: Driver, counts: () => Record<string, numbe
     d.evaluate<string[]>(
       "[...document.querySelectorAll('[data-home-row] h2')].map(h => h.textContent)",
     );
-
-  const expect = (ok: boolean, message: string) => {
-    if (!ok) throw new Error(message);
-  };
 
   await d.wait(() =>
     d.evaluate<boolean>("document.querySelectorAll('[data-home-row] button').length > 0"),
