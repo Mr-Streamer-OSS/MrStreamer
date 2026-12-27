@@ -139,6 +139,9 @@ export function mediaModel(
   let resolver: NextEpisodeResolver | undefined;
   let offlineResolver: ((path: string) => Promise<OfflineNext>) | undefined;
   let attempt: string | undefined;
+  let resolving = false;
+  /** Counts what starts: an attempt can start over, and an answer be for how it was before. */
+  let run = 0;
   let ended = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   const pending = new Map<keyof MediaPreferences, Request>();
@@ -328,7 +331,12 @@ export function mediaModel(
       return;
     }
 
-    if (now.attempt !== attempt) {
+    // An attempt whose listed address failed starts over when it is resolved.
+    const starts = now.phase === "resolving" && !resolving;
+    resolving = now.phase === "resolving";
+
+    if (now.attempt !== attempt || starts) {
+      run++;
       cancelNext();
       attempt = now.attempt;
       ended = false;
@@ -493,6 +501,7 @@ export function mediaModel(
   async function ask(request: Request, change: () => Promise<boolean> | undefined) {
     pending.set(request.key, request);
     restored.add(request.key);
+    const asked = run;
     let accepted = false;
 
     try {
@@ -501,7 +510,7 @@ export function mediaModel(
       /* Refused below; no selection is invented. */
     }
 
-    if (attempt === request.attempt) {
+    if (attempt === request.attempt && run === asked) {
       if (!accepted) {
         if (pending.get(request.key) === request) pending.delete(request.key);
         patch({ error: request.key });

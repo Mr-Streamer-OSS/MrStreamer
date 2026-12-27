@@ -209,9 +209,14 @@ the android-emulator skill's cleanup procedure.
   observed; or `unconfirmed` when a reader was still open ten seconds later. No reader of an
   attempt opens once it is let go. Watch is `src/app/watch.tsx`, opened with `watchHref(intent)`
   after `player.play(intent)`; the mini player shows while something plays and Watch doesn't.
-  `PlayerSurface` shows the picture: the newest one mounted has it. Playlist channels are found by
-  reading the playlist link again until their entry; the shared playlist adapter can answer that
-  from its catalogue instead.
+  `PlayerSurface` shows the picture: the newest one mounted has it. A playlist's live channel plays
+  the address its loaded list has (`src/player/listed.ts`), kept in memory with the source's sign-in
+  and changed only together with its rows. That is a first try: when it fails before it played, and
+  nobody stopped or paused it, the channel is resolved like any other, by reading the playlist link
+  again until its entry (`src/player/resolve.ts`), under the same attempt. The last channel that
+  failed is resolved straight away, as are recordings and Home's preview. When that finds another
+  address or other headers, or the link is refused, every channel of the source is resolved until its
+  list is loaded anew.
 
 - **Long work.** `src/platform/tasks.ts` runs core's paced steps a few slices per idle task, so
   catalogue mapping and naming leave taps and Back responsive. The iOS app waits for a screen frame
