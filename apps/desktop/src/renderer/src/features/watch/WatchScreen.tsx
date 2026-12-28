@@ -319,7 +319,7 @@ export function WatchScreen() {
         Math.min(Math.max(value + delta, 0), Math.max(length - 1, 0));
 
       if (/^[0-9]$/.test(event.key)) {
-        numberEntry.type(event.key);
+        numberEntry.type(event.key, event.repeat);
         event.preventDefault();
 
         return;

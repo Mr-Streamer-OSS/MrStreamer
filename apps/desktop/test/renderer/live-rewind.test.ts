@@ -194,6 +194,34 @@ it("Watch shows the retained window, pauses on K, explains expired history and g
   expect(ipc.argsOf("playback.open")).toHaveLength(1);
 });
 
+it.each(["live", "rewound", "paused"] as const)(
+  "tunes a typed number without its wait only from the live edge: %s",
+  async (at) => {
+    vi.useFakeTimers();
+    const end = Date.now();
+    const other: LiveChannel = { ...watched, id: "five", number: 5 };
+
+    const { press } = await watch(
+      {
+        start: end - 60_000,
+        end,
+        cursor: at === "rewound" ? end - 30_000 : end,
+        expired: false,
+      },
+      [watched, other],
+    );
+
+    if (at === "paused") await press("k");
+    expect(player.state().paused).toBe(at === "paused");
+    await press("5");
+    expect(player.state().channel?.id).toBe(at === "live" ? "five" : "watched");
+    await act(() => vi.advanceTimersByTimeAsync(1200));
+    expect(player.state().channel?.id).toBe("five");
+    // Leaving Watch ends the entry, so nothing of it reaches the next test.
+    act(() => closeWatch());
+  },
+);
+
 it("pauses timeline polling while Watch controls are hidden during playback and refreshes on wake or skip", async () => {
   vi.useFakeTimers();
   const end = Date.now();
