@@ -128,16 +128,19 @@ vi.mock("../src/ui.tsx", () => ({
 vi.mock("../src/downloads.ts", async () => {
   const { useSyncExternalStore } = await import("react");
 
-  return {
-    useDownloads: () =>
-      useSyncExternalStore(
-        (listener) => {
-          scenario.listeners.add(listener);
+  const useDownloads = () =>
+    useSyncExternalStore(
+      (listener) => {
+        scenario.listeners.add(listener);
 
-          return () => scenario.listeners.delete(listener);
-        },
-        () => scenario.list,
-      ),
+        return () => scenario.listeners.delete(listener);
+      },
+      () => scenario.list,
+    );
+
+  return {
+    useDownloads,
+    useDownloadsSelect: <S>(select: (list: DownloadList) => S) => select(useDownloads()),
     downloadList: () => scenario.list,
     useDownloadsStorageStatus: () => ({ kind: "ready" }),
     retryDownloads: () => true,

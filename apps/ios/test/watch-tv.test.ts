@@ -1,6 +1,7 @@
 import { createRoot, window } from "./dom.ts";
 import { nativePlayer } from "./native-player.ts";
 import * as React from "react";
+import type { DownloadList } from "@mrstreamer/contracts/downloads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Tv } from "../src/cast.ts";
 import type { Playing } from "../src/playback.ts";
@@ -43,7 +44,8 @@ Object.assign(globalThis, {
 });
 
 vi.mock("../src/downloads.ts", () => ({
-  useDownloads: () => ({ items: [], series: {}, bytes: 0, free: null, ended: 0 }),
+  useDownloadsSelect: <S>(select: (list: DownloadList) => S) =>
+    select({ items: [], series: {}, bytes: 0, free: null, ended: 0 }),
 }));
 
 vi.mock("expo-symbols", () => ({ SymbolView: () => null }));

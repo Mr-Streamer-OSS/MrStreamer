@@ -10,6 +10,7 @@ import { episodeLabel } from "@mrstreamer/core/ondemand/names";
 import { nextEpisode } from "@mrstreamer/core/ondemand/details";
 import { isFinished } from "@mrstreamer/core/viewing/titles";
 import { Directory, File, Paths } from "expo-file-system";
+import { useRef, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import {
   bindDownloadSource,
@@ -295,6 +296,27 @@ const storageStatus = store<StorageStatus>({ kind: "ready" });
 
 /** Every download, the queue first in the order it goes, then the copies, newest first. */
 export const useDownloads = () => useStore(list);
+
+/**
+ * What `select` makes of the list, rendering again only once that is no longer the `same`, not
+ * with every tick of a transfer's progress. It is asked again each time the list is told, so it
+ * may also read what changes with the list, as a copy's Next episode does.
+ */
+export function useDownloadsSelect<S>(
+  select: (downloads: DownloadList) => S,
+  same: (before: S, now: S) => boolean = Object.is,
+): S {
+  const last = useRef<{ readonly value: S } | null>(null);
+
+  return useSyncExternalStore(list.subscribe, () => {
+    const value = select(list.get());
+
+    // The one given before while it is the same, as React compares them by identity.
+    if (!last.current || !same(last.current.value, value)) last.current = { value };
+
+    return last.current.value;
+  });
+}
 
 /** The list as it stands, for owners outside React. */
 export const downloadList = () => list.get();
