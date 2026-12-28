@@ -145,6 +145,7 @@ export function metadataStore(deps: MetadataDeps) {
 
       if (!found || found instanceof type.errors) return;
       file = found;
+      revision++;
 
       // Lists built before this show the provider's names and no genres, and nothing later
       // would say so when the cache needs no fetching: that is content, told once.
@@ -180,6 +181,8 @@ export function metadataStore(deps: MetadataDeps) {
   let contentGap = CONTENT_FIRST_MS;
   /** Content that arrived and the UI hasn't been told of yet. */
   let untold = false;
+  /** How often entries were taken in, those renewed unchanged too. */
+  let revision = 0;
   /** When TMDB asked to wait until, for every request. */
   let pausedUntil = 0;
   /** Reserved title starts survive replacement, so churn cannot reset the request rate. */
@@ -189,7 +192,7 @@ export function metadataStore(deps: MetadataDeps) {
   const unreachable = () => unanswered >= GIVE_UP_AFTER;
 
   const keyOf = (kind: TmdbKind, id: string) => `${kind}:${id}`;
-  const fresh = (at: number, keep: number) => now() - at < keep;
+  const fresh = (at: number, keep: number, by = now()) => by - at < keep;
 
   const servicesShown = (kept: MetadataFile["services"] | undefined) =>
     kept?.region === deps.region && fresh(kept.at, TMDB_EXPIRE_MS);
@@ -199,10 +202,10 @@ export function metadataStore(deps: MetadataDeps) {
     servicesShown(kept.services) ||
     Object.values(kept.entries).some((entry) => !entry.missing && fresh(entry.at, TMDB_EXPIRE_MS));
 
-  const current = (kind: TmdbKind, id: string) => {
+  const current = (kind: TmdbKind, id: string, by?: number) => {
     const entry = file.entries[keyOf(kind, id)];
 
-    return entry && fresh(entry.at, TMDB_EXPIRE_MS) ? entry : undefined;
+    return entry && fresh(entry.at, TMDB_EXPIRE_MS, by) ? entry : undefined;
   };
 
   /** Whether TMDB answered for the title, its name in the viewer's language included. */
@@ -399,6 +402,7 @@ export function metadataStore(deps: MetadataDeps) {
         const shown = current(title.kind, title.tmdbId);
         const counted = answered(title.kind, title.tmdbId);
         file.entries[key] = entry;
+        revision++;
 
         // A wrong "same" would leave lists stale, so anything but equal is content, and an entry
         // that had expired is always content: lists built before and after it differ.
@@ -625,14 +629,16 @@ export function metadataStore(deps: MetadataDeps) {
     /**
      * A title's name for a viewer of `viewerLanguage`, and its original name when that differs:
      * the translation, else the name in the language it was made in when that is the viewer's,
-     * else the English name. Null when TMDB hasn't said, so the provider's name stands.
+     * else the English name. Null when TMDB hasn't said, so the provider's name stands. `by` is
+     * the time its age is judged at, now unless given.
      */
     name(
       kind: TmdbKind,
       tmdbId: string,
       viewerLanguage: string,
+      by?: number,
     ): { readonly name: string; readonly original: string | null } | null {
-      const entry = current(kind, tmdbId);
+      const entry = current(kind, tmdbId, by);
 
       if (!entry || entry.missing) return null;
       const original = entry.original ?? null;
@@ -650,9 +656,12 @@ export function metadataStore(deps: MetadataDeps) {
       return { name, original: original && original !== name ? original : null };
     },
 
-    /** Raw, independent translations and original name for relevance and punctuation recall. */
-    searchAliases(kind: TmdbKind, tmdbId: string): readonly string[] {
-      const entry = current(kind, tmdbId);
+    /**
+     * Raw, independent translations and original name for relevance and punctuation recall, their
+     * age judged as `name` judges it.
+     */
+    searchAliases(kind: TmdbKind, tmdbId: string, by?: number): readonly string[] {
+      const entry = current(kind, tmdbId, by);
 
       if (!entry || entry.missing) return [];
 
@@ -660,6 +669,14 @@ export function metadataStore(deps: MetadataDeps) {
         (name): name is string => name != null && name !== "",
       );
     },
+
+    /**
+     * Rises as entries are read from the file or an answer arrives, whether or not `onChange`
+     * tells of it. An answer that changes nothing counts too: it renews an entry, so after a clock
+     * set back a name can stand at a time it was once too old. While this stays the same, no title
+     * has a name at one time that it lacked at an earlier one.
+     */
+    revision: () => revision,
 
     /** The streaming services of the region, each with what it streams. */
     services(kind: TmdbKind): readonly ServiceTitles[] {

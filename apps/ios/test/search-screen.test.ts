@@ -32,6 +32,8 @@ const scenario = vi.hoisted(() => ({
   catalogue: { kind: "loading" } as Catalogue,
   /** TMDB's name of each title in the viewer's language, by TMDB id, once its metadata came. */
   tmdbNames: new Map<string, string>(),
+  /** The TMDB ids whose names were read. */
+  named: new Set<string>(),
   /** The title owner's notice of what the metadata store learned. */
   notify: null as ((change: { content: boolean }) => void) | null,
   /** What the screen did, in order. */
@@ -246,7 +248,10 @@ vi.mock("@mrstreamer/core/metadata/store", () => ({
 
     return {
       get: () => null,
+      // Each name learned is an answer that changes what lists show.
+      revision: () => scenario.tmdbNames.size,
       name: (_kind: string, id: string) => {
+        scenario.named.add(id);
         const name = scenario.tmdbNames.get(id);
 
         return name ? { name, original: null } : null;
@@ -1299,6 +1304,41 @@ describe("Every movie and series that matches", () => {
     expect(shownIds("movie")).toEqual(ids("m", 20));
     expect(shownIds("series")).toEqual(ids("s", 20));
     expect(scenario.did).toEqual([]);
+  });
+
+  it("looks through every title for new text, and through what matched as it is typed on", async () => {
+    const rows = [
+      ...titled("movie", "m", "Ocean", 30),
+      ...titled("movie", "o", "Other", 70),
+      ...titled("movie", "z", "Zee", 200),
+    ].map((row) => ({ ...row, tmdbId: row.id }));
+
+    await subscriptions([member("a", "Northwind", {}, lists(rows))]);
+    await open();
+    await type("");
+
+    const looked = async (typed: string) => {
+      scenario.named.clear();
+      await type(typed);
+
+      return scenario.named.size;
+    };
+
+    expect(await looked("o")).toBe(300);
+    expect(await looked("oc")).toBe(100);
+    // Past the 20 that show: all 30 it matched are found again, and only they are looked at.
+    expect(await looked("ocea")).toBe(30);
+    expect(text()).toContain("Movies · 20 of 30");
+    expect(await looked("ocean 3")).toBe(30);
+    expect(shownIds("movie")).toEqual(["m3", "m30", "m13", "m23"]);
+    expect(await looked("ocea")).toBe(300);
+    // An emptied field starts over, as does Search opened again.
+    expect(await looked("")).toBe(0);
+    expect(await looked("ocean")).toBe(300);
+    unmount();
+    scenario.named.clear();
+    await open();
+    expect(scenario.named.size).toBe(300);
   });
 
   it("opens again on the text it closed with, at 20 of each", async () => {

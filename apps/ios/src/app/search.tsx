@@ -61,6 +61,7 @@ import {
   useMetadataVersion,
   useHasTitles,
   useTitleLists,
+  type KeptSearches,
   type TitleLists,
 } from "../titles.ts";
 import { Artwork } from "../titles-ui.tsx";
@@ -113,8 +114,9 @@ function* foundTitles(
   kind: TitleKind,
   query: string,
   limit: number,
+  kept: KeptSearches,
 ): Steps<Found | null> {
-  const page = yield* searchTitlesSteps(index, kind, query, limit);
+  const page = yield* searchTitlesSteps(index, kind, query, limit, kept);
 
   if (page.total === 0) return null;
   const left = page.total - page.titles.length;
@@ -354,12 +356,15 @@ export default function Search() {
   const query = entry.text;
   const input = useRef(query);
   const session = useRef<SearchSession>({ generation: 0, closed: false });
+  /** What the text's movies and series were narrowed to so far, for the next letter's search. */
+  const [narrowed] = useState((): KeptSearches => new Map());
   const library = catalogue.kind === "ready" ? catalogue.library : null;
   const members = roster.kind === "ready" ? roster.members : [];
   const status = searchStatus(members, catalogue, lists);
 
   const reduceMotion = useReduceMotion();
   const drop = useRef(new Animated.Value(reduceMotion ? 0 : -10)).current;
+  useEffect(() => () => narrowed.clear(), [narrowed]);
   useEffect(() => {
     if (!reduceMotion) {
       Animated.timing(drop, { toValue: 0, duration: 180, useNativeDriver: true }).start();
@@ -381,7 +386,7 @@ export default function Search() {
       index && searched
         ? {
             generation: entry.generation,
-            steps: () => foundTitles(index, "movie", query, limits.movie),
+            steps: () => foundTitles(index, "movie", query, limits.movie, narrowed),
           }
         : null,
     [index, query, searched, limits.movie, metadata, entry.generation],
@@ -392,7 +397,7 @@ export default function Search() {
       index && searched
         ? {
             generation: entry.generation,
-            steps: () => foundTitles(index, "series", query, limits.series),
+            steps: () => foundTitles(index, "series", query, limits.series, narrowed),
           }
         : null,
     [index, query, searched, limits.series, metadata, entry.generation],
@@ -483,6 +488,8 @@ export default function Search() {
     if (session.current.closed || text === input.current) return;
 
     if (text.trim() !== input.current.trim()) setAsked(firstPage(text.trim()));
+
+    if (!text.trim()) narrowed.clear();
     input.current = text;
     session.current.generation++;
     kept = text;

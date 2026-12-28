@@ -6,8 +6,14 @@ import { indexCatalogue } from "@mrstreamer/core/ondemand/catalogue";
 import { collections } from "@mrstreamer/core/ondemand/collections";
 import type { TitleMetadata } from "@mrstreamer/core/metadata/tmdb";
 import type { OnDemandCatalogue, ProviderTitle } from "@mrstreamer/core/provider";
+import type { Steps } from "@mrstreamer/core/steps";
 import { browseCollection } from "../src/library/browse.ts";
-import { libraryModel, type LibrarySource, type MetadataPort } from "../src/library/model.ts";
+import {
+  libraryModel,
+  type KeptSearches,
+  type LibrarySource,
+  type MetadataPort,
+} from "../src/library/model.ts";
 import { chosenVersion, versionMemory } from "../src/library/versions.ts";
 import { about, fixture } from "./library-fixture.ts";
 
@@ -1050,6 +1056,70 @@ describe("Android library lists worked out in tasks", () => {
     await done;
     expect(model.made("movie").size("all")).toBe(300);
     expect(model.state.get().loading).toBe(false);
+  });
+});
+
+describe("a search going on from the one before it", () => {
+  /** Runs `steps` to the end, with how often they paused: once for each 100 titles looked at. */
+  function paused<A>(steps: Steps<A>) {
+    for (let pauses = 0; ; pauses++) {
+      const next = steps.next();
+
+      if (next.done) return { found: next.value, pauses };
+    }
+  }
+
+  const titled = (model: ReturnType<typeof libraryModel>, query: string) => {
+    const { titles, total } = model.search("movie", query);
+
+    return { titles: titles.map((title) => title.key), total };
+  };
+
+  it("looks only through the last one's matches, until the lists or language change", async () => {
+    let lists = films("Night", 900);
+    let language = "en";
+
+    const model = libraryModel({
+      sources: () => [listing("one", async () => lists)],
+      language: () => language,
+    });
+
+    await model.refresh();
+    model.search("movie", "names read");
+    const kept: KeptSearches = new Map();
+
+    const search = (query: string) => {
+      const { found, pauses } = paused(model.searchSteps("movie", query, 1, kept));
+
+      expect({ titles: found.titles.map((title) => title.key), total: found.total }).toEqual(
+        titled(model, query),
+      );
+
+      return { total: found.total, pauses };
+    };
+
+    expect(search("night 1")).toEqual({ total: 252, pauses: 9 });
+    expect(search("night 12")).toEqual({ total: 19, pauses: 2 });
+    expect(search("night 123")).toEqual({ total: 1, pauses: 0 });
+    // Shorter text looks through every title again.
+    expect(search("night 12")).toEqual({ total: 19, pauses: 9 });
+
+    // One stopped partway leaves what the last one finished kept.
+    const stopped = model.searchSteps("movie", "night", 1, kept);
+    expect(stopped.next().done).toBe(false);
+    expect(search("night 123")).toEqual({ total: 1, pauses: 0 });
+
+    lists = films("Night", 1300);
+    await model.refresh();
+    model.search("movie", "names read");
+    expect(search("night 123")).toEqual({ total: 12, pauses: 13 });
+    language = "nl";
+    await vi.waitFor(() => {
+      model.made("movie");
+      expect(model.title("movie", "movie:tmdb:Night-1")?.tags).toEqual(["NL"]);
+    });
+    model.search("movie", "names read");
+    expect(search("night 1234")).toEqual({ total: 1, pauses: 13 });
   });
 });
 

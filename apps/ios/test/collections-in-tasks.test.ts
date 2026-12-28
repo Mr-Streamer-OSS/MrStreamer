@@ -3,8 +3,10 @@ import { join } from "node:path";
 import * as React from "react";
 import type { CollectionId, Title, TitleKind } from "@mrstreamer/contracts/ondemand";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
-import type { TitleMetadata } from "@mrstreamer/core/metadata/tmdb";
+import { TMDB_EXPIRE_MS, TMDB_REFRESH_MS } from "@mrstreamer/core/metadata/policy";
+import { tmdb, TmdbError, type TitleMetadata, type TmdbKind } from "@mrstreamer/core/metadata/tmdb";
 import { indexCatalogue, kindOf, type IndexedCatalogue } from "@mrstreamer/core/ondemand/catalogue";
+import { finish } from "@mrstreamer/core/steps";
 import {
   collectionRows,
   collections,
@@ -44,6 +46,14 @@ const edges = vi.hoisted(() => ({
   services: [] as ServiceTitles[],
   /** When the metadata store says each title's metadata, or the services without an id, expires. */
   expiry: null as ((kind: string, id?: string) => number) | null,
+  /** TMDB's name of a title in a language, as the metadata store has it at a time. */
+  named: null as ((id: string, language: string, at: number) => string | null) | null,
+  /** TMDB's names of a title in every language, as the metadata store has them at a time. */
+  aliases: null as ((id: string, at: number) => string[]) | null,
+  /** Core's own metadata store, answering for names in place of what is said here. */
+  store: null as ReturnType<typeof import("@mrstreamer/core/metadata/store").metadataStore> | null,
+  /** How often what the metadata store knows changed, told or not. */
+  revision: 0,
   /** The owner's notices of what the metadata store learned. */
   notify: null as ((change: { content: boolean }) => void) | null,
   /** What viewing says was watched lately, and who listens. */
@@ -117,6 +127,10 @@ vi.mock("../src/viewing.ts", async () => {
     useViewing: () => useSyncExternalStore(subscribe, () => edges.viewing),
   };
 });
+
+vi.mock("../src/secrets.ts", () => ({
+  keychainSecrets: { read: async () => null, write: async () => undefined },
+}));
 
 vi.mock("expo-router", () => ({ router: { push: () => undefined } }));
 
@@ -303,10 +317,19 @@ vi.mock("@mrstreamer/core/metadata/store", () => ({
 
     return {
       get: (kind: string, id: string) => edges.known?.(kind, id) ?? null,
-      name: () => null,
+      name: (kind: TmdbKind, id: string, language: string, at = Date.now()) => {
+        if (edges.store) return edges.store.name(kind, id, language, at);
+        const name = edges.named?.(id, language, at);
+
+        return name ? { name, original: null } : null;
+      },
+      revision: () => edges.store?.revision() ?? edges.revision,
+      close: async () => undefined,
+      flush: async () => undefined,
       services: () => edges.services,
       expiresAt: (kind: string, id?: string) => edges.expiry?.(kind, id) ?? Infinity,
-      searchAliases: () => [],
+      searchAliases: (kind: TmdbKind, id: string, at = Date.now()) =>
+        edges.store?.searchAliases(kind, id, at) ?? edges.aliases?.(id, at) ?? [],
       want: () => undefined,
       status: () => null,
     };
@@ -420,6 +443,8 @@ const fileless = () => ({
 describe("the collections Movies, Series, Home and details show", () => {
   type Owner = typeof import("../src/titles.ts");
 
+  type KeptSearches = import("../src/titles.ts").KeptSearches;
+
   let titles: Owner;
 
   /** The app's owner as a launch starts it, with no subscriptions yet. */
@@ -438,6 +463,10 @@ describe("the collections Movies, Series, Home and details show", () => {
     edges.roster.clear();
     edges.sources.clear();
     edges.known = null;
+    edges.named = null;
+    edges.aliases = null;
+    edges.store = null;
+    edges.revision = 0;
     edges.services = [];
     edges.expiry = null;
     edges.viewing = null;
@@ -516,6 +545,205 @@ describe("the collections Movies, Series, Home and details show", () => {
         expect(madeOf(view[kind], kind, view.index)).toBe(true);
       }
     }
+  });
+
+  describe("a search going on from the one before it", () => {
+    /** A title TMDB alone calls Zanzibar, first of the lists so a search passes it at once. */
+    let hidden: { readonly id: string; readonly tmdbId: string };
+    let index: IndexedCatalogue;
+    /** The titles whose names a search read. */
+    let looked: Set<string>;
+    let kept: KeptSearches;
+
+    beforeEach(async () => {
+      subscribe("a");
+      await until(() => titles.titlesWorkedOut(), "the lists");
+      index = indexed()!;
+      const first = kindOf(index, "movie").titles.find((title) => title.tmdbId && !title.adult)!;
+      hidden = { id: first.id, tmdbId: first.tmdbId! };
+      looked = new Set();
+      kept = new Map();
+    });
+
+    /** Whether TMDB says Zanzibar now, and in which language. */
+    const name = (says: (language: string, at: number) => boolean) => {
+      edges.named = (id, language, at) => {
+        looked.add(id);
+
+        return id === hidden.tmdbId && says(language, at) ? "Zanzibar" : null;
+      };
+    };
+
+    const search = (query: string) => {
+      looked.clear();
+      const page = finish(titles.searchTitlesSteps(index, "movie", query, 20, kept));
+
+      return page.titles.map((title) => title.id);
+    };
+
+    it("looks only through the last one's matches while the names stand", () => {
+      name(() => true);
+      expect(search("zanz")).toEqual([hidden.id]);
+      expect(looked.size).toBeGreaterThan(1000);
+      expect(search("zanzi")).toEqual([hidden.id]);
+      expect([...looked]).toEqual([hidden.tmdbId]);
+    });
+
+    it("searches every title once a name came that the screen isn't told of yet", () => {
+      let known = false;
+      name(() => known);
+      expect(search("zanz")).toEqual([]);
+      known = true;
+      edges.revision++;
+      expect(search("zanzi")).toEqual([hidden.id]);
+    });
+
+    it("keeps nothing of a search a name came during, which had passed its title", () => {
+      let known = false;
+      name(() => known);
+      const steps = titles.searchTitlesSteps(index, "movie", "zanz", 20, kept);
+
+      while (!looked.has(hidden.tmdbId)) steps.next();
+      known = true;
+      edges.revision++;
+      expect(finish(steps).titles).toEqual([]);
+      expect(search("zanzi")).toEqual([hidden.id]);
+    });
+
+    it("keeps nothing of a search stopped partway", () => {
+      name(() => true);
+      search("za");
+      const before = kept.get("movie");
+      const stopped = titles.searchTitlesSteps(index, "movie", "else", 20, kept);
+
+      for (let slice = 0; slice < 5; slice++) expect(stopped.next().done).toBe(false);
+      expect(kept.get("movie")).toBe(before);
+      expect(search("zanz")).toEqual([hidden.id]);
+    });
+
+    it("keeps nothing of a search stopped while it names what it found", () => {
+      let read = 0;
+
+      edges.named = () => {
+        read++;
+
+        return "Zanzibar";
+      };
+
+      search("zanz");
+      const before = kept.get("movie");
+      const every = before!.matches.at.length;
+      read = 0;
+      const stopped = titles.searchTitlesSteps(index, "movie", "zanzi", 200, kept);
+
+      // Each match is read once to search it, and those that show once more to name them.
+      while (read <= every) expect(stopped.next().done).toBe(false);
+      expect(kept.get("movie")).toBe(before);
+      expect(finish(stopped).titles).toHaveLength(200);
+      expect(kept.get("movie")?.matches.query).toBe("zanzi");
+    });
+
+    it("searches every title in another language, before its lists are ready", async () => {
+      const prefs = await import("../src/media-preferences.ts");
+      prefs.updateMediaPreferences("titleLanguage", "en");
+      name((language) => language === "nl");
+      expect(search("zanz")).toEqual([]);
+      prefs.updateMediaPreferences("titleLanguage", "nl");
+      expect(search("zanzi")).toEqual([hidden.id]);
+    });
+
+    it("searches every title once the clock is set back to before a name grew too old", () => {
+      const expires = Date.now() + 60_000;
+      name(() => Date.now() < expires);
+      shift = 120_000;
+      expect(search("zanz")).toEqual([]);
+      shift = 0;
+      expect(search("zanzi")).toEqual([hidden.id]);
+    });
+
+    it.each(["name", "names in other languages"])(
+      "finds a title whose %s grew too old during a search, before the clock was set back",
+      (which) => {
+        // Far enough in that the search pauses both before and after it.
+        const listed = kindOf(index, "movie").titles.filter(
+          ({ tmdbId, adult }) => tmdbId && !adult,
+        );
+
+        const middle = listed[listed.length >> 1]!;
+        const expires = Date.now() + 60_000;
+
+        const says = (id: string, at: number) => {
+          looked.add(id);
+
+          return id === middle.tmdbId && at < expires;
+        };
+
+        if (which === "name") edges.named = (id, _, at) => (says(id, at) ? "Zanzibar" : null);
+        else edges.aliases = (id, at) => (says(id, at) ? ["Zanzibar"] : []);
+        const steps = titles.searchTitlesSteps(index, "movie", "zanz", 20, kept);
+
+        while (looked.size === 0) steps.next();
+        expect(looked).not.toContain(middle.tmdbId);
+        // Past its age as the search reaches it, then back to later than the search began.
+        shift = 120_000;
+
+        while (!looked.has(middle.tmdbId!)) steps.next();
+        shift = 30_000;
+        expect(steps.next().done).toBe(false);
+        finish(steps);
+        expect(search("zanzi")).toEqual([middle.id]);
+      },
+    );
+
+    it.each([
+      ["once it is too old", TMDB_EXPIRE_MS + 90_000],
+      ["with the clock set back to before it was", TMDB_REFRESH_MS + 90_000],
+    ])("finds a title whose name TMDB gave again unchanged, %s", async (_, renewed) => {
+      const { metadataStore } = await vi.importActual<
+        typeof import("@mrstreamer/core/metadata/store")
+      >("@mrstreamer/core/metadata/store");
+
+      const store = metadataStore({
+        read: async () => null,
+        write: async () => undefined,
+        client: {
+          ...tmdb({ key: "test" }),
+          details: async () => ({ ...tmdbOf(0)("movie", "1"), name: "Zanzibar", original: null }),
+          services: async () => {
+            throw new TmdbError({ kind: "missing" });
+          },
+        },
+        region: "NL",
+        onChange: () => undefined,
+      });
+
+      const ask = async () => {
+        store.want([{ kind: "movie", tmdbId: hidden.tmdbId, addedAt: 0 }], "en");
+        await vi.waitFor(() => expect(store.status().fetching).toBe(false));
+      };
+
+      edges.store = store;
+      await ask();
+      expect(search("zanz")).toEqual([hidden.id]);
+      // Too old, so a search doesn't find it and keeps nothing of it.
+      shift = TMDB_EXPIRE_MS + 60_000;
+      expect(search("zanz")).toEqual([]);
+      shift = renewed;
+      await ask();
+      shift = TMDB_EXPIRE_MS + 120_000;
+      expect(search("zanzi")).toEqual([hidden.id]);
+      await store.close();
+    });
+
+    it("searches every title once another TMDB key starts the names over", async () => {
+      let known = false;
+      name(() => known);
+      await titles.saveTmdbKey("first");
+      expect(search("zanz")).toEqual([]);
+      await titles.saveTmdbKey("second");
+      known = true;
+      expect(search("zanzi")).toEqual([hidden.id]);
+    });
   });
 
   const subscribe = (...ids: string[]) => list(ids.map((id) => [id, catalogue]));

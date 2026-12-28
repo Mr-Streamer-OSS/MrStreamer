@@ -382,8 +382,81 @@ describe("warmed metadata aliases", () => {
     expect(store.get("movie", "1")).toBeNull();
     expect(store.name("movie", "1", "en")).toBeNull();
     expect(store.searchAliases("movie", "1")).toEqual([]);
+    // Judged at an earlier time, as a search judges every name at the time it began.
+    expect(store.name("movie", "1", "en", now - 1)?.name).toBe("Translated");
+    expect(store.searchAliases("movie", "1", now - 1)).toEqual(["Translated", "Original"]);
+    expect(store.searchAliases("movie", "1", now)).toEqual([]);
     now -= DAY;
     expect(store.searchAliases("movie", "1")).toEqual(["Translated", "Original"]);
+  });
+
+  it("counts each answer as it arrives, before it tells, and one that changes nothing", async () => {
+    vi.useFakeTimers();
+    let told = 0;
+    let now = 1000 * DAY;
+
+    /** The names the store has, and the revision it has them at. */
+    const known = () => [
+      store.revision(),
+      ...["1", "2", "3"].flatMap((id) => store.searchAliases("movie", id)),
+    ];
+
+    const store: ReturnType<typeof metadataStore> = metadataStore({
+      read: async () => ({
+        version: 1,
+        entries: { "movie:3": { at: now, names: { en: "Saved" } } },
+      }),
+      write: async () => {},
+      client: {
+        ...tmdb({ key: "test" }),
+        details: async (_kind, id) => {
+          await new Promise((done) => setTimeout(done, Number(id) * 1000));
+
+          return {
+            name: `Film ${id}`,
+            original: null,
+            genres: [],
+            language: "en",
+            popularity: 0,
+            rating: 0,
+            votes: 0,
+            collection: null,
+            backdrop: null,
+          };
+        },
+        services: async () => {
+          throw new TmdbError({ kind: "missing" });
+        },
+      },
+      region: "NL",
+      now: () => now,
+      onChange: ({ content }) => {
+        if (content) told++;
+      },
+    });
+
+    expect(known()).toEqual([0]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(known()).toEqual([1, "Saved"]);
+    expect(told).toBe(1);
+
+    // Each answer takes as many seconds as its id says; the last keeps the run going.
+    store.want(["1", "2", "9"].map((tmdbId) => ({ kind: "movie", tmdbId, addedAt: 0 })));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(known()).toEqual([2, "Film 1", "Saved"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(known()).toEqual([3, "Film 1", "Film 2", "Saved"]);
+    // By the store's own clock no time passed, so it told nobody of either yet.
+    expect(told).toBe(1);
+    await finish(store);
+    expect(told).toBe(2);
+
+    // Asked again before they grow too old, and answered the same: renewed, but nothing to tell.
+    now += 151 * DAY;
+    store.want([{ kind: "movie", tmdbId: "1", addedAt: 0 }]);
+    await finish(store);
+    expect(known()).toEqual([5, "Film 1", "Film 2", "Saved"]);
+    expect(told).toBe(2);
   });
 
   it("removes aliases when a refreshed title becomes missing", async () => {
