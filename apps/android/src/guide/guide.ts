@@ -802,6 +802,12 @@ export function createGuide(
         entry.part = part;
       }
     },
+    /** Forgets a subscription's channels, as those of a login it no longer has: not its saved guide. */
+    clearPart(key: string) {
+      parts.delete(key);
+      delete entries.get(key)?.part;
+      withdrawChannels(key);
+    },
     /**
      * The external guides, in the order channels read them after their subscription's own, and
      * guide ids by `Channel.key`. Every read handed out before is withdrawn and screens told, so

@@ -6,22 +6,14 @@ import { nativeCredentials } from "../platform/credentials.ts";
 import { safeFetch, USER_AGENT } from "../platform/fetch.ts";
 import { inTasks } from "../platform/tasks.ts";
 import { xtreamProvider } from "@mrstreamer/core/xtream";
-import {
-  nextProviderRedirect,
-  providerFetch,
-  type GuideRequest,
-  type LiveCatalogue,
-} from "@mrstreamer/core/provider";
+import { nextProviderRedirect, providerFetch, type GuideRequest } from "@mrstreamer/core/provider";
 import { m3uReader } from "@mrstreamer/core/playlist/m3u";
-import { normalizeSteps } from "@mrstreamer/core/catalogue/normalize";
-import { liveChannelSteps } from "@mrstreamer/core/catalogue/variants";
-import { adultIn } from "@mrstreamer/core/adult";
-import type { Steps } from "@mrstreamer/core/steps";
 import { playlistReader } from "../connect/playlist.ts";
 import type { CatalogueReader } from "../connect/sources.ts";
-import { guide, origins, type GuideChannel, type Part } from "./guide.ts";
+import { guide, origins } from "./guide.ts";
 import { GuideFault } from "@mrstreamer/mobile/guide/native";
 import { guides } from "./guide-sources.ts";
+import { listedSteps, partSteps } from "./part.ts";
 import { playlistSecrets, playlistUncertain } from "./secrets.ts";
 
 async function playlistGuide(link: string, signal?: AbortSignal): Promise<GuideRequest> {
@@ -74,29 +66,6 @@ async function playlistGuide(link: string, signal?: AbortSignal): Promise<GuideR
   return { kind: "request", url, from: link, headers: { "User-Agent": USER_AGENT } };
 }
 
-/** Canonical channels and trusted ids use the same normalization as the mobile catalogue. */
-export function* partSteps(subscriptionId: string, catalogue: LiveCatalogue): Steps<Part> {
-  const adult = new Set(
-    catalogue.channels.filter(adultIn(catalogue.categories)).map((each) => each.id),
-  );
-
-  const { streams } = yield* normalizeSteps(catalogue);
-  const normalized = yield* liveChannelSteps(streams);
-  const byId = new Map<string, GuideChannel>();
-  const guideIds = new Map<string, readonly string[]>();
-
-  for (const channel of normalized.channels) {
-    if (channel.variants.some((v) => adult.has(v.id))) continue;
-    const row = { id: channel.id, key: `${subscriptionId}:${channel.id}`, title: channel.title };
-    byId.set(channel.id, row);
-
-    for (const variant of channel.variants) byId.set(variant.id, row);
-    guideIds.set(channel.id, normalized.guideIds.get(channel.id) ?? []);
-  }
-
-  return { subscriptionId, byId, guideIds };
-}
-
 export const catalogueFailures = store<ReadonlySet<string>>(new Set());
 export let retryGuideChannels = () => {};
 
@@ -126,6 +95,8 @@ export function startGuide(): Promise<void> {
     const pending = new Map<string, AbortController>();
     const managed = new Set(initial);
     const observed = new Map<string, unknown>();
+    /** The login each subscription's channels were read with. */
+    const logins = new Map<string, string>();
 
     const sync = () => {
       const snapshot = sources.state.get();
@@ -139,6 +110,7 @@ export function startGuide(): Promise<void> {
           pending.delete(id);
           managed.delete(id);
           observed.delete(id);
+          logins.delete(id);
           origins.delete(id);
           void guide.forget(id);
           void guides.erase(id).catch(() => {
@@ -160,6 +132,11 @@ export function startGuide(): Promise<void> {
           if (!wanted()) return;
 
           if (!authority) throw new GuideFault("login");
+
+          const login = JSON.stringify(authority);
+
+          if (logins.has(source.id) && logins.get(source.id) !== login) guide.clearPart(source.id);
+          logins.set(source.id, login);
 
           let reader: CatalogueReader;
 
@@ -188,8 +165,23 @@ export function startGuide(): Promise<void> {
           }
 
           await guide.attach(source.id);
-          const catalogue = await reader.liveCatalogue(controller.signal);
-          const part = await inTasks(partSteps(source.id, catalogue), wanted);
+
+          // The list on its way comes with the state that shows it.
+          if (source.channels.kind === "loading") return;
+
+          const read = async () => {
+            const catalogue = await reader.liveCatalogue(controller.signal);
+            const list = await inTasks(listedSteps(catalogue), wanted);
+
+            return list && inTasks(partSteps(source.id, list), wanted);
+          };
+
+          const kept = await sources.part(source.channels);
+
+          if (!wanted()) return;
+
+          // A list that failed or came empty is asked for here once more.
+          const part = kept?.byId.size ? kept : await read();
 
           if (part && wanted()) {
             guide.setPart(part);

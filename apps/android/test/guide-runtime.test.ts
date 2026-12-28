@@ -4,7 +4,7 @@ const fixture = vi.hoisted(() => {
   const catalogue = vi.fn();
   const setPart = vi.fn();
   const foreground = { callback: (_state: string) => {} };
-  const source = { id: "xtream:fixture", channels: { kind: "ready", rows: [] } };
+  const source = { id: "xtream:fixture", channels: { kind: "failed" } };
 
   return { catalogue, setPart, foreground, source };
 });
@@ -23,6 +23,7 @@ vi.mock("../src/bootstrap/sources.ts", () => ({
       get: () => ({ kind: "ready", sources: [fixture.source] }),
       subscribe: () => () => {},
     },
+    part: () => undefined,
   },
 }));
 

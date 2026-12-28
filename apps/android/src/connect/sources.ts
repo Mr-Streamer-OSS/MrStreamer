@@ -3,9 +3,7 @@ import type { Json } from "@mrstreamer/contracts/json";
 import type { Decode, FileRead } from "@mrstreamer/contracts/persisted-file";
 import { appError, AppFailure, type AppError } from "@mrstreamer/contracts/errors";
 import type { LoginInput } from "@mrstreamer/contracts/ipc";
-import { adultIn } from "@mrstreamer/core/adult";
 import type { PlaylistCatalogue, PlaylistStream } from "@mrstreamer/core/playlist/catalogue";
-import { normalizeSteps } from "@mrstreamer/core/catalogue/normalize";
 import type { LiveCatalogue, Provider } from "@mrstreamer/core/provider";
 import { sha256Hex } from "@mrstreamer/core/sha256";
 import {
@@ -15,6 +13,8 @@ import {
   type ParsedLogin,
 } from "@mrstreamer/core/xtream";
 import { signIns } from "@mrstreamer/mobile/accounts/sign-ins";
+import type { Part } from "../guide/guide.ts";
+import { listedSteps, partSteps, type Listed } from "../guide/part.ts";
 import type { Authority, Credentials } from "../platform/credentials.ts";
 import { store, type Store } from "../platform/store.ts";
 import { inTasks } from "../platform/tasks.ts";
@@ -160,23 +160,10 @@ function savedOf(authority: Authority): SavedSource {
 }
 
 /**
- * Channels to show, worked out a few slices per task so taps and Back go on (null once `wanted`
- * fails). Adults' are left out until a setting can show them: those the provider marks, and those
- * in a category named for adults, as the iOS app reads them (apps/ios/src/library.ts).
+ * Channels to show. Adults' are left out until a setting can show them: those the provider marks,
+ * and those in a category named for adults, as the iOS app reads them (apps/ios/src/library.ts).
  */
-async function rowsOf(
-  sourceId: string,
-  catalogue: LiveCatalogue,
-  wanted: () => boolean,
-): Promise<readonly ChannelRow[] | null> {
-  const adult = new Set(
-    catalogue.channels.filter(adultIn(catalogue.categories)).map((each) => each.id),
-  );
-
-  const normalized = await inTasks(normalizeSteps(catalogue), wanted);
-
-  if (!normalized) return null;
-  const { categories, streams } = normalized;
+function rowsOf(sourceId: string, { categories, streams, adult }: Listed): readonly ChannelRow[] {
   const names = new Map(categories.map((category) => [category.id, category.name]));
 
   return streams
@@ -210,7 +197,19 @@ export interface PlaylistSources {
   playlist(id: string): LoadedPlaylist | null;
 }
 
-export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & PlaylistSources {
+/** What the guide asks of the sources, and no screen does. */
+export interface GuideSources {
+  /**
+   * The guide's channels of the list `channels` shows, worked out once it and every other source's
+   * show, or from the first time anything asks here: null when another read of the source ended
+   * that first, undefined for channels that aren't listed or whose working out failed.
+   */
+  part(channels: Channels): Promise<Part | null> | undefined;
+}
+
+export function sourcesOwner(
+  platform: SourcesPlatform,
+): SourcesOwner & PlaylistSources & GuideSources {
   const state = store<Sources>({ kind: "restoring" });
   /** Settles once the initial restore() finishes (ready or failed), so connect() waits for it. */
   let settledInitial!: () => void;
@@ -228,6 +227,10 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & Playlist
 
   const authorities = new WeakMap<CatalogueReader, Authority>();
   const playlists = new WeakMap<CatalogueReader, LoadedPlaylist>();
+  /** By the very channels a source shows, so none outlives its list or answers for another. */
+  const parts = new WeakMap<Channels, Promise<Part | null>>();
+  /** Whether the guide has asked for its channels, which it then waits for. */
+  const guideOpen = store(false);
 
   function readerOf(authority: Authority): CatalogueReader & Partial<OnDemandReader> {
     const options = { userAgent: platform.userAgent, fetch: platform.fetch };
@@ -256,6 +259,25 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & Playlist
   }
 
   /**
+   * Resolves once no source's list is on its way, which working out the guide's channels would hold
+   * up, or once the guide is open or `wanted` fails.
+   */
+  const listsFirst = (wanted: () => boolean) =>
+    new Promise<void>((resolve) => {
+      const check = () => {
+        const waits = listed().some(({ channels }) => channels.kind === "loading");
+
+        if (waits && !guideOpen.get() && wanted()) return;
+
+        for (const stop of stops) stop();
+        resolve();
+      };
+
+      const stops = [state.subscribe(check), guideOpen.subscribe(check)];
+      check();
+    });
+
+  /**
    * Lists `id`'s channels, checking its login first unless connect() just did, and dropping the
    * answer of any read begun before.
    */
@@ -272,17 +294,25 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & Playlist
         const playlist = await reader.playlist?.(signal);
         const catalogue = playlist ?? (await reader.liveCatalogue(signal));
 
-        return { playlist, rows: await rowsOf(id, catalogue, stands) };
+        // Worked out a few slices per task so taps and Back go on.
+        return { playlist, list: await inTasks(listedSteps(catalogue), stands) };
       })
       .then(
-        ({ playlist, rows }) => {
-          if (!rows || !stands()) return;
+        ({ playlist, list }) => {
+          if (!list || !stands()) return;
           const authority = authorities.get(reader);
 
           // Together with the rows: a row never plays an address of another list.
           if (playlist && authority?.kind === "m3u")
             playlists.set(reader, { link: authority.link, streams: playlist.streams });
-          setChannels(id, { kind: "ready", rows });
+          const channels: Channels = { kind: "ready", rows: rowsOf(id, list) };
+
+          // Its first task runs once these rows show.
+          const part = listsFirst(stands).then(() => inTasks(partSteps(id, list), stands));
+          parts.set(channels, part);
+          // One that failed isn't kept, so asking again can help.
+          part.catch(() => parts.delete(channels));
+          setChannels(id, channels);
         },
         (cause: unknown) => {
           if (stands()) {
@@ -388,6 +418,12 @@ export function sourcesOwner(platform: SourcesPlatform): SourcesOwner & Playlist
       const reader = readers.current(id);
 
       return (reader && playlists.get(reader)) ?? null;
+    },
+
+    part(channels) {
+      guideOpen.set(true);
+
+      return parts.get(channels);
     },
 
     async restore() {
