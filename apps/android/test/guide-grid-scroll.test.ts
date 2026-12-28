@@ -205,13 +205,14 @@ it("shows rows that were unmounted at once as they come back, without reading th
 });
 
 it("keeps the rows out of view seen last, not read last, up to 1536 programmes", async () => {
-  // 16 rows of 96 are kept, two screens.
+  // 16 rows of 96 are kept, two screens, the one just left among them.
   answer = day(96);
-
-  for (const first of [0, 20, 40, 0, 60]) await scroll(first);
-
-  // The screen just left counts among them.
-  for (const first of [0, 60]) expect(await scroll(first)).toEqual(NOTHING);
+  await scroll(0);
+  await scroll(20);
+  expect(await scroll(0)).toEqual(NOTHING);
+  await scroll(40);
+  // Read before the rows from 20, but seen since.
+  expect(await scroll(0)).toEqual(NOTHING);
   expect(await scroll(20)).toEqual({ blank: rows(20), asked: rows(20) });
 });
 
