@@ -85,7 +85,7 @@ vi.mock("../src/player/instance.ts", async () => {
 
 import { resumeEntry, startViewing, viewing } from "../src/home/index.ts";
 import type { Continuing } from "../src/home/model.ts";
-import { libraryIntents, libraryViewing } from "../src/library/intents.ts";
+import { libraryIntents } from "../src/library/intents.ts";
 import { startPlayEntries } from "../src/play-entry/runtime.ts";
 import { player } from "../src/player/instance.ts";
 
@@ -101,6 +101,10 @@ function provider() {
     second: "mp4",
     /** Every series lists the first one's second episode file. */
     sameFile: false,
+    /** The series no longer listed. */
+    gone: undefined as string | undefined,
+    /** The first two series are versions of one title. */
+    oneTitle: false,
   };
 
   /** Runs while the provider works out the details of `id`. */
@@ -149,7 +153,17 @@ function provider() {
       return [{ stream_id: 9, name: "Movie", container_extension: lists.movie }];
 
     if (action === "get_series")
-      return ["1", "2", "3"].map((id) => ({ series_id: id, name: `Series ${id}` }));
+      return ["1", "2", "3"].flatMap((id) =>
+        id === lists.gone
+          ? []
+          : [
+              {
+                series_id: id,
+                name: `Series ${id}`,
+                tmdb: lists.oneTitle && id !== "3" ? "7" : "",
+              },
+            ],
+      );
 
     return action.includes("categories") ? [] : { user_info: { auth: 1, status: "Active" } };
   };
@@ -508,22 +522,12 @@ it("asks the other series played once the one on no longer lists what plays", as
   expect(await savedAs()).toMatchObject([{ id: "1-2", seriesId: "1" }]);
 });
 
-it("saves an episode picked in Library under its own series, though the one on lists it too", async () => {
-  from.lists.sameFile = true;
-  await playOn("Series 1");
-  const title = from.titled("series", "Series 2");
+/** Picks the shared episode in the Library's details of `name`, as its row does. */
+function pick(name: string) {
+  const title = from.titled("series", name);
+  const version = title.versions[0]!;
 
-  const media = {
-    kind: "episode",
-    sourceId: "source",
-    titleKey: title.key,
-    titleId: title.id,
-    version: title.versions[0]!,
-    episodeId: "1-2",
-  } as const;
-
-  libraryViewing.state.get()!.play(media, { season: 1, number: 2 });
-  await libraryIntents.state.get().play!(
+  return libraryIntents.state.get().play!(
     {
       kind: "title",
       sourceId: "source",
@@ -532,10 +536,188 @@ it("saves an episode picked in Library under its own series, though the one on l
       container: "mp4",
       title: "Two",
     },
-    media,
+    {
+      kind: "episode",
+      sourceId: "source",
+      titleKey: title.key,
+      titleId: title.id,
+      version,
+      episodeId: "1-2",
+    },
   );
+}
+
+/** Presses `text` in the alert Play refused a tap with. */
+function answerAlert(text: string) {
+  const buttons: { text: string; onPress?: () => void }[] = scenario.alert.mock.lastCall![2];
+  buttons.find((button) => button.text === text)!.onPress!();
+}
+
+it("saves an episode picked in Library under its own series, though the one on lists it too", async () => {
+  from.lists.sameFile = true;
+  await playOn("Series 1");
+  await pick("Series 2");
   expect(from.asked).toEqual(["get_series_info 2"]);
   expect(await savedAs()).toMatchObject([{ id: "1-2", seriesId: "2" }]);
+});
+
+it.each([
+  ["that very file is on", true],
+  ["Next then plays it", false],
+])(
+  "keeps an episode under the series on when resuming it for another is refused, as %s, until Try again plays it",
+  async (_, isOn) => {
+    from.lists.sameFile = true;
+    await viewing.recordProgress(
+      {
+        kind: "episode",
+        subscriptionId: "source",
+        seriesId: "2",
+        id: "1-2",
+        season: 1,
+        episode: 2,
+      },
+      100,
+      1800,
+      1,
+    );
+    await playOn("Series 1");
+
+    if (isOn) await playNext();
+    const other = tile(from.titled("series", "Series 2"));
+    from.lists.gone = "2";
+    await from.model.refresh();
+    await resumeEntry(other);
+    await expect.poll(() => scenario.alert.mock.calls.length).toBe(1);
+    expect(scenario.alert.mock.lastCall![0]).toBe("File unavailable");
+
+    if (!isOn) await playNext();
+    expect(player.state.get()).toMatchObject({ intent: { id: "1-2" } });
+    // The record keeps one position for a file, under the series that saved it last.
+    playFiveMinutes();
+    await expect
+      .poll(() => continued())
+      .toMatchObject([{ title: { id: "1-2", seriesId: "1" }, position: 300 }]);
+
+    from.lists.gone = undefined;
+    await from.model.refresh();
+    const before = scenario.push.mock.calls.length;
+    answerAlert("Try again");
+    expect(await opened(before + 1)).toMatchObject({ intent: { id: "1-2", resumeAt: 95_000 } });
+    playFiveMinutes();
+    await expect
+      .poll(() => continued())
+      .toMatchObject([{ title: { id: "1-2", seriesId: "2" }, position: 300 }]);
+  },
+);
+
+it.each([
+  ["Try again", "Couldn't load details."],
+  ["Play from beginning", "Couldn't read viewing history"],
+])(
+  "keeps the series on while an episode picked in Library is refused, and %s names the picked one",
+  async (button, reason) => {
+    from.lists.sameFile = true;
+    await playOn("Series 1");
+    const history = vi.spyOn(viewing, "progress");
+
+    if (button === "Try again")
+      from.during.details = () => {
+        throw new Error("Offline");
+      };
+    else history.mockRejectedValueOnce(new Error("disk"));
+
+    try {
+      await pick("Series 2");
+      expect(scenario.alert.mock.lastCall![0]).toBe(reason);
+      expect(await savedAs()).toMatchObject([{ id: "1-1", seriesId: "1" }]);
+      from.during.details = () => {};
+
+      answerAlert(button);
+      await opened(2);
+      playFiveMinutes();
+      await expect
+        .poll(() => continued()?.map(({ title }) => title))
+        .toMatchObject([
+          { id: "1-2", seriesId: "2" },
+          { id: "1-1", seriesId: "1" },
+        ]);
+    } finally {
+      history.mockRestore();
+    }
+  },
+);
+
+it("saves Next under the series on when it starts before an episode picked in Library does", async () => {
+  from.lists.sameFile = true;
+  await playOn("Series 1");
+  let answer = () => {};
+
+  from.during.details = () =>
+    new Promise<void>((done) => {
+      answer = done;
+    });
+
+  const picked = pick("Series 2");
+  await expect.poll(() => from.asked).toEqual(["get_series_info 2"]);
+  player.media.playNext();
+  answer();
+  await picked;
+  expect(scenario.push).toHaveBeenCalledTimes(1);
+  expect(await savedAs()).toMatchObject([{ id: "1-2", seriesId: "1" }]);
+});
+
+it("saves nothing under another series once the lists drop the one on", async () => {
+  from.lists.sameFile = true;
+  await playOn("Series 1", "Series 2");
+  from.lists.gone = "2";
+  await from.model.refresh();
+  const saved = vi.spyOn(viewing, "recordProgress");
+
+  try {
+    await playNext();
+    expect(player.state.get()).toMatchObject({ intent: { id: "1-2" } });
+    // Series 1 would have been asked before this answers.
+    await from.model.details(from.titled("series", "Series 3"));
+    expect(from.asked).toEqual(["get_series_info 3"]);
+    playFiveMinutes();
+    expect(saved).not.toHaveBeenCalled();
+  } finally {
+    saved.mockRestore();
+  }
+});
+
+it("asks each version of a series that played for an episode none of their opened details name", async () => {
+  from.lists.oneTitle = true;
+  await from.model.refresh();
+
+  const title = from.model
+    .made("series")
+    .list("all")
+    .find((each) => each.versions.length === 2)!;
+
+  for (const id of ["1", "2"]) {
+    const before = scenario.push.mock.calls.length;
+    const version = title.versions.find((each) => each.id === id)!;
+    await resumeEntry({ ...tile(title), version });
+    expect(await opened(before + 1)).toMatchObject({ intent: { id: `${id}-1` } });
+  }
+
+  await player.stop();
+  from.asked.length = 0;
+  player.play({
+    kind: "title",
+    sourceId: "source",
+    media: "episode",
+    id: "1-2",
+    container: "mkv",
+    title: "Two",
+  });
+  await expect
+    .poll(() => from.asked.toSorted())
+    .toEqual(["get_series_info 1", "get_series_info 2"]);
+  await from.model.details({ ...title, ...title.versions.find((each) => each.id === "1")! });
+  expect(await savedAs()).toMatchObject([{ id: "1-2", seriesId: "1" }]);
 });
 
 it("knows an episode Watch plays again after a stop, whatever series was on before", async () => {

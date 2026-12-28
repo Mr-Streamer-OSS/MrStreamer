@@ -45,6 +45,7 @@ async function setup() {
 
   const intents = intentRegistry();
   const open = vi.fn();
+  const starts = vi.fn();
   const refused = vi.fn();
   const listeners = new Set<() => void>();
 
@@ -70,6 +71,7 @@ async function setup() {
     intents,
     player,
     library: () => model,
+    starts,
     open,
     refused,
     progress,
@@ -110,6 +112,7 @@ async function setup() {
     player,
     intents,
     open,
+    starts,
     refused,
     stop,
     title,
@@ -187,9 +190,14 @@ it("plays from details its caller just read once they name the file, and Try aga
 
     expect(f.refused).toHaveBeenCalledTimes(3);
     expect(f.open).not.toHaveBeenCalled();
+    expect(f.starts).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
     f.refused.mock.lastCall![1]();
     await vi.waitFor(() => expect(f.open).toHaveBeenCalledTimes(1));
+    expect(f.starts).toHaveBeenCalledExactlyOnceWith(
+      f.media,
+      expect.objectContaining({ season: 1, number: 1 }),
+    );
     expect(read).toHaveBeenCalledTimes(1);
 
     await f.intents.state.get().play?.(f.intent, f.media, details);
@@ -412,6 +420,7 @@ it.each(["source", "cleanup", "newer"] as const)(
           intents: f.intents,
           player: f.player,
           library: () => f.model,
+          starts: f.starts,
           open: f.open,
           refused: f.refused,
           progress: async () => [],

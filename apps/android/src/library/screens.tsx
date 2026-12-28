@@ -827,7 +827,6 @@ function SeriesAction({
       icon="play-arrow"
       onPress={() => {
         const media = mediaOf(title, episode, titleId);
-        viewing?.play(media, episode);
         play(
           {
             kind: "title",
@@ -858,7 +857,6 @@ function MovieActions({
   const { play, download } = useStore(libraryIntents.state);
 
   const media = mediaOf(title, undefined, titleId);
-  const viewing = useViewingPresentation();
   const saved = useDownloadPresentation(media);
 
   const playButton =
@@ -867,7 +865,6 @@ function MovieActions({
         label={t("Play")}
         icon="play-arrow"
         onPress={() => {
-          viewing?.play(media);
           play(
             {
               kind: "title",
@@ -967,7 +964,6 @@ function EpisodeRow({
   const playing =
     play && container
       ? () => {
-          viewing?.play(media(), episode);
           play(
             {
               kind: "title",

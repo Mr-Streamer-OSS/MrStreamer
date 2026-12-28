@@ -1011,6 +1011,7 @@ describe("Android Home TMDB movie recommendations", () => {
     const refused = vi.fn();
 
     const stop = startEntries({
+      starts: () => {},
       intents,
       player,
       library: () => model,

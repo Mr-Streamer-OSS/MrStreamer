@@ -1,5 +1,5 @@
 import { playSource, providerRequired } from "../preview/session.ts";
-import type { Title } from "@mrstreamer/contracts/ondemand";
+import type { Episode, Title } from "@mrstreamer/contracts/ondemand";
 import type { TitleProgress } from "@mrstreamer/contracts/viewing";
 import { resumePoint } from "@mrstreamer/core/viewing/continue";
 import type { DetailState, LibraryModel } from "../library/model.ts";
@@ -14,6 +14,8 @@ export function startEntries(options: {
   intents: ReturnType<typeof intentRegistry>;
   player: PlayerOwner;
   library(): LibraryModel;
+  /** Names the title about to start, once nothing refuses it: a tap alone says nothing yet. */
+  starts(media: MediaIdentity, episode?: { season: number; number: number }): void;
   open(intent: PlayIntent): void;
   refused(reason: "details" | "file" | "history", retry: () => void, beginning?: () => void): void;
   progress(title: Title): Promise<readonly TitleProgress[]>;
@@ -53,6 +55,7 @@ export function startEntries(options: {
     authority = undefined;
     let admitted = intent;
     let playingAttempt: string | null = null;
+    let episode: Episode | undefined;
     let failure: "details" | "file" | "history" = "file";
 
     try {
@@ -91,17 +94,16 @@ export function startEntries(options: {
 
         failure = "file";
 
+        if (intent.media === "episode" && details.value?.kind === "series")
+          episode = details.value.seasons
+            .flatMap((s) => s.episodes)
+            .find((e) => e.id === intent.id || e.versions?.some((v) => v.id === intent.id));
+
         const exact =
           intent.media === "movie"
             ? version.id === intent.id &&
               (version.container?.trim() || details.containers.get(intent.id))
-            : details.value?.kind === "series" &&
-              details.value.seasons.some((s) =>
-                s.episodes.some(
-                  (e) => e.id === intent.id || e.versions?.some((v) => v.id === intent.id),
-                ),
-              ) &&
-              details.containers.get(intent.id);
+            : episode && details.containers.get(intent.id);
 
         if (exact !== intent.container) throw new Error("File unavailable");
         failure = "history";
@@ -175,6 +177,7 @@ export function startEntries(options: {
         nextAuthority = undefined;
       }
 
+      if (intent.kind === "title" && media) options.starts(media, episode);
       options.player.play(admitted);
       playingAttempt = lastAttempt;
       authority = undefined;

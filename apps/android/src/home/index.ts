@@ -92,7 +92,7 @@ export function startViewing(): () => void {
       }
     >();
 
-    /** What a tap last asked to play, by its `playKey`, until something starts. */
+    /** What Play admitted, by its `playKey`, until it starts. */
     let picked: string | undefined;
     /** What is on, as far as known: Next stays in its series. */
     let on: MediaIdentity | undefined;
@@ -370,7 +370,7 @@ export function startViewing(): () => void {
         observed = now.attempt;
         lastCheckpoint = 0;
         const before = on;
-        const tapped = picked;
+        const admitted = picked;
         on = undefined;
         picked = undefined;
 
@@ -383,10 +383,10 @@ export function startViewing(): () => void {
             known.set(key, { media, episode, since });
           };
 
-          // The series Next or a retry goes on in. A tap names its own.
+          // The series Next or a retry goes on in. What Play admitted names its own.
           const from =
             intent.media === "episode" &&
-            tapped !== key &&
+            admitted !== key &&
             before?.kind === "episode" &&
             before.sourceId === intent.sourceId
               ? before
@@ -436,11 +436,11 @@ export function startViewing(): () => void {
                 opened.episode,
               );
             else {
-              /** Names it by `media`'s series. False only when that is read and doesn't list it. */
+              /** Names it by `media`'s series. False only once that is read and doesn't list it. */
               const read = async (media: MediaIdentity) => {
                 const title = library().title("series", media.titleKey);
 
-                if (!title) return false;
+                if (!title) return true;
 
                 const details = await library().details({ ...title, ...media.version }, undefined, {
                   metadata: false,
@@ -466,14 +466,14 @@ export function startViewing(): () => void {
               };
 
               void (async () => {
-                // Others are asked only once the series it goes on in doesn't list it: a failed
-                // read of that one leaves it unnamed rather than under another.
+                // Others are asked only once the series it goes on in doesn't list it: one that
+                // is gone or can't be read leaves it unnamed rather than under another.
                 if (from && (await read(from))) return;
 
                 const candidates = new Map(
                   [...known.values()].flatMap(({ media }) =>
                     media.kind === "episode" && media.sourceId === intent.sourceId
-                      ? [[media.titleKey, media] as const]
+                      ? [[media.version.id, media] as const]
                       : [],
                   ),
                 );
@@ -564,17 +564,6 @@ export async function resumeEntry(entry: Continuing) {
       const container = details.containers.get(episode.id);
 
       if (!container) return "details" as const;
-      libraryViewing.state.get()?.play(
-        {
-          kind: "episode",
-          sourceId: version.subscriptionId,
-          titleKey: entry.title.key,
-          titleId: entry.title.id,
-          version,
-          episodeId: episode.id,
-        },
-        episode,
-      );
       play(
         {
           kind: "title",
@@ -612,7 +601,6 @@ export async function resumeEntry(entry: Continuing) {
       version,
     };
 
-    libraryViewing.state.get()?.play(media);
     play(
       {
         kind: "title",

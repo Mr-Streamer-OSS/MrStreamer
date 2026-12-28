@@ -141,6 +141,7 @@ export interface ViewingPresentationAdapter {
       }
     | undefined;
   notice(): ViewingNotice | null;
+  /** Names what is about to start. Only Play calls it, as it admits a tap, never the tap itself. */
   play(media: MediaIdentity, episode?: { season: number; number: number }): void;
 }
 
