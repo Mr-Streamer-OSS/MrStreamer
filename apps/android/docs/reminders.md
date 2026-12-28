@@ -40,8 +40,11 @@ recheck delivery and scheduling. The exact-alarm permission broadcast fires only
 on grant, not revocation. Foreground refresh also recovers directly from disk,
 even when the guide cannot answer. Revoked exact-alarm access keeps saved rows but suppresses alarms. Notification
 access being off keeps exact alarms armed; a due row remains undelivered. The next foreground reconciliation also checks providers and programme
-identity against available guide data. A failed guide read retains prior state;
-a known changed or missing programme will not notify. Provider removal removes
+identity against available guide data. Guides are asked in order, and
+the first that lists the channel decides: with another programme or none at that start, the reminder
+will not notify. A guide before it that is still loading, or couldn't be opened, read or replaced
+once expired, retains prior state, even when a later guide lists the channel; only a provider that
+says it has no guide is passed over. A channel no guide lists now retains prior state too. Provider removal removes
 its reminders when reconciliation completes. Receivers cannot fetch a fresh
 guide while JavaScript is stopped, so they use the last reconciled snapshot.
 

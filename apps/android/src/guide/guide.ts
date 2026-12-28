@@ -514,6 +514,16 @@ export function createGuide(
     return part && channel ? { part, channel } : null;
   };
 
+  /** The guide ids to read a channel by, a pass over every guide each: its mapped id, then its own. */
+  const passesOf = ({ part, channel }: NonNullable<ReturnType<typeof channelOf>>) => {
+    const own = part.guideIds.get(channel.id) ?? [];
+    const mapped = mappings.get(channel.key);
+
+    return (mapped ? [[mapped], own.filter((id) => id !== mapped)] : [own]).filter(
+      (ids) => ids.length > 0,
+    );
+  };
+
   /**
    * What to read a channel by, in order, from each guide with a usable generation: its mapped id,
    * then its own ids, or only `trying`.
@@ -523,8 +533,6 @@ export function createGuide(
 
     if (!found) return [];
     const { part, channel } = found;
-    const own = part.guideIds.get(channel.id) ?? [];
-    const mapped = mappings.get(channel.key);
 
     const guides = [part.subscriptionId, ...externals.keys()].flatMap((owner) => {
       const entry = entries.get(owner);
@@ -534,17 +542,9 @@ export function createGuide(
         : [];
     });
 
-    const passes = trying
-      ? [[trying]]
-      : mapped
-        ? [[mapped], own.filter((id) => id !== mapped)]
-        : [own];
-
-    return passes
-      .filter((ids) => ids.length > 0)
-      .flatMap((ids) =>
-        guides.map((read) => ({ ...read, part, ids, key: channel.key, start: -1, layout })),
-      );
+    return (trying ? [[trying]] : passesOf(found)).flatMap((ids) =>
+      guides.map((read) => ({ ...read, part, ids, key: channel.key, start: -1, layout })),
+    );
   };
 
   /** The first candidate whose guide has the channel, with its answer. */
@@ -1148,37 +1148,78 @@ export function createGuide(
     /**
      * The programme channel `key` (`Channel.key`) has starting exactly at `start`, from the
      * first guide with current programmes for it, as `listings` reads it: null where that guide
-     * lists nothing starting then, undefined where no guide answers for the channel now or one
-     * that stands couldn't be read, so nothing is known.
+     * lists nothing starting then. A guide before it that couldn't be read or isn't ready ends the
+     * search, as a later one never answers for it; only one its provider says it has none of, and
+     * that isn't opening or downloading again, is passed over. Throws `GuideFault` where that
+     * guide failed, and answers undefined where nothing is known yet: no guide lists the channel,
+     * one is still loading, or the read was aborted or withdrawn.
      */
     async programmeAt(
       key: string,
       start: number,
       options?: { readonly signal?: AbortSignal },
     ): Promise<Programme | null | undefined> {
-      let answered = false;
+      const found = channelOf(key);
 
-      for (const captured of candidates(key)) {
-        const answer = await query(
-          { ...captured, start },
-          "detail",
-          { from: 0, until: 0 },
-          options?.signal,
-        );
+      if (!found) return undefined;
 
-        // `ask` answers null for a read aborted, or withdrawn meanwhile.
-        if (!answer) return undefined;
+      for (const ids of passesOf(found))
+        for (const owner of [found.part.subscriptionId, ...externals.keys()]) {
+          if (options?.signal?.aborted) return undefined;
+          const entry = entries.get(owner);
+          const standing = entry && stands(owner, entry) ? entry : null;
+          const generation = standing?.generation ?? null;
 
-        answered = true;
+          if (!standing || !generation || !usable(generation)) {
+            const { availability, activity, error } = status(owner);
 
-        if (answer.guideId) {
-          token({ ...captured, start, on: localDay(start).from });
+            if (error) throw new GuideFault(error);
 
-          return answer.rows[0] ?? null;
+            // While it opens or downloads again, its provider's last answer may no longer hold.
+            if (
+              standing &&
+              !standing.activating &&
+              !generation &&
+              availability === "none" &&
+              activity === "idle"
+            )
+              continue;
+
+            return undefined;
+          }
+
+          const captured: Token = {
+            owner,
+            entry: standing,
+            generation,
+            part: found.part,
+            ids,
+            key: found.channel.key,
+            start,
+            layout,
+          };
+
+          const answer = await query(
+            captured,
+            "detail",
+            { from: 0, until: 0 },
+            options?.signal,
+          ).catch((cause) => {
+            if (options?.signal?.aborted) return null;
+            throw cause instanceof GuideFault ? cause : new GuideFault("reply");
+          });
+
+          // `ask` answers null for a read aborted, or withdrawn meanwhile.
+          if (options?.signal?.aborted || !answer) return undefined;
+
+          if (answer.guideId) {
+            token({ ...captured, on: localDay(start).from });
+
+            return answer.rows[0] ?? null;
+          }
         }
-      }
 
-      return answered ? null : undefined;
+      return undefined;
     },
   };
 

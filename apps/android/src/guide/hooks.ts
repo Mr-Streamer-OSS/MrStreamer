@@ -170,7 +170,8 @@ export function useSchedule(key: string, day: Day) {
 
 /**
  * The programme channel `key` has at `start`, by its `detail` token while the token stands, else
- * by its identity. `value` stays while it is read again; null once no guide has it.
+ * by its identity. `value` stays while it is read again; null once the guide that lists the channel
+ * has nothing then. `failed` where nothing is known: a guide couldn't be read, or none lists it.
  */
 export function useProgramme(key: string, start: number, detail?: string) {
   const revision = useListingRevision();

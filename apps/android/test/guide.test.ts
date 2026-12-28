@@ -368,10 +368,15 @@ describe("Android guide public service", () => {
   });
 });
 
-it("distinguishes an authoritative missing programme from an unknown channel", async () => {
+it("tells a programme its channel's guide dropped from a channel no guide lists", async () => {
   const { owner, control, key } = await setup();
-  control.query = async () => ({ kind: "ok", value: { guideId: null, rows: [], more: false } });
+  control.query = async () => ({
+    kind: "ok",
+    value: { guideId: "news.tv", rows: [], more: false },
+  });
   expect(await owner.programmeAt(key, programme.start)).toBeNull();
+  control.query = async () => ({ kind: "ok", value: { guideId: null, rows: [], more: false } });
+  expect(await owner.programmeAt(key, programme.start)).toBeUndefined();
   expect(await owner.programmeAt("missing", programme.start)).toBeUndefined();
 });
 
@@ -399,4 +404,203 @@ it("keeps other channel listings and marks a failed preview", async () => {
   expect(listings.has(key)).toBe(false);
   expect(listings.get(second.key)?.now?.title).toBe("News");
   expect(await owner.preview(key, "news.tv")).toBe("failed");
+});
+
+describe("the programme at a start, past guides that don't answer", () => {
+  const nothing = { kind: "ok", value: { guideId: null, rows: [], more: false } } as const;
+
+  const failing = async () =>
+    ({ kind: "request", url: "https://fixture.test/guide", headers: {} }) as const;
+
+  const origin = (liveGuideRequest: GuideOrigin["provider"]["liveGuideRequest"]): GuideOrigin => ({
+    revision: 1,
+    login: [],
+    provider: { ...(liveGuideRequest && { liveGuideRequest }) },
+  });
+
+  /**
+   * The subscription's guide and external guide `backup`, both on disk, the channel's own id listed
+   * without the programme by `lists` alone. Downloads fail.
+   */
+  function guides(lists: "own" | "backup") {
+    const { native, control } = guideFixture();
+    const sources = new Map<string, GuideOrigin>();
+
+    const owner = createGuide(
+      () => native,
+      () => at,
+      (id) => sources.get(id),
+    );
+
+    const until = { own: at + 86400_000, backup: at + 86400_000 };
+
+    const saved = (id: string, name: keyof typeof until) =>
+      control.activations.set(id, {
+        lease: name,
+        generation: { id: `db-${name}`, fetchedAt: at - 60_000, until: until[name] },
+      });
+
+    native.query = async (lease, _generation, _job, ids) => {
+      const reading = control.activations.get("backup")?.lease === lease ? "backup" : "own";
+
+      return reading === lists && ids.includes("news.tv")
+        ? { kind: "ok", value: { guideId: "news.tv", rows: [], more: false } }
+        : nothing;
+    };
+
+    return {
+      owner,
+      native,
+      sources,
+      until,
+      /** Opens both guides, and settles what `downloading` download. */
+      async open(
+        mapped: ReadonlyMap<string, string> = new Map(),
+        downloading: readonly string[] = ["p", "backup"],
+      ) {
+        saved("p", "own");
+        saved("backup", "backup");
+        owner.setPart({
+          subscriptionId: "p",
+          byId: new Map([["1", { id: "1", key: "p:1", title: "News" }]]),
+          guideIds: new Map([["1", ["news.tv"]]]),
+        });
+        owner.configure(new Map([["backup", sources.get("backup")]]), mapped);
+
+        for (const id of ["p", "backup"]) {
+          await owner.attach(id);
+
+          if (downloading.includes(id)) await owner.refresh(id);
+        }
+      },
+    };
+  }
+
+  it("throws where the first guide couldn't be opened, though a later one lists the channel", async () => {
+    const { owner, native, sources, open } = guides("backup");
+    sources.set("p", origin(failing)).set("backup", origin(failing));
+    const attach = native.attach;
+    native.attach = async (id, revision) => {
+      if (id === "p") throw new Error("private native path");
+
+      return attach(id, revision);
+    };
+
+    await open();
+    await expect(owner.programmeAt("p:1", programme.start)).rejects.toMatchObject({
+      problem: "unavailable",
+    });
+  });
+
+  it("throws where the first guide expired and couldn't be downloaded, and knows nothing while it downloads", async () => {
+    const { owner, sources, until, open } = guides("backup");
+    let download = failing;
+    sources
+      .set(
+        "p",
+        origin(() => download()),
+      )
+      .set("backup", origin(failing));
+    until.own = at - 1;
+    await open();
+    await expect(owner.programmeAt("p:1", programme.start)).rejects.toMatchObject({
+      problem: "unavailable",
+    });
+
+    let answer = () => {};
+
+    download = async () => {
+      await new Promise<void>((resolve) => (answer = resolve));
+
+      return failing();
+    };
+
+    const downloading = owner.refresh("p");
+    expect(await owner.programmeAt("p:1", programme.start)).toBeUndefined();
+    answer();
+    await downloading;
+  });
+
+  it("knows nothing before the first guide opens, or once its login is replaced", async () => {
+    const { owner, sources, open } = guides("backup");
+    sources.set("backup", origin(failing));
+    await open();
+    expect(await owner.programmeAt("p:1", programme.start)).toBeUndefined();
+
+    const replaced = guides("own");
+    replaced.sources.set("p", origin(failing)).set("backup", origin(failing));
+    await replaced.open(new Map(), []);
+    expect(await replaced.owner.programmeAt("p:1", programme.start)).toBeNull();
+    replaced.sources.set("p", origin(failing));
+    expect(await replaced.owner.programmeAt("p:1", programme.start)).toBeUndefined();
+  });
+
+  it("passes over a subscription whose provider has no guide", async () => {
+    const { owner, sources, open } = guides("backup");
+    sources
+      .set(
+        "p",
+        origin(async () => ({ kind: "none" })),
+      )
+      .set("backup", origin(failing));
+    await open();
+    expect(owner.status("p")).toMatchObject({ availability: "none", error: null });
+    expect(await owner.programmeAt("p:1", programme.start)).toBeNull();
+  });
+
+  it("knows nothing while a guide its provider had none of downloads or opens again", async () => {
+    const { owner, native, sources, open } = guides("backup");
+    const none = async () => ({ kind: "none" }) as const;
+    let download: () => ReturnType<typeof none> = none;
+    sources
+      .set(
+        "p",
+        origin(() => download()),
+      )
+      .set("backup", origin(failing));
+    await open();
+    expect(await owner.programmeAt("p:1", programme.start)).toBeNull();
+
+    let answer = () => {};
+
+    download = async () => {
+      await new Promise<void>((resolve) => (answer = resolve));
+
+      return none();
+    };
+
+    const downloading = owner.refresh("p");
+    expect(owner.status("p")).toMatchObject({ availability: "none", activity: "loading" });
+    expect(await owner.programmeAt("p:1", programme.start)).toBeUndefined();
+    answer();
+    await downloading;
+    expect(await owner.programmeAt("p:1", programme.start)).toBeNull();
+
+    const attach = native.attach;
+    let opened = () => {};
+
+    native.attach = async (id, revision) => {
+      await new Promise<void>((resolve) => (opened = resolve));
+
+      return attach(id, revision);
+    };
+
+    sources.set("p", origin(failing));
+    const opening = owner.attach("p");
+    expect(owner.status("p")).toMatchObject({ availability: "none", activity: "idle" });
+    expect(await owner.programmeAt("p:1", programme.start)).toBeUndefined();
+    opened();
+    await opening;
+    await owner.refresh("p");
+  });
+
+  it("stops at a failed guide before reading a mapped channel by its own ids", async () => {
+    const { owner, sources, until, open } = guides("own");
+    sources.set("p", origin(failing)).set("backup", origin(failing));
+    until.backup = at - 1;
+    await open(new Map([["p:1", "mapped.tv"]]));
+    await expect(owner.programmeAt("p:1", programme.start)).rejects.toMatchObject({
+      problem: "unavailable",
+    });
+  });
 });
