@@ -1,14 +1,20 @@
 import { Window } from "happy-dom";
-import { act, createElement as h, useImperativeHandle, type ReactNode } from "react";
+import { act, createElement as h, useImperativeHandle, useState, type ReactNode } from "react";
 import { vi } from "vitest";
 
 const ui = vi.hoisted(() => ({
   scroll: (_offset: number) => {},
   scrollToOffset: vi.fn(),
+  /** Mounts the list's rows from `first` up to `end` alone, as a native list does those near. */
+  mountRows: (_first: number, _end: number) => {},
+  /** Tells the list that its rows from `first` up to `end` are those in view. */
+  viewRows: (_first: number, _end: number) => {},
   focused: true,
   /** What the guide says; `setAwake` tells React too. */
   awake: true,
   setAwake: (_awake: boolean) => {},
+  /** The guide's listing revision, which React hears nothing of. */
+  revision: 0,
   accessibilityFocus: vi.fn(),
   params: {
     query: "news",
@@ -219,10 +225,12 @@ vi.mock("react-native", () => ({
     onViewableItemsChanged,
     ref,
     onScroll,
+    keyExtractor,
   }: {
     ref?: React.Ref<{ scrollToOffset: typeof ui.scrollToOffset }>;
     onScroll?: (e: { nativeEvent: { contentOffset: { y: number } } }) => void;
-    data: unknown[];
+    data: { readonly key: string }[];
+    keyExtractor?: (item: { readonly key: string }) => string;
     renderItem: (p: { item: unknown; index: number }) => ReactNode;
     ListEmptyComponent?: ReactNode;
     ListHeaderComponent?: ReactNode;
@@ -231,6 +239,10 @@ vi.mock("react-native", () => ({
   }) => {
     useImperativeHandle(ref, () => ({ scrollToOffset: ui.scrollToOffset }));
     ui.scroll = (y) => onScroll?.({ nativeEvent: { contentOffset: { y } } });
+    const [[first, end], setMounted] = useState([0, Infinity]);
+    ui.mountRows = (from, to) => setMounted([from, to]);
+    ui.viewRows = (from, to) =>
+      onViewableItemsChanged?.({ viewableItems: data.slice(from, to).map((item) => ({ item })) });
 
     // Native viewability can report more than the contract permits. The screen must bound it.
     return h(
@@ -248,7 +260,11 @@ vi.mock("react-native", () => ({
         "Show visible",
       ),
       data.length
-        ? data.map((item, index) => h("div", { key: index }, renderItem({ item, index })))
+        ? data.slice(first, end).map((item, n) => {
+            const key = keyExtractor?.(item) ?? String(first + n);
+
+            return h("div", { key, "data-row": key }, renderItem({ item, index: first + n }));
+          })
         : ListEmptyComponent,
       ListFooterComponent,
     );
@@ -301,8 +317,11 @@ vi.mock("../src/guide/runtime.ts", async () => {
         ]),
       channel: (key: string) => ({ key, title: `Channel ${key.split(":").at(-1)}` }),
       awake: { get: () => ui.awake },
+      listingRevision: { get: () => ui.revision },
       withdrawals: { subscribe: () => () => {} },
       withdrawn: () => 0,
+      renew() {},
+      programmeStatus: () => ui.status,
       status: () => ui.status,
       schedule: ui.schedule,
       search: ui.search,

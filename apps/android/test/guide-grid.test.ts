@@ -87,6 +87,26 @@ it.each(["first page", "second page", "failure"] as const)(
   },
 );
 
+it("shows nothing of a read a change to the guide overtook before a render follows it", async () => {
+  const held = Promise.withResolvers<{ programmes: []; cursor: null }>();
+  ui.schedule.mockReset().mockReturnValue(held.promise);
+  const screen = await mount(h(GuideGrid));
+
+  try {
+    expect(ui.schedule).toHaveBeenCalled();
+    const before = screen.container.textContent;
+    await act(async () => {
+      ui.revision++;
+      // As the guide answers a read whose guide was replaced.
+      held.resolve({ programmes: [], cursor: null });
+    });
+    expect(screen.container.textContent).toBe(before);
+  } finally {
+    ui.revision = 0;
+    await screen.close();
+  }
+});
+
 it("keeps the local time window when changing day across DST, and Now resets it", async () => {
   setLanguage({ locale: "en-US", formats: "nl-NL" });
   vi.stubEnv("TZ", "Europe/Brussels");
