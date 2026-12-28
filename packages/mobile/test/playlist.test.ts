@@ -40,6 +40,13 @@ const link = playlistLink("https://viewer:pass@lists.test/tv.m3u", {
   copy: () => copy,
 });
 
+/** The same link, for an app that has `open` drop what a caller gave up on. */
+const dropping = playlistLink("https://viewer:pass@lists.test/tv.m3u", {
+  userAgent: "test",
+  copy: () => copy,
+  dropAborted: true,
+});
+
 const failure = (kind: string, detail: string) => ({ error: { kind, detail } });
 
 const entry = (name: string) => `#EXTINF:-1,${name}\nhttp://cdn.test/${name}\n`;
@@ -98,22 +105,22 @@ describe("opening a playlist link", () => {
     );
   });
 
-  it("asks nothing for a caller that already gave up", async () => {
+  it("asks nothing for a caller that already gave up, told to drop it", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     onTestFinished(() => timeout.mockRestore());
     const send = vi.fn(async () => new Response("#EXTM3U"));
     const signal = AbortSignal.abort();
-    await expect(link.open(send, 1000, signal)).rejects.toBe(signal.reason);
+    await expect(dropping.open(send, 1000, signal)).rejects.toBe(signal.reason);
     expect(send).not.toHaveBeenCalled();
     expect(timeout).not.toHaveBeenCalled();
   });
 
   it.each([200, 403, 503])(
-    "takes a %i that comes after the caller gave up for no answer, and lets go of its body",
+    "takes a %i that comes after the caller gave up for no answer, told to drop it, and lets go of its body",
     async (status) => {
       const stop = new AbortController();
       const { stream, cancelled } = body([encode("late")]);
-      const refusal = vi.fn(link.refused);
+      const refusal = vi.fn(dropping.refused);
 
       const late = async () => {
         stop.abort();
@@ -121,11 +128,35 @@ describe("opening a playlist link", () => {
         return new Response(stream, { status });
       };
 
-      await expect(link.open(late, 1000, stop.signal, refusal)).rejects.toBe(stop.signal.reason);
+      await expect(dropping.open(late, 1000, stop.signal, refusal)).rejects.toBe(
+        stop.signal.reason,
+      );
       expect(refusal).not.toHaveBeenCalled();
       expect(cancelled).toHaveBeenCalledOnce();
     },
   );
+
+  it("gives an answer that comes after the caller gave up whole, unless told to drop it", async () => {
+    const stop = new AbortController();
+    const { stream, cancelled } = body([encode(`#EXTM3U\n${entry("Late")}`)]);
+    let asked: AbortSignal | null | undefined;
+
+    const late = async (init: RequestInit) => {
+      asked = init.signal;
+      stop.abort();
+
+      return new Response(stream);
+    };
+
+    const answer = await link.open(late, 1000, stop.signal);
+    expect(asked?.reason).toBe(stop.signal.reason);
+    expect((await link.entries(answer)).map((each) => each.name)).toEqual(["Late"]);
+    expect(cancelled).not.toHaveBeenCalled();
+    // One refused says so too.
+    await expect(
+      link.open(async () => new Response(null, { status: 403 }), 1000, stop.signal),
+    ).rejects.toMatchObject(failure("incomplete-login", "refused"));
+  });
 
   it("gives up once the time is over", async () => {
     const never = (init: RequestInit) =>

@@ -76,7 +76,16 @@ export async function readText(
 /** Reads the playlist at `link`. `copy` is asked at each failure, for the language of then. */
 export function playlistLink(
   link: string,
-  options: { readonly userAgent: string; readonly copy: () => PlaylistCopy },
+  options: {
+    readonly userAgent: string;
+    readonly copy: () => PlaylistCopy;
+    /**
+     * Whether `open` asks nothing for a caller that already gave up, and drops an answer that
+     * comes once it has. Without it the caller's signal only reaches the request, and an answer
+     * that comes anyway is given: its caller tells a late one itself.
+     */
+    readonly dropAborted?: boolean;
+  },
 ) {
   const server = new URL(link).origin;
 
@@ -107,8 +116,9 @@ export function playlistLink(
 
   /**
    * The body `send` gets, its network and HTTP failures typed. `refusal` says what an answer that
-   * the link is no longer served fails with, or null for an address other than the link's. An
-   * answer that comes once `signal` is aborted says nothing: only its body is let go of.
+   * the link is no longer served fails with, or null for an address other than the link's. With
+   * `dropAborted`, an answer that comes once `signal` is aborted says nothing: only its body is
+   * let go of.
    */
   async function open(
     send: (init: RequestInit) => Promise<Response>,
@@ -116,7 +126,7 @@ export function playlistLink(
     signal?: AbortSignal,
     refusal: (() => AppFailure) | null = refused,
   ): Promise<{ readonly body: Body; readonly size: number | null }> {
-    signal?.throwIfAborted();
+    if (options.dropAborted) signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(timeoutMs);
 
     const response = await typed(signal, () =>
@@ -126,7 +136,7 @@ export function playlistLink(
       }),
     );
 
-    if (signal?.aborted) {
+    if (options.dropAborted && signal?.aborted) {
       void response.body?.cancel().catch(() => {});
       throw signal.reason;
     }

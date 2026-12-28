@@ -79,7 +79,13 @@ export function playlistProvider(
   const guideLogin = playlistGuideLogin(account.link);
   const getGuide = providerFetch(options.fetch, guideLogin);
   const origin = new URL(account.link).origin;
-  const playlist = playlistLink(account.link, { userAgent: options.userAgent, copy });
+
+  const playlist = playlistLink(account.link, {
+    userAgent: options.userAgent,
+    copy,
+    dropAborted: true,
+  });
+
   let last: Read | null = null;
   /** How often the link was refused: so may be every live address read before the last time. */
   let refusals = 0;
