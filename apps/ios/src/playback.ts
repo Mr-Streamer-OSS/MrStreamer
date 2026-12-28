@@ -71,7 +71,7 @@ import { defined } from "@mrstreamer/core/defined";
 // something else, stopping, removing its subscription and a failure each let go of the stream,
 // so its local readers drain. Provider disconnect is unobservable, so a stream gives the provider
 // a second after the one before it. A channel after a stream that was open a while goes out at once
-// and, refused or not answered, tries once more after that second (`again`). A stream takes its
+// and, refused or not answered, tries once more a second later (`again`). A stream takes its
 // subscription's connection from downloads before it opens, with a lease of this process
 // (`onAdmission`), and gives it back only once its native and format readers actually closed; a
 // downloaded copy plays from the phone and takes none. Downloads deleting a copy waits for every
@@ -211,8 +211,12 @@ const lengthOf = (item: Playing, known: number | null): number =>
 export interface LiveStart {
   /** How far it used its playlist's loaded list. */
   list: ListUse;
-  /** How its attempt that went out early failed, which its one more try follows. */
-  early: "refused" | "unanswered" | null;
+  /**
+   * Whether its first attempt may go out early, before the provider's second is over: "next", then
+   * "out" once it did, until it plays or fails. How it failed, once its one more try follows. Null
+   * for a start that waits.
+   */
+  early: "next" | "out" | "refused" | "unanswered" | null;
   /**
    * Why its playlist gave no answer for that try, which then went to the loaded address: how the
    * start ends when that fails again.
@@ -459,12 +463,6 @@ interface Epoch {
   list: ListUse;
   early: LiveStart["early"];
   unread: LiveStart["unread"];
-  /**
-   * How long its next attempt waits after the stream before it (`Admission`): null for the
-   * provider's whole second, 0 not at all. Once an attempt went out early, when that second ends,
-   * until it plays or fails, and through the one more try a refusal gives it.
-   */
-  until: number | null;
   /**
    * Whether it began as a stream of its subscription ended that had played and was open
    * `SETTLED_MS`. Only then does it go out early, so changing channels fast asks the provider hardly more than waiting.
@@ -764,16 +762,11 @@ let endPictureInPicture: (() => void) | null = null;
  * How a stream takes its subscription's connection from downloads and gives it back; downloads.ts
  * registers it. `acquire` resolves once the download requests of that subscription ended and the
  * provider had its moment to free the connection, and rejects, so the stream fails, when one
- * didn't end. After another stream alone, `until` ends that moment sooner: 0 at once, or when an
- * earlier `acquire` said it ends; null doesn't. It answers when it ends, unless it has. The
- * same lease asked again joins; `release` of it, early or twice, is harmless.
+ * didn't end. After another stream alone, `soon` skips that moment; it answers whether some of it
+ * was left. The same lease asked again joins; `release` of it, early or twice, is harmless.
  */
 export interface Admission {
-  acquire(
-    subscriptionId: string,
-    lease: string,
-    until: number | null,
-  ): Promise<number | null | void>;
+  acquire(subscriptionId: string, lease: string, soon: boolean): Promise<boolean | void>;
   release(lease: string): void;
 }
 
@@ -807,8 +800,9 @@ function streamLength(): number {
 
 /** Abort this pre-reader wait only. Downloads still settles the real acquisition. */
 async function acquireBeforeLookup(resource: Resource, subscriptionId: string, epoch: Epoch) {
-  const { until } = epoch;
-  epoch.until = null;
+  const soon = epoch.early === "next";
+
+  if (soon) epoch.early = null;
 
   if (!admission) return;
   const lease = `${LEASES}-${resource.id}`;
@@ -824,9 +818,9 @@ async function acquireBeforeLookup(resource: Resource, subscriptionId: string, e
   });
 
   try {
-    const ends = await Promise.race([admission.acquire(subscriptionId, lease, until), cancelled]);
+    const early = await Promise.race([admission.acquire(subscriptionId, lease, soon), cancelled]);
 
-    if (until === 0) epoch.until = ends ?? null;
+    if (soon && early) epoch.early = "out";
   } finally {
     signal.removeEventListener("abort", abort);
   }
@@ -974,7 +968,7 @@ function fail(cause: PlaybackFailure): void {
   playingTime(epoch, false);
   clearWatchdog(epoch);
 
-  if (epoch.until !== null && streamed && sourceStands(owned)) return again(owned);
+  if (epoch.early === "out" && streamed && sourceStands(owned)) return again(owned);
 
   // The one more try of its first stream was refused as well.
   if (
@@ -986,7 +980,7 @@ function fail(cause: PlaybackFailure): void {
   )
     waits.set(signedIn, "unsure");
 
-  epoch.until = null;
+  if (epoch.early === "out") epoch.early = null;
   epoch.unread = null;
 
   if (choice.item.live && attended() && streamed)
@@ -1047,16 +1041,14 @@ function fail(cause: PlaybackFailure): void {
 
 /**
  * Tries a stream that went out early once more, as a start that waited would have, whatever its
- * failure says: a full connection is refused with any status, or not answered. A playlist is read
- * again for that try, where a failure would lead to it (`LiveStart`).
+ * failure says: a full connection is refused with any status, or not answered. The provider gets
+ * its whole second after it, as one it didn't refuse outright may have held the connection. A
+ * playlist is read again for that try, where a failure would lead to it (`LiveStart`).
  */
 function again(owned: NonNullable<typeof current>): void {
   const { choice, epoch } = owned;
   const { signedIn } = epoch;
   epoch.early = epoch.last?.kind === "native" ? "refused" : "unanswered";
-
-  // A request that got no answer may hold the connection: the provider gets its second after it.
-  if (epoch.early === "unanswered") epoch.until = null;
 
   if (signedIn) waits.set(signedIn, "always");
   release();
@@ -1079,7 +1071,7 @@ function again(owned: NonNullable<typeof current>): void {
 /** A start plays for the first time: nothing of how it went out early is left to settle. */
 function firstPlayed(epoch: Epoch) {
   const { signedIn } = epoch;
-  epoch.until = null;
+  epoch.early = null;
   epoch.unread = null;
 
   if (signedIn && epoch.follows && epoch.last === null && waits.get(signedIn) === "unsure")
@@ -1191,7 +1183,7 @@ function reconsiderWatchdog(mediaTime?: number): void {
   }
 
   // One that went out early is timed for its one more try, which no viewer has to wait for.
-  const early = epoch.until !== null;
+  const early = epoch.early === "out";
   const unanswered = early && resource.itemId === null;
 
   // The initial native paused sample still counts while the app shows Connecting.
@@ -1881,9 +1873,8 @@ async function start(choice: Choice, options: PlayOptions) {
     playingSince: null,
     playedMs: 0,
     list: rereads ? "failed" : "unused",
-    early: null,
+    early: early ? "next" : null,
     unread: null,
-    until: early ? 0 : null,
     follows,
   };
 

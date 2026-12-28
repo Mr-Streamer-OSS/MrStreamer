@@ -77,9 +77,11 @@ const provider = {
   dead: [] as string[],
   /**
    * How it refuses while the old connection counts: saying so, giving no answer at all, or a
-   * playlist whose stream never comes. Without an answer, the request counts until it closes.
+   * playlist whose stream never comes, which the player may give up itself after `gives` ms. Only
+   * a request it said no to doesn't count until it closes.
    */
   busy: "refuses" as "refuses" | "ignores" | "stalls",
+  gives: Infinity,
   /** How long it takes to answer at all, as one that starts a channel only when asked. */
   answers: 0,
   /** How it words a refusal, as the player tells it apart. */
@@ -91,7 +93,7 @@ const provider = {
 };
 
 let holds = false;
-let ignored = false;
+let counts = false;
 let port = nativePlayer();
 let account: typeof import("../src/account.ts");
 let owner: typeof import("../src/playback.ts");
@@ -108,16 +110,16 @@ function ask(url: string): boolean {
 
   if (refused) provider.refused++;
   else holds = true;
-  ignored = refused && provider.busy === "ignores";
+  counts = refused && provider.busy !== "refuses";
 
   return !refused;
 }
 
 /** The player's readers closed: the connection still counts for `lag`. */
 function letGo() {
-  if (!holds && !ignored) return;
+  if (!holds && !counts) return;
   holds = false;
-  ignored = false;
+  counts = false;
   provider.busyUntil = Date.now() + provider.lag;
 }
 
@@ -140,21 +142,24 @@ function player() {
     });
 
     // Its open stays pending until the provider answers, or it is closed.
-    if (ignored) return closed;
+    if (counts && provider.busy === "ignores") return closed;
 
     if (given && provider.answers > 0)
       await Promise.race([closed, new Promise((done) => setTimeout(done, provider.answers))]);
 
     if (gone) return;
 
-    setTimeout(() => {
-      if (made.identity().attemptId !== attemptId) return;
-      loaded = given;
+    setTimeout(
+      () => {
+        if (made.identity().attemptId !== attemptId) return;
+        loaded = given;
 
-      if (given) made.state(plays);
-      else if (provider.busy === "refuses")
-        made.failure({ kind: provider.refusal, evidence: null });
-    }, ANSWER);
+        if (given) made.state(plays);
+        else if (provider.busy === "refuses" || provider.gives < Infinity)
+          made.failure({ kind: provider.refusal, evidence: null });
+      },
+      given || provider.busy === "refuses" ? ANSWER : Math.min(provider.gives, 60_000),
+    );
   });
 
   setInterval(() => {
@@ -214,8 +219,7 @@ async function app(way: Way) {
   background.unknownClose = 0;
   background.launchedAt = Date.now() - 60_000;
   owner.onAdmission({
-    acquire: (id, lease, until) =>
-      transfers.acquirePlayback(id, lease, changing === "now" ? until : null),
+    acquire: (id, lease, soon) => transfers.acquirePlayback(id, lease, soon && changing === "now"),
     release: (lease) => void transfers.releasePlayback(lease),
   });
   anew(way);
@@ -228,7 +232,7 @@ function anew(way: Way) {
   changing = way;
   Object.assign(provider, { busyUntil: 0, refused: 0, asked: [], answers: 0 });
   holds = false;
-  ignored = false;
+  counts = false;
   signIn();
 }
 
@@ -337,6 +341,7 @@ beforeEach(() => {
     bansAt: Infinity,
     dead: [],
     busy: "refuses",
+    gives: Infinity,
     answers: 0,
     refusal: "unknown",
   });
@@ -382,6 +387,9 @@ const refusals = ({ asked }: { readonly asked: readonly string[] }) =>
 
 const SOON = ANSWER;
 const LATER = 1000 + ANSWER;
+
+/** Refused at once, then a second and an answer later. */
+const AGAIN = ANSWER + LATER;
 const two = { asked: ["two"], ended: "playing" };
 
 describe("a channel after another on a provider with one connection", () => {
@@ -393,12 +401,12 @@ describe("a channel after another on a provider with one connection", () => {
   });
 
   it.each([300, 900])(
-    "tries once more, no later than before, where it frees %i ms late",
+    "tries once more a second after its refusal, where it frees %i ms late",
     async (lag) => {
       provider.lag = lag;
       expect(await change(() => watch("two"))).toEqual({
         before: { ...two, ms: LATER },
-        now: { ...two, asked: ["two refused", "two"], ms: LATER },
+        now: { ...two, asked: ["two refused", "two"], ms: AGAIN },
       });
     },
   );
@@ -409,7 +417,7 @@ describe("a channel after another on a provider with one connection", () => {
       provider.lag = lag;
       expect(await change(() => watch("two"))).toEqual({
         before: { asked: ["two refused"], ended: "failed", ms: LATER },
-        now: { asked: ["two refused", "two refused"], ended: "failed", ms: LATER },
+        now: { asked: ["two refused", "two refused"], ended: "failed", ms: AGAIN },
       });
     },
   );
@@ -546,6 +554,17 @@ describe("a channel after another on a provider with one connection", () => {
         provider.asked = [];
         expect(await costs(() => watch(id))).toMatchObject({ asked: [id], ended: "playing" });
       }
+    },
+  );
+
+  it.each([300, 900, 2_000])(
+    "gives the second after a try that counted as a connection for %i ms",
+    async (gives) => {
+      Object.assign(provider, { lag: 900, busy: "stalls", gives });
+      expect(await change(() => watch("two"))).toEqual({
+        before: { ...two, ms: LATER },
+        now: { ...two, asked: ["two refused", "two"], ms: gives + LATER },
+      });
     },
   );
 
@@ -748,10 +767,10 @@ describe("a playlist's channel", () => {
     expect(now).toEqual({ asked: ["read", "key-1"], ended: "playing", ms: LATER });
   });
 
-  it("reads the playlist again as its one more try, once the provider's second passed", async () => {
+  it("reads the playlist again as its one more try, a second after its refusal", async () => {
     const { before, now } = await changeOnPlaylist(() => void (provider.lag = 300));
     expect(before.asked).toEqual(["key-1"]);
-    expect(now).toEqual({ asked: ["key-1 refused", "read", "key-1"], ended: "playing", ms: LATER });
+    expect(now).toEqual({ asked: ["key-1 refused", "read", "key-1"], ended: "playing", ms: AGAIN });
   });
 
   it.each([
@@ -769,7 +788,7 @@ describe("a playlist's channel", () => {
     expect(now).toEqual({
       asked: ["key-1 refused", "read", "key-1"],
       ended: "playing",
-      ms: LATER + more,
+      ms: AGAIN + more,
     });
   });
 
@@ -796,7 +815,7 @@ describe("a playlist's channel", () => {
       host = "busy";
     });
 
-    expect(now).toEqual({ asked: ["key-1 refused", "read", "key-1"], ended: "playing", ms: LATER });
+    expect(now).toEqual({ asked: ["key-1 refused", "read", "key-1"], ended: "playing", ms: AGAIN });
   });
 
   it.each([
@@ -858,7 +877,7 @@ describe("a film", () => {
     });
 
     expect(before).toEqual({ ...two, ms: LATER });
-    expect(now).toEqual({ ...two, asked, ms: lag ? LATER : SOON });
+    expect(now).toEqual({ ...two, asked, ms: lag ? AGAIN : SOON });
   });
 });
 

@@ -1773,8 +1773,9 @@ async function liveStreamOf(
   }
 
   if (start.list !== "read" && start.list !== "reread") {
+    const limit = start.list === "failed" && start.early ? AbortSignal.timeout(REREAD_MS) : null;
+
     start.list = start.list === "failed" ? "reread" : "read";
-    const limit = start.early ? AbortSignal.timeout(REREAD_MS) : null;
 
     try {
       showChannels(

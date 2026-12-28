@@ -28,8 +28,8 @@ import { native } from "./native-files.ts";
 //   being admitted until let go, durably. Arranging deals the listed authorizations' places out
 //   again in the order given.
 // - A stream's lease pauses its source's task, cancels it after five seconds, and is refused
-//   after five more; then the provider's second of grace passes, the part after another stream
-//   no longer than the lease asks. Memory only.
+//   after five more; then the provider's second of grace passes, but for a lease that asks to go
+//   soon, not after another stream. Memory only.
 // - The first foreground reconcile of a process installs the barrier; until it is finished, no
 //   new task is admitted.
 //
@@ -396,30 +396,25 @@ function authorized(
 const held = (sourceId: string) =>
   [...background.leases.values()].some((lease) => lease.sourceId === sourceId);
 
-/** When the second after `sourceId`'s last stream ends. */
-const streamGraceEnds = (sourceId: string) => (background.streamCloses.get(sourceId) ?? 0) + 1000;
-
 /**
- * When a request of `sourceId` may go out: a second after the last one of ours ended, where
- * `until` bounds only the part after a stream's.
+ * When a request of `sourceId` may go out: a second after the last one of ours ended, a stream's
+ * left out when `soon`.
  */
-function earliest(sourceId: string, until: number | null = null) {
-  return Math.max(
-    Math.max(background.closes.get(sourceId) ?? background.launchedAt, background.unknownClose) +
-      1000,
-    Math.min(streamGraceEnds(sourceId), until ?? Infinity),
+function earliest(sourceId: string, soon = false) {
+  return (
+    Math.max(
+      background.closes.get(sourceId) ?? background.launchedAt,
+      background.unknownClose,
+      soon ? 0 : (background.streamCloses.get(sourceId) ?? 0),
+    ) + 1000
   );
 }
 
-function granted(lease: string, sourceId: string) {
-  const ends = streamGraceEnds(sourceId);
-
-  return {
-    lease,
-    graceEnds: ends > Date.now() ? ends : null,
-    providerDisconnect: "unobservable",
-  };
-}
+const granted = (lease: string, sourceId: string) => ({
+  lease,
+  early: earliest(sourceId) > Date.now(),
+  providerDisconnect: "unobservable",
+});
 
 /** Launch recovery, run before anything else after `die`: every stray is cancelled and waited for. */
 function recover() {
@@ -1241,8 +1236,8 @@ export const nativeDownloads = {
     }
   },
 
-  async acquirePlayback(request: { sourceId: string; lease: string; until: number | null }) {
-    const { sourceId, lease, until } = request;
+  async acquirePlayback(request: { sourceId: string; lease: string; soon: boolean }) {
+    const { sourceId, lease, soon } = request;
 
     if (background.retired.has(lease)) throw refused("ERR_DOWNLOADS_OBSOLETE");
     const known = background.leases.get(lease);
@@ -1278,7 +1273,7 @@ export const nativeDownloads = {
     }
 
     while (background.strays.size > 0) await new Promise((done) => setTimeout(done, 5));
-    const begin = earliest(sourceId, until);
+    const begin = earliest(sourceId, soon);
 
     while (Date.now() < begin) {
       await new Promise((done) => setTimeout(done, begin - Date.now()));

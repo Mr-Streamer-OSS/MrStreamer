@@ -23,17 +23,17 @@ func sleep(_ value: TimeInterval) async { try? await Task.sleep(nanoseconds: UIn
 struct Hold {
   let lease: String
   let at: TimeInterval
-  let graceEnds: TimeInterval?
+  let early: Bool
 }
 
-func acquire(_ source: String, until: TimeInterval?) async -> Hold {
+func acquire(_ source: String, soon: Bool = false) async -> Hold {
   leases += 1
   let lease = "p-\(leases)"
   return await withCheckedContinuation { done in
-    owner.acquirePlayback(source: source, lease: lease, until: until) { result in
+    owner.acquirePlayback(source: source, lease: lease, soon: soon) { result in
       guard case .success(let answer) = result else { fatalError("refused: \(result)") }
       done.resume(
-        returning: Hold(lease: lease, at: now(), graceEnds: answer["graceEnds"] as? TimeInterval))
+        returning: Hold(lease: lease, at: now(), early: answer["early"] as! Bool))
     }
   }
 }
@@ -128,39 +128,36 @@ func run() async {
   let launched = now()
   owner.connect(foreground: false)
 
-  let first = await acquire("launch", until: 0)
+  let first = await acquire("launch", soon: true)
   check(first.at - launched >= 0.95, "waits its second after launch: \(seconds(first.at - launched))")
-  check(first.graceEnds == nil, "says no second is left after launch")
+  check(!first.early, "says none of it is left")
   await release(first)
 
-  var stream = await acquire("streams", until: nil)
+  var stream = await acquire("streams")
   var closed = await release(stream)
-  stream = await acquire("streams", until: nil)
+  stream = await acquire("streams")
   check(
     stream.at - closed.from >= 1,
     "waits the whole second when not asked sooner: \(seconds(stream.at - closed.from))")
-  check(stream.graceEnds == nil, "says none of it is left")
+  check(!stream.early, "says none of it is left after a stream")
   closed = await release(stream)
-  stream = await acquire("streams", until: 0)
+  stream = await acquire("streams", soon: true)
   check(
     stream.at - closed.from < 0.9,
     "goes out at once when asked to: \(seconds(stream.at - closed.from))")
-  let ends = stream.graceEnds ?? 0
-  check(ends >= closed.from + 1 && ends <= closed.to + 1, "says when the second ends")
-  await sleep(0.6)
-  let refused = await release(stream)
-  let again = await acquire("streams", until: ends)
-  check(again.at >= ends, "the next try waits for the rest of that second")
+  check(stream.early, "says some of the second was left")
+  closed = await release(stream)
+  stream = await acquire("streams")
   check(
-    again.at - refused.from < 1,
-    "and for none of its own: \(seconds(again.at - refused.from))")
-  await release(again)
+    stream.at - closed.from >= 1,
+    "the one after it waits its whole second: \(seconds(stream.at - closed.from))")
+  await release(stream)
 
   var film = await download("running", "large")
   await until("the transfer") { await seen("running").open }
   await sleep(0.3)
   var before = now()
-  var channel = await acquire("running", until: 0)
+  var channel = await acquire("running", soon: true)
   var provided = await seen("running")
   check(!provided.open, "a running transfer's request ended before the stream")
   check(channel.at - before >= 1, "and had its whole second: \(seconds(channel.at - before))")
@@ -174,26 +171,26 @@ func run() async {
   before = now()
   film = await download("finishing", "small")
   await complete(film)
-  channel = await acquire("finishing", until: 0)
+  channel = await acquire("finishing", soon: true)
   check(channel.at - before >= 1, "a finished transfer keeps its second: \(seconds(channel.at - before))")
   await release(channel)
 
   film = await download("other", "large")
   await until("the other transfer") { await seen("other").open }
-  stream = await acquire("beside", until: nil)
+  stream = await acquire("beside")
   closed = await release(stream)
-  channel = await acquire("beside", until: 0)
+  channel = await acquire("beside", soon: true)
   check(channel.at - closed.from < 0.9, "another subscription's transfer doesn't hold it")
   check(await seen("other").open, "nor stops for it")
   await release(channel)
   await complete(film)
   check(await whole(film, "large"), "and its copy is whole")
 
-  stream = await acquire("queued", until: nil)
+  stream = await acquire("queued")
   film = await download("queued", "small")
   for _ in 0..<5 {
     closed = await release(stream)
-    stream = await acquire("queued", until: 0)
+    stream = await acquire("queued", soon: true)
     await sleep(0.1)
   }
   provided = await seen("queued")
@@ -219,7 +216,7 @@ func afterStray() async {
   check(await seen("stray").open, "a request nothing accounts for goes on at launch")
   let before = now()
   owner.connect(foreground: false)
-  let stream = await acquire("stray", until: 0)
+  let stream = await acquire("stray", soon: true)
   let provided = await seen("stray")
   check(!provided.open, "it ended before the stream")
   check(stream.at - before >= 1, "and had its whole second: \(seconds(stream.at - before))")

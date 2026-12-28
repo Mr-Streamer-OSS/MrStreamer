@@ -170,8 +170,8 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
   private struct Lease {
     enum State { case acquiring, granted, refused }
     let source: String
-    /// The latest its stream waits after the stream before it, in uptime; nil for the whole grace.
-    let until: TimeInterval?
+    /// Its stream doesn't wait for the grace after the stream before it.
+    let soon: Bool
     var state: State
     var waiting: [Once<[String: Any]>]
   }
@@ -1164,13 +1164,11 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
    The same lease again joins; one released, or of another source, is refused. Process memory
    only: no file or Keychain write, so damaged download storage alone can't hold a stream back.
 
-   `until` shortens only the grace after `source`'s last stream: 0 doesn't wait for it, and an
-   earlier answer's `graceEnds` waits until then. A transfer's end, one no binding owned and
-   launch always keep their second. `graceEnds` is when that stream's second ends, in uptime,
-   while it hasn't as the lease is granted.
+   `soon` skips only the grace after `source`'s last stream. A transfer's end, one no binding owned
+   and launch always keep their second. `early` says whether some of that grace was left.
    */
   func acquirePlayback(
-    source: String, lease: String, until: TimeInterval?,
+    source: String, lease: String, soon: Bool,
     done: @escaping (Result<[String: Any], Refusal>) -> Void
   ) {
     queue.async {
@@ -1192,7 +1190,7 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
         }
       } else {
         self.leases[lease] = Lease(
-          source: source, until: until, state: .acquiring, waiting: [reply])
+          source: source, soon: soon, state: .acquiring, waiting: [reply])
       }
       self.giveWay(source, retry: true)
       self.session.getAllTasks { tasks in
@@ -1221,10 +1219,8 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
   private func held(_ source: String) -> Bool { leases.values.contains { $0.source == source } }
 
   private func grant(_ lease: String, _ source: String) -> [String: Any] {
-    let ends = streamGraceEnds(source)
-    return [
-      "lease": lease, "localDownloadRequestsClosed": true,
-      "graceEnds": ends > ProcessInfo.processInfo.systemUptime ? ends as Any : NSNull(),
+    [
+      "lease": lease, "localDownloadRequestsClosed": true, "early": remainingGrace(source) > 0,
       "providerDisconnect": "unobservable",
     ]
   }
@@ -1272,7 +1268,7 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
 
   private func afterGrace(_ lease: String) {
     guard let held = leases[lease] else { return }
-    queue.asyncAfter(deadline: .now() + remainingGrace(held.source, until: held.until)) {
+    queue.asyncAfter(deadline: .now() + remainingGrace(held.source, soon: held.soon)) {
       guard var granted = self.leases[lease], granted.state == .acquiring,
         !self.retiredLeases.contains(lease)
       else { return }
@@ -1284,20 +1280,16 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
     }
   }
 
-  /** When the grace after `source`'s last stream ends, in uptime. */
-  private func streamGraceEnds(_ source: String) -> TimeInterval {
-    (streamCloses[source]?.uptime ?? -.infinity) + Self.grace
-  }
-
   /**
-   Seconds until `source`'s next request may go out: its grace after its last local close, where
-   `until` bounds only the part after a stream's.
+   Seconds until `source`'s next request may go out: its grace after its last local close, a
+   stream's left out when `soon`.
    */
-  private func remainingGrace(_ source: String, until: TimeInterval? = nil) -> TimeInterval {
+  private func remainingGrace(_ source: String, soon: Bool = false) -> TimeInterval {
+    let stream = soon ? nil : streamCloses[source]
     let last = max(
-      (closes[source] ?? launched).uptime, unknownClose?.uptime ?? -.infinity)
-    let stream = min(streamGraceEnds(source), until ?? .infinity)
-    return max(0, max(last + Self.grace, stream) - ProcessInfo.processInfo.systemUptime)
+      (closes[source] ?? launched).uptime, unknownClose?.uptime ?? -.infinity,
+      stream?.uptime ?? -.infinity)
+    return max(0, last + Self.grace - ProcessInfo.processInfo.systemUptime)
   }
 
   private func whenEnded(
