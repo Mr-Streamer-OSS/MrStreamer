@@ -180,6 +180,7 @@ import SQLite3
     try xmlHeaders(owner, lease, base, now)
     try downloads(owner, lease, root, base, now)
     try batches(root, now)
+    try searches(root, now)
     let beforeResources = try Data(contentsOf: manifest)
     for scenario in ["parse-total", "parse-free", "parse-cancel", "normalize-total", "normalize-free", "finalize-total", "normalize-cancel", "finalize-cancel"] {
       var growths = 0
