@@ -2,6 +2,7 @@ import { Window, type HTMLElement } from "happy-dom";
 import { act, createElement, Profiler, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fixture } from "./library-fixture.ts";
+import type { SeriesFile } from "../src/downloads/series.ts";
 import type { DownloadRow } from "../src/downloads/state.ts";
 import { colors } from "../src/ui/theme.ts";
 
@@ -10,29 +11,29 @@ import { colors } from "../src/ui/theme.ts";
 
 const route = vi.hoisted(() => ({ params: {} as Record<string, string> }));
 
+/** The native ledger, as `Transfers.kt` keeps it: `beforeEach` gives each call its answer. */
 const native = vi.hoisted(() => ({
   rows: [] as import("../src/downloads/state.ts").DownloadRow[],
   free: 1e9,
-  command: vi.fn(async (_id: string, _action: string) => {}),
-  review: vi.fn(async (_files: string) => JSON.stringify({ token: "review" })),
+  snapshot: vi.fn<() => Promise<string>>(),
+  command: vi.fn<(id: string, action: string) => Promise<void>>(),
+  review: vi.fn<(files: string) => Promise<string>>(),
+  admit: vi.fn<(token: string, key: string, expected: string) => Promise<string>>(),
+  artwork: vi.fn<(id: string, address: string) => Promise<void>>(),
 }));
 
 vi.mock("expo", () => ({
-  requireNativeModule: () => {
-    const snapshot = async () => JSON.stringify({ rows: native.rows, free: native.free });
-
-    return {
-      restore: snapshot,
-      snapshot,
-      command: native.command,
-      review: native.review,
-      admit: async () => "replaced",
-      endReview: async () => {},
-      cacheArtwork: async () => {},
-      blockSource: async () => {},
-      filePath: async () => "",
-    };
-  },
+  requireNativeModule: () => ({
+    restore: native.snapshot,
+    snapshot: native.snapshot,
+    command: native.command,
+    review: native.review,
+    admit: native.admit,
+    endReview: async () => {},
+    cacheArtwork: native.artwork,
+    blockSource: async () => {},
+    filePath: async () => "",
+  }),
 }));
 
 vi.mock("expo-router", () => ({
@@ -106,6 +107,7 @@ vi.mock("react-native", async () => {
     View: view("div"),
     Text: view("span"),
     ScrollView: view("div"),
+    KeyboardAvoidingView: view("div"),
     Pressable: view("button"),
     Modal: (p: Props) => (p.visible ? h("dialog", { open: true }, p.children) : null),
     Image: () => null,
@@ -119,6 +121,7 @@ vi.mock("react-native", async () => {
 
 const { DetailsScreen } = await import("../src/library/screens.tsx");
 const { downloads } = await import("../src/downloads/runtime.ts");
+const { copyStatus, seriesFiles } = await import("../src/downloads/series.ts");
 const window = new Window();
 
 Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
@@ -133,8 +136,47 @@ let root: ReturnType<typeof createRoot> | undefined;
 let stop: (() => void) | undefined;
 
 beforeEach(() => {
+  const reviews = new Map<string, SeriesFile[]>();
+  const answer = () => ({ rows: native.rows, free: native.free });
+  native.rows = [];
+  native.snapshot.mockReset().mockImplementation(async () => JSON.stringify(answer()));
   native.command.mockReset().mockResolvedValue(undefined);
-  native.review.mockClear();
+
+  // A review saves the series order it is given on the copies already here.
+  native.review.mockReset().mockImplementation(async (json) => {
+    const files: SeriesFile[] = JSON.parse(json);
+    const token = `review ${reviews.size}`;
+    reviews.set(token, files);
+    native.rows = native.rows.map((row) => {
+      const order = files.find((file) => file.key === row.key)?.order;
+
+      return order ? { ...row, order: [...order] } : row;
+    });
+
+    return JSON.stringify({ token, snapshot: answer() });
+  });
+
+  // An admission goes by the ledger, and is skipped when that isn't what was agreed to.
+  native.admit.mockReset().mockImplementation(async (token, key, expected) => {
+    const file = reviews.get(token)!.find((entry) => entry.key === key)!;
+    const at = native.rows.findIndex((row) => row.key === key);
+    const status = copyStatus(native.rows[at]);
+
+    if (status !== expected || status === "held") return "skipped";
+    const queued = copy(file.mediaId, { ...file, order: [...file.order], state: "queued" });
+    native.rows = at < 0 ? [...native.rows, queued] : native.rows.with(at, queued);
+
+    return status === "none" ? "added" : status === "failed" ? "retried" : "replaced";
+  });
+
+  native.artwork.mockReset().mockImplementation(async (id, address) => {
+    native.rows = native.rows.map((row) =>
+      row.id === id ? { ...row, artwork: `file:${address}` } : row,
+    );
+  });
+
+  // Only the 1.5 second poll waits for `poll`; everything else goes on by itself.
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 });
 
 afterEach(() => {
@@ -143,7 +185,29 @@ afterEach(() => {
     stop?.();
   });
   window.document.body.innerHTML = "";
+  vi.useRealTimers();
 });
+
+/** Lets what native already answered reach the screen: its fake answers wait for nothing. */
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+async function poll() {
+  vi.advanceTimersByTime(1500);
+  await settle();
+}
+
+/** Lets a run's steps, each in its own task, go on until `check` passes. */
+async function until(check: () => void) {
+  for (const end = performance.now() + 3000; ;) {
+    await settle();
+
+    try {
+      return check();
+    } catch (cause) {
+      if (performance.now() > end) throw cause;
+    }
+  }
+}
 
 const copy = (mediaId: string, changes: Partial<DownloadRow>): DownloadRow => ({
   id: mediaId,
@@ -167,6 +231,10 @@ async function details(rows: DownloadRow[]) {
   const f = fixture();
   await f.model.refresh();
   const title = f.model.made("series").list("all")[0]!;
+  const { value, containers } = await f.model.details(title);
+
+  if (value?.kind !== "series") throw new Error("series");
+  const files = seriesFiles(value, title, containers, "Source", { kind: "series" });
   route.params = { kind: "series", title: title.key, season: "1" };
   const owner = downloads();
   let commits = 0;
@@ -189,6 +257,8 @@ async function details(rows: DownloadRow[]) {
   return {
     owner,
     shown,
+    /** The whole series' files: `first`, `second` and `special`. */
+    files,
     async tap(label: string) {
       const button = Array.from(shown.querySelectorAll("button")).find(
         (b) => b.getAttribute("aria-label") === `${label}, S1 E1, Episode 1`,
@@ -272,24 +342,149 @@ it("offers Try again on the episode whose change couldn't be saved, until it is"
   const { owner, shown, tap } = await details([copy("first", { bytes: 10 })]);
   native.command.mockRejectedValueOnce(new Error("write"));
   await tap("Pause");
-  await vi.waitFor(() => expect(shown.textContent).toContain("Couldn't save that change."));
+  await until(() => expect(shown.textContent).toContain("Couldn't save that change."));
   native.command.mockImplementationOnce(async () => {
     native.rows = [copy("first", { bytes: 10, state: "paused" })];
   });
   await tap("Try again");
-  await vi.waitFor(() => expect(shown.textContent).toContain("Paused"));
+  await until(() => expect(shown.textContent).toContain("Paused"));
   expect(shown.textContent).not.toContain("Couldn't save that change.");
   expect(owner.state.get().error).toBeNull();
 });
 
-it("replaces the copy as the ledger has it now, though nothing it shows changed since", async () => {
-  const missing = (order: string[]) =>
-    copy("first", { state: "failed", reason: "missing", seriesId: "10", order });
+const missing = (order: string[]) =>
+  copy("first", { state: "failed", reason: "missing", seriesId: "10", order });
 
-  const { redrawn, tap } = await details([missing(["first"])]);
-  // Native saves the order a Replace sends, so an older one would undo what a review added.
-  expect(await redrawn([missing(["first", "second"])])).toBe(false);
+it("replaces a copy with the series order a running bulk download just gave it", async () => {
+  const { files, owner, tap } = await details([missing(["first"])]);
+  const controller = owner.series();
+  const plan = await controller.plan(files);
+  const admission = Promise.withResolvers<string>();
+  native.admit.mockReturnValueOnce(admission.promise);
+  const run = controller.start(plan, false, () => null);
+  await until(() => expect(native.admit).toHaveBeenCalledOnce());
+
+  // Details still shows the row it read before the review, and native saves the order it is sent.
   await tap("Replace");
-  await vi.waitFor(() => expect(native.review).toHaveBeenCalledOnce());
-  expect(JSON.parse(native.review.mock.calls[0]![0])).toEqual([missing(["first", "second"])]);
+  await until(() => expect(native.rows[0]).toMatchObject({ state: "queued", mediaId: "first" }));
+  expect(native.rows[0]!.order).toEqual(["first", "second", "special"]);
+  expect(JSON.parse(native.review.mock.lastCall![0])).toEqual([
+    missing(["first", "second", "special"]),
+  ]);
+  admission.resolve("added");
+  await act(() => run);
+});
+
+it("never replaces a file that changed under a row still saying it is missing", async () => {
+  const { owner, tap } = await details([missing(["first"])]);
+  native.rows = [{ ...missing(["first"]), reason: "file-changed" }];
+  await tap("Replace");
+  await until(() => expect(owner.prompt.get()?.kind).toBe("failed"));
+  // Replacing deletes a changed file, which its own prompt asks first.
+  expect(native.rows[0]).toMatchObject({ state: "failed", reason: "file-changed" });
+  act(() => owner.prompt.set(null));
+});
+
+it("says a copy couldn't be replaced when the ledger can't be read, and sends nothing", async () => {
+  const { owner, tap } = await details([missing(["first"])]);
+  native.snapshot.mockRejectedValueOnce(new Error("read"));
+  await tap("Replace");
+  await until(() => expect(owner.prompt.get()?.kind).toBe("failed"));
+  expect(native.review).not.toHaveBeenCalled();
+  act(() => owner.prompt.set(null));
+});
+
+it.each([
+  ["adding", []],
+  ["retrying", [copy("first", { state: "failed", reason: "disk" })]],
+])("shows each episode as a bulk download is %s it, with nothing else queued", async (_, rows) => {
+  const { files, owner, shown } = await details(rows);
+  const controller = owner.series();
+  const plan = await controller.plan(files.slice(0, 2));
+  const admit = native.admit.getMockImplementation()!;
+  const answer = Promise.withResolvers<void>();
+
+  // Native has saved the episode, but its answer to that is still on its way.
+  native.admit.mockImplementationOnce(async (...args) => {
+    const outcome = await admit(...args);
+    await answer.promise;
+
+    return outcome;
+  });
+
+  const run = controller.start(plan, false, () => null);
+  await until(() => expect(native.rows[0]?.state).toBe("queued"));
+  expect(shown.textContent).not.toContain("Queued");
+  await poll();
+  expect(shown.textContent).toContain("Queued");
+  expect(shown.textContent).toContain("1 of 3 saved or queued");
+
+  answer.resolve();
+  await act(() => run);
+  expect(shown.textContent).toContain("2 of 3 saved or queued");
+});
+
+it("reads the ledger again after a bulk download's own read failed, until one succeeds", async () => {
+  const { files, owner, shown } = await details([]);
+  const controller = owner.series();
+  const plan = await controller.plan(files.map((file) => ({ ...file, poster: "poster" })));
+  const read = native.snapshot.getMockImplementation()!;
+  native.snapshot.mockReset().mockRejectedValue(new Error("read"));
+  await act(() => controller.start(plan, false, () => null));
+  expect(native.rows).toHaveLength(3);
+
+  for (const reads of [2, 3, 4]) {
+    await poll();
+    expect(native.snapshot).toHaveBeenCalledTimes(reads);
+    expect(shown.textContent).toContain("Whole series · 3 episodes");
+  }
+
+  native.snapshot.mockImplementation(read);
+  await poll();
+  expect(shown.textContent).toContain("Queued");
+  expect(shown.textContent).toContain("Whole series · 3 of 3 saved or queued");
+  await until(() => expect(owner.state.get().rows.every((row) => row.artwork)).toBe(true));
+
+  // Once everything is shown and nothing is on its way, the ledger is left alone.
+  native.rows = native.rows.map((row) => ({ ...row, state: "complete" }));
+  await poll();
+  expect(shown.textContent).toContain("Downloaded");
+  native.snapshot.mockClear();
+  await poll();
+  await poll();
+  expect(native.snapshot).not.toHaveBeenCalled();
+});
+
+it("reads the ledger once for a bulk download, however many episodes it adds", async () => {
+  const { files, owner } = await details([]);
+  const controller = owner.series();
+  const plan = await controller.plan(files);
+  native.snapshot.mockClear();
+  await act(() => controller.start(plan, false, () => null));
+  await settle();
+  expect(owner.state.get().rows).toHaveLength(3);
+  expect(native.snapshot).toHaveBeenCalledOnce();
+  expect(native.artwork).not.toHaveBeenCalled();
+});
+
+it("saves every added episode's poster after a bulk download, then shows them with one read", async () => {
+  const { files, owner } = await details([]);
+
+  const many = Array.from({ length: 70 }, (_, at) => ({
+    ...files[0]!,
+    key: JSON.stringify(["source", "episode", String(at), "mp4"]),
+    mediaId: String(at),
+    poster: `poster ${at}`,
+  }));
+
+  const controller = owner.series();
+  const plan = await controller.plan(many);
+  native.snapshot.mockClear();
+  native.artwork.mockRejectedValueOnce(new Error("artwork"));
+  await act(() => controller.start(plan, false, () => null));
+  const saved = () => owner.state.get().rows.filter((row) => row.artwork).length;
+  // One that couldn't be fetched costs only itself.
+  await until(() => expect(saved()).toBe(69));
+  expect(native.artwork.mock.calls).toEqual(many.map((file) => [file.mediaId, file.poster]));
+  expect(native.snapshot).toHaveBeenCalledTimes(2);
 });

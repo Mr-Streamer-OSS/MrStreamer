@@ -94,6 +94,9 @@ export function downloadState(port: TransferPort) {
   let writeFailed = false;
   let failedKey: string | (() => Promise<void>) | undefined;
   let restored = false;
+  /** How often native changed outside `change`, and how many of those the published rows include. */
+  let changes = 0;
+  let included = 0;
 
   function publish(next: DownloadState) {
     if (JSON.stringify(state.get()) !== JSON.stringify(next)) state.set(next);
@@ -107,6 +110,9 @@ export function downloadState(port: TransferPort) {
   }
 
   async function read(restore: boolean) {
+    // A change during the read can be missing from its answer.
+    const before = changes;
+
     try {
       const parsed = Snapshot(
         JSON.parse(await (restore && !restored ? port.restore() : port.snapshot())),
@@ -115,6 +121,7 @@ export function downloadState(port: TransferPort) {
       if (parsed instanceof type.errors) throw new Error("snapshot");
 
       if (restore) restored = true;
+      included = before;
       publish({
         ...parsed,
         notifications: parsed.notifications ?? false,
@@ -158,5 +165,9 @@ export function downloadState(port: TransferPort) {
     retry: () => (failedAction ? failedAction() : run(() => read(true))),
     refresh: (restore = false) => run(() => read(restore)),
     change,
+    /** Says native may have changed outside `change`, once its answer is in. */
+    changed: () => void changes++,
+    /** Whether such a change is still to be read, as after a refresh that failed. */
+    stale: () => included < changes,
   };
 }

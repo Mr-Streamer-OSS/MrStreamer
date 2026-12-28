@@ -1,4 +1,3 @@
-import { ownedKey } from "@mrstreamer/contracts/subscription";
 import type { DownloadPresentation, MediaIdentity } from "../library/intents.ts";
 import { perRows, type DownloadRow } from "./state.ts";
 import { rowStatus, trailingChoice } from "./presentation.ts";
@@ -35,9 +34,9 @@ function presented(row: DownloadRow): [string, DownloadPresentation["icon"]] {
   }
 }
 
-/** A provider's movie or episode, whichever containers of it are saved. */
-const mediaKey = (kind: DownloadRow["kind"], subscriptionId: string, id: string) =>
-  `${kind}:${ownedKey({ subscriptionId, id })}`;
+/** A provider's movie or episode, whichever containers of it are saved. Any id can hold a colon. */
+const mediaKey = (kind: DownloadRow["kind"], sourceId: string, id: string) =>
+  JSON.stringify([kind, sourceId, id]);
 
 const rowsByMedia = perRows((rows) => {
   const found = new Map<string, DownloadRow[]>();

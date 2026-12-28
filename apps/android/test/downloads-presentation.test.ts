@@ -215,6 +215,25 @@ it("tells a movie, another provider's file and each container apart, and takes t
   expect(found(null)).toBe("mkv");
 });
 
+it("tells providers apart whose ids hold a colon", () => {
+  const saved = [
+    row("shorter", { sourceId: "a", mediaId: "b:7" }),
+    row("longer", { sourceId: "a:b", mediaId: "7" }),
+  ];
+
+  const found = (sourceId: string, titleId: string) =>
+    libraryDownloadRow(saved, {
+      sourceId,
+      titleKey: "movie",
+      titleId,
+      kind: "movie",
+      version: { subscriptionId: sourceId, id: titleId, tags: [] },
+    })?.id;
+
+  expect(found("a:b", "7")).toBe("longer");
+  expect(found("a", "b:7")).toBe("shorter");
+});
+
 it("keeps the successor presentation adapter when an older registration cleans up", () => {
   const registry = adapterRegistry<DownloadPresentationAdapter>();
   const adapter = { read: () => undefined, snapshot: () => "", subscribe: () => () => {} };

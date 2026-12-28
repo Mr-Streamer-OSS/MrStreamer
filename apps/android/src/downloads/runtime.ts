@@ -17,7 +17,7 @@ import { store } from "../platform/store.ts";
 import { refusalText, t } from "./copy.ts";
 import { offlineNext } from "./offline-next.ts";
 import { askReplace, type ReplacePrompt } from "./replace.ts";
-import { seriesDownloads, seriesOwner } from "./series.ts";
+import { seriesBusy, seriesDownloads, seriesOwner } from "./series.ts";
 import {
   downloadState,
   Snapshot,
@@ -130,39 +130,39 @@ function createRuntime() {
     await syncPlayer();
   }
 
-  const artworkQueue = new Set<string>();
+  /** Files native added since the ledger was last read, whose rows then name their posters. */
+  const admitted = new Set<string>();
   let cachingArtwork = false;
 
   /** Optional posters never delay a durable result; one worker bounds network concurrency. */
-  function cacheAdmission(key: string) {
-    if (artworkQueue.size < 64) artworkQueue.add(key);
+  async function cacheArtwork() {
+    if (cachingArtwork || admitted.size === 0 || model.stale()) return;
 
-    if (cachingArtwork) return;
+    const posters = model.state
+      .get()
+      .rows.flatMap(({ id, key, poster }) => (poster && admitted.has(key) ? [{ id, poster }] : []));
+
+    admitted.clear();
+
+    if (posters.length === 0) return;
     cachingArtwork = true;
-    void (async () => {
+
+    for (const { id, poster } of posters) {
       try {
-        for (const next of artworkQueue) {
-          try {
-            const parsed = Snapshot(JSON.parse(await native.snapshot()));
-
-            if (!(parsed instanceof type.errors)) {
-              const row = parsed.rows.find((row) => row.key === next);
-
-              if (row?.poster) {
-                await native.cacheArtwork(row.id, row.poster);
-                await model.refresh();
-              }
-            }
-          } catch {
-            /* Artwork is optional. */
-          } finally {
-            artworkQueue.delete(next);
-          }
-        }
-      } finally {
-        cachingArtwork = false;
+        await native.cacheArtwork(id, poster);
+      } catch {
+        /* Artwork is optional. */
       }
-    })();
+    }
+
+    cachingArtwork = false;
+    await refresh();
+  }
+
+  /** Reads the ledger, then saves the posters of what was added since. */
+  async function refresh() {
+    await model.refresh();
+    void cacheArtwork();
   }
 
   const admissionPort = {
@@ -170,11 +170,17 @@ function createRuntime() {
     endReview: (token: string) => native.endReview(token),
     async admit(token: string, key: string, expected: string) {
       await prepareAdmission();
-      const outcome = await native.admit(token, key, expected);
 
-      if (outcome === "added" || outcome === "replaced") cacheAdmission(key);
+      try {
+        const outcome = await native.admit(token, key, expected);
 
-      return outcome;
+        if (outcome === "added" || outcome === "replaced") admitted.add(key);
+
+        return outcome;
+      } finally {
+        // Also after a failure, which can follow a change native had already saved.
+        model.changed();
+      }
     },
   };
 
@@ -252,7 +258,6 @@ function createRuntime() {
     }
   }
 
-  const refresh = () => void model.refresh();
   const held = new Set<string>();
   let authority = Promise.resolve();
   const unconfirmed = new Set<string>();
@@ -421,16 +426,6 @@ function createRuntime() {
     }
   }
 
-  /**
-   * The ledger's row now, for one the library drew. That one is drawn again only when what it shows
-   * changes, so it can hold an older series order, which Replace would save again.
-   */
-  function latest(row: DownloadRow) {
-    const now = model.state.get().rows.find((entry) => entry.id === row.id);
-
-    return now?.state === row.state && now.reason === row.reason ? now : row;
-  }
-
   async function openCopy(row: DownloadRow) {
     if (removing.has(row.id)) return;
 
@@ -497,7 +492,7 @@ function createRuntime() {
       return seriesDownloads(
         admissionPort,
         async (row) => (await fileInUse(row.id)) === null,
-        () => model.refresh(),
+        refresh,
       );
     },
     start(screen = false) {
@@ -558,7 +553,7 @@ function createRuntime() {
               void openCopy(row);
             } else if (action === "replace") {
               if (providerRequired("download", row.sourceId)) return;
-              askReplace(downloads(), latest(row));
+              askReplace(downloads(), row);
             } else {
               void runCommand(row, action, true).then(alertRefusal);
             }
@@ -569,7 +564,7 @@ function createRuntime() {
       const unsubscribe = player.state.subscribe(() => void syncPlayer().catch(() => {}));
 
       const app = AppState.addEventListener("change", (state) => {
-        if (state === "active") refresh();
+        if (state === "active") void refresh();
       });
 
       const timer = setInterval(() => {
@@ -577,10 +572,13 @@ function createRuntime() {
 
         if (
           AppState.currentState === "active" &&
+          // What a bulk download added is on none of these rows until a read of it succeeds.
           (visible > 0 ||
+            seriesBusy.get() ||
+            model.stale() ||
             model.state.get().rows.some((row) => row.state === "queued" || row.state === "running"))
         )
-          refresh();
+          void refresh();
       }, 1500);
 
       void model
@@ -614,8 +612,20 @@ function createRuntime() {
     async replace(row: DownloadRow) {
       if (providerRequired("download", row.sourceId)) return "provider-required";
 
+      // Native saves the series order it is sent, which a bulk download can have changed since
+      // `row` was read. `row` still says what the viewer agreed to replace.
+      const current = await durableRow(row.id);
+
+      if (current === "unreadable") throw new Error("read");
+
+      if (!current) {
+        await refresh();
+
+        return "skipped";
+      }
+
       const review: unknown = JSON.parse(
-        await native.review(JSON.stringify([{ ...row, artwork: undefined }])),
+        await native.review(JSON.stringify([{ ...current, artwork: undefined }])),
       );
 
       const parsed = type({ token: "string" })(review);
@@ -641,7 +651,7 @@ function createRuntime() {
         return outcome;
       } finally {
         await native.endReview(parsed.token);
-        await model.refresh();
+        await refresh();
       }
     },
     async playCopy(row: DownloadRow) {
