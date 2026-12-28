@@ -1620,7 +1620,7 @@ describe.skipIf(!hasTools)("downloads", () => {
 
     describe("what queuing asks", () => {
       /** The app with its subscription playing, so nothing transfers, and its worker calls told. */
-      async function waiting(tmdb?: FakeTmdb) {
+      async function waiting(tmdb?: FakeTmdb, named = true) {
         const host = pictureHost();
         const provider = await fakeProvider({ maxConnections: 1, longSeries: true });
         const dataDir = await tempDir();
@@ -1646,7 +1646,7 @@ describe.skipIf(!hasTools)("downloads", () => {
         await started.onDemand.refresh(subscriptionId);
 
         // TMDB's names for the lists come after them: a title is compared once it has its own.
-        if (tmdb)
+        if (tmdb && named)
           await vi.waitFor(
             async () => {
               const { metadata } = await started.onDemand.status();
@@ -1816,6 +1816,47 @@ describe.skipIf(!hasTools)("downloads", () => {
         await adding;
         await host.request(poster!);
       });
+
+      it.each([
+        ["once TMDB told of the series", false],
+        ["while TMDB is still asked about the series", true],
+      ])(
+        "keeps the name and language the lists learned as the episode's file was found, %s",
+        async (_, about) => {
+          const hold = seriesDetailsHold();
+          const tmdb = await startFakeTmdb();
+          onTestFinished(() => tmdb.close());
+          tmdb.holdListed(true);
+          tmdb.holdAbout(about);
+
+          const { provider, subscriptionId, downloads, onDemand, keptOf } = await waiting(
+            tmdb,
+            false,
+          );
+
+          const { ref } = episode(provider, subscriptionId);
+          const version = { subscriptionId, id: ref.seriesId };
+          const listed = async () => (await onDemand.titles("series", [version]))[0];
+          expect(await listed()).toMatchObject({ title: "TEST | Formats", originalLanguage: null });
+
+          const details = hold();
+          const adding = downloads.add(ref);
+          await details.arrived;
+          tmdb.holdListed(false);
+          const learned = { title: "Origineel 90000", originalLanguage: "nl" };
+          await vi.waitFor(async () => expect(await listed()).toMatchObject(learned), {
+            timeout: LONG,
+          });
+          details.release();
+
+          const { id } = await adding;
+          expect(keptOf(id).about).toMatchObject({
+            name: learned.title,
+            originalLanguage: learned.originalLanguage,
+            episodeName: "Origineel 1x2",
+          });
+        },
+      );
     });
 
     /**

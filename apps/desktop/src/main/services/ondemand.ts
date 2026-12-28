@@ -1402,21 +1402,21 @@ function make(deps: OnDemandDeps) {
         const about = yield* aboutNow;
         const { raw } = downloaded;
 
-        const version = {
-          ...title,
-          subscriptionId,
-          id,
-          tags:
-            title.versions.find((each) => each.subscriptionId === subscriptionId && each.id === id)
-              ?.tags ?? title.tags,
-        };
+        const showing = (title: Title, about: TitleAbout | null) => {
+          const version = {
+            ...title,
+            subscriptionId,
+            id,
+            tags:
+              title.versions.find(
+                (each) => each.subscriptionId === subscriptionId && each.id === id,
+              )?.tags ?? title.tags,
+          };
 
-        const showing = (about: TitleAbout | null) =>
-          kind === "movie"
+          return kind === "movie"
             ? movieDetails(version, raw, about)
             : seriesDetails(version, raw, about, viewer);
-
-        const shown = showing(about);
+        };
 
         return {
           raw,
@@ -1430,9 +1430,9 @@ function make(deps: OnDemandDeps) {
 
             return yield* aboutNow;
           }),
-          shown,
-          /** `shown` with what TMDB has said by the time this runs. */
-          latest: Effect.map(aboutNow, (now) => (now === about ? shown : showing(now))),
+          shown: showing(title, about),
+          /** `shown` for the title as listed since, with what TMDB has said by the time this runs. */
+          latest: (listed: Title) => Effect.map(aboutNow, (now) => showing(listed, now)),
         };
       });
 
@@ -2295,7 +2295,20 @@ function make(deps: OnDemandDeps) {
                 wide: listed ? (listed.stillUrl ?? (asking ? null : shown.backdropUrl)) : null,
               })),
             ),
-            series: { details: series.latest, season: episodesIn(series, title.season) },
+            // The lists can have learned the series' name and language from TMDB during those reads.
+            series: {
+              details: series.latest(current),
+              season: episodesIn(
+                {
+                  ...series,
+                  shown: {
+                    ...shown,
+                    title: { ...shown.title, originalLanguage: current.originalLanguage },
+                  },
+                },
+                title.season,
+              ),
+            },
           };
         }),
 
