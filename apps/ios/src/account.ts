@@ -53,9 +53,9 @@ import {
   request,
   recheckPlayback,
   stop,
+  type LiveStart,
   type Plan,
 } from "./playback.ts";
-import type { ListUse } from "./media-policy.ts";
 import {
   channelPicks,
   forgetChannelPicks,
@@ -1729,9 +1729,13 @@ async function eraseHistory(id: string): Promise<void> {
 /** The last channel chosen to watch while a channel played: another one changes the channel. */
 let chosen: string | null = null;
 
+/** How long a start reads its playlist again while its loaded address may still be good. */
+const REREAD_MS = 10_000;
+
 /**
  * A live channel's stream. A playlist's is its loaded list's while that address didn't fail; then
- * the playlist is read again, at most once in a `start`, however many streams it goes through. The
+ * the playlist is read again, at most once in a `start`, however many streams it goes through. One
+ * that failed only for going out early (`LiveStart`) is still used when that read has no other. The
  * channels it then has show in place of those before, so a channel that is for adults by now is
  * refused as any other. `next` are the streams the start would go on to after this one.
  */
@@ -1739,7 +1743,7 @@ async function liveStreamOf(
   subscriptionId: string,
   id: string,
   next: readonly string[],
-  start: { list: ListUse },
+  start: LiveStart,
   signal: AbortSignal,
 ): Promise<LiveStream> {
   const source = sourceOf(subscriptionId);
@@ -1752,33 +1756,48 @@ async function liveStreamOf(
 
     if (listed) {
       start.list = "listed";
+      start.loaded = listed;
 
       return listed;
     }
   }
 
-  if (start.list !== "read" && start.list !== "reread") {
-    start.list = start.list === "failed" ? "reread" : "read";
+  try {
+    if (start.list !== "read" && start.list !== "reread") {
+      start.list = start.list === "failed" ? "reread" : "read";
+      const limit = start.loaded ? [AbortSignal.timeout(REREAD_MS)] : [];
 
-    try {
-      showChannels(subscriptionId, source, await provider.liveCatalogue(signal));
-    } catch (cause) {
-      // With no address left to go on with, the start ends saying why the playlist can't be read.
-      if (!next.some((each) => provider.currentLiveStream?.(each))) start.list = "read";
-      throw cause;
+      try {
+        showChannels(
+          subscriptionId,
+          source,
+          await provider.liveCatalogue(AbortSignal.any([signal, ...limit])),
+        );
+      } catch (cause) {
+        // With no address left to go on with, the start ends saying why the playlist can't be read.
+        if (!next.some((each) => provider.currentLiveStream?.(each))) start.list = "read";
+        throw cause;
+      }
     }
+
+    const stream = provider.currentLiveStream(id);
+
+    // Refused since the start read it, or no longer listed.
+    if (!stream)
+      throw (
+        provider.currentLiveRefusal?.() ??
+        new AppFailure({ kind: "channel-not-found", channelId: id })
+      );
+
+    return stream;
+  } catch (cause) {
+    if (!start.loaded || signal.aborted) throw cause;
+
+    // Out of time says nothing of the playlist: then the stream's own failure stands.
+    if (cause instanceof AppFailure) start.unread = cause.error;
+
+    return start.loaded;
   }
-
-  const stream = provider.currentLiveStream(id);
-
-  // Refused since the start read it, or no longer listed.
-  if (!stream)
-    throw (
-      provider.currentLiveRefusal?.() ??
-      new AppFailure({ kind: "channel-not-found", channelId: id })
-    );
-
-  return stream;
 }
 
 /**
@@ -1854,7 +1873,7 @@ function livePlan(channel: Channel, asked?: string, past?: ArchiveWindow): Plan 
           (!provider.currentLiveStream || provider.currentLiveStream(variant.id) !== undefined)
         );
       },
-      open: async (signal: AbortSignal, start: { list: ListUse }) => {
+      open: async (signal: AbortSignal, start: LiveStart) => {
         if (!permitted())
           throw new AppFailure({ kind: "channel-not-found", channelId: channel.id });
         const { provider } = sourceOf(channel.subscriptionId);

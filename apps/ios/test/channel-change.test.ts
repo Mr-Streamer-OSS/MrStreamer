@@ -70,8 +70,13 @@ const provider = {
   bansAt: Infinity,
   /** Addresses it always refuses, as a dead channel. */
   dead: [] as string[],
-  /** Asked early, it answers nothing at all instead of refusing. */
-  hangs: false,
+  /**
+   * How it refuses while the old connection counts: saying so, giving no answer at all, or a
+   * playlist whose stream never comes. Without an answer, the request counts until it closes.
+   */
+  busy: "refuses" as "refuses" | "ignores" | "stalls",
+  /** How long it takes to answer at all, as one that starts a channel only when asked. */
+  answers: 0,
   /** How it words a refusal, as the player tells it apart. */
   refusal: "unknown" as ObservedFailure["kind"],
   busyUntil: 0,
@@ -81,6 +86,7 @@ const provider = {
 };
 
 let holds = false;
+let ignored = false;
 let port = nativePlayer();
 let account: typeof import("../src/account.ts");
 let owner: typeof import("../src/playback.ts");
@@ -97,14 +103,16 @@ function ask(url: string): boolean {
 
   if (refused) provider.refused++;
   else holds = true;
+  ignored = refused && provider.busy === "ignores";
 
   return !refused;
 }
 
 /** The player's readers closed: the connection still counts for `lag`. */
 function letGo() {
-  if (!holds) return;
+  if (!holds && !ignored) return;
   holds = false;
+  ignored = false;
   provider.busyUntil = Date.now() + provider.lag;
 }
 
@@ -112,19 +120,43 @@ function letGo() {
 function player() {
   let plays = false;
   let loaded = false;
+  let close = () => {};
 
-  const made = nativePlayer(({ uri }) => {
-    const given = ask(uri);
+  const made = nativePlayer(async ({ uri }) => {
     const { attemptId } = made.identity();
+    const given = ask(uri);
+    let gone = false;
+
+    const closed = new Promise<void>((resolve) => {
+      close = () => {
+        gone = true;
+        resolve();
+      };
+    });
+
+    // Its open stays pending until the provider answers, or it is closed.
+    if (ignored) return closed;
+
+    if (given && provider.answers > 0)
+      await Promise.race([closed, new Promise((done) => setTimeout(done, provider.answers))]);
+
+    if (gone) return;
 
     setTimeout(() => {
       if (made.identity().attemptId !== attemptId) return;
       loaded = given;
 
       if (given) made.state(plays);
-      else if (!provider.hangs) made.failure({ kind: provider.refusal, evidence: null });
+      else if (provider.busy === "refuses")
+        made.failure({ kind: provider.refusal, evidence: null });
     }, ANSWER);
   });
+
+  setInterval(() => {
+    if (!loaded || !plays) return;
+    made.currentTime += 1;
+    made.state(true);
+  }, 1_000);
 
   const set = (to: boolean) => () => {
     plays = to;
@@ -139,6 +171,7 @@ function player() {
   made.detachObservedAsync.mockImplementation(async (attemptId) => {
     loaded = false;
     letGo();
+    close();
 
     return detach(attemptId);
   });
@@ -175,13 +208,22 @@ async function app(way: Way) {
   background.leases.clear();
   background.unknownClose = 0;
   background.launchedAt = Date.now() - 60_000;
-  Object.assign(provider, { busyUntil: 0, refused: 0, asked: [] });
-  holds = false;
   owner.onAdmission({
     acquire: (id, lease, until) =>
-      transfers.acquirePlayback(id, lease, way === "now" ? until : null),
+      transfers.acquirePlayback(id, lease, changing === "now" ? until : null),
     release: (lease) => void transfers.releasePlayback(lease),
   });
+  anew(way);
+}
+
+let changing: Way = "now";
+
+/** Another login on a provider that has seen nothing yet. */
+function anew(way: Way) {
+  changing = way;
+  Object.assign(provider, { busyUntil: 0, refused: 0, asked: [], answers: 0 });
+  holds = false;
+  ignored = false;
   signIn();
 }
 
@@ -235,8 +277,8 @@ const passes = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const phase = () => owner.playbackState.get().phase.kind;
 
 /** Plays `id` for five seconds, then forgets what the provider was asked. */
-async function playing(id = "one") {
-  await watch(id);
+async function playing(id = "one", on = true) {
+  await watch(id, on);
   await passes(5_000);
   expect(phase()).toBe("playing");
   provider.asked = [];
@@ -274,6 +316,13 @@ async function both(run: () => Promise<Awaited<ReturnType<typeof costs>>>) {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  // Its own runs on Node's clock, whatever the fake one says.
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const limit = new AbortController();
+    setTimeout(() => limit.abort(new DOMException("Out of time", "TimeoutError")), ms);
+
+    return limit.signal;
+  });
   native.sync = null;
   native.undeletable = null;
   rmSync(join(native.root, "documents"), { recursive: true, force: true });
@@ -282,7 +331,8 @@ beforeEach(() => {
     lag: 0,
     bansAt: Infinity,
     dead: [],
-    hangs: false,
+    busy: "refuses",
+    answers: 0,
     refusal: "unknown",
   });
   revision = 0;
@@ -292,15 +342,35 @@ afterEach(async () => {
   owner.onAdmission(null);
   await owner.stop();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 /** Runs `act` while "one" plays, the way channels change now and the way they did before. */
-const change = (act: () => void | Promise<void>, ms?: number) =>
+const change = (act: () => void | Promise<void>, ms?: number, on = true) =>
   both(async () => {
-    await playing();
+    await playing("one", on);
 
     return costs(act, ms);
   });
+
+/** How `count` changes `gap` ms apart end, both ways, each on a login of its own. */
+async function flicks(count: number, gap: number) {
+  const ended = { before: "", now: "" };
+
+  for (const way of ["before", "now"] as const) {
+    anew(way);
+    await playing();
+
+    for (let i = 0; i < count; i++) {
+      await watch(["two", "three", "four"][i % 3]!);
+      await passes(i < count - 1 ? gap : 5_000);
+    }
+
+    ended[way] = phase();
+  }
+
+  return ended;
+}
 
 const refusals = ({ asked }: { readonly asked: readonly string[] }) =>
   asked.filter((each) => each.endsWith("refused")).length;
@@ -450,20 +520,100 @@ describe("a channel after another on a provider with one connection", () => {
     expect(now.ended).toBe("playing");
   });
 
-  it("waits from then on where an early start is left without an answer", async () => {
-    Object.assign(provider, { lag: 300, hangs: true });
-    await app("now");
-    await playing();
-    expect(await costs(() => watch("two"), 30_000)).toMatchObject({
-      asked: ["two refused"],
-      ended: "failed",
-    });
-    await playing("three");
+  it.each([
+    // The 5 s an early start gets for any answer, or once it had one the ordinary 20 s.
+    ["ignores", 5_000],
+    ["stalls", 20_000],
+  ] as const)(
+    "tries once more where the provider %s an early start, then waits",
+    async (busy, limit) => {
+      Object.assign(provider, { lag: 300, busy });
 
-    // A stream that waited and played doesn't settle it, as it does after a refusal.
-    for (const id of ["two", "one", "four"]) {
-      provider.asked = [];
-      expect(await costs(() => watch(id))).toMatchObject({ asked: [id], ended: "playing" });
+      for (const watching of [true, false]) {
+        expect(await change(() => watch("two", watching), 30_000, watching)).toEqual({
+          before: { ...two, ms: LATER },
+          now: { ...two, asked: ["two refused", "two"], ms: limit + LATER },
+        });
+      }
+
+      // A stream that waited and played doesn't settle it, as it does after a refusal.
+      for (const id of ["three", "one", "four"]) {
+        provider.asked = [];
+        expect(await costs(() => watch(id))).toMatchObject({ asked: [id], ended: "playing" });
+      }
+    },
+  );
+
+  it.each([
+    [2_000, ["two"], 2_000 + SOON],
+    [4_900, ["two"], 4_900 + SOON],
+    // Asked twice, and once it answers, playing: nothing is cut off for good.
+    [8_000, ["two", "two"], 5_000 + 8_000 + LATER],
+    [18_000, ["two", "two"], 5_000 + 18_000 + LATER],
+  ])("plays from a provider that takes %i ms to answer", async (answers, asked, ms) => {
+    expect(
+      await change(async () => {
+        provider.answers = answers;
+        await watch("two");
+      }, 30_000),
+    ).toEqual({
+      before: { ...two, ms: answers + LATER },
+      now: { ...two, asked, ms },
+    });
+  });
+
+  it("counts a refusal its viewer didn't wait for as one the second would have prevented", async () => {
+    Object.assign(provider, { lag: 400, bansAt: 2 });
+
+    const { before, now } = await change(async () => {
+      for (const id of ["two", "three", "four", "five", "six", "seven"]) {
+        await watch(id);
+        await passes(id === "two" ? 300 : 3_000);
+      }
+    });
+
+    expect(before).toMatchObject({ asked: ["three", "four", "five", "six", "seven"] });
+    expect(now).toMatchObject({ asked: ["two refused", ...before.asked], ended: "playing" });
+  });
+
+  it("isn't taken as fast enough because a later try played", async () => {
+    catalogue.channels.push({ ...catalogue.channels[3]!, id: "four-hd", name: "NL | FOUR HD" });
+    onTestFinished(() => void catalogue.channels.pop());
+    provider.lag = 1_500;
+
+    const { before, now } = await change(async () => {
+      for (const id of ["two", "three", "four", "five"]) {
+        await watch(id);
+        await passes(5_000);
+      }
+    });
+
+    // "four" plays on its second stream, two seconds after "three" closed.
+    expect(before.asked).toEqual([
+      "two refused",
+      "three",
+      "four-hd refused",
+      "four",
+      "five refused",
+    ]);
+    expect(now.asked).toEqual(["two refused", ...before.asked]);
+  });
+
+  // Up to the second main always waited, changing fast ends as it did, whatever the rhythm.
+  it("ends playing after any 3 to 8 fast changes, freeing up to a second late", async () => {
+    await app("now");
+
+    for (const lag of [0, 100, 400, 700, 1_000]) {
+      for (const count of [3, 5, 8]) {
+        for (let gap = 50; gap <= 900; gap += 85) {
+          provider.lag = lag;
+          const ended = await flicks(count, gap);
+          expect({ lag, count, gap, ...ended }).toMatchObject({
+            before: "playing",
+            now: "playing",
+          });
+        }
+      }
     }
   });
 
@@ -476,7 +626,7 @@ describe("a channel after another on a provider with one connection", () => {
 
   it("goes out at once in Home's preview, whose refusal has the same one more try", async () => {
     provider.lag = 300;
-    expect(await change(() => watch("two", false))).toMatchObject({
+    expect(await change(() => watch("two", false), undefined, false)).toMatchObject({
       before: { asked: ["two"], ended: "playing" },
       now: { asked: ["two refused", "two"], ended: "playing" },
     });
@@ -486,12 +636,14 @@ describe("a channel after another on a provider with one connection", () => {
 describe("a playlist's channel", () => {
   const LINK = "https://lists.example/tv.m3u?token=list-token-1";
   let key = "key-1";
-  let revoked = false;
+  /** What its host answers a read with from now on: the playlist, one without "two", or a status. */
+  let host: number | "hangs" | "without" = 200;
 
   /** Signs in with a playlist whose addresses carry `key` as it is when read; it holds "two". */
   async function signInToPlaylist() {
     const { playlistProvider } = await import("../src/playlist.ts");
     key = "key-1";
+    host = 200;
     provider.dead = [];
 
     const playlist = playlistProvider(
@@ -501,7 +653,12 @@ describe("a playlist's channel", () => {
         fetch: async () => {
           provider.asked.push({ what: "read", refused: false });
 
-          if (revoked) return new Response(null, { status: 403 });
+          if (host === "hangs") return new Promise<Response>(() => {});
+
+          if (host === "without")
+            return new Response("#EXTM3U\n#EXTINF:-1,Other\nhttp://panel.example/other.m3u8\n");
+
+          if (host !== 200) return new Response(null, { status: host });
 
           return new Response(
             `#EXTM3U\n#EXTINF:-1 group-title="News",Two\nhttp://panel.example/${key}.m3u8\n`,
@@ -531,7 +688,7 @@ describe("a playlist's channel", () => {
       await act(playlist);
       provider.asked = [];
 
-      return costs(() => account.playChannel(channel, "News", { watch: watching }));
+      return costs(() => account.playChannel(channel, "News", { watch: watching }), 15_000);
     });
 
   it("goes out at once from its loaded address, with nothing read", async () => {
@@ -544,9 +701,9 @@ describe("a playlist's channel", () => {
   it("waits before it reads the playlist for an address", async () => {
     const { before, now } = await changeOnPlaylist(async (playlist) => {
       // The link refused once: none of its loaded addresses counts until it is read again.
-      revoked = true;
+      host = 403;
       await expect(playlist.authenticate()).rejects.toThrow();
-      revoked = false;
+      host = 200;
     });
 
     expect(now).toEqual(before);
@@ -557,6 +714,45 @@ describe("a playlist's channel", () => {
     const { before, now } = await changeOnPlaylist(() => void (provider.lag = 300));
     expect(before.asked).toEqual(["key-1"]);
     expect(now).toEqual({ asked: ["key-1 refused", "read", "key-1"], ended: "playing", ms: LATER });
+  });
+
+  it.each([
+    ["can't be read", () => (host = 503), 0],
+    ["is refused", () => (host = 403), 0],
+    ["isn't answered", () => (host = "hangs"), 10_000],
+    ["has no such channel", () => (host = "without"), 0],
+  ] as const)("still plays its loaded address when that playlist %s", async (_, change_, more) => {
+    const { before, now } = await changeOnPlaylist(() => {
+      provider.lag = 300;
+      change_();
+    });
+
+    expect(before).toEqual({ asked: ["key-1"], ended: "playing", ms: LATER });
+    expect(now).toEqual({
+      asked: ["key-1 refused", "read", "key-1"],
+      ended: "playing",
+      ms: LATER + more,
+    });
+  });
+
+  it.each([503, 403])("ends as before when neither gives a stream (HTTP %i)", async (status) => {
+    const errors: unknown[] = [];
+
+    const { before, now } = await changeOnPlaylist(() => {
+      provider.dead = ["key-1"];
+      host = status;
+      onTestFinished(
+        owner.playbackState.subscribe(() => errors.push(owner.playbackState.get().phase)),
+      );
+    });
+
+    expect(before).toMatchObject({ asked: ["key-1 refused", "read"], ended: "failed" });
+    expect(now).toMatchObject({
+      asked: ["key-1 refused", "read", "key-1 refused"],
+      ended: "failed",
+    });
+    const said = errors.filter((each) => JSON.stringify(each).includes('"error"'));
+    expect(new Set(said.map((each) => JSON.stringify(each))).size).toBe(1);
   });
 
   it.each([true, false])(

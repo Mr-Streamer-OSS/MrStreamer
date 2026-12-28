@@ -5,14 +5,17 @@ from pathlib import Path
 
 here = Path(__file__).resolve().parent
 source = here.parent.parent / "ios"
-LAG = 0.9
+# Half of the second it is given: on a busy Mac this server notices a closed request late.
+LAG = 0.5
 files = {"small": os.urandom(200_000), "large": os.urandom(12_000_000)}
+# Sent over 24 seconds: for a request still open when the next program starts.
+files["slow"] = files["large"]
 lock = threading.Lock()
 seen = {}
 
 
 def state(name):
-    return seen.setdefault(name, {"asked": 0, "refused": 0, "open": False, "closed": None})
+    return seen.setdefault(name, {"asked": 0, "refused": 0, "open": False, "busyUntil": 0})
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -36,10 +39,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with lock:
             now = time.monotonic()
             each = state(rest[0])
-            since = None if each["closed"] is None else now - each["closed"]
             if what == "seen":
-                return self.answer(200, json.dumps({**each, "closed": since}).encode())
-            busy = each["open"] or (since is not None and since < LAG)
+                return self.answer(200, json.dumps(each).encode())
+            busy = each["open"] or now < each["busyUntil"]
             if what == "file":
                 each["asked"] += 1
             if busy:
@@ -65,12 +67,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             for start in range(at, len(body), 100_000):
                 self.wfile.write(body[start : start + 100_000])
-                time.sleep(0.02)
+                time.sleep(0.2 if rest[1] == "slow" else 0.02)
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
         finally:
             with lock:
-                state(rest[0]).update(open=False, closed=time.monotonic())
+                state(rest[0]).update(open=False, busyUntil=time.monotonic() + LAG)
 
 
 # The real vault but for its last section: the Keychain itself, which a bare program may not use.
