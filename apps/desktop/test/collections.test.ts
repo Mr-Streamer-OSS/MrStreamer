@@ -6,7 +6,7 @@ import { CollectionCurrent } from "../src/main/services/collections.ts";
 import { demoLogin, fakeProvider, promised, runtimeFor, tempDir, testConfig } from "./support.ts";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -449,6 +449,24 @@ it("does not resurrect collection members after an older build erases their view
     total: 1,
     members: [{ sourceId: "source-b" }],
   });
+});
+
+it("empties the write-ahead log only for a read that erases an account", async () => {
+  const { store, service, context, db } = await fixture().open();
+  db.exec(
+    "pragma journal_mode = wal; create table events (sequence integer primary key autoincrement, account text, type text, version integer, channel_id text, at integer, command_id text)",
+  );
+  await seed(service, context);
+  const log = () => statSync(`${db.location()}-wal`).size;
+  const secure = () => db.prepare("pragma secure_delete").get()?.["secure_delete"];
+  const before = log();
+  expect(before).toBeGreaterThan(0);
+  db.exec("pragma secure_delete = on");
+  await run(store.read);
+  expect({ log: log(), secure: secure() }).toEqual({ log: before, secure: 1 });
+  db.prepare("delete from events where account = ?").run("account-a");
+  await run(store.read);
+  expect({ log: log(), secure: secure() }).toEqual({ log: 0, secure: 0 });
 });
 
 it("reports ended collection admission in the interface language", async () => {

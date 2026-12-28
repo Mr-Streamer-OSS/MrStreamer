@@ -87,7 +87,7 @@ import {
 import { type } from "arktype";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { attempt, Database, transaction, unavailable } from "./database.ts";
+import { attempt, Database, erasing, transaction, unavailable } from "./database.ts";
 import { prepareVerifiedFiles, VERIFIED_FILES_TABLE } from "./verified-files.ts";
 import { prepareDetailCache, DETAIL_CACHE_TABLE } from "./detail-cache.ts";
 import {
@@ -429,26 +429,15 @@ function prepare(db: DatabaseSync): void {
   if (stored?.["value"] !== String(STATE_VERSION)) rebuild(db);
 }
 
-/**
- * Deletes what `tables` hold of `account` so that none of it lingers in the file: SQLite zeroes
- * what it deletes, and the checkpoint moves it out of the write-ahead log.
- */
+/** Deletes what `tables` hold of `account` so that none of it lingers in the file. */
 function deleteForGood(db: DatabaseSync, tables: readonly string[], account: string): void {
-  db.exec("pragma secure_delete = on");
-
-  try {
-    transaction(db, () => {
-      for (const table of tables) {
-        // Shared descriptions still retain an opened-title history through their ids/timestamps.
-        const shared = table === DETAIL_CACHE_TABLE ? " or account = ''" : "";
-        db.prepare(`delete from ${table} where account = ?${shared}`).run(account);
-      }
-    });
-  } finally {
-    db.exec("pragma secure_delete = off");
-  }
-
-  db.exec("pragma wal_checkpoint(truncate)");
+  erasing(db, () => {
+    for (const table of tables) {
+      // Shared descriptions still retain an opened-title history through their ids/timestamps.
+      const shared = table === DETAIL_CACHE_TABLE ? " or account = ''" : "";
+      db.prepare(`delete from ${table} where account = ?${shared}`).run(account);
+    }
+  });
 }
 
 /** An event as stored, or null when this version can't read it: newer, or of an unknown type. */
@@ -1076,50 +1065,11 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
   };
 }
 
+/** What an event says, as the record keeps it beside its type. */
 function payloadOf(event: TitleEvent | MarkEvent): string {
-  switch (event.type) {
-    case "title-progress":
-      return JSON.stringify({
-        title: event.title,
-        position: event.position,
-        duration: event.duration,
-        since: event.since,
-      });
-    case "episode-marked":
-      return JSON.stringify({
-        series: event.series,
-        title: event.title,
-        watched: event.watched,
-        versions: event.versions,
-        listing: event.listing,
-      });
-    case "episodes-marked":
-      return JSON.stringify({
-        series: event.series,
-        titles: event.titles,
-        watched: event.watched,
-        versions: event.versions,
-        listing: event.listing,
-      });
-    case "episode-mark-undone":
-      return JSON.stringify({
-        series: event.series,
-        title: event.title,
-        revision: event.revision,
-      });
-    case "movie-marked":
-      return JSON.stringify({ title: event.title, watched: event.watched });
-    case "movie-mark-undone":
-      return JSON.stringify({ title: event.title, revision: event.revision });
-    case "series-listed":
-      return JSON.stringify({
-        series: event.series,
-        versions: event.versions,
-        listing: event.listing,
-      });
-    default:
-      return JSON.stringify({ title: event.title });
-  }
+  const { type: _type, ...payload } = event;
+
+  return JSON.stringify(payload);
 }
 
 function save(db: DatabaseSync, account: string, state: ViewingState, sequence: number): void {

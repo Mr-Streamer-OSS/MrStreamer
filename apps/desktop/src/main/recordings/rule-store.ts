@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { type } from "arktype";
 import {
   RecordingPlanSchema,
@@ -7,6 +6,7 @@ import {
   RECORDING_RULE_LIMITS,
 } from "@mrstreamer/contracts/recordings";
 import { writeJsonFile } from "../platform/json-file.ts";
+import { readOurs } from "./store.ts";
 
 const schema = () =>
   type({
@@ -36,13 +36,9 @@ export type KeptRule = ReturnType<typeof schema>["infer"]["rules"][number];
 
 /** Missing is empty; corrupt, newer or unreadable files refuse rule execution and writes. */
 export async function readRules(path: string): Promise<KeptRule[] | null> {
-  try {
-    const parsed = schema()(JSON.parse(await readFile(path, "utf8")));
+  const read = await readOurs(path, schema());
 
-    return parsed instanceof type.errors ? null : parsed.rules;
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "ENOENT" ? [] : null;
-  }
+  return read.kind === "refused" ? null : (read.value?.rules ?? []);
 }
 
 export function writeRules(path: string, rules: readonly KeptRule[]) {
