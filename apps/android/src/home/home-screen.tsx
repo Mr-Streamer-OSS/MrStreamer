@@ -51,13 +51,17 @@ import {
 
 type Home = ReturnType<typeof useHome>;
 
+/** How much of `programme` has passed at `now`, from 0 to 1 while it airs. */
+const passed = (programme: Programme, now: number) =>
+  (now - programme.start) / Math.max(1, programme.stop - programme.start);
+
 /** "13:30 Coastal Weekly" and how far it is, or Live's "No programme information". */
-function onAir(programme: Programme | null, now = Date.now()) {
+function onAir(programme: Programme | null) {
   if (!programme) return { text: live("No programme information"), done: null };
 
   return {
     text: `${formatDate(programme.start, "time")} ${programme.title}`,
-    done: (now - programme.start) / Math.max(1, programme.stop - programme.start),
+    done: passed(programme, Date.now()),
   };
 }
 
@@ -377,17 +381,29 @@ function Stage({
             .join(" · ")}
         </Text>
       </View>
-      {previewing && air?.done != null ? (
-        <View style={{ marginTop: 8, height: 2, backgroundColor: colors.raised }}>
-          <View
-            style={{
-              width: `${Math.round(Math.min(1, Math.max(0, air.done)) * 100)}%`,
-              height: 2,
-              backgroundColor: colors.text,
-            }}
-          />
-        </View>
-      ) : null}
+      {previewing && programme ? <StageBar programme={programme} /> : null}
+    </View>
+  );
+}
+
+/** How far the Stage's programme is, by a clock of its own: nothing else on the Stage moves. */
+function StageBar({ programme }: { programme: Programme }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <View style={{ marginTop: 8, height: 2, backgroundColor: colors.raised }}>
+      <View
+        style={{
+          width: `${Math.round(Math.min(1, Math.max(0, passed(programme, now))) * 100)}%`,
+          height: 2,
+          backgroundColor: colors.text,
+        }}
+      />
     </View>
   );
 }

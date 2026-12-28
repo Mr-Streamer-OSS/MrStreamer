@@ -1,6 +1,7 @@
 import { Window, type Element } from "happy-dom";
 import { act, createElement, Profiler, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Programme } from "@mrstreamer/contracts/guide";
 import type { PlayIntent } from "../src/player/intent.ts";
 import type { NativePlayer, Observation, Track } from "../src/player/native.ts";
 import type { Playing } from "../src/player/player.ts";
@@ -23,6 +24,8 @@ const scenario = vi.hoisted(() => ({
   opened: [] as string[],
   seeks: [] as number[],
   admitted: "",
+  /** What airs on the Stage's channel. */
+  programme: null as Programme | null,
   listeners: new Map<string, Set<(event: never) => void>>(),
 }));
 
@@ -33,6 +36,7 @@ vi.mock("react-native", async () => {
 
   type Props = {
     children?: ReactNode;
+    style?: object;
     accessibilityLabel?: string;
     accessibilityRole?: string;
     onPress?: () => void;
@@ -57,6 +61,7 @@ vi.mock("react-native", async () => {
     return h(
       tag,
       {
+        style: p.style,
         "aria-label": p.accessibilityLabel,
         role: p.accessibilityRole,
         onClick: p.onPress,
@@ -189,7 +194,11 @@ vi.mock("../src/home/hooks.ts", () => {
     restoring: false,
   };
 
-  return { useHome: () => home, useOnNow: () => [] };
+  return {
+    useHome: () => home,
+    useOnNow: (rows: readonly object[]) =>
+      rows.map((each) => ({ row: each, programme: scenario.programme })),
+  };
 });
 
 vi.mock("../src/player/instance.ts", async () => {
@@ -384,7 +393,10 @@ const press = (container: Element, label: string) => {
 const hideControls = () => act(() => vi.advanceTimersByTime(4000));
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+  });
+  scenario.programme = null;
   scenario.params = {};
   scenario.pathname = "/watch";
   scenario.opened = [];
@@ -460,6 +472,46 @@ describe("a minute of playing", () => {
     await starts();
     expect(container.textContent).not.toContain("Muted");
     expect(count(playOn)).toEqual({ home: 0 });
+  });
+
+  it("moves the bar of what airs on Home's Stage by the clock, and no more of the Stage", async () => {
+    const start = Date.now() - 10 * 60_000;
+    scenario.programme = {
+      title: "Harbour News",
+      start,
+      stop: start + 20 * 60_000,
+      description: null,
+    };
+    scenario.pathname = "/home";
+    const { container, count } = await show({ home: createElement(HomeScreen) });
+    await starts(LIVE);
+
+    const bar = () =>
+      Array.from(container.querySelectorAll("div"), (each) => each.style.width).find((width) =>
+        width.endsWith("%"),
+      );
+
+    expect(container.textContent).toContain("Harbour News");
+    expect(bar()).toBe("50%");
+
+    const { home } = count(() => {
+      for (let second = 0; second < 5 * 60; second++) {
+        act(() => vi.advanceTimersByTime(1000));
+        playOn(1);
+      }
+    });
+
+    expect(bar()).toBe("75%");
+    expect(scenario.pictures).toBe(0);
+    // Its own clock's half minutes.
+    expect(home).toBe(10);
+
+    // The clock stops with the bar.
+    expect(vi.getTimerCount()).toBe(1);
+    act(() => void player.play(movie));
+    await starts();
+    expect(bar()).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("moves the seek bar and its time each second, and no more of Watch", async () => {
