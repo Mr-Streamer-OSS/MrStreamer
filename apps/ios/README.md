@@ -102,8 +102,10 @@ on {channel}", whether or not the app runs; tapping it opens the programme's det
 channel and start, in Live's detail column from the split width, and plays nothing. Live's reminders list (`src/reminders-screen.tsx`, `live/reminders`) groups
 them by day; a cross, a swipe to the left or VoiceOver's action cancels one. At launch, on return to the app and when a provider, its
 channels or the guide change, each reminder is checked: another programme at its start, or none,
-takes its notification down and says so in the list, and it comes back if the programme does. A
-guide that can't be read changes nothing. Nothing runs in the background, so a schedule changed
+takes its notification down and says so in the list, and it comes back if the programme does. The
+first guide that lists the channel decides. One before it that is still loading, or couldn't be opened,
+read or replaced once expired, changes nothing, even when a later guide lists the channel; only a
+provider that says it has no guide is passed over. A channel no guide lists now changes nothing either. Nothing runs in the background, so a schedule changed
 while the app is closed is seen at the next check. iOS holds 64, so a 65th to notify is refused, as
 is one iOS won't schedule; one a guide brings back past 64 says it isn't scheduled. A reminder goes when
 its programme ends or its provider is removed. Permission, delivery, tap routing and the lock

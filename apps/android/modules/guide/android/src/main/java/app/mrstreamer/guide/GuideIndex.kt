@@ -91,8 +91,10 @@ class GuideIndex(file: File, private val job: GuideJob, private val disk: GuideD
     if (mode == "day" && (until <= from || until - from > 26 * 3600000L)) throw GuideFailure("time")
     val selected = ids.firstOrNull { id ->
       job.check()
-      val condition = when (mode) { "detail" -> "start=?"; "day" -> "stop>? AND start<?"; else -> "stop>?" }
-      val args = when (mode) { "detail" -> arrayOf(id, after.toString()); "day" -> arrayOf(id, from.toString(), until.toString()); else -> arrayOf(id, at.toString()) }
+      // A detail read picks the channel as a listing does, so a programme gone from a listed channel is told
+      // from a channel not listed. One already over still reads after the channel's last programme.
+      val condition = when (mode) { "detail" -> "(stop>? OR start=?)"; "day" -> "stop>? AND start<?"; else -> "stop>?" }
+      val args = when (mode) { "detail" -> arrayOf(id, at.toString(), after.toString()); "day" -> arrayOf(id, from.toString(), until.toString()); else -> arrayOf(id, at.toString()) }
       db.rawQuery("SELECT 1 FROM programmes WHERE channel=? AND $condition LIMIT 1", args).use { it.moveToFirst() }
     } ?: return mapOf("guideId" to null, "rows" to emptyList<Any>(), "more" to false)
     val condition = when (mode) { "listing" -> "stop>? ORDER BY start LIMIT 2"; "detail" -> "start=? LIMIT 1"; else -> "stop>? AND start<? AND start>? ORDER BY start LIMIT 129" }

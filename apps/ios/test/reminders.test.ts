@@ -8,7 +8,7 @@ import { finish } from "@mrstreamer/core/steps";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Catalogue, Member, playChannel } from "../src/account.ts";
 import type { Query, Result } from "@mrstreamer/mobile/guide/native";
-import type { createGuide } from "../src/guide.ts";
+import type { createGuide, GuideOrigin } from "../src/guide.ts";
 import { dayLabel, localDay, programmeRange } from "../src/guide-ui.tsx";
 import { combine, partSteps, type Channel } from "../src/library.ts";
 import type { Notice, Permission, RemindersNative } from "../src/reminders.ts";
@@ -27,6 +27,16 @@ const scenario = vi.hoisted(() => ({
   revisionStops: [] as (() => void)[],
   /** The programmes guide id `trusted-1` lists. */
   programmes: [] as Programme[],
+  /** Whether reads of the subscription's own guide fail. */
+  guideFailing: false,
+  /** Puts an external guide `xmltv-1` on disk that lists `trusted-1` without programmes. */
+  addBackup: () => {},
+  /** What each guide downloads with, by its id. */
+  sources: new Map<string, GuideOrigin>(),
+  /** The guides on disk and the native reader over them. */
+  guides: null as ReturnType<typeof import("./native-guide.ts").guideFixture> | null,
+  /** Leaves only the subscription's own guide on disk, current. */
+  resetGuides: () => {},
   /** While set, the guide's reads wait for it. */
   guideHolding: null as Promise<void> | null,
   rosterChanged: new Set<() => void>(),
@@ -119,8 +129,13 @@ vi.mock("../src/guide.ts", async (original) => {
   if (scenario.owner) return { ...actual, guide: heard(scenario.owner) };
   const { guideFixture } = await import("./native-guide.ts");
   const fixture = guideFixture();
-  fixture.native.query = async (_lease, _generation, _job, ids, at, mode, _from, _until, after) => {
+  fixture.native.query = async (lease, _generation, _job, ids, at, mode, _from, _until, after) => {
     await scenario.guideHolding;
+
+    if (lease === "lease-x")
+      return { kind: "ok", value: { guideId: "trusted-1", rows: [], more: false } };
+
+    if (scenario.guideFailing) return { kind: "failed", error: "disk" };
     const listed = ids.includes("trusted-1") && scenario.programmes.some((p) => p.stop > at);
     const rows = mode === "detail" ? scenario.programmes.filter((p) => p.start === after) : [];
 
@@ -130,11 +145,29 @@ vi.mock("../src/guide.ts", async (original) => {
     } satisfies Result<Query>;
   };
 
-  fixture.control.activations.set("a", {
-    lease: "lease-a",
-    generation: { id: "db-a", fetchedAt: Date.now(), until: Date.now() + 7 * 86400_000 },
-  });
-  scenario.owner = actual.createGuide(() => fixture.native);
+  const attach = fixture.native.attach;
+  scenario.guides = fixture;
+  scenario.resetGuides = () => {
+    fixture.native.attach = attach;
+    scenario.sources.clear();
+    fixture.control.activations.delete("xmltv-1");
+    fixture.control.activations.set("a", {
+      lease: "lease-a",
+      generation: { id: "db-a", fetchedAt: Date.now(), until: Date.now() + 7 * 86400_000 },
+    });
+  };
+
+  scenario.resetGuides();
+  scenario.addBackup = () =>
+    void fixture.control.activations.set("xmltv-1", {
+      lease: "lease-x",
+      generation: { id: "db-x", fetchedAt: Date.now(), until: Date.now() + 7 * 86400_000 },
+    });
+  scenario.owner = actual.createGuide(
+    () => fixture.native,
+    Date.now,
+    (id) => scenario.sources.get(id),
+  );
 
   return { ...actual, guide: heard(scenario.owner) };
 });
@@ -348,6 +381,7 @@ beforeEach(async () => {
   ios.holding = null;
   files.sync = null;
   scenario.guideHolding = null;
+  scenario.guideFailing = false;
   scenario.members = [member("a")];
   scenario.programmes = [on, later];
   scenario.pushed = [];
@@ -365,6 +399,11 @@ beforeEach(async () => {
 afterEach(() => {
   if (root) React.act(() => root!.unmount());
   root = null;
+
+  // This launch hears no more, so no check of its runs on into the next test.
+  for (const stop of scenario.revisionStops.splice(0)) stop();
+  scenario.owner!.configure(new Map(), new Map());
+  scenario.resetGuides();
 });
 
 describe("programme reminders", () => {
@@ -660,6 +699,63 @@ describe("programme reminders", () => {
     await settled();
     expect(shown()).toEqual(["Late film @ Channel 1: gone"]);
     expect(notices()).toEqual([]);
+  });
+
+  it("keeps a reminder when its own guide fails and a backup lists the channel without it", async () => {
+    await reminders.setReminder(channel(), later);
+    scenario.addBackup();
+    await scenario.owner!.restore(["a", "xmltv-1"]);
+    scenario.guideFailing = true;
+    scenario.owner!.configure(new Map([["xmltv-1", undefined]]), new Map());
+    shows();
+    await settled();
+    expect(shown()).toEqual(["Late film @ Channel 1: upcoming"]);
+    expect(notices()).toHaveLength(1);
+
+    // Read again, the guide that lists the channel no longer has the programme.
+    scenario.guideFailing = false;
+    scenario.programmes = [on];
+    shows();
+    await settled();
+    expect(shown()).toEqual(["Late film @ Channel 1: gone"]);
+    expect(notices()).toEqual([]);
+  });
+
+  it.each<["unopened" | "expired" | "none", string, string, number]>([
+    ["unopened", "keeps a reminder when its own guide couldn't be opened", "upcoming", 1],
+    ["expired", "keeps a reminder when its own guide expired and didn't download", "upcoming", 1],
+    ["none", "drops a reminder past a provider without a guide", "gone", 0],
+  ])("%s: %s", async (own, _name, status, scheduled) => {
+    await reminders.setReminder(channel(), later);
+    const owner = scenario.owner!;
+    const { native, control } = scenario.guides!;
+    scenario.addBackup();
+    await owner.restore(["xmltv-1"]);
+
+    if (own === "unopened") native.attach = () => Promise.reject(new Error("disk"));
+
+    if (own === "expired")
+      control.activations.set("a", {
+        lease: "lease-a",
+        generation: { id: "db-a", fetchedAt: Date.now() - HOUR, until: Date.now() - 1 },
+      });
+    scenario.sources.set("a", {
+      revision: 1,
+      login: [],
+      provider: {
+        liveGuideRequest: async () =>
+          own === "none"
+            ? { kind: "none" }
+            : { kind: "request", url: "https://fixture.test/guide", headers: {} },
+      },
+    });
+    await owner.attach("a");
+    await owner.refresh("a");
+    owner.configure(new Map([["xmltv-1", undefined]]), new Map());
+    shows();
+    await settled();
+    expect(shown()).toEqual([`Late film @ Channel 1: ${status}`]);
+    expect(notices()).toHaveLength(scheduled);
   });
 
   it("goes with its subscription", async () => {

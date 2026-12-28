@@ -503,6 +503,16 @@ export function createGuide(
     return part && channel ? { part, channel } : null;
   };
 
+  /** The guide ids to read a channel by, a pass over every guide each: its mapped id, then its own. */
+  const passesOf = ({ part, channel }: NonNullable<ReturnType<typeof channelOf>>) => {
+    const own = part.guideIds.get(channel.id) ?? [];
+    const mapped = mappings.get(channel.key);
+
+    return (mapped ? [[mapped], own.filter((id) => id !== mapped)] : [own]).filter(
+      (ids) => ids.length > 0,
+    );
+  };
+
   /**
    * What to read a channel by, in order, from each guide with a usable generation: its mapped id,
    * then its own ids, or only `trying`.
@@ -512,8 +522,6 @@ export function createGuide(
 
     if (!found) return [];
     const { part, channel } = found;
-    const own = part.guideIds.get(channel.id) ?? [];
-    const mapped = mappings.get(channel.key);
 
     const guides = [part.subscriptionId, ...externals.keys()].flatMap((owner) => {
       const entry = entries.get(owner);
@@ -523,17 +531,9 @@ export function createGuide(
         : [];
     });
 
-    const passes = trying
-      ? [[trying]]
-      : mapped
-        ? [[mapped], own.filter((id) => id !== mapped)]
-        : [own];
-
-    return passes
-      .filter((ids) => ids.length > 0)
-      .flatMap((ids) =>
-        guides.map((read) => ({ ...read, part, ids, key: channel.key, start: -1, layout })),
-      );
+    return (trying ? [[trying]] : passesOf(found)).flatMap((ids) =>
+      guides.map((read) => ({ ...read, part, ids, key: channel.key, start: -1, layout })),
+    );
   };
 
   type Asked<T> =
@@ -1229,37 +1229,65 @@ export function createGuide(
     /**
      * The programme channel `key` (`Channel.key`) has starting exactly at `start`, from the
      * first guide with current programmes for it, as `listings` reads it: null where that guide
-     * lists nothing starting then, undefined where no guide answers for the channel now or the
-     * read was aborted/withdrawn, or throws `GuideFault` when standing guides could not be read.
+     * lists nothing starting then. A guide before it that couldn't be read or isn't ready ends the
+     * search, as a later one never answers for it; only one its provider says it has none of, and
+     * that isn't opening or downloading again, is passed over. Throws `GuideFault` where that
+     * guide failed, and answers undefined where nothing is known yet: no guide lists the channel,
+     * one is still loading, or the read was aborted or withdrawn.
      */
     async programmeAt(
       key: string,
       start: number,
       options?: { readonly signal?: AbortSignal },
     ): Promise<Programme | null | undefined> {
-      let failed: Extract<Asked<Query>, { readonly kind: "failed" }> | null = null;
+      const found = channelOf(key);
 
-      for (const captured of candidates(key)) {
-        const outcome = await query(
-          { ...captured, start },
-          "detail",
-          { from: 0, until: 0 },
-          options?.signal,
-        );
+      if (!found) return undefined;
 
-        if (options?.signal?.aborted) return undefined;
+      for (const ids of passesOf(found))
+        for (const owner of [found.part.subscriptionId, ...externals.keys()]) {
+          if (options?.signal?.aborted) return undefined;
+          const entry = entries.get(owner);
+          const standing = entry && stands(owner, entry) ? entry : null;
+          const generation = standing?.generation ?? null;
 
-        if (outcome.kind === "failed") {
-          failed ??= outcome;
-          continue;
+          if (!standing || !generation || !usable(generation)) {
+            const { availability, activity, error } = status(owner);
+
+            if (error) throw new GuideFault(error);
+
+            // While it opens or downloads again, its provider's last answer may no longer hold.
+            if (
+              standing &&
+              !standing.activating &&
+              !generation &&
+              availability === "none" &&
+              activity === "idle"
+            )
+              continue;
+
+            return undefined;
+          }
+
+          const captured: Token = {
+            owner,
+            entry: standing,
+            generation,
+            part: found.part,
+            ids,
+            key: found.channel.key,
+            start,
+            layout,
+          };
+
+          const outcome = await query(captured, "detail", { from: 0, until: 0 }, options?.signal);
+
+          if (options?.signal?.aborted || outcome.kind === "stale") return undefined;
+
+          if (outcome.kind === "failed") throw new GuideFault(outcome.error);
+
+          if (outcome.value.guideId) return outcome.value.rows[0] ?? null;
         }
-
-        if (outcome.kind === "stale") continue;
-
-        if (outcome.value.guideId) return outcome.value.rows[0] ?? null;
-      }
-
-      if (failed) throw new GuideFault(failed.error);
 
       return undefined;
     },

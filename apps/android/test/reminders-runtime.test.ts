@@ -1,8 +1,11 @@
 import { Window } from "happy-dom";
 import { act, createElement as h, type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { Query, Result } from "@mrstreamer/mobile/guide/native";
+import { createGuide, type GuideOrigin } from "../src/guide/guide.ts";
 import { store } from "../src/platform/store.ts";
 import type { Reminder } from "../src/reminders/rules.ts";
+import { guideFixture } from "./guide-fixture.ts";
 
 const port = vi.hoisted(() => ({
   list: vi.fn(),
@@ -217,6 +220,106 @@ it("keeps provider-removal patches when the guide snapshot changes mid-read", as
     { id: "valid", status: "scheduled" },
     { id: "gone", remove: true },
   ]);
+});
+
+/** A real guide for `saved`'s channel: its subscription's and an external one, answering by lease. */
+function guides(answers: Record<string, Result<Query>>) {
+  const { native, control } = guideFixture();
+  const sources = new Map<string, GuideOrigin>();
+  const at = Date.now();
+
+  for (const [id, lease] of [
+    ["p", "own"],
+    ["custom:one", "backup"],
+  ] as const)
+    control.activations.set(id, {
+      lease,
+      generation: { id: `db-${lease}`, fetchedAt: at, until: at + 86400_000 },
+    });
+  native.query = async (lease) => answers[lease]!;
+
+  const owner = createGuide(
+    () => native,
+    () => at,
+    (id) => sources.get(id),
+  );
+
+  owner.setPart({
+    subscriptionId: "p",
+    byId: new Map([["c", { id: "c", key: "p:c", title: "Channel" }]]),
+    guideIds: new Map([["c", ["c.tv"]]]),
+  });
+  owner.configure(new Map([["custom:one", undefined]]), new Map());
+  port.programmeAt.mockImplementation(owner.programmeAt);
+
+  return { owner, native, control, sources };
+}
+
+it.each<[string, Record<string, Result<Query>>, object]>([
+  [
+    "keeps a reminder whose channel no guide lists",
+    {
+      own: { kind: "ok", value: { guideId: null, rows: [], more: false } },
+      backup: { kind: "ok", value: { guideId: null, rows: [], more: false } },
+    },
+    { id: "one", status: "scheduled" },
+  ],
+  [
+    "keeps a reminder when the first guide fails and a backup lists its channel without it",
+    {
+      own: { kind: "failed", error: "disk" },
+      backup: { kind: "ok", value: { guideId: "c.tv", rows: [], more: false } },
+    },
+    { id: "one", status: "scheduled" },
+  ],
+  [
+    "marks a reminder missing when the guide that lists its channel dropped the programme",
+    {
+      own: { kind: "ok", value: { guideId: "c.tv", rows: [], more: false } },
+      backup: { kind: "failed", error: "disk" },
+    },
+    { id: "one", status: "missing" },
+  ],
+])("%s", async (_name, answers, patch) => {
+  const { owner } = guides(answers);
+  await owner.restore(["p", "custom:one"]);
+  await refreshReminders();
+  expect(JSON.parse(port.reconcile.mock.calls[0]![0])).toEqual([patch]);
+});
+
+it.each<["unopened" | "expired" | "none", string, string]>([
+  ["unopened", "keeps a reminder when its first guide couldn't be opened", "scheduled"],
+  ["expired", "keeps a reminder when its first guide expired and didn't download", "scheduled"],
+  ["none", "marks a reminder missing past a provider without a guide", "missing"],
+])("%s: %s", async (own, _name, status) => {
+  const { owner, native, control, sources } = guides({
+    backup: { kind: "ok", value: { guideId: "c.tv", rows: [], more: false } },
+  });
+
+  await owner.restore(["custom:one"]);
+  const at = Date.now();
+
+  if (own === "unopened") vi.spyOn(native, "attach").mockRejectedValue(new Error("disk"));
+
+  if (own === "expired")
+    control.activations.set("p", {
+      lease: "own",
+      generation: { id: "db-own", fetchedAt: at - 60_000, until: at - 1 },
+    });
+  sources.set("p", {
+    revision: 1,
+    login: [],
+    provider: {
+      liveGuideRequest: async () =>
+        own === "none"
+          ? { kind: "none" }
+          : { kind: "request", url: "https://fixture.test/guide", headers: {} },
+    },
+  });
+  await owner.attach("p");
+  await owner.refresh("p");
+  await refreshReminders();
+  expect(JSON.parse(port.reconcile.mock.calls[0]![0])).toEqual([{ id: "one", status }]);
 });
 
 it("applies known invalidations before an overdue reminder can post", async () => {
