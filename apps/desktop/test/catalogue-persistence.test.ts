@@ -589,10 +589,15 @@ describe("files read before", () => {
           // The provider listed another file under this id when its tracks were read.
           movieFile("3", "Story Three HD (EN)", tracks, "avi"),
         ],
-        watched: [
-          { key: ownedKey({ subscriptionId: "saved", id: "2" }), state: "watched" },
-          { key: ownedKey({ subscriptionId: "saved", id: "3" }), state: "in-progress" },
-        ],
+        watched: undefined,
+        watchedMovies: {
+          played: [
+            { movie: { subscriptionId: "saved", id: "2" }, since: 1, state: "watched" },
+            { movie: { subscriptionId: "saved", id: "3" }, since: 1, state: "in-progress" },
+          ],
+          marks: [],
+          unreadable: [],
+        },
       },
       series: {
         files: [
@@ -600,6 +605,7 @@ describe("files read before", () => {
           episodeFile("e2", "1", { tags: ["HD"], tracks: { audio: ["fr"], subtitles: [] } }),
         ],
         watched: [{ key: ownedKey({ subscriptionId: "saved", id: "e1" }), state: "watched" }],
+        watchedMovies: undefined,
       },
     } as const;
 
@@ -612,7 +618,10 @@ describe("files read before", () => {
         filters,
         files: about[kind].files,
         // Progress comes only with a filter that reads it, as the main process sends it.
-        ...defined({ watched: filters.watched ? about[kind].watched : undefined }),
+        ...defined({
+          watched: filters.watched ? about[kind].watched : undefined,
+          watchedMovies: filters.watched ? about[kind].watchedMovies : undefined,
+        }),
       };
 
       const page = await app.call("collection", { ...query, id: "all", offset: 0, limit: 20 });

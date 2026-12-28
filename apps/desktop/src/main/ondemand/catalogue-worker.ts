@@ -41,8 +41,8 @@ import {
   type FilterFile,
 } from "@mrstreamer/core/ondemand/filters";
 import { ownedKey, sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
-import type { TitleFilters } from "@mrstreamer/contracts/title-filters";
 import { adultIn } from "@mrstreamer/core/adult";
+import { standingFilmMark } from "@mrstreamer/core/viewing/marks";
 import { setLanguage, t } from "@mrstreamer/core/i18n";
 import type { OnDemandCatalogue, ProviderTitle } from "@mrstreamer/core/provider";
 import { tmdb, tmdbImage } from "@mrstreamer/core/metadata/tmdb";
@@ -71,8 +71,10 @@ import { providerFor } from "../providers/account.ts";
 import { metadataStore, type Wanted } from "./metadata.ts";
 import type {
   CatalogueOwner,
+  FilterQuery,
   KnownFile,
   WatchedFile,
+  WatchedMovies,
   WorkerCalls,
   WorkerEvent,
   WorkerMethod,
@@ -660,6 +662,66 @@ function listedRow(
 }
 
 /**
+ * How each listed movie that was watched or started stands, by its owned key. The film's latest
+ * mark holds for every version its subscription lists, as in details, until a play of one begins
+ * after it; else each version goes by its own play. Titles for adults stay out, marks and plays
+ * alike. Fails while a movie listed here has a play or a mark that can't be read.
+ */
+function movieStates(
+  { index }: Shown,
+  { played, marks, unreadable }: WatchedMovies,
+): ReadonlyMap<string, WatchedFile["state"]> {
+  const { byId } = kindOf(index, "movie");
+
+  const listed = (movie: OwnedId) => {
+    const title = byId.get(ownedKey(movie));
+
+    return title?.adult ? undefined : title;
+  };
+
+  if (unreadable.some(listed)) {
+    throw new AppFailure({
+      kind: "unexpected",
+      detail: "How far a movie was watched can't be read; retry the request.",
+    });
+  }
+
+  const states = new Map<string, WatchedFile["state"]>();
+
+  for (const { movie, state } of played)
+    if (state && listed(movie)) states.set(ownedKey(movie), state);
+
+  const plays = new Map(played.map((play) => [ownedKey(play.movie), play]));
+  const marked = new Map(marks.map((mark) => [ownedKey(mark.movie), mark]));
+  /** The versions whose film was settled, by any one of their marks. */
+  const settled = new Set<string>();
+
+  for (const { movie } of marks) {
+    const title = listed(movie);
+
+    if (!title || settled.has(ownedKey(movie))) continue;
+
+    const own = title.versions.flatMap((version) =>
+      version.subscriptionId === movie.subscriptionId ? [ownedKey(version)] : [],
+    );
+
+    const mark = standingFilmMark(
+      own.flatMap((key) => marked.get(key) ?? []),
+      own.flatMap((key) => plays.get(key) ?? []),
+    );
+
+    for (const key of own) {
+      settled.add(key);
+
+      if (mark?.watched) states.set(key, "watched");
+      else if (mark) states.delete(key);
+    }
+  }
+
+  return states;
+}
+
+/**
  * Last-read tracks count only while their exact file remains in these owners' current lists.
  * Versions without an entry have no such file. Only a filter that reads genres, or whether a movie
  * was watched, needs one for every version, which takes a pass over the whole catalogue.
@@ -668,11 +730,14 @@ function filterFiles(
   found: Shown,
   kind: TitleKind,
   known: readonly KnownFile[],
-  filters: TitleFilters = {},
-  watched?: readonly WatchedFile[],
+  { filters = {}, watched, watchedMovies }: FilterQuery = {},
 ): FilterFiles {
   const result = new Map<string, FilterFile[]>();
-  const progress = watched ? new Map(watched.map((entry) => [entry.key, entry.state])) : undefined;
+  const movies = kind === "movie" && watchedMovies ? movieStates(found, watchedMovies) : undefined;
+
+  const progress =
+    movies ?? (watched && new Map(watched.map((entry) => [entry.key, entry.state] as const)));
+
   const { titles, byId } = kindOf(found.index, kind);
 
   for (const file of known) {
@@ -710,8 +775,6 @@ function filterFiles(
   }
 
   // A movie nobody read a file of is unwatched all the same; a series' episodes aren't known.
-  const movies = kind === "movie" ? progress : undefined;
-
   if (!filters.genres && !movies) return result;
 
   for (const title of titles) {
@@ -977,9 +1040,9 @@ const handlers: {
   },
   refresh,
   finishRefresh,
-  byIds: async ({ language, kind, versions, owners, files, alone }) => {
+  byIds: async ({ language, kind, versions, owners, files, alone, required }) => {
     speaking(language);
-    const found = await catalogueOf(owners, language);
+    const found = await catalogueOf(owners, language, required);
 
     const titles = alone ? aloneByIds(found, kind, versions) : byIds(found.index, kind, versions);
 
@@ -1033,8 +1096,9 @@ const handlers: {
 
     return { movies: matches("movie"), series: matches("series") };
   },
-  searchKind: async ({ language, kind, query, limit, owners, filters, files = [], watched }) => {
+  searchKind: async ({ language, kind, query, limit, owners, ...asked }) => {
     speaking(language);
+    const { filters, files = [] } = asked;
     // What was watched comes from the lists too: with those lost, no match would be a false answer.
     const found = await catalogueOf(owners, language, filters?.watched !== undefined);
 
@@ -1044,7 +1108,7 @@ const handlers: {
       query,
       aliases,
       limit,
-      filters ? { filters, files: filterFiles(found, kind, files, filters, watched) } : undefined,
+      filters ? { filters, files: filterFiles(found, kind, files, asked) } : undefined,
     );
 
     return {
@@ -1160,19 +1224,9 @@ const handlers: {
           artworkUrl: service.artwork,
         }));
   },
-  collection: async ({
-    language,
-    kind,
-    id,
-    sort,
-    offset,
-    limit,
-    owners,
-    filters,
-    files = [],
-    watched,
-  }) => {
+  collection: async ({ language, kind, id, sort, offset, limit, owners, ...asked }) => {
     speaking(language);
+    const { filters, files = [] } = asked;
     const found = await catalogueOf(owners, language, true);
     const made = collectionsOf(found, kind);
     const unfiltered = made.list(id, sort);
@@ -1181,7 +1235,7 @@ const handlers: {
       ? filterTitles(
           unfiltered,
           filters,
-          filterFiles(found, kind, files, filters, watched),
+          filterFiles(found, kind, files, asked),
           (version) => id !== "4k" || version.tags.some((tag) => tag === "4K" || tag === "UHD"),
         )
       : unfiltered;

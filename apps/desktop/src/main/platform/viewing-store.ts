@@ -64,6 +64,7 @@ import {
   ViewingStore,
   type RawTitleFilter,
   type StoredLook,
+  type StoredMovies,
   type StoredViewing,
 } from "@mrstreamer/core/viewing/service";
 import {
@@ -337,6 +338,9 @@ const PlacedRow = lazy(() =>
   type({ type: ChannelEventType(), channel_id: "string", sequence: "number" }),
 );
 
+/** What the key of every movie's row starts with: see `titleKey`. */
+const MOVIE_KEY = "movie:";
+
 /** What an account's title rows and marks add up to: a few short lists. */
 type Summary = Pick<AccountViewing, "continueWatching" | "recentTitles" | "marked">;
 
@@ -594,6 +598,7 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     // Every movie an account played and marked, and whether there are more of them than so many:
     // what `moviesOf` picks many movies' rows from.
     movieTitles: db.prepare("select * from titles where account = ? and series_id is null"),
+    movieKeys: db.prepare("select key from titles where account = ? and series_id is null"),
     movieMarks: db.prepare("select movie, mark from marked_movies where account = ?"),
     moreTitles: db.prepare(
       "select 1 from titles where account = ? and series_id is null limit 1 offset ?",
@@ -672,8 +677,8 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
 
   /**
    * The rows `account` keeps for the movies `asked`, in their order. A few are looked up one by
-   * one. The Watched filter asks about every movie listed, most of them never played: when the
-   * account has no more rows than it is asked about, they are read once and picked from by `column`.
+   * one. Asked about at least as many movies as the account has rows, most of them never played,
+   * they are read once and picked from by `column`.
    */
   const moviesOf = (
     account: string,
@@ -755,6 +760,54 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
         column: "movie",
       }),
     );
+
+  /** Every movie row of `account`, one SQLite can't hand over by its key alone. */
+  const movieRows = (account: string) => {
+    try {
+      return statements.movieTitles.all(account);
+    } catch {
+      return statements.movieKeys.all(account).map((row) => {
+        try {
+          return { ...row, ...statements.title.get(account, row["key"] ?? null) };
+        } catch {
+          return row;
+        }
+      });
+    }
+  };
+
+  /**
+   * Every movie `account` played and marked. A row counts for the movie it is kept under and no
+   * other, whatever it says: one that is damaged or names another names its movie as unreadable.
+   */
+  const moviesIn = (account: string): StoredMovies => {
+    const rows: RawProgress[] = [];
+    const films: StoredFilmMark[] = [];
+    const unreadable: string[] = [];
+
+    for (const raw of movieRows(account)) {
+      const [row] = progressOf([raw]);
+      const key = raw["key"];
+
+      if (!type.keywords.string.root.allows(key) || !key.startsWith(MOVIE_KEY)) continue;
+
+      if (row && titleKey(row.title) === key) rows.push(row);
+      else unreadable.push(key.slice(MOVIE_KEY.length));
+    }
+
+    // Marks are kept as text alone, which SQLite hands over whatever it says.
+    for (const raw of statements.movieMarks.all(account)) {
+      const [mark] = filmMarks([raw]);
+      const id = raw["movie"];
+
+      if (!type.keywords.string.root.allows(id)) continue;
+
+      if (mark?.title.id === id) films.push(mark);
+      else unreadable.push(id);
+    }
+
+    return { rows, films, unreadable };
+  };
 
   /** The keys of the series of `account` that listed one of these versions when last marked. */
   const seriesIn = (account: string, seriesIds: readonly string[]): string[] =>
@@ -966,6 +1019,7 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     marks: (account, keys) => attempt(() => look.marks(account, keys)),
     marksIn: (account, seriesIds) => attempt(() => look.marksIn(account, seriesIds)),
     films: (account, movieIds) => attempt(() => filmsOf(account, movieIds)),
+    movies: (account) => attempt(() => moviesIn(account)),
     history: (account) =>
       attempt(() => ({
         rows: progressOf(statements.played.all(account)),
@@ -1175,6 +1229,7 @@ function closed(detail: string): ViewingStore["Service"] {
     marks: () => fail,
     marksIn: () => fail,
     films: () => fail,
+    movies: () => fail,
     history: () => fail,
     commit: () => fail,
     importOnce: () => fail,

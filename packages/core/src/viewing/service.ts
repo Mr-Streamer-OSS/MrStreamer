@@ -202,6 +202,26 @@ export interface StoredHistory {
   readonly series: readonly StoredMark[];
 }
 
+/** What an account played and marked of movies, as stored, whichever of them its lists hold. */
+export interface StoredMovies {
+  /** Every movie's row that can be read. */
+  readonly rows: readonly RawProgress[];
+  /** Every movie's mark that can be read. */
+  readonly films: readonly StoredFilmMark[];
+  /**
+   * The movies with a row or a mark that can't be read, or that names another movie, by the
+   * provider's ids they are kept under: something was played or marked, unknown what.
+   */
+  readonly unreadable: readonly string[];
+}
+
+/** What the saved subscriptions played and marked of movies: see `ViewingRecord.movies`. */
+export interface MoviesViewing {
+  readonly progress: readonly TitleProgress[];
+  readonly marks: readonly FilmMark[];
+  readonly unreadable: readonly OwnedId[];
+}
+
 /**
  * Which of an account's titles to read: movies by the provider's id, and every episode of the
  * series by id, each language version of a film or series having its own.
@@ -253,6 +273,8 @@ export class ViewingStore extends Context.Service<
       account: string,
       movieIds: readonly string[],
     ) => Effect.Effect<readonly StoredFilmMark[], Failed>;
+    /** Every movie `account` played or marked, read at once: a damaged row or mark costs no other. */
+    readonly movies: (account: string) => Effect.Effect<StoredMovies, Failed>;
     /** Everything `account` played or marked, for its history. */
     readonly history: (account: string) => Effect.Effect<StoredHistory, Failed>;
     /**
@@ -428,6 +450,12 @@ export class ViewingRecord extends Context.Service<
      * versions, each in its own subscription's record. None for a subscription that isn't saved.
      */
     filmMarks(movies: readonly OwnedId[]): Effect.Effect<readonly FilmMark[], Failed>;
+    /**
+     * How far every movie the saved subscriptions played got, and the marks of movies that still
+     * stand, as `progress` and `filmMarks` answer them, whether or not any list holds the movie. A
+     * movie whose play or mark can't be read is named, for whoever lists it to say so.
+     */
+    readonly movies: Effect.Effect<MoviesViewing, Failed>;
     /**
      * Every film and series version the saved subscriptions played or marked, most recent first,
      * each in its own: removing one from Continue watching leaves it here.
@@ -1374,6 +1402,27 @@ function make() {
 
           return marks.flat();
         }),
+      movies: Effect.gen(function* () {
+        const found = yield* Effect.forEach(yield* account.owners, (owner) =>
+          Effect.map(store.movies(owner.key), ({ rows, films, unreadable }) => {
+            const played = new Map(rows.map((row) => [row.title.id, row]));
+
+            return {
+              progress: rows.map((row) => progressOf(owner, row)),
+              marks: films.flatMap((mark) =>
+                stands(mark, played.get(mark.title.id)) ? [filmMarkOf(owner, mark)] : [],
+              ),
+              unreadable: unreadable.map((id) => ({ subscriptionId: owner.subscriptionId, id })),
+            };
+          }),
+        );
+
+        return {
+          progress: found.flatMap((each) => each.progress),
+          marks: found.flatMap((each) => each.marks),
+          unreadable: found.flatMap((each) => each.unreadable),
+        };
+      }),
       history: Effect.gen(function* () {
         const owners = yield* account.owners;
 

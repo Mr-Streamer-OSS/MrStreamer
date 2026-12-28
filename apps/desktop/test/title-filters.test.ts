@@ -1,7 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import * as Effect from "effect/Effect";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import { CollectionCurrent } from "../src/main/services/collections.ts";
@@ -13,12 +13,14 @@ import { mainLayer } from "../src/main/runtime.ts";
 import { OnDemand } from "../src/main/services/ondemand.ts";
 import { Subscriptions } from "../src/main/services/subscription.ts";
 import { VerifiedFiles } from "../src/main/platform/verified-files.ts";
+import { profileDirectory } from "../src/main/platform/profile-store.ts";
 import { Settings } from "../src/main/services/preferences.ts";
 import type { FakeProvider } from "./fake-provider.ts";
 import { demoLogin, fakeProvider, promised, runtimeFor, tempDir, testConfig } from "./support.ts";
 import { defined } from "@mrstreamer/core/defined";
 import { ViewingRecord } from "@mrstreamer/core/viewing/service";
 import type { WorkerRequest } from "../src/main/ondemand/protocol.ts";
+import type { OnDemandStatus } from "@mrstreamer/contracts/ondemand";
 
 /** The app's services on `dir`, a new data folder unless given one, as a start of the app has them. */
 async function started(dir?: string) {
@@ -1145,38 +1147,45 @@ it("reopens mrstreamer.db in the same run when a cold launch database open faile
   }
 });
 
-describe("watched series filter", () => {
-  const query = { kind: "series" as const, id: "all" as const, offset: 0, limit: 48 };
-  const states = ["watched", "in-progress", "unwatched"] as const;
+/**
+ * The app with every request to its catalogue worker noted, which can lose the lists it never
+ * saved between two of them.
+ */
+async function recorded() {
+  const dataDir = await tempDir();
+  const config = testConfig(dataDir);
+  const requests: WorkerRequest[] = [];
+  let answers = Infinity;
 
-  /** The app on `providers`, each listing its own `names` under the same provider ids from 80001. */
-  async function watching(...names: readonly (readonly string[])[]) {
-    const config = testConfig(await tempDir());
-    const requests: WorkerRequest[] = [];
-    const listFiles: string[] = [];
-    let answers = Infinity;
+  let restoring: {
+    readonly after: string;
+    readonly restore: () => Promise<OnDemandStatus>;
+  } | null = null;
 
-    const runtime = runtimeFor(
-      mainLayer({
-        ...config,
-        profiles: {
-          consent: { read: Effect.succeed(true), write: () => Effect.void },
-          stopInteractive: () => Effect.void,
-        },
-        catalogueWorker: (setup) => {
-          const worker = config.catalogueWorker(setup);
-          const send = worker.postMessage.bind(worker);
-          const emit = worker.emit.bind(worker);
-          let deliver: (() => void) | null = null;
+  const runtime = runtimeFor(
+    mainLayer({
+      ...config,
+      profiles: {
+        consent: { read: Effect.succeed(true), write: () => Effect.void },
+        stopInteractive: () => Effect.void,
+      },
+      catalogueWorker: (setup) => {
+        const worker = config.catalogueWorker(setup);
+        const send = worker.postMessage.bind(worker);
+        const emit = worker.emit.bind(worker);
+        let deliver: (() => void) | null = null;
 
-          worker.postMessage = (value: WorkerRequest, transfers) => {
-            requests.push(value);
-            send(value, transfers);
-          };
+        worker.postMessage = (value: WorkerRequest, transfers) => {
+          requests.push(value);
+          send(value, transfers);
+        };
 
-          // The answer that loses the lists arrives once the worker is gone and can save nothing.
-          worker.emit = (event: string | symbol, ...args: unknown[]) => {
-            if (event === "message" && "id" in (args[0] as object) && --answers === 0) {
+        // The answer that loses the lists arrives once the worker is gone and can save nothing.
+        worker.emit = (event: string | symbol, ...args: unknown[]) => {
+          if (event === "message" && "id" in (args[0] as object)) {
+            const { id } = args[0] as { readonly id: number };
+
+            if (--answers === 0) {
               // Node drops these listeners before "exit".
               const listeners = worker.listeners("message");
               deliver = () => listeners.forEach((listen) => listen.call(worker, args[0]));
@@ -1185,38 +1194,100 @@ describe("watched series filter", () => {
               return true;
             }
 
-            if (event === "exit" && deliver) {
-              for (const file of listFiles) rmSync(file, { force: true });
-              deliver();
+            const { after, restore } = restoring ?? {};
+
+            // The lists are back before this answer is read, so what asks next finds them.
+            if (restore && requests.some((each) => each.id === id && each.method === after)) {
+              restoring = null;
+              void restore().then(() => emit(event, ...args));
+
+              return true;
             }
+          }
 
-            return emit(event, ...args);
-          };
+          if (event === "exit" && deliver) {
+            for (const request of requests)
+              if ("owners" in request.args)
+                for (const { dir } of request.args.owners)
+                  rmSync(join(dir, "ondemand.json.gz"), { force: true });
+            deliver();
+          }
 
-          return worker;
-        },
-      }),
-    );
+          return emit(event, ...args);
+        };
 
-    const subscriptions = await promised(runtime, Subscriptions);
-    const titles = await promised(runtime, OnDemand);
-    const onDemand = await runtime.runPromise(OnDemand);
-    const sessions = await runtime.runPromise(ProfileSessions);
+        return worker;
+      },
+    }),
+  );
+
+  return {
+    dataDir,
+    runtime,
+    requests,
+    subscriptions: await promised(runtime, Subscriptions),
+    titles: await promised(runtime, OnDemand),
+    settings: await promised(runtime, Settings),
+    onDemand: await runtime.runPromise(OnDemand),
+    sessions: await runtime.runPromise(ProfileSessions),
+    /** Whether any request so far was for every title of a kind at once. */
+    askedFullList: () =>
+      requests.some(
+        ({ method, args }) => method === "collection" && args.limit === Number.MAX_SAFE_INTEGER,
+      ),
+    /**
+     * Runs `query` again, losing the unsaved lists right before the last thing it asks for, or
+     * before it asks for `method`, whose answer then waits for `restore`.
+     */
+    losingLists: async <A>(
+      query: () => Promise<A>,
+      lost?: { readonly method: string; readonly restore: () => Promise<OnDemandStatus> },
+    ) => {
+      requests.length = 0;
+      await query();
+      const at = lost ? requests.findIndex(({ method }) => method === lost.method) : -1;
+      answers = lost ? at : requests.length - 1;
+      restoring = lost ? { after: lost.method, restore: lost.restore } : null;
+
+      return query();
+    },
+  };
+}
+
+describe("watched series filter", () => {
+  const query = { kind: "series" as const, id: "all" as const, offset: 0, limit: 48 };
+  const states = ["watched", "in-progress", "unwatched"] as const;
+
+  /** A series by its name, its TMDB id and whether the provider marks it for adults. */
+  interface Listed {
+    readonly name: string;
+    readonly tmdb?: string;
+    readonly adult?: true;
+  }
+
+  /** The app on providers that each list their own `names`: see `listing`. */
+  const watching = (...names: readonly (readonly string[])[]) =>
+    listing(...names.map((listed) => listed.map((name) => ({ name }))));
+
+  /** The app on providers that each list their own `rows` under the same provider ids from 80001. */
+  async function listing(...rows: readonly (readonly Listed[])[]) {
+    const app = await recorded();
+    const { subscriptions, titles } = app;
     const sources: string[] = [];
 
-    for (const [at, listed] of names.entries()) {
+    for (const [at, listed] of rows.entries()) {
       const provider = await fakeProvider({ titles: 1, second: at > 0 });
       const seed = provider.titles.series[0]!;
       const episode = seed.seasons[0]![0]!;
       provider.serveTitles((all) => ({
         ...all,
         movies: [],
-        series: listed.map((name, index) => ({
+        series: listed.map((row, index) => ({
           ...seed,
           id: 80001 + index,
-          name,
           tmdb: "",
           adult: false,
+          ...row,
           seasons: [
             [1, 2].map((number) => ({ ...episode, id: 810000 + index * 10 + number, number })),
           ],
@@ -1226,25 +1297,6 @@ describe("watched series filter", () => {
       await titles.refresh(id);
       sources.push(id);
     }
-
-    for (const request of requests)
-      if ("owners" in request.args)
-        for (const { dir } of request.args.owners) listFiles.push(join(dir, "ondemand.json.gz"));
-
-    /** Whether any request so far was for every series at once. */
-    const askedFullList = () =>
-      requests.some(
-        ({ method, args }) => method === "collection" && args.limit === Number.MAX_SAFE_INTEGER,
-      );
-
-    /** Runs `query` again, losing the unsaved lists right before the last thing it asks for. */
-    const losingLists = async <A>(query: () => Promise<A>) => {
-      requests.length = 0;
-      await query();
-      answers = requests.length - 1;
-
-      return query();
-    };
 
     const file = (source: string, series: number, number: number) => ({
       kind: "episode" as const,
@@ -1258,7 +1310,7 @@ describe("watched series filter", () => {
     const open = (source: string, series: number) =>
       titles.details("series", { subscriptionId: source, id: String(series) });
 
-    return { runtime, onDemand, sessions, sources, askedFullList, losingLists, file, open };
+    return { ...app, sources, file, open };
   }
 
   it("matches nothing and never asks for the full series list while no series was opened", async () => {
@@ -1341,6 +1393,95 @@ describe("watched series filter", () => {
     expect(await matches("watched")).toEqual(["Alpha", "Foxtrot"]);
     expect(await matches("in-progress")).toEqual(["Bravo", "Echo"]);
     expect(await matches("unwatched")).toEqual(["Bravo", "Charlie", "Echo", "Foxtrot"]);
+    expect(
+      await run(app.onDemand.searchKind("series", "alpha", { watched: "watched" })),
+    ).toMatchObject({ total: 1, unfiltered: 1 });
+    // Only the opened series were looked up, however many the subscriptions list.
+    expect(app.askedFullList()).toBe(false);
+  });
+
+  it("fails and can be tried again when the lists are lost before the opened series are looked up, though they are back right after", async () => {
+    const app = await watching(["Alpha", "Bravo"]);
+    const [source] = app.sources as [string];
+    const admission = await app.runtime.runPromise(app.sessions.admit);
+    await app.open(source, 80001);
+
+    for (const number of [1, 2])
+      await app.runtime.runPromise(
+        admission.run(
+          admission.services.viewing.markEpisode(
+            `alpha-${number}`,
+            app.file(source, 80001, number),
+            true,
+          ),
+        ),
+      );
+
+    const filters = { watched: "unwatched" as const };
+
+    for (const ask of [
+      () => app.onDemand.collection({ ...query, filters }),
+      () => app.onDemand.searchKind("series", "alpha", filters),
+    ]) {
+      const run = () => app.runtime.runPromise(admission.run(ask()));
+
+      // Alpha is watched: an answer that lists it would have taken its lost lists for no record.
+      await expect(
+        app.losingLists(run, { method: "byIds", restore: () => app.titles.refresh(source) }),
+      ).rejects.toMatchObject({
+        error: { kind: "unexpected", detail: "Movies and series haven't loaded yet." },
+      });
+      await app.open(source, 80001);
+      expect(await run()).toMatchObject({ total: 0 });
+    }
+
+    expect(app.askedFullList()).toBe(false);
+  });
+
+  it("reads the record once for each opened version of a series, and never for one marked for adults", async () => {
+    const app = await listing([
+      { name: "Shared HD (EN)", tmdb: "4567" },
+      { name: "Shared 4K (FR)", tmdb: "4567" },
+      { name: "Shared SD (DE)", tmdb: "4567" },
+      { name: "Late show", adult: true },
+    ]);
+
+    const [source] = app.sources as [string];
+    await app.settings.update({ adultTitles: true });
+    const admission = await app.runtime.runPromise(app.sessions.admit);
+    const record = admission.services.viewing;
+    const lookups: string[] = [];
+
+    const run = <A>(effect: Effect.Effect<A, unknown>) =>
+      app.runtime.runPromise(admission.run(effect));
+
+    for (const series of [80001, 80002, 80004]) await app.open(source, series);
+    await run(record.markEpisode("late", app.file(source, 80004, 1), true));
+    await run(record.recordProgress("shared", app.file(source, 80002, 1), 600, 2700, Date.now()));
+
+    const total = async (id: "all" | "adult", watched: (typeof states)[number]) =>
+      (
+        await run(
+          app.onDemand.collection({ ...query, id, filters: { watched } }).pipe(
+            Effect.provideService(ViewingRecord, {
+              ...record,
+              episodes: (series) => {
+                lookups.push(series.id);
+
+                return record.episodes(series);
+              },
+            }),
+          ),
+        )
+      ).total;
+
+    expect(await total("all", "in-progress")).toBe(1);
+    expect(lookups.toSorted()).toEqual(["80001", "80002"]);
+    // As every collection does, the filter leaves what was watched of titles for adults unsaid.
+    expect(await total("adult", "watched")).toBe(0);
+    expect(await total("adult", "unwatched")).toBe(1);
+    expect(lookups).not.toContain("80004");
+    expect(app.askedFullList()).toBe(false);
   });
 
   it("never looks up a kids profile's record of an opened series it isn't approved for", async () => {
@@ -1390,5 +1531,380 @@ describe("watched series filter", () => {
     expect(await matches("unwatched")).toEqual(["80001"]);
     expect(await matches("watched")).toEqual([]);
     expect(lookups).toEqual(["80001", "80001"]);
+  });
+});
+
+/** A movie as the viewing record's rows name it. */
+const movieRef = (id: string) => JSON.stringify({ kind: "movie", id });
+
+/** A watched mark of the movie `id`, as its row keeps it. */
+const markOf = (id: string) =>
+  JSON.stringify({
+    title: { kind: "movie", id },
+    watched: true,
+    at: Date.now(),
+    revision: 1,
+    undo: null,
+  });
+
+describe("watched movie filter", () => {
+  const query = { kind: "movie" as const, id: "all" as const, offset: 0, limit: 48 };
+  const states = ["watched", "in-progress", "unwatched"] as const;
+
+  /** A movie by the provider's id and name; `adult` marks it so by its category. */
+  interface Listed {
+    readonly id: number;
+    readonly name: string;
+    readonly tmdb?: string;
+    readonly adult?: true;
+  }
+
+  /** The app on providers that each list their own `rows`; one given none never answers with lists. */
+  async function watching(...rows: readonly (readonly Listed[] | null)[]) {
+    const app = await recorded();
+    const sources: string[] = [];
+
+    for (const [at, listed] of rows.entries()) {
+      const provider = await fakeProvider({ titles: 1, second: at > 0 });
+      const seed = provider.titles.movies[0]!;
+      provider.serveTitles((all) => ({
+        ...all,
+        movies: (listed ?? []).map(({ adult, ...row }) => ({
+          ...seed,
+          tmdb: "",
+          ...row,
+          adult: adult ?? false,
+          ...defined({ categoryId: adult ? "505" : undefined }),
+        })),
+        series: [],
+      }));
+
+      if (!listed) provider.failTitles(503);
+      const { id } = await app.subscriptions.add(demoLogin(provider));
+
+      if (listed) await app.titles.refresh(id);
+      sources.push(id);
+    }
+
+    const admission = await app.runtime.runPromise(app.sessions.admit);
+    const record = admission.services.viewing;
+    let commands = 0;
+
+    const run = <A>(effect: Effect.Effect<A, unknown>) =>
+      app.runtime.runPromise(admission.run(effect));
+
+    const movie = (source: string, id: number) => ({ subscriptionId: source, id: String(id) });
+
+    return {
+      ...app,
+      sources,
+      run,
+      /** Plays a movie up to `position` of 6000 seconds, in a play begun at `since`. */
+      play: (source: string, id: number, position: number, since = Date.now()) =>
+        run(
+          record.recordProgress(
+            `play-${++commands}`,
+            { kind: "movie", ...movie(source, id) },
+            position,
+            6000,
+            since,
+          ),
+        ),
+      mark: (source: string, id: number, watched: boolean) =>
+        run(
+          record.markTitles(
+            `mark-${++commands}`,
+            { kind: "film", versions: [movie(source, id)] },
+            watched,
+          ),
+        ),
+      /** The names a collection shows for each state, in the order of `states`. */
+      matches: async (id: "all" | "adult" = "all") => {
+        const found: string[][] = [];
+
+        for (const watched of states)
+          found.push(
+            (await run(app.onDemand.collection({ ...query, id, filters: { watched } }))).titles
+              .map((title) => title.name)
+              .sort(),
+          );
+
+        return found;
+      },
+    };
+  }
+
+  it("matches played and marked movies of each subscription without asking for the full movie list", async () => {
+    const app = await watching(
+      [
+        { id: 70001, name: "Alpha" },
+        { id: 70002, name: "Bravo" },
+        { id: 70003, name: "Charlie" },
+        { id: 70004, name: "Delta HD (EN)", tmdb: "4567" },
+        { id: 70005, name: "Delta 4K (FR)", tmdb: "4567" },
+        { id: 70006, name: "Echo" },
+      ],
+      [
+        { id: 70001, name: "Foxtrot" },
+        { id: 70004, name: "Delta SD (DE)", tmdb: "4567" },
+      ],
+    );
+
+    const [first, second] = app.sources as [string, string];
+    await app.play(first, 70001, 5999);
+    await app.play(first, 70002, 600);
+    // Not started yet, and one the lists don't hold any more.
+    await app.play(first, 70003, 60);
+    await app.play(first, 79999, 5999);
+    await app.play(first, 70006, 5999);
+    await app.mark(first, 70006, false);
+    await app.mark(first, 70005, true);
+
+    expect(await app.matches()).toEqual([
+      ["Alpha", "Delta HD (EN)"],
+      ["Bravo"],
+      // The other subscription's version of Delta wasn't watched, so the film is listed by it.
+      ["Charlie", "Delta HD (EN)", "Echo", "Foxtrot"],
+    ]);
+
+    const delta = async (sourceId: string, watched: (typeof states)[number]) =>
+      (
+        await app.run(app.onDemand.searchKind("movie", "delta", { watched, sourceIds: [sourceId] }))
+      ).titles.map((title) => title.id);
+
+    // The mark holds for every version its subscription lists, and for no other's.
+    expect(await delta(first, "watched")).toEqual(["70004"]);
+    expect(await delta(first, "unwatched")).toEqual([]);
+    expect(await delta(second, "watched")).toEqual([]);
+    expect(await delta(second, "unwatched")).toEqual(["70004"]);
+    // A play begun after it, of either version, takes over from the mark.
+    await app.play(first, 70004, 600, Date.now() + 1000);
+    expect(await delta(first, "watched")).toEqual([]);
+    expect(await delta(first, "in-progress")).toEqual(["70004"]);
+    expect(await delta(first, "unwatched")).toEqual(["70005"]);
+    expect(app.askedFullList()).toBe(false);
+  });
+
+  it("answers from the loaded lists when a movie was played in a subscription whose lists never loaded", async () => {
+    const app = await watching(
+      [
+        { id: 70001, name: "Alpha" },
+        { id: 70002, name: "Bravo" },
+      ],
+      null,
+    );
+
+    const [first, second] = app.sources as [string, string];
+    await app.play(first, 70002, 5999);
+    // The other subscription's movies have the same ids, and say nothing of these.
+    await app.play(second, 70001, 5999);
+    await app.mark(second, 70001, true);
+    await app.mark(second, 70009, true);
+
+    expect(await app.matches()).toEqual([["Bravo"], [], ["Alpha"]]);
+    expect(
+      await app.run(app.onDemand.searchKind("movie", "alpha", { watched: "watched" })),
+    ).toMatchObject({ total: 0, unfiltered: 1 });
+    expect(app.askedFullList()).toBe(false);
+  });
+
+  it("keeps movies for adults unwatched, and their marks and plays apart from other versions of the film", async () => {
+    const app = await watching([
+      { id: 70001, name: "Shared HD (EN)", tmdb: "4567" },
+      { id: 70002, name: "Shared 4K (FR)", tmdb: "4567" },
+      { id: 70005, name: "Late show", tmdb: "4567", adult: true },
+      { id: 70006, name: "Later show", adult: true },
+    ]);
+
+    const [source] = app.sources as [string];
+    await app.settings.update({ adultTitles: true });
+    await app.mark(source, 70005, true);
+    await app.play(source, 70006, 5999);
+
+    const adults = [[], [], ["Late show", "Later show"]];
+    expect(await app.matches("adult")).toEqual(adults);
+    expect(await app.matches()).toEqual([[], [], ["Shared HD (EN)"]]);
+
+    await app.mark(source, 70002, true);
+    expect(await app.matches("adult")).toEqual(adults);
+    expect(await app.matches()).toEqual([["Shared HD (EN)"], [], []]);
+    expect(app.askedFullList()).toBe(false);
+  });
+
+  it("ends a mark for every version its subscription lists once a short play of one begins after it", async () => {
+    const app = await watching([
+      { id: 70001, name: "Delta HD (EN)", tmdb: "4567" },
+      { id: 70002, name: "Delta 4K (FR)", tmdb: "4567" },
+    ]);
+
+    const [source] = app.sources as [string];
+    await app.mark(source, 70002, true);
+    expect(await app.matches()).toEqual([["Delta HD (EN)"], [], []]);
+    // Too short to count as started, and later than the mark all the same.
+    await app.play(source, 70001, 60, Date.now() + 1000);
+    expect(await app.matches()).toEqual([[], [], ["Delta HD (EN)"]]);
+  });
+
+  /** Puts `value` in the row the record in `dataDir` keeps for a movie. Returns what it held. */
+  const put = (
+    dataDir: string,
+    [table, column]:
+      readonly ["titles", "title" | "at" | "position"] | readonly ["marked_movies", "mark"],
+    id: string,
+    value: SQLInputValue,
+  ) => {
+    const row = table === "titles" ? `key = 'movie:${id}'` : `movie = '${id}'`;
+    const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+
+    try {
+      const read = db.prepare(`select ${column} from ${table} where ${row}`);
+      read.setReadBigInts(true);
+      const held = read.get()?.[column];
+      db.prepare(`update ${table} set ${column} = ? where ${row}`).run(value);
+
+      if (held === undefined) throw new Error(`No row of ${id} in ${table}`);
+
+      return held;
+    } finally {
+      db.close();
+    }
+  };
+
+  it.each([
+    ["play with a number SQLite can't hand over", ["titles", "at"], 9223372036854775807n],
+    ["play cut short", ["titles", "title"], '{"kind":'],
+    ["play without a position", ["titles", "position"], "none"],
+    ["play that names another movie", ["titles", "title"], movieRef("70003")],
+    ["mark cut short", ["marked_movies", "mark"], '{"title":'],
+    ["mark that names another movie", ["marked_movies", "mark"], markOf("70003")],
+  ] as const)(
+    "matches around a %s when the lists don't hold its movie, and fails when they do",
+    async (_what, place, value) => {
+      const app = await watching([
+        { id: 70001, name: "Alpha" },
+        { id: 70002, name: "Bravo" },
+        { id: 70003, name: "Charlie" },
+      ]);
+
+      const [source] = app.sources as [string];
+      await app.play(source, 70001, 5999);
+
+      for (const id of [70002, 79999]) {
+        if (place[0] === "titles") await app.play(source, id, 5999);
+        else await app.mark(source, id, true);
+      }
+
+      const whole = [["Alpha", "Bravo"], [], ["Charlie"]];
+      expect(await app.matches()).toEqual(whole);
+      put(app.dataDir, place, "79999", value);
+      expect(await app.matches()).toEqual(whole);
+
+      // What was watched of Bravo is unknown now: calling it unwatched would be a false answer.
+      const held = put(app.dataDir, place, "70002", value);
+      await expect(app.matches()).rejects.toMatchObject({ error: { kind: "unexpected" } });
+      await expect(
+        app.run(app.onDemand.searchKind("movie", "bravo", { watched: "unwatched" })),
+      ).rejects.toMatchObject({ error: { kind: "unexpected" } });
+      put(app.dataDir, place, "70002", held);
+      expect(await app.matches()).toEqual(whole);
+      expect(app.askedFullList()).toBe(false);
+    },
+  );
+
+  /** A kids profile of `app`, approved for the movies `ids` of `source`, as the active one. */
+  async function kidOf(
+    app: Awaited<ReturnType<typeof watching>>,
+    source: string,
+    ids: readonly string[],
+  ) {
+    const { runPromise } = app.runtime;
+    const adult = await runPromise(app.sessions.active);
+    const created = await runPromise(app.sessions.create("Kids", adult));
+
+    const approved = ids.map((id) => ({
+      kind: "movie" as const,
+      subscriptionId: source,
+      id,
+    }));
+
+    await runPromise(
+      app.sessions.setPolicy({
+        current: adult,
+        newPin: "1234",
+        profiles: [{ id: created.id, approved }],
+      }),
+    );
+    await runPromise(app.sessions.switch(created.id, adult));
+    const kid = await runPromise(app.sessions.admit);
+    const record = kid.services.viewing;
+
+    return {
+      dataDir: profileDirectory(app.dataDir, created.id),
+      mark: (id: string) =>
+        runPromise(
+          kid.run(
+            record.markTitles(
+              `mark-${id}`,
+              { kind: "film", versions: [{ subscriptionId: source, id }] },
+              true,
+            ),
+          ),
+        ),
+      play: (id: string) =>
+        runPromise(
+          kid.run(
+            record.recordProgress(
+              `play-${id}`,
+              { kind: "movie", subscriptionId: source, id },
+              5999,
+              6000,
+              Date.now(),
+            ),
+          ),
+        ),
+      matches: async (watched: (typeof states)[number]) =>
+        (
+          await runPromise(kid.run(app.onDemand.collection({ ...query, filters: { watched } })))
+        ).titles
+          .map((title) => title.id)
+          .sort(),
+    };
+  }
+
+  it("matches a kids profile's own plays among its approved movies alone", async () => {
+    const app = await watching([
+      { id: 70001, name: "Shared HD (EN)", tmdb: "4567" },
+      { id: 70002, name: "Shared 4K (FR)", tmdb: "4567" },
+      { id: 70003, name: "Alpha" },
+      { id: 70004, name: "Bravo" },
+    ]);
+
+    const [source] = app.sources as [string];
+    await app.play(source, 70003, 5999);
+    const kid = await kidOf(app, source, ["70001", "70003"]);
+    // Marked and played before their approval went: neither says anything of what is listed now.
+    await kid.mark("70002");
+    await kid.play("70004");
+    expect(await kid.matches("watched")).toEqual([]);
+    expect(await kid.matches("unwatched")).toEqual(["70001", "70003"]);
+    expect(app.askedFullList()).toBe(false);
+  });
+
+  it("never takes a kids profile's damaged play or mark of an unapproved movie for the approved one it names", async () => {
+    const app = await watching([
+      { id: 70001, name: "Alpha" },
+      { id: 70002, name: "Bravo" },
+      { id: 70003, name: "Charlie" },
+      { id: 70004, name: "Delta" },
+    ]);
+
+    const [source] = app.sources as [string];
+    const kid = await kidOf(app, source, ["70001", "70003"]);
+    await kid.mark("70002");
+    await kid.play("70004");
+    put(kid.dataDir, ["marked_movies", "mark"], "70002", markOf("70001"));
+    put(kid.dataDir, ["titles", "title"], "70004", movieRef("70003"));
+    expect(await kid.matches("watched")).toEqual([]);
+    expect(await kid.matches("unwatched")).toEqual(["70001", "70003"]);
   });
 });

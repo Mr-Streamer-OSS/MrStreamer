@@ -128,6 +128,44 @@ describe("the viewing record over the in-memory store", () => {
     expect(saved).not.toBeNull();
   });
 
+  it("reads every movie played and every mark that stands at once, and no episode", async () => {
+    let saved: ViewingSnapshot | null = null;
+    const film = (id: string) => ({ kind: "movie" as const, subscriptionId: SUB, id });
+    const first = app(null, (next) => (saved = next));
+    expect(await first.run((record) => record.movies)).toEqual({
+      progress: [],
+      marks: [],
+      unreadable: [],
+    });
+
+    await first.run((record) => record.recordProgress("p1", film("m1"), 60, 5400, 1));
+    await first.run((record) => record.recordProgress("p2", film("m2"), 5399, 5400, 2));
+    await first.run((record) => record.recordProgress("p3", episode(1), 600, 2600, 3));
+
+    for (const id of ["m1", "m2", "m3"])
+      await first.run((record) =>
+        record.markTitles(`mark-${id}`, { kind: "film", versions: [film(id)] }, id !== "m2"),
+      );
+
+    // A play begun after its mark: the mark stands no more.
+    await first.run((record) =>
+      record.recordProgress("p4", film("m1"), 700, 5400, Date.now() + 60000),
+    );
+
+    const { progress, marks, unreadable } = await app(saved, () => {}).run(
+      (record) => record.movies,
+    );
+
+    expect(
+      Object.fromEntries(progress.map((each) => [each.title.id, [each.position, each.finished]])),
+    ).toEqual({ m1: [700, false], m2: [5399, true] });
+    expect(marks.map(({ movie, watched }) => [movie, watched])).toEqual([
+      [{ subscriptionId: SUB, id: "m2" }, false],
+      [{ subscriptionId: SUB, id: "m3" }, true],
+    ]);
+    expect(unreadable).toEqual([]);
+  });
+
   it("keeps film and season marks, their Undo and the history across launches", async () => {
     let saved: ViewingSnapshot | null = null;
     const first = app(null, (next) => (saved = next));

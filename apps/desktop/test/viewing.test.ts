@@ -1122,6 +1122,78 @@ describe("how far movies and episodes got", () => {
     expect(await found()).toEqual(both);
   });
 
+  it("reads every movie the saved account played or marked at once, naming one whose row can't be read beside the others", async () => {
+    later();
+    const app = await viewingApp();
+    await app.connect(1);
+    const viewing = await app.start();
+    await viewing.played(movie("other"), 100, 6000);
+    await app.connect(0);
+    await viewing.played(movie("m1"), 60, 6000);
+    await viewing.played(movie("m2"), 5999, 6000);
+    await viewing.played(movie("m3"), 300, 6000);
+    await viewing.played(movie("m\u0000b"), 400, 6000);
+    await viewing.played(episode("m2", "s1", 1, 1), 200, 2700);
+
+    for (const [id, watched] of [
+      ["m2", false],
+      ["m3", true],
+      ["m4", true],
+    ] as const)
+      await viewing.record.markTitles(
+        randomUUID(),
+        { kind: "film", versions: [await viewing.own(id)] },
+        watched,
+      );
+
+    // Played again after its mark, which says nothing of it any more.
+    later();
+    await viewing.played(movie("m3"), 500, 6000);
+
+    const read = async () => {
+      const { progress, marks, unreadable } = await viewing.record.movies();
+      const subscriptionId = await viewing.subscription();
+      const named = [...progress.map((each) => each.title), ...marks.map((mark) => mark.movie)];
+      expect(new Set(named.map((each) => each.subscriptionId))).toEqual(new Set([subscriptionId]));
+
+      return {
+        played: Object.fromEntries(progress.map(({ title, position }) => [title.id, position])),
+        marked: Object.fromEntries(marks.map((mark) => [mark.movie.id, mark.watched])),
+        unreadable: unreadable.map((each) => {
+          expect(each.subscriptionId).toBe(subscriptionId);
+
+          return each.id;
+        }),
+      };
+    };
+
+    const whole = {
+      played: { m1: 60, m2: 5999, m3: 500, "m\u0000b": 400 },
+      marked: { m2: false, m4: true },
+      unreadable: [],
+    };
+
+    expect(await read()).toEqual(whole);
+    app.database((db) =>
+      db.exec("update titles set at = 9223372036854775807 where key = 'movie:m1'"),
+    );
+    const { m1: _damaged, ...others } = whole.played;
+    expect(await read()).toEqual({ ...whole, played: others, unreadable: ["m1"] });
+
+    // A row goes by the movie it is kept under: what it says of another is neither's.
+    app.database((db) =>
+      db.exec(`
+        update titles set title = '{"kind":' where key = 'movie:m2';
+        update titles set title = '{"kind":"movie","id":"m5"}' where key = 'movie:m3';
+        update marked_movies set mark = replace(mark, '"m4"', '"m6"') where movie = 'm4';
+        update marked_movies set mark = '9223372036854775807' where movie = 'm3';
+      `),
+    );
+    const { unreadable, ...rest } = await read();
+    expect(rest).toEqual({ played: { "m\u0000b": 400 }, marked: { m2: false } });
+    expect(new Set(unreadable)).toEqual(new Set(["m1", "m2", "m3", "m4"]));
+  });
+
   it("fails its calls, and keeps the lists in preferences.json, when the database can't open", async () => {
     const app = await viewingApp();
     await app.writePreferences({ ...settings, favouriteChannelIds: ["f1"] });
@@ -1131,6 +1203,7 @@ describe("how far movies and episodes got", () => {
     const viewing = await app.start();
 
     await expect(viewing.state()).rejects.toMatchObject({ error: { kind: "unexpected" } });
+    await expect(viewing.record.movies()).rejects.toMatchObject({ error: { kind: "unexpected" } });
     expect(await app.readPreferences()).toMatchObject({ favouriteChannelIds: ["f1"] });
   });
 });

@@ -21,6 +21,7 @@ import type {
 } from "@mrstreamer/contracts/ondemand";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import type { FilterOptions, TitleFilters } from "@mrstreamer/contracts/title-filters";
+import type { FilmMark } from "@mrstreamer/contracts/viewing";
 import type { WatchlistPage, WatchlistSort } from "@mrstreamer/contracts/watchlist";
 import type { SavedMember, SavedTitle, TitleFacts } from "@mrstreamer/core/ondemand/watchlist";
 import type { ActiveLanguage } from "@mrstreamer/core/i18n";
@@ -72,15 +73,34 @@ export interface KnownFile {
   readonly tags?: readonly string[];
 }
 
-/** This profile's progress on one exact movie version or episode file, by its owned key. */
+/** This profile's progress on one exact episode file, by its owned key. */
 export interface WatchedFile {
   readonly key: string;
   readonly state: "watched" | "in-progress";
 }
 
-interface FilterQuery {
+/**
+ * What this profile's record says of movies, whichever the lists hold: only the worker knows that,
+ * and which versions make one film.
+ */
+export interface WatchedMovies {
+  /** Every movie played: when that play began, and how it stands by it once it counts. */
+  readonly played: readonly {
+    readonly movie: OwnedId;
+    readonly since: number;
+    readonly state?: WatchedFile["state"];
+  }[];
+  /** The marks no play of their movie began after. */
+  readonly marks: readonly FilmMark[];
+  /** Movies whose play or mark can't be read: a filter fails while the lists hold one. */
+  readonly unreadable: readonly OwnedId[];
+}
+
+/** With a Watched filter, series come with `watched` and movies with `watchedMovies`. */
+export interface FilterQuery {
   readonly filters?: TitleFilters;
   readonly watched?: readonly WatchedFile[];
+  readonly watchedMovies?: WatchedMovies;
   readonly files?: readonly KnownFile[];
 }
 
@@ -140,7 +160,8 @@ export interface WorkerCalls {
   /**
    * Titles by any of their versions, each named with the subscription that lists it. With `alone`
    * each version makes a title of its own, as if nothing else were listed: no other version of the
-   * film joins it, even one that is asked for too.
+   * film joins it, even one that is asked for too. With `required` it fails, as a page of a
+   * collection does, while subscriptions have lists to load and none has.
    */
   byIds: {
     args: Owners & {
@@ -149,6 +170,7 @@ export interface WorkerCalls {
       versions: readonly OwnedId[];
       files?: readonly KnownFile[];
       alone?: boolean;
+      required?: boolean;
     };
     result: readonly Title[];
   };
