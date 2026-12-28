@@ -1,6 +1,7 @@
 import type { Title, TitleKind, TitleDetails } from "@mrstreamer/contracts/ondemand";
+import { ownedKey, sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
 import { adultIn } from "@mrstreamer/core/adult";
-import type { OnDemandCatalogue, ProviderDetails } from "@mrstreamer/core/provider";
+import type { OnDemandCatalogue, ProviderDetails, ProviderTitle } from "@mrstreamer/core/provider";
 import {
   indexCatalogue,
   indexSteps,
@@ -23,6 +24,7 @@ import type { TitleAbout, TitleMetadata } from "@mrstreamer/core/metadata/tmdb";
 import type { metadataStore, Wanted } from "@mrstreamer/core/metadata/store";
 import { TMDB_EXPIRE_MS } from "@mrstreamer/core/metadata/policy";
 import { finish, pacer, type Steps } from "@mrstreamer/core/steps";
+import type { OnDemandReader } from "../connect/sources.ts";
 import { store } from "../platform/store.ts";
 import { inTasks } from "../platform/tasks.ts";
 
@@ -195,6 +197,9 @@ export function libraryModel(options: {
     string,
     { reader: object | undefined; value: Promise<ProviderDetails> }
   >();
+
+  /** The lists the refresh under way reads, by the reader of the login that asks for them. */
+  const reads = new Map<object, Promise<OnDemandCatalogue>>();
 
   const now = options.now ?? Date.now;
   let generation = 0;
@@ -465,13 +470,17 @@ export function libraryModel(options: {
       }
 
       if (gone) ask(true);
+      reads.clear();
 
       const read = await Promise.all(
         active.map(async (source) => {
           const { id, reader } = source;
 
           try {
-            const next = await source.catalogue();
+            const asked = source.catalogue();
+
+            if (reader) reads.set(reader, asked);
+            const next = await asked;
 
             // Refreshes that follow each other can have lists newer than those that show.
             const before = [...shown.lists, ...kept.values()].flatMap((each) =>
@@ -518,6 +527,7 @@ export function libraryModel(options: {
         }
       }
 
+      reads.clear();
       state.set((s) => ({
         loading: false,
         failures: active
@@ -569,6 +579,25 @@ export function libraryModel(options: {
 
       return null;
     },
+    /**
+     * What its provider calls version `owned`, and its TMDB id, in the lists `reader` gave that
+     * show: another login's can have another title under the same id. It starts no work, and still
+     * answers while another source's removal or new login has screens show nothing.
+     */
+    listing(
+      kind: TitleKind,
+      owned: OwnedId,
+      reader: OnDemandReader,
+    ): Pick<ProviderTitle, "name" | "tmdbId"> | null {
+      if (!shown.lists.some((each) => each.reader === reader)) return null;
+      const title = kindOf(shown.index, kind).byId.get(ownedKey(owned));
+      // The title's own name can be another version's.
+      const name = title?.versions.find((version) => sameOwned(version, owned))?.name;
+
+      return title && name !== undefined ? { name, tmdbId: title.tmdbId } : null;
+    },
+    /** The lists the refresh under way reads from `reader`, which fail when that does. */
+    reading: (reader: OnDemandReader) => reads.get(reader),
     title(kind: TitleKind, key: string) {
       return kindOf(catalogue(), kind).titles.find((t) => t.key === key);
     },

@@ -162,9 +162,11 @@ vi.mock("../src/bootstrap/sources.ts", () => ({
       },
       get: () => ({ kind: "ready", sources: fixture.sourcePresent ? [{ id: "source" }] : [] }),
     },
-    onDemand() {
-      throw new Error("Unexpected provider read");
-    },
+    onDemand: () => ({
+      onDemandCatalogue() {
+        throw new Error("Unexpected provider read");
+      },
+    }),
   },
 }));
 
@@ -176,7 +178,7 @@ vi.mock("../src/library/runtime.ts", async () => {
   await real.model.details(title);
 
   return {
-    library: () => {
+    startedLibrary: () => {
       if (fixture.fail) throw new Error("read");
 
       return real.model;
