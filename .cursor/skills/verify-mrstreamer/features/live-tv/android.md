@@ -23,3 +23,13 @@ sources and file module: a slow, absent or changed provider, two subscriptions, 
 removal and a new login, a damaged file, a full disk and an app killed during a save. On the
 emulator, the file is `cache/channels/` in the app's data; start once online and let it save, then
 start again with the provider stopped.
+
+## Find countries or categories
+
+**Find countries or categories**, in Live's shortcuts, opens with its field focused and lists every
+country, then every category, by name, mounting only the rows near the screen. A country goes back
+to Live showing it; a category opens its channels, and Back returns to the same text and results.
+The first tap opens a result while the keyboard is up. Providers still loading or failed are named
+under the results, also when there are none, and "No country or category is called …" shows only
+for typed text. `apps/android/test/live-find.test.ts` covers this with a stand-in list that draws
+its first rows only; scrolling and the keyboard need the emulator.

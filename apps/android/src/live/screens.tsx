@@ -606,22 +606,12 @@ export function FindScreen() {
   const query = useStore(findQuery);
   const view = discover(useStore(sources.state));
   const gaps = useGaps();
-  const countries = findGroups(view.countries, query);
-  const categories = findGroups(view.categories, query);
 
-  const result = (group: Group, kind: "country" | "category") => (
-    <NavRow
-      key={`${kind}:${group.name}`}
-      icon={kind === "country" ? "public" : "label-outline"}
-      label={group.name}
-      count={count(group.rows.length)}
-      accessibilityLabel={`${group.name}, ${t(kind)}, ${count(group.rows.length)}`}
-      onPress={() =>
-        kind === "country"
-          ? router.dismissTo({ pathname: root, params: { country: group.name } })
-          : router.push({ pathname: `${root}/category`, params: { name: group.name } })
-      }
-    />
+  const results = (["country", "category"] as const).flatMap((kind) =>
+    findGroups(kind === "country" ? view.countries : view.categories, query).map((group) => ({
+      kind,
+      group,
+    })),
   );
 
   const field = (
@@ -658,23 +648,46 @@ export function FindScreen() {
       }
     >
       <Body>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: 8 }}>
-          {countries.map((group) => result(group, "country"))}
-          {categories.map((group) => result(group, "category"))}
-          {!countries.length && !categories.length && query ? (
-            <Empty
-              title={t(
-                gaps.failed
-                  ? "No country or category is called “{query}” in the channels that loaded."
-                  : gaps.loading
-                    ? "No country or category is called “{query}” yet."
-                    : "No country or category is called “{query}”.",
-                { query },
-              )}
+        <FlatList
+          data={results}
+          // A country and a category can share a name.
+          keyExtractor={({ kind, group }) => `${kind}:${group.name}`}
+          renderItem={({ item: { kind, group } }) => (
+            <NavRow
+              icon={kind === "country" ? "public" : "label-outline"}
+              label={group.name}
+              count={count(group.rows.length)}
+              accessibilityLabel={`${group.name}, ${t(kind)}, ${count(group.rows.length)}`}
+              onPress={() =>
+                kind === "country"
+                  ? router.dismissTo({ pathname: root, params: { country: group.name } })
+                  : router.push({ pathname: `${root}/category`, params: { name: group.name } })
+              }
             />
-          ) : null}
-          <GapRows />
-        </ScrollView>
+          )}
+          // The first tap opens a result while the keyboard is up.
+          keyboardShouldPersistTaps="handled"
+          // As in BrowseRows: Android's subview clipping can crash Fabric.
+          removeClippedSubviews={false}
+          initialNumToRender={16}
+          windowSize={7}
+          contentContainerStyle={{ paddingTop: 8 }}
+          ListEmptyComponent={
+            query ? (
+              <Empty
+                title={t(
+                  gaps.failed
+                    ? "No country or category is called “{query}” in the channels that loaded."
+                    : gaps.loading
+                      ? "No country or category is called “{query}” yet."
+                      : "No country or category is called “{query}”.",
+                  { query },
+                )}
+              />
+            ) : undefined
+          }
+          ListFooterComponent={<GapRows />}
+        />
       </Body>
     </Frame>
   );
