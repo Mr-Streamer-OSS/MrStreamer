@@ -1,7 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import * as Effect from "effect/Effect";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import { CollectionCurrent } from "../src/main/services/collections.ts";
@@ -13,6 +13,7 @@ import { mainLayer } from "../src/main/runtime.ts";
 import { OnDemand } from "../src/main/services/ondemand.ts";
 import { Subscriptions } from "../src/main/services/subscription.ts";
 import { VerifiedFiles } from "../src/main/platform/verified-files.ts";
+import { profileDirectory } from "../src/main/platform/profile-store.ts";
 import { Settings } from "../src/main/services/preferences.ts";
 import type { FakeProvider } from "./fake-provider.ts";
 import { demoLogin, fakeProvider, promised, runtimeFor, tempDir, testConfig } from "./support.ts";
@@ -1533,6 +1534,19 @@ describe("watched series filter", () => {
   });
 });
 
+/** A movie as the viewing record's rows name it. */
+const movieRef = (id: string) => JSON.stringify({ kind: "movie", id });
+
+/** A watched mark of the movie `id`, as its row keeps it. */
+const markOf = (id: string) =>
+  JSON.stringify({
+    title: { kind: "movie", id },
+    watched: true,
+    at: Date.now(),
+    revision: 1,
+    undo: null,
+  });
+
 describe("watched movie filter", () => {
   const query = { kind: "movie" as const, id: "all" as const, offset: 0, limit: 48 };
   const states = ["watched", "in-progress", "unwatched"] as const;
@@ -1717,61 +1731,97 @@ describe("watched movie filter", () => {
     expect(app.askedFullList()).toBe(false);
   });
 
-  it("matches around a damaged play of a movie the lists don't hold, and fails for one they do", async () => {
+  it("ends a mark for every version its subscription lists once a short play of one begins after it", async () => {
     const app = await watching([
-      { id: 70001, name: "Alpha" },
-      { id: 70002, name: "Bravo" },
-      { id: 70003, name: "Charlie" },
+      { id: 70001, name: "Delta HD (EN)", tmdb: "4567" },
+      { id: 70002, name: "Delta 4K (FR)", tmdb: "4567" },
     ]);
 
     const [source] = app.sources as [string];
-    await app.play(source, 70001, 5999);
-    await app.play(source, 70002, 600);
-    await app.play(source, 79999, 5999);
-
-    const played = (id: number, at: string) => {
-      const db = new DatabaseSync(join(app.dataDir, "mrstreamer.db"));
-
-      try {
-        expect(
-          db.prepare(`update titles set at = ${at} where key = ?`).run(`movie:${id}`).changes,
-        ).toBe(1);
-      } finally {
-        db.close();
-      }
-    };
-
-    const expected = [["Alpha"], ["Bravo"], ["Charlie"]];
-    // A number SQLite keeps and can't hand over.
-    played(79999, "9223372036854775807");
-    expect(await app.matches()).toEqual(expected);
-
-    // What was watched of Bravo is unknown now: calling it unwatched would be a false answer.
-    played(70002, "9223372036854775807");
-    await expect(app.matches()).rejects.toMatchObject({ error: { kind: "unexpected" } });
-    await expect(
-      app.run(app.onDemand.searchKind("movie", "bravo", { watched: "unwatched" })),
-    ).rejects.toMatchObject({ error: { kind: "unexpected" } });
-    played(70002, "1");
-    expect(await app.matches()).toEqual(expected);
-    expect(app.askedFullList()).toBe(false);
+    await app.mark(source, 70002, true);
+    expect(await app.matches()).toEqual([["Delta HD (EN)"], [], []]);
+    // Too short to count as started, and later than the mark all the same.
+    await app.play(source, 70001, 60, Date.now() + 1000);
+    expect(await app.matches()).toEqual([[], [], ["Delta HD (EN)"]]);
   });
 
-  it("matches a kids profile's own plays among its approved movies alone", async () => {
-    const app = await watching([
-      { id: 70001, name: "Shared HD (EN)", tmdb: "4567" },
-      { id: 70002, name: "Shared 4K (FR)", tmdb: "4567" },
-      { id: 70003, name: "Alpha" },
-      { id: 70004, name: "Bravo" },
-    ]);
+  /** Puts `value` in the row the record in `dataDir` keeps for a movie. Returns what it held. */
+  const put = (
+    dataDir: string,
+    [table, column]:
+      readonly ["titles", "title" | "at" | "position"] | readonly ["marked_movies", "mark"],
+    id: string,
+    value: SQLInputValue,
+  ) => {
+    const row = table === "titles" ? `key = 'movie:${id}'` : `movie = '${id}'`;
+    const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
 
-    const [source] = app.sources as [string];
-    await app.play(source, 70003, 5999);
+    try {
+      const read = db.prepare(`select ${column} from ${table} where ${row}`);
+      read.setReadBigInts(true);
+      const held = read.get()?.[column];
+      db.prepare(`update ${table} set ${column} = ? where ${row}`).run(value);
+
+      if (held === undefined) throw new Error(`No row of ${id} in ${table}`);
+
+      return held;
+    } finally {
+      db.close();
+    }
+  };
+
+  it.each([
+    ["play with a number SQLite can't hand over", ["titles", "at"], 9223372036854775807n],
+    ["play cut short", ["titles", "title"], '{"kind":'],
+    ["play without a position", ["titles", "position"], "none"],
+    ["play that names another movie", ["titles", "title"], movieRef("70003")],
+    ["mark cut short", ["marked_movies", "mark"], '{"title":'],
+    ["mark that names another movie", ["marked_movies", "mark"], markOf("70003")],
+  ] as const)(
+    "matches around a %s when the lists don't hold its movie, and fails when they do",
+    async (_what, place, value) => {
+      const app = await watching([
+        { id: 70001, name: "Alpha" },
+        { id: 70002, name: "Bravo" },
+        { id: 70003, name: "Charlie" },
+      ]);
+
+      const [source] = app.sources as [string];
+      await app.play(source, 70001, 5999);
+
+      for (const id of [70002, 79999]) {
+        if (place[0] === "titles") await app.play(source, id, 5999);
+        else await app.mark(source, id, true);
+      }
+
+      const whole = [["Alpha", "Bravo"], [], ["Charlie"]];
+      expect(await app.matches()).toEqual(whole);
+      put(app.dataDir, place, "79999", value);
+      expect(await app.matches()).toEqual(whole);
+
+      // What was watched of Bravo is unknown now: calling it unwatched would be a false answer.
+      const held = put(app.dataDir, place, "70002", value);
+      await expect(app.matches()).rejects.toMatchObject({ error: { kind: "unexpected" } });
+      await expect(
+        app.run(app.onDemand.searchKind("movie", "bravo", { watched: "unwatched" })),
+      ).rejects.toMatchObject({ error: { kind: "unexpected" } });
+      put(app.dataDir, place, "70002", held);
+      expect(await app.matches()).toEqual(whole);
+      expect(app.askedFullList()).toBe(false);
+    },
+  );
+
+  /** A kids profile of `app`, approved for the movies `ids` of `source`, as the active one. */
+  async function kidOf(
+    app: Awaited<ReturnType<typeof watching>>,
+    source: string,
+    ids: readonly string[],
+  ) {
     const { runPromise } = app.runtime;
     const adult = await runPromise(app.sessions.active);
     const created = await runPromise(app.sessions.create("Kids", adult));
 
-    const approved = ["70001", "70003"].map((id) => ({
+    const approved = ids.map((id) => ({
       kind: "movie" as const,
       subscriptionId: source,
       id,
@@ -1788,25 +1838,73 @@ describe("watched movie filter", () => {
     const kid = await runPromise(app.sessions.admit);
     const record = kid.services.viewing;
 
-    // Marked and played before their approval went: neither says anything of what is listed now.
-    for (const id of ["70002", "70004"])
-      await runPromise(
-        kid.run(
-          record.markTitles(
-            `mark-${id}`,
-            { kind: "film", versions: [{ subscriptionId: source, id }] },
-            true,
+    return {
+      dataDir: profileDirectory(app.dataDir, created.id),
+      mark: (id: string) =>
+        runPromise(
+          kid.run(
+            record.markTitles(
+              `mark-${id}`,
+              { kind: "film", versions: [{ subscriptionId: source, id }] },
+              true,
+            ),
           ),
         ),
-      );
+      play: (id: string) =>
+        runPromise(
+          kid.run(
+            record.recordProgress(
+              `play-${id}`,
+              { kind: "movie", subscriptionId: source, id },
+              5999,
+              6000,
+              Date.now(),
+            ),
+          ),
+        ),
+      matches: async (watched: (typeof states)[number]) =>
+        (
+          await runPromise(kid.run(app.onDemand.collection({ ...query, filters: { watched } })))
+        ).titles
+          .map((title) => title.id)
+          .sort(),
+    };
+  }
 
-    const matches = async (watched: (typeof states)[number]) =>
-      (
-        await runPromise(kid.run(app.onDemand.collection({ ...query, filters: { watched } })))
-      ).titles.map((title) => title.id);
+  it("matches a kids profile's own plays among its approved movies alone", async () => {
+    const app = await watching([
+      { id: 70001, name: "Shared HD (EN)", tmdb: "4567" },
+      { id: 70002, name: "Shared 4K (FR)", tmdb: "4567" },
+      { id: 70003, name: "Alpha" },
+      { id: 70004, name: "Bravo" },
+    ]);
 
-    expect(await matches("watched")).toEqual([]);
-    expect((await matches("unwatched")).toSorted()).toEqual(["70001", "70003"]);
+    const [source] = app.sources as [string];
+    await app.play(source, 70003, 5999);
+    const kid = await kidOf(app, source, ["70001", "70003"]);
+    // Marked and played before their approval went: neither says anything of what is listed now.
+    await kid.mark("70002");
+    await kid.play("70004");
+    expect(await kid.matches("watched")).toEqual([]);
+    expect(await kid.matches("unwatched")).toEqual(["70001", "70003"]);
     expect(app.askedFullList()).toBe(false);
+  });
+
+  it("never takes a kids profile's damaged play or mark of an unapproved movie for the approved one it names", async () => {
+    const app = await watching([
+      { id: 70001, name: "Alpha" },
+      { id: 70002, name: "Bravo" },
+      { id: 70003, name: "Charlie" },
+      { id: 70004, name: "Delta" },
+    ]);
+
+    const [source] = app.sources as [string];
+    const kid = await kidOf(app, source, ["70001", "70003"]);
+    await kid.mark("70002");
+    await kid.play("70004");
+    put(kid.dataDir, ["marked_movies", "mark"], "70002", markOf("70001"));
+    put(kid.dataDir, ["titles", "title"], "70004", movieRef("70003"));
+    expect(await kid.matches("watched")).toEqual([]);
+    expect(await kid.matches("unwatched")).toEqual(["70001", "70003"]);
   });
 });

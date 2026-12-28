@@ -206,9 +206,12 @@ export interface StoredHistory {
 export interface StoredMovies {
   /** Every movie's row that can be read. */
   readonly rows: readonly RawProgress[];
-  /** Every movie's mark. */
+  /** Every movie's mark that can be read. */
   readonly films: readonly StoredFilmMark[];
-  /** The movies whose row can't be read, by the provider's ids: they were played, unknown how far. */
+  /**
+   * The movies with a row or a mark that can't be read, or that names another movie, by the
+   * provider's ids they are kept under: something was played or marked, unknown what.
+   */
   readonly unreadable: readonly string[];
 }
 
@@ -270,7 +273,7 @@ export class ViewingStore extends Context.Service<
       account: string,
       movieIds: readonly string[],
     ) => Effect.Effect<readonly StoredFilmMark[], Failed>;
-    /** Every movie `account` played or marked, read at once. A row it can't read costs no other. */
+    /** Every movie `account` played or marked, read at once: a damaged row or mark costs no other. */
     readonly movies: (account: string) => Effect.Effect<StoredMovies, Failed>;
     /** Everything `account` played or marked, for its history. */
     readonly history: (account: string) => Effect.Effect<StoredHistory, Failed>;
@@ -450,7 +453,7 @@ export class ViewingRecord extends Context.Service<
     /**
      * How far every movie the saved subscriptions played got, and the marks of movies that still
      * stand, as `progress` and `filmMarks` answer them, whether or not any list holds the movie. A
-     * movie whose play can't be read is named, for whoever lists it to say so.
+     * movie whose play or mark can't be read is named, for whoever lists it to say so.
      */
     readonly movies: Effect.Effect<MoviesViewing, Failed>;
     /**

@@ -665,7 +665,7 @@ function listedRow(
  * How each listed movie that was watched or started stands, by its owned key. The film's latest
  * mark holds for every version its subscription lists, as in details, until a play of one begins
  * after it; else each version goes by its own play. Titles for adults stay out, marks and plays
- * alike. Fails while a movie listed here has a play that can't be read.
+ * alike. Fails while a movie listed here has a play or a mark that can't be read.
  */
 function movieStates(
   { index }: Shown,
@@ -733,7 +733,7 @@ function filterFiles(
   { filters = {}, watched, watchedMovies }: FilterQuery = {},
 ): FilterFiles {
   const result = new Map<string, FilterFile[]>();
-  const movies = watchedMovies && movieStates(found, watchedMovies);
+  const movies = kind === "movie" && watchedMovies ? movieStates(found, watchedMovies) : undefined;
 
   const progress =
     movies ?? (watched && new Map(watched.map((entry) => [entry.key, entry.state] as const)));

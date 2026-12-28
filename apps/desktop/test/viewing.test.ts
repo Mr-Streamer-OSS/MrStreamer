@@ -1179,6 +1179,19 @@ describe("how far movies and episodes got", () => {
     );
     const { m1: _damaged, ...others } = whole.played;
     expect(await read()).toEqual({ ...whole, played: others, unreadable: ["m1"] });
+
+    // A row goes by the movie it is kept under: what it says of another is neither's.
+    app.database((db) =>
+      db.exec(`
+        update titles set title = '{"kind":' where key = 'movie:m2';
+        update titles set title = '{"kind":"movie","id":"m5"}' where key = 'movie:m3';
+        update marked_movies set mark = replace(mark, '"m4"', '"m6"') where movie = 'm4';
+        update marked_movies set mark = '9223372036854775807' where movie = 'm3';
+      `),
+    );
+    const { unreadable, ...rest } = await read();
+    expect(rest).toEqual({ played: { "m\u0000b": 400 }, marked: { m2: false } });
+    expect(new Set(unreadable)).toEqual(new Set(["m1", "m2", "m3", "m4"]));
   });
 
   it("fails its calls, and keeps the lists in preferences.json, when the database can't open", async () => {

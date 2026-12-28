@@ -64,6 +64,7 @@ import {
   ViewingStore,
   type RawTitleFilter,
   type StoredLook,
+  type StoredMovies,
   type StoredViewing,
 } from "@mrstreamer/core/viewing/service";
 import {
@@ -336,6 +337,9 @@ const StateRow = lazy(() => type({ favourites: "string", recent: "string", seque
 const PlacedRow = lazy(() =>
   type({ type: ChannelEventType(), channel_id: "string", sequence: "number" }),
 );
+
+/** What the key of every movie's row starts with: see `titleKey`. */
+const MOVIE_KEY = "movie:";
 
 /** What an account's title rows and marks add up to: a few short lists. */
 type Summary = Pick<AccountViewing, "continueWatching" | "recentTitles" | "marked">;
@@ -757,27 +761,52 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
       }),
     );
 
-  /** Every movie row of `account`, and the ids of the movies whose row SQLite can't hand over. */
-  const playedMovies = (account: string) => {
+  /** Every movie row of `account`, one SQLite can't hand over by its key alone. */
+  const movieRows = (account: string) => {
     try {
-      return { rows: progressOf(statements.movieTitles.all(account)), unreadable: [] };
+      return statements.movieTitles.all(account);
     } catch {
-      // One such row must not take the others with it, and the movie it is of was played.
-      const rows: unknown[] = [];
-      const unreadable: string[] = [];
-
-      for (const { key } of statements.movieKeys.all(account)) {
-        if (!type.keywords.string.root.allows(key)) continue;
-
+      return statements.movieKeys.all(account).map((row) => {
         try {
-          rows.push(statements.title.get(account, key));
+          return { ...row, ...statements.title.get(account, row["key"] ?? null) };
         } catch {
-          unreadable.push(key.slice("movie:".length));
+          return row;
         }
-      }
-
-      return { rows: progressOf(rows), unreadable };
+      });
     }
+  };
+
+  /**
+   * Every movie `account` played and marked. A row counts for the movie it is kept under and no
+   * other, whatever it says: one that is damaged or names another names its movie as unreadable.
+   */
+  const moviesIn = (account: string): StoredMovies => {
+    const rows: RawProgress[] = [];
+    const films: StoredFilmMark[] = [];
+    const unreadable: string[] = [];
+
+    for (const raw of movieRows(account)) {
+      const [row] = progressOf([raw]);
+      const key = raw["key"];
+
+      if (!type.keywords.string.root.allows(key) || !key.startsWith(MOVIE_KEY)) continue;
+
+      if (row && titleKey(row.title) === key) rows.push(row);
+      else unreadable.push(key.slice(MOVIE_KEY.length));
+    }
+
+    // Marks are kept as text alone, which SQLite hands over whatever it says.
+    for (const raw of statements.movieMarks.all(account)) {
+      const [mark] = filmMarks([raw]);
+      const id = raw["movie"];
+
+      if (!type.keywords.string.root.allows(id)) continue;
+
+      if (mark?.title.id === id) films.push(mark);
+      else unreadable.push(id);
+    }
+
+    return { rows, films, unreadable };
   };
 
   /** The keys of the series of `account` that listed one of these versions when last marked. */
@@ -990,11 +1019,7 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     marks: (account, keys) => attempt(() => look.marks(account, keys)),
     marksIn: (account, seriesIds) => attempt(() => look.marksIn(account, seriesIds)),
     films: (account, movieIds) => attempt(() => filmsOf(account, movieIds)),
-    movies: (account) =>
-      attempt(() => ({
-        ...playedMovies(account),
-        films: filmMarks(statements.films.all(account)),
-      })),
+    movies: (account) => attempt(() => moviesIn(account)),
     history: (account) =>
       attempt(() => ({
         rows: progressOf(statements.played.all(account)),

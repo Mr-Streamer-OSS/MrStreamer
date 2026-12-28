@@ -92,7 +92,7 @@ export interface WatchedMovies {
   }[];
   /** The marks no play of their movie began after. */
   readonly marks: readonly FilmMark[];
-  /** Movies played whose record can't be read: a filter fails while the lists hold one. */
+  /** Movies whose play or mark can't be read: a filter fails while the lists hold one. */
   readonly unreadable: readonly OwnedId[];
 }
 
