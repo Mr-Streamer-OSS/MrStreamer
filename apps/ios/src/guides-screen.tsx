@@ -5,6 +5,7 @@ import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
+  AccessibilityInfo,
   ActionSheetIOS,
   Alert,
   Pressable,
@@ -21,7 +22,9 @@ import { retryChannels, useCatalogue, useRoster } from "./account.ts";
 import { hostOf } from "./errors.ts";
 import {
   GUIDE_LIMIT,
+  LINK_MAX,
   MAPPING_MAX,
+  NAME_MAX,
   guides,
   type GuideLink,
   type GuideRefusal,
@@ -78,6 +81,10 @@ const refusalText = (refusal: GuideRefusal): string => {
       return t("{count} guides is the most this iPhone reads", { count: GUIDE_LIMIT });
     case "long":
       return t("A guide id is at most {count} bytes", { count: MAPPING_MAX });
+    case "long-link":
+      return t("A link is at most {count} characters", { count: LINK_MAX });
+    case "long-name":
+      return t("A name is at most {count} characters", { count: NAME_MAX });
     case "saving":
       return t("Couldn't save. Nothing changed.");
   }
@@ -110,9 +117,11 @@ function standing(
  * The external guides, each a row with its status that offers Refresh, Replace link and Remove,
  * or Enter link and Remove when the Keychain didn't give its link back. Map channels, then the
  * form, which adds a guide or, after Replace link or Enter link, gives that one its new link.
+ * While guides.json isn't read, only that and what can be done about it.
  */
 export function GuidesScreen() {
   useLocale();
+  const health = guides.useHealth();
   const links = guides.useLinks();
   const mappings = guides.useMappings();
   useSyncExternalStore(guide.subscribe, guide.getSnapshot);
@@ -164,6 +173,47 @@ export function GuidesScreen() {
           },
         },
       ],
+    );
+
+  const retry = () =>
+    void guides.retry().then(() => {
+      const now = guides.health();
+
+      // A file found damaged keeps the words on screen but offers another way out, so that is said.
+      if (now !== "ready")
+        AccessibilityInfo.announceForAccessibility(
+          [
+            t("Couldn't read your added guides"),
+            ...(now === "damaged" ? [t("Start over")] : []),
+          ].join(". "),
+        );
+    });
+
+  const confirmStartOver = () =>
+    Alert.alert(t("Start over?"), t("This clears your added guides and channel mappings."), [
+      { text: t("Cancel"), style: "cancel" },
+      {
+        text: t("Start over"),
+        style: "destructive",
+        onPress: () =>
+          void guides.startOver().then((refused) => {
+            if (refused) Alert.alert(refusalText(refused), t("Try again."));
+          }),
+      },
+    ]);
+
+  if (health !== "ready")
+    return (
+      <ScrollView style={styles.screen} contentInsetAdjustmentBehavior="automatic">
+        <Notice
+          failure={{ headline: t("Couldn't read your added guides"), advice: null }}
+          actions={[
+            health === "damaged"
+              ? { label: t("Start over"), onPress: confirmStartOver }
+              : { label: t("Retry"), onPress: retry },
+          ]}
+        />
+      </ScrollView>
     );
 
   return (

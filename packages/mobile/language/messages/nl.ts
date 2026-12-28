@@ -252,6 +252,14 @@ export const nl: SharedTranslation = {
   "That isn't a web link": "Dat is geen weblink",
   "That guide is added already": "Die gids is al toegevoegd",
   "A name can't be a link": "Een naam kan geen link zijn",
+  "A link is at most {count} characters": {
+    one: "Een link is hoogstens {count} teken",
+    other: "Een link is hoogstens {count} tekens",
+  },
+  "A name is at most {count} characters": {
+    one: "Een naam is hoogstens {count} teken",
+    other: "Een naam is hoogstens {count} tekens",
+  },
   "A guide id is at most {count} bytes": {
     one: "Een gids-id is hoogstens {count} byte",
     other: "Een gids-id is hoogstens {count} bytes",
@@ -264,6 +272,11 @@ export const nl: SharedTranslation = {
   "Remove {name}?": "{name} verwijderen?",
   "{count} mapped": "{count} toegewezen",
   "Map channels, {count} mapped": "Zenders toewijzen, {count} toegewezen",
+  "Couldn't read your added guides": "Je toegevoegde gidsen konden niet worden gelezen",
+  "Start over": "Opnieuw beginnen",
+  "Start over?": "Opnieuw beginnen?",
+  "This clears your added guides and channel mappings.":
+    "Dit wist je toegevoegde gidsen en zendertoewijzingen.",
   "New link for {name}": "Nieuwe link voor {name}",
   "Add guide": "Gids toevoegen",
   "XMLTV link": "XMLTV-link",

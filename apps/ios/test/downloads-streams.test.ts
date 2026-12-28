@@ -131,7 +131,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     one.stallMovieFile(movie().id, 0, 0);
     app = await launch();
     await until(() => isComplete(app, film.id), "the copy");
-    expect(mediaFile(film.id)?.textSync()).not.toMatch(/^x+$/);
+    expect(new TextDecoder().decode(mediaFile(film.id)?.bytesSync())).not.toMatch(/^x+$/);
   });
 
   it("hands resume data an earlier build kept to the native side; one the Keychain won't read waits for it", async () => {

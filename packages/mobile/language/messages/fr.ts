@@ -262,6 +262,16 @@ export const fr: SharedTranslation = {
   "That isn't a web link": "Ce n’est pas un lien web",
   "That guide is added already": "Ce guide est déjà ajouté",
   "A name can't be a link": "Un nom ne peut pas être un lien",
+  "A link is at most {count} characters": {
+    one: "Un lien fait au plus {count} caractère",
+    many: "Un lien fait au plus {count} de caractères",
+    other: "Un lien fait au plus {count} caractères",
+  },
+  "A name is at most {count} characters": {
+    one: "Un nom fait au plus {count} caractère",
+    many: "Un nom fait au plus {count} de caractères",
+    other: "Un nom fait au plus {count} caractères",
+  },
   "A guide id is at most {count} bytes": {
     one: "Un identifiant de guide fait au plus {count} octet",
     many: "Un identifiant de guide fait au plus {count} d’octets",
@@ -275,6 +285,11 @@ export const fr: SharedTranslation = {
   "Remove {name}?": "Supprimer {name} ?",
   "{count} mapped": "{count} attribuées",
   "Map channels, {count} mapped": "Attribuer les chaînes, {count} attribuées",
+  "Couldn't read your added guides": "Impossible de lire vos guides ajoutés",
+  "Start over": "Repartir de zéro",
+  "Start over?": "Repartir de zéro ?",
+  "This clears your added guides and channel mappings.":
+    "Vos guides ajoutés et vos attributions de chaînes seront effacés.",
   "New link for {name}": "Nouveau lien pour {name}",
   "Add guide": "Ajouter un guide",
   "XMLTV link": "Lien XMLTV",

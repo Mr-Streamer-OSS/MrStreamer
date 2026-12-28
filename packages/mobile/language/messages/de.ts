@@ -263,6 +263,14 @@ export const de: SharedTranslation = {
   "That isn't a web link": "Das ist kein Weblink",
   "That guide is added already": "Dieser Programmführer ist schon hinzugefügt",
   "A name can't be a link": "Ein Name kann kein Link sein",
+  "A link is at most {count} characters": {
+    one: "Ein Link hat höchstens {count} Zeichen",
+    other: "Ein Link hat höchstens {count} Zeichen",
+  },
+  "A name is at most {count} characters": {
+    one: "Ein Name hat höchstens {count} Zeichen",
+    other: "Ein Name hat höchstens {count} Zeichen",
+  },
   "A guide id is at most {count} bytes": {
     one: "Eine Programmführer-ID hat höchstens {count} Byte",
     other: "Eine Programmführer-ID hat höchstens {count} Bytes",
@@ -275,6 +283,12 @@ export const de: SharedTranslation = {
   "Remove {name}?": "{name} entfernen?",
   "{count} mapped": "{count} zugeordnet",
   "Map channels, {count} mapped": "Sender zuordnen, {count} zugeordnet",
+  "Couldn't read your added guides":
+    "Deine hinzugefügten Programmführer konnten nicht gelesen werden",
+  "Start over": "Neu beginnen",
+  "Start over?": "Neu beginnen?",
+  "This clears your added guides and channel mappings.":
+    "Deine hinzugefügten Programmführer und Senderzuordnungen werden gelöscht.",
   "New link for {name}": "Neuer Link für {name}",
   "Add guide": "Programmführer hinzufügen",
   "XMLTV link": "XMLTV-Link",

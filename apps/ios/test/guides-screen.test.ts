@@ -4,7 +4,7 @@ import type { Locale } from "@mrstreamer/contracts/language";
 import type { HTMLInputElement } from "happy-dom";
 import * as React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { GuideLink, GuideRefusal } from "../src/guide-sources.ts";
+import type { GuideLink, GuideRefusal, GuidesHealth } from "../src/guide-sources.ts";
 import type { GuideStatus } from "../src/guide.ts";
 
 // Settings > Guides and Map channels, with React DOM on a happy-dom window over stand-ins for the
@@ -15,9 +15,13 @@ const scenario = vi.hoisted(() => ({
   sheet: null as { options: readonly string[]; pick: (index: number) => void } | null,
   alert: null as {
     title: string;
+    body: string;
     buttons: readonly { text: string; onPress?: () => void }[];
   } | null,
   calls: [] as string[],
+  announced: [] as string[],
+  /** What `retry` finds the list to be, when it changes. */
+  found: null as GuidesHealth | null,
   refusal: null as GuideRefusal | null,
   statuses: new Map<string, Partial<GuideStatus>>(),
   ownIds: [] as string[],
@@ -32,6 +36,7 @@ const stores = await vi.hoisted(async () => {
   const { store } = await import("../src/store.ts");
 
   return {
+    health: store<GuidesHealth>("ready"),
     links: store<readonly GuideLink[]>([]),
     mappings: store<ReadonlyMap<string, string>>(new Map()),
     failed: store(false),
@@ -54,6 +59,9 @@ vi.mock("expo-router", () => ({
 
 vi.mock("react-native", async () => ({
   ...(await import("./react-native.ts")).reactNative,
+  AccessibilityInfo: {
+    announceForAccessibility: (words: string) => void scenario.announced.push(words),
+  },
   ActionSheetIOS: {
     showActionSheetWithOptions: (
       { options }: { options: readonly string[] },
@@ -63,8 +71,8 @@ vi.mock("react-native", async () => ({
     },
   },
   Alert: {
-    alert: (title: string, _: string, buttons: { text: string; onPress?: () => void }[]) => {
-      scenario.alert = { title, buttons };
+    alert: (title: string, body: string, buttons: { text: string; onPress?: () => void }[]) => {
+      scenario.alert = { title, body, buttons };
     },
   },
 }));
@@ -124,13 +132,30 @@ vi.mock("../src/account.ts", async () => {
 
 vi.mock("../src/guide-sources.ts", async () => {
   const { useStore } = await import("../src/store.ts");
-  const { links, mappings } = stores;
+  const { health, links, mappings } = stores;
   const log = (call: string) => scenario.calls.push(call);
 
   return {
     GUIDE_LIMIT: 8,
     MAPPING_MAX: 512,
+    LINK_MAX: 8192,
+    NAME_MAX: 200,
     guides: {
+      health: health.get,
+      useHealth: () => useStore(health),
+      async retry() {
+        log("retry");
+
+        if (scenario.found) health.set(scenario.found);
+      },
+      async startOver() {
+        log("start over");
+
+        if (scenario.refusal) return scenario.refusal;
+        health.set("ready");
+
+        return null;
+      },
       useLinks: () => useStore(links),
       useMappings: () => useStore(mappings),
       async add(link: string, name: string) {
@@ -200,6 +225,7 @@ const AT = new Date(2026, 9, 29, 10, 12).getTime();
 let unmount = () => {};
 
 beforeEach(() => {
+  stores.health.set("ready");
   stores.links.set([]);
   stores.mappings.set(new Map());
   stores.failed.set(false);
@@ -210,6 +236,8 @@ afterEach(() => {
   scenario.sheet = null;
   scenario.alert = null;
   scenario.calls.length = 0;
+  scenario.announced.length = 0;
+  scenario.found = null;
   scenario.refusal = null;
   scenario.statuses.clear();
   scenario.ownIds = [];
@@ -306,6 +334,114 @@ it("removes a guide only once Remove is confirmed", async () => {
   expect(scenario.calls).toEqual([]);
   React.act(() => scenario.alert!.buttons.find((each) => each.text === "Remove")!.onPress!());
   expect(scenario.calls).toEqual(["remove xmltv-a"]);
+});
+
+const buttons = (screen: Awaited<ReturnType<typeof render>>) => [
+  ...screen.container.querySelectorAll("button"),
+];
+
+const labels = (screen: Awaited<ReturnType<typeof render>>) =>
+  buttons(screen).map((button) => button.textContent);
+
+const click = (screen: Awaited<ReturnType<typeof render>>, label: string) =>
+  React.act(async () => {
+    buttons(screen)
+      .find((button) => button.textContent === label)!
+      .dispatchEvent(new Event("click", { bubbles: true }));
+  });
+
+it("offers only Retry for a list that can't be read now", async () => {
+  stores.health.set("unreadable");
+  const screen = await render(React.createElement(GuidesScreen));
+  expect(screen.container.textContent).toContain("Couldn't read your added guides");
+  expect(labels(screen)).toEqual(["Retry"]);
+  await click(screen, "Retry");
+  expect(scenario.calls).toEqual(["retry"]);
+  await React.act(async () => stores.health.set("ready"));
+  expect(screen.container.textContent).toContain("Add guide");
+});
+
+it("says when Retry still can't read the list, and when it finds it damaged", async () => {
+  stores.health.set("unreadable");
+  const screen = await render(React.createElement(GuidesScreen));
+  await click(screen, "Retry");
+  scenario.found = "damaged";
+  await click(screen, "Retry");
+  expect(labels(screen)).toEqual(["Start over"]);
+  expect(scenario.announced).toEqual([
+    "Couldn't read your added guides",
+    "Couldn't read your added guides. Start over",
+  ]);
+});
+
+it("starts a damaged list over only once confirmed, and stays when that isn't saved", async () => {
+  stores.health.set("damaged");
+  const screen = await render(React.createElement(GuidesScreen));
+  expect(screen.container.textContent).toContain("Couldn't read your added guides");
+  expect(labels(screen)).toEqual(["Start over"]);
+  await click(screen, "Start over");
+  expect(scenario.calls).toEqual([]);
+  expect(scenario.alert).toMatchObject({
+    title: "Start over?",
+    body: "This clears your added guides and channel mappings.",
+  });
+  const [cancel, confirm] = scenario.alert!.buttons;
+  expect(cancel).toEqual({ text: "Cancel", style: "cancel" });
+
+  scenario.refusal = "saving";
+  await React.act(async () => confirm!.onPress!());
+  expect(scenario.alert!.title).toBe("Couldn't save. Nothing changed.");
+  expect(labels(screen)).toEqual(["Start over"]);
+
+  scenario.refusal = null;
+  await click(screen, "Start over");
+  await React.act(async () => scenario.alert!.buttons[1]!.onPress!());
+  expect(scenario.calls).toEqual(["start over", "start over"]);
+  expect(screen.container.textContent).toContain("Add guide");
+});
+
+it.each<[Locale, string, string, string]>([
+  ["en-US", "Start over", "A name is at most 200 characters", "A link is at most 8,192 characters"],
+  [
+    "nl-NL",
+    "Opnieuw beginnen",
+    "Een naam is hoogstens 200 tekens",
+    "Een link is hoogstens 8.192 tekens",
+  ],
+  [
+    "fr-FR",
+    "Repartir de zéro",
+    "Un nom fait au plus 200 caractères",
+    "Un lien fait au plus 8 192 caractères",
+  ],
+  [
+    "de-DE",
+    "Neu beginnen",
+    "Ein Name hat höchstens 200 Zeichen",
+    "Ein Link hat höchstens 8.192 Zeichen",
+  ],
+  [
+    "es-ES",
+    "Empezar de nuevo",
+    "Un nombre tiene como mucho 200 caracteres",
+    "Un enlace tiene como mucho 8192 caracteres",
+  ],
+])("words a damaged list and the caps in %s", async (locale, startOver, name, link) => {
+  setLanguage({ locale, formats: locale });
+  stores.health.set("damaged");
+  const screen = await render(React.createElement(GuidesScreen));
+  expect(labels(screen)).toEqual([startOver]);
+  await React.act(async () => stores.health.set("ready"));
+
+  for (const [refusal, words] of [
+    ["long-name", name],
+    ["long-link", link],
+  ] as const) {
+    await screen.type("guides-xmltv-link", `${SECRET}&${refusal}`);
+    scenario.refusal = refusal;
+    await screen.press("guides-submit");
+    expect(screen.text("guides-refusal")?.replaceAll(/\s/g, " ")).toBe(words);
+  }
 });
 
 it("refreshes a guide, and gives it a new link through the same form, refusals inline", async () => {
