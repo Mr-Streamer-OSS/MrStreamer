@@ -458,7 +458,7 @@ const safePicture = (url: string | null, secrets: Secrets) =>
   url === null || safeUrl(url, secrets) === url;
 
 /** Whether a saved provider title record has only safe artwork addresses and holds none of `secrets`. */
-function providerSafe(details: ProviderDetails, secrets: Secrets): boolean {
+function providerSafe(details: ReturnType<typeof Provider>["infer"], secrets: Secrets): boolean {
   return (
     safePicture(details.posterUrl, secrets) &&
     safePicture(details.backdropUrl, secrets) &&
@@ -553,9 +553,14 @@ export function writeAbout(
   const name = aboutName(kind, tmdbId, language);
   const value = saved.value && aboutCopy(saved.value);
 
-  return queued(name, undefined, () =>
-    store(tmdbFolder(), name, JSON.stringify({ version: VERSION, at: saved.at, value }), always),
-  );
+  return queued(name, undefined, async () => {
+    await store(
+      tmdbFolder(),
+      name,
+      JSON.stringify({ version: VERSION, at: saved.at, value }),
+      always,
+    );
+  });
 }
 
 /** TMDB's episodes of a season in `language`, as last answered, or null. Null as its value: missing. */
@@ -582,9 +587,14 @@ export function writeSeason(
   const name = seasonName(tmdbId, season, language);
   const value = saved.value && saved.value.map(episodeCopy);
 
-  return queued(name, undefined, () =>
-    store(tmdbFolder(), name, JSON.stringify({ version: VERSION, at: saved.at, value }), always),
-  );
+  return queued(name, undefined, async () => {
+    await store(
+      tmdbFolder(),
+      name,
+      JSON.stringify({ version: VERSION, at: saved.at, value }),
+      always,
+    );
+  });
 }
 
 /**
