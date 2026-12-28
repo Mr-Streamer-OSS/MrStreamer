@@ -594,6 +594,7 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     // Every movie an account played and marked, and whether there are more of them than so many:
     // what `moviesOf` picks many movies' rows from.
     movieTitles: db.prepare("select * from titles where account = ? and series_id is null"),
+    movieKeys: db.prepare("select key from titles where account = ? and series_id is null"),
     movieMarks: db.prepare("select movie, mark from marked_movies where account = ?"),
     moreTitles: db.prepare(
       "select 1 from titles where account = ? and series_id is null limit 1 offset ?",
@@ -672,8 +673,8 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
 
   /**
    * The rows `account` keeps for the movies `asked`, in their order. A few are looked up one by
-   * one. The Watched filter asks about every movie listed, most of them never played: when the
-   * account has no more rows than it is asked about, they are read once and picked from by `column`.
+   * one. Asked about at least as many movies as the account has rows, most of them never played,
+   * they are read once and picked from by `column`.
    */
   const moviesOf = (
     account: string,
@@ -755,6 +756,29 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
         column: "movie",
       }),
     );
+
+  /** Every movie row of `account`, and the ids of the movies whose row SQLite can't hand over. */
+  const playedMovies = (account: string) => {
+    try {
+      return { rows: progressOf(statements.movieTitles.all(account)), unreadable: [] };
+    } catch {
+      // One such row must not take the others with it, and the movie it is of was played.
+      const rows: unknown[] = [];
+      const unreadable: string[] = [];
+
+      for (const { key } of statements.movieKeys.all(account)) {
+        if (!type.keywords.string.root.allows(key)) continue;
+
+        try {
+          rows.push(statements.title.get(account, key));
+        } catch {
+          unreadable.push(key.slice("movie:".length));
+        }
+      }
+
+      return { rows: progressOf(rows), unreadable };
+    }
+  };
 
   /** The keys of the series of `account` that listed one of these versions when last marked. */
   const seriesIn = (account: string, seriesIds: readonly string[]): string[] =>
@@ -966,6 +990,11 @@ function storeOn(db: DatabaseSync, usage?: UsageObservers): ViewingStore["Servic
     marks: (account, keys) => attempt(() => look.marks(account, keys)),
     marksIn: (account, seriesIds) => attempt(() => look.marksIn(account, seriesIds)),
     films: (account, movieIds) => attempt(() => filmsOf(account, movieIds)),
+    movies: (account) =>
+      attempt(() => ({
+        ...playedMovies(account),
+        films: filmMarks(statements.films.all(account)),
+      })),
     history: (account) =>
       attempt(() => ({
         rows: progressOf(statements.played.all(account)),
@@ -1175,6 +1204,7 @@ function closed(detail: string): ViewingStore["Service"] {
     marks: () => fail,
     marksIn: () => fail,
     films: () => fail,
+    movies: () => fail,
     history: () => fail,
     commit: () => fail,
     importOnce: () => fail,

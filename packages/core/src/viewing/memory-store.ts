@@ -303,6 +303,18 @@ export function memoryViewingStore(deps: {
     marks: (account, keys) => attempt(() => marksOf(account, keys)),
     marksIn: (account, seriesIds) => attempt(() => look.marksIn(account, seriesIds)),
     films: (account, movieIds) => attempt(() => filmsOf(account, movieIds)),
+    movies: (account) =>
+      attempt(() => {
+        const held = accounts.get(account) ?? fresh();
+
+        return {
+          rows: [...held.rows.values()].flatMap((row) =>
+            row.title.kind === "movie" ? [strip(row)] : [],
+          ),
+          films: [...held.films.values()],
+          unreadable: [],
+        };
+      }),
     history: (account) =>
       attempt(() => {
         const held = accounts.get(account) ?? fresh();

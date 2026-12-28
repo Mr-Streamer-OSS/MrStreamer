@@ -1,4 +1,3 @@
-import { standingFilmMark } from "@mrstreamer/core/viewing/marks";
 import { episodeStates } from "@mrstreamer/core/viewing/episodes";
 import { STARTED_SECONDS } from "@mrstreamer/core/viewing/titles";
 import { AdmittedKids } from "./profile-policy.ts";
@@ -79,8 +78,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type {
   CatalogueOwner,
+  FilterQuery,
   KnownFile,
   SavedQuery,
+  WatchedFile,
   WorkerCalls,
   WorkerEvent,
   WorkerMethod,
@@ -1602,14 +1603,18 @@ function make(deps: OnDemandDeps) {
       } = {},
     ) => Effect.map(knownFilesWithStatus(kind, options), ({ files }) => files);
 
-    const watchedFiles = (
+    /**
+     * What the profile's record says for a Watched filter: every movie it played or marked, which
+     * the worker matches against its lists, or the opened series' episode files.
+     */
+    const watchedIn = (
       kind: TitleKind,
       filters: TitleFilters | undefined,
       owners: readonly CatalogueOwner[],
       language: string,
-    ) =>
+    ): Effect.Effect<Pick<FilterQuery, "watched" | "watchedMovies">, Failed> =>
       Effect.gen(function* () {
-        if (!filters?.watched) return undefined;
+        if (!filters?.watched) return {};
         const admitted = yield* Effect.serviceOption(ViewingRecord);
 
         if (admitted._tag === "None")
@@ -1621,102 +1626,79 @@ function make(deps: OnDemandDeps) {
           });
         const record = admitted.value;
 
-        const files = kind === "series" ? yield* knownFiles(kind, { verified: "skip" }) : [];
+        if (kind === "movie") {
+          const { progress, marks, unreadable } = yield* record.movies;
+
+          return {
+            watchedMovies: {
+              played: progress.map(({ title, since, finished, position }) => ({
+                movie: { subscriptionId: title.subscriptionId, id: title.id },
+                since,
+                ...defined({
+                  state: finished
+                    ? ("watched" as const)
+                    : position >= STARTED_SECONDS
+                      ? ("in-progress" as const)
+                      : undefined,
+                }),
+              })),
+              marks,
+              unreadable,
+            },
+          };
+        }
 
         // Series match by their read episode files alone: with none read, no list is needed.
-        if (kind === "series" && files.length === 0) return [];
+        const files = yield* knownFiles(kind, { verified: "skip" });
 
-        const page = yield* rulePage({
+        if (files.length === 0) return { watched: [] };
+
+        const opened = new Map<string, { readonly series: OwnedId; readonly files: KnownFile[] }>();
+
+        for (const file of files) {
+          const series = { subscriptionId: file.subscriptionId, id: file.seriesId ?? "" };
+          const entry = opened.get(ownedKey(series));
+
+          if (entry) entry.files.push(file);
+          else opened.set(ownedKey(series), { series, files: [file] });
+        }
+
+        // Files are the household's: only the profile's own listed series reach the record.
+        const titles = yield* call("byIds", {
           owners,
           language,
           kind,
-          id: "all",
-          offset: 0,
-          limit: Number.MAX_SAFE_INTEGER,
+          versions: [...opened.values()].map(({ series }) => series),
+          required: true,
         });
 
-        const versions = page.titles.flatMap((title) => title.versions);
-
-        const progress = kind === "movie" ? yield* record.progress({ movies: versions }) : [];
-
-        const watched = new Map(
-          progress
-            .filter((entry) => entry.finished || entry.position >= STARTED_SECONDS)
-            .map((entry) => [
-              ownedKey(entry.title),
-              {
-                key: ownedKey(entry.title),
-                state: entry.finished ? ("watched" as const) : ("in-progress" as const),
-              },
-            ]),
+        const listed = new Set(
+          titles.flatMap((title) => (title.adult ? [] : title.versions.map(ownedKey))),
         );
 
-        if (kind === "movie") {
-          const marks = new Map(
-            (yield* record.filmMarks(versions)).map((mark) => [ownedKey(mark.movie), mark]),
+        const watched: WatchedFile[] = [];
+
+        for (const [key, { series, files }] of opened) {
+          if (!listed.has(key)) continue;
+          const viewing = yield* record.episodes(series);
+          const loaded = new Set(files.map((file) => file.id));
+
+          const stateOf = episodeStates(
+            viewing.progress.filter((entry) => loaded.has(entry.title.id)),
+            viewing.marks,
           );
 
-          const played = new Map(progress.map((entry) => [ownedKey(entry.title), entry]));
+          for (const file of files) {
+            if (file.season === undefined || file.episode === undefined) continue;
+            const state = stateOf({ season: file.season, number: file.episode });
 
-          for (const title of page.titles) {
-            const subscriptions = new Set(title.versions.map((version) => version.subscriptionId));
-
-            for (const subscriptionId of subscriptions) {
-              const own = title.versions.filter(
-                (version) => version.subscriptionId === subscriptionId,
-              );
-
-              const mark = standingFilmMark(
-                own.flatMap((version) => marks.get(ownedKey(version)) ?? []),
-                own.flatMap((version) => played.get(ownedKey(version)) ?? []),
-              );
-
-              // Film state agrees with Details; quality/language still match one exact file.
-              if (!mark) continue;
-
-              for (const version of own) {
-                const key = ownedKey(version);
-
-                if (mark.watched) watched.set(key, { key, state: "watched" });
-                else watched.delete(key);
-              }
-            }
+            if (state.kind === "watched") watched.push({ key: ownedKey(file), state: "watched" });
+            else if (state.kind === "partial" && state.progress.position >= STARTED_SECONDS)
+              watched.push({ key: ownedKey(file), state: "in-progress" });
           }
         }
 
-        if (kind === "series") {
-          const bySeries = Map.groupBy(files, (file) =>
-            ownedKey({ subscriptionId: file.subscriptionId, id: file.seriesId ?? "" }),
-          );
-
-          // Files are the household's: only the profile's own listed series reach the record.
-          for (const version of versions) {
-            const exact = bySeries.get(ownedKey(version));
-
-            if (!exact) continue;
-            const viewing = yield* record.episodes(version);
-
-            const loaded = new Set(exact.map((file) => file.id));
-
-            const stateOf = episodeStates(
-              viewing.progress.filter((entry) => loaded.has(entry.title.id)),
-              viewing.marks,
-            );
-
-            for (const file of exact) {
-              if (file.season === undefined || file.episode === undefined) continue;
-              const state = stateOf({ season: file.season, number: file.episode });
-              const key = ownedKey(file);
-              watched.delete(key);
-
-              if (state.kind === "watched") watched.set(key, { key, state: "watched" });
-              else if (state.kind === "partial" && state.progress.position >= STARTED_SECONDS)
-                watched.set(key, { key, state: "in-progress" });
-            }
-          }
-        }
-
-        return [...watched.values()];
+        return { watched };
       });
 
     /** One read of validated observations decorates each season without joining rows by id. */
@@ -2044,7 +2026,7 @@ function make(deps: OnDemandDeps) {
                   })
                 : undefined;
 
-              const watched = yield* watchedFiles(kind, filters, owners, language);
+              const watched = yield* watchedIn(kind, filters, owners, language);
 
               return yield* rulePage({
                 owners,
@@ -2053,7 +2035,8 @@ function make(deps: OnDemandDeps) {
                 id,
                 offset,
                 limit,
-                ...defined({ sort, filters, files, watched }),
+                ...defined({ sort, filters, files }),
+                ...watched,
               });
             }),
           true,
@@ -2070,7 +2053,7 @@ function make(deps: OnDemandDeps) {
                   })
                 : undefined;
 
-              const watched = yield* watchedFiles(kind, filters, owners, language);
+              const watched = yield* watchedIn(kind, filters, owners, language);
 
               return yield* call("searchKind", {
                 owners,
@@ -2078,7 +2061,8 @@ function make(deps: OnDemandDeps) {
                 kind,
                 query,
                 limit: SEARCH_PAGE,
-                ...defined({ filters, files, watched }),
+                ...defined({ filters, files }),
+                ...watched,
               });
             }),
           true,
