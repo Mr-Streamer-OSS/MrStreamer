@@ -179,8 +179,12 @@ function decodeRegistry(read: Json): RegistryRead {
   };
 }
 
-/** Reads and decodes one named registry file without falling back to any other file. */
-function readCandidate(name: string): RegistryRead {
+type JsonFileRead =
+  | { readonly kind: "read"; readonly raw: Json }
+  | { readonly kind: "failed"; readonly reason: "unreadable" | "corrupt" };
+
+/** One named file's JSON, telling a file that can't be read from one that isn't JSON. */
+function readJsonFile(name: string): JsonFileRead {
   let text: string;
 
   try {
@@ -189,15 +193,18 @@ function readCandidate(name: string): RegistryRead {
     return { kind: "failed", reason: "unreadable" };
   }
 
-  let raw: Json;
-
   try {
-    raw = JSON.parse(text);
+    return { kind: "read", raw: JSON.parse(text) };
   } catch {
     return { kind: "failed", reason: "corrupt" };
   }
+}
 
-  return decodeRegistry(raw);
+/** Reads and decodes one named registry file without falling back to any other file. */
+function readCandidate(name: string): RegistryRead {
+  const read = readJsonFile(name);
+
+  return read.kind === "failed" ? read : decodeRegistry(read.raw);
 }
 
 /**
@@ -226,21 +233,10 @@ export function loadRegistry(): RegistryRead {
       : null;
 
   if (legacyName !== null) {
-    let text: string;
+    const read = readJsonFile(legacyName);
 
-    try {
-      text = new File(Paths.document, legacyName).textSync();
-    } catch {
-      return { kind: "failed", reason: "unreadable" };
-    }
-
-    let raw: Json;
-
-    try {
-      raw = JSON.parse(text);
-    } catch {
-      return { kind: "failed", reason: "corrupt" };
-    }
+    if (read.kind === "failed") return read;
+    const { raw } = read;
 
     if (!isJsonObject(raw)) return { kind: "failed", reason: "corrupt" };
     const parsed = State()(raw);

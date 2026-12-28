@@ -2424,11 +2424,7 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
       let found = self.authority(grant, id, resume: false)
       self.queue.async {
         guard self.owns(binding) else { return self.published(binding, unit, nil) }
-        guard self.live(unit) else {
-          binding.publication = .later
-          return self.published(binding, unit, nil)
-        }
-        if let deferred = self.deferral(self.judge(id, found)) {
+        if let deferred = self.deferral(binding, unit, found) {
           binding.publication = deferred
           return self.published(binding, unit, nil)
         }
@@ -2452,13 +2448,15 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
   }
 
   /**
-   What a verdict leaves publication to: nil when authority stands. Positively lost authority ends
-   it refused, freeing the slot; a Keychain that didn't answer, or a source mutation or reset
-   still in flight, defers it with every byte. A terminal or missing grant is refused too, and
-   settling finds that a removal, revoke or reset won and clears it without a receipt.
+   What authority read just now leaves publication to: nil when it stands and the unit's batch is
+   still live. An expired batch defers it unjudged. Positively lost authority ends it refused,
+   freeing the slot; a Keychain that didn't answer, or a source mutation or reset still in flight,
+   defers it with every byte. A terminal or missing grant is refused too, and settling finds that a
+   removal, revoke or reset won and clears it without a receipt.
    */
-  private func deferral(_ verdict: Verdict) -> Publication? {
-    switch verdict {
+  private func deferral(_ binding: Binding, _ unit: Work, _ found: Authority) -> Publication? {
+    guard live(unit) else { return .later }
+    switch judge(binding.authorization, found) {
     case .valid: return nil
     case .sourceFenced: return .refused(.source)
     case .requestMissing: return .refused(.secretMissing)
@@ -2474,11 +2472,7 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
       let found = self.authority(grant, id, resume: false)
       self.queue.async {
         guard self.owns(binding) else { return self.published(binding, unit, nil) }
-        guard self.live(unit) else {
-          binding.publication = .later
-          return self.published(binding, unit, nil)
-        }
-        if let deferred = self.deferral(self.judge(id, found)) {
+        if let deferred = self.deferral(binding, unit, found) {
           binding.publication = deferred
           return self.published(binding, unit, nil)
         }
@@ -2624,9 +2618,7 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
     }()
     if complete {
       // The last publication boundary: authority read just now, and the batch still live.
-      let deferred: Publication? =
-        live(unit) ? deferral(judge(binding.authorization, found)) : Publication.later
-      switch deferred {
+      switch deferral(binding, unit, found) {
       case nil: break
       case .some(.refused(let reason)): outcome = .refresh(reason)
       case .some(.later), .some(.open):
@@ -2776,11 +2768,7 @@ final class TransferOwner: NSObject, URLSessionDownloadDelegate {
       let found = self.authority(grant, id, resume: false)
       self.queue.async {
         guard self.owns(binding) else { return self.endWork(unit) }
-        guard self.live(unit) else {
-          binding.publication = .later
-          return self.published(binding, unit, nil)
-        }
-        if let deferred = self.deferral(self.judge(id, found)) {
+        if let deferred = self.deferral(binding, unit, found) {
           binding.publication = deferred
           return self.published(binding, unit, nil)
         }
