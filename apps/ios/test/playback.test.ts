@@ -7,6 +7,8 @@ import type { Programme } from "@mrstreamer/contracts/guide";
 import type { ArchiveWindow } from "@mrstreamer/contracts/playback";
 import type { Provider } from "@mrstreamer/core/provider";
 import type { ObservedTrackSnapshot } from "expo-video";
+import { finish } from "@mrstreamer/core/steps";
+import { partSteps } from "../src/library.ts";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { nativePlayer } from "./native-player.ts";
 
@@ -728,7 +730,7 @@ describe("a programme from catch-up", () => {
     }
   });
 
-  it.each(["guide change", "programme end"])(
+  it.each(["guide change", "catalogue change", "programme end"])(
     "hides the old start-over action after a %s",
     async (change) => {
       await connect([3, 3, 3]);
@@ -754,6 +756,15 @@ describe("a programme from catch-up", () => {
       try {
         await React.act(async () => {
           if (change === "guide change") guide.configure(new Map(), new Map());
+          else if (change === "catalogue change")
+            guide.setPart(
+              finish(
+                partSteps({
+                  subscriptionId: channel.subscriptionId,
+                  catalogue: await provider.liveCatalogue(),
+                }),
+              ),
+            );
           else await vi.advanceTimersByTimeAsync(1000);
           await tick();
         });

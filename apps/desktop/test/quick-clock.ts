@@ -77,12 +77,17 @@ export function quickClock() {
   return {
     skip,
     /**
-     * What `work` resolves with, while the clock moves on STEP_MS about every millisecond. It
+     * What `work` resolves with, while the clock moves on STEP_MS about every millisecond, by
+     * `most` in all: a wait that grew past it is waited out in real time and fails the test. It
      * counts turns of the event loop, so a process kept waiting finds it one step on and not at
      * its deadline.
      */
-    async hurry<T>(work: () => Promise<T>): Promise<T> {
-      const moving = setInterval(() => skip(STEP_MS), 1);
+    async hurry<T>(most: number, work: () => Promise<T>): Promise<T> {
+      const end = skipped + most;
+
+      const moving = setInterval(() => {
+        if (skipped < end) skip(STEP_MS);
+      }, 1);
 
       try {
         return await work();

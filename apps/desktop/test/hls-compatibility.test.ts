@@ -284,7 +284,9 @@ it("reports an initial one-byte HLS media stall as network, not a subset refusal
   const { host, playback, channel } = await app();
   host.stalls.set("/media/epochs-0.ts", 1);
   await expect(
-    quickClock().hurry(() => playback.open(channel("epochs"), ["h264", "aac"], { repair: true })),
+    quickClock().hurry(5_000, () =>
+      playback.open(channel("epochs"), ["h264", "aac"], { repair: true }),
+    ),
   ).rejects.toMatchObject({
     error: { kind: "stream", failure: { kind: "network" } },
   });
@@ -299,7 +301,7 @@ it("fails a post-open 188KB HLS media stall without treating the segment as comp
   const session = await playback.open(channel("epochs"), ["h264", "aac"], { repair: true });
   expect(
     // The provider's fifteen seconds to go on with the segment.
-    await quickClock().hurry(() =>
+    await quickClock().hurry(20_000, () =>
       fetch(session.url)
         .then((answer) => answer.arrayBuffer())
         .then(
@@ -646,7 +648,7 @@ it.each(["ended", "archive"] as const)(
     });
 
     // A recording is held back to its playing time once the player has half a minute ahead.
-    const bytes = await quickClock().hurry(async () =>
+    const bytes = await quickClock().hurry(45_000, async () =>
       Buffer.from(await (await fetch(session.url)).arrayBuffer()),
     );
 
@@ -733,7 +735,7 @@ it.each(['#EXT-X-KEY:METHOD=AES-128,URI="key.bin"'])(
     });
     const session = await playback.open(channel("compatible"), ["h264", "aac"], { repair: true });
     expect(
-      await quickClock().hurry(() =>
+      await quickClock().hurry(15_000, () =>
         fetch(session.url)
           .then((answer) => answer.arrayBuffer())
           .then(
@@ -1080,7 +1082,7 @@ it("polls one selected live playlist in sequence without a parallel adaptive rea
   const session = await playback.open(channel("epochs"), ["h264", "aac"], { repair: true });
 
   // The playlist is asked for again after half its target duration.
-  const bytes = await quickClock().hurry(async () =>
+  const bytes = await quickClock().hurry(20_000, async () =>
     Buffer.from(await (await fetch(session.url)).arrayBuffer()),
   );
 
@@ -1118,7 +1120,7 @@ it.each(["live", "ended", "archive"] as const)(
     });
 
     expect(
-      await quickClock().hurry(() =>
+      await quickClock().hurry(20_000, () =>
         fetch(session.url)
           .then((answer) => answer.arrayBuffer())
           .then(
@@ -1204,7 +1206,7 @@ it("releases a stalled HLS inspection at its deadline before admitting the repla
   expect(host.requests()).toContain("/media/epochs-0.ts");
 
   // It waits for the stalled one, which ends at its deadline.
-  const replacement = await clock.hurry(() =>
+  const replacement = await clock.hurry(5_000, () =>
     playback.open(channel("compatible"), ["h264", "aac"]),
   );
 

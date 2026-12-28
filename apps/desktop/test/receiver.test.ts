@@ -555,7 +555,7 @@ describe.skipIf(!hasTools)("a movie for a receiver", { timeout: 20_000 }, () => 
       }
 
       // The stand-in sends no video. Completion must still release the waiting receiver.
-      expect(await clock.hurry(() => waiting)).toBe(503);
+      expect(await clock.hurry(20_000, () => waiting)).toBe(503);
       expect((await cues(subtitles.segments[0]!.url)).lines).toEqual(
         sent ? [[3, 4, "Late report"]] : [],
       );

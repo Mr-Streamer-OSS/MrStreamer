@@ -350,7 +350,7 @@ describe("playback", () => {
       const before = provider.streamRequests();
 
       const session = await playback.open(one, LINUX, { variants: [one, two] });
-      const stream = await quickClock().hurry(() => firstBytes(session.url));
+      const stream = await quickClock().hurry(5_000, () => firstBytes(session.url));
 
       expect(stream.status).toBe(403);
       expect(await playback.failure(session.sessionId)).toEqual({ kind: "refused", status: 403 });
@@ -3027,7 +3027,7 @@ describe("growing copy readers", () => {
 
         expect(changed.length - beforeWrites).toBeLessThanOrEqual(1);
         // Bytes alone are told of once a second at most.
-        await clock.hurry(async () => {
+        await clock.hurry(2_000, async () => {
           await expect.poll(() => changed.length).toBe(beforeWrites + 1);
         });
         const waitsBeforeClose = file.waits;
@@ -3422,7 +3422,7 @@ describe("pane playback", () => {
     const first = await firstBytes(a.url);
     const b = await service.openPane(await beginPane(service, "2", owner, channel), channel, LINUX);
     // It joins past the start that says what the stream holds, and looks for it in vain.
-    const second = await quickClock().hurry(() => firstBytes(b.url));
+    const second = await quickClock().hurry(5_000, () => firstBytes(b.url));
     expect(provider.activeStreams()).toBe(1);
     expect(await coordination.uses(subscriptionId)).toEqual(["watch"]);
     expect(await service.paneCapacity(channel)).toEqual({ eligible: true, limit: 2, used: 1 });
@@ -3492,7 +3492,7 @@ describe("pane playback", () => {
       );
 
       // It joins past the start that says what the stream holds, and looks for it in vain.
-      const third = await quickClock().hurry(() => firstBytes(c.url));
+      const third = await quickClock().hurry(5_000, () => firstBytes(c.url));
 
       try {
         expect(third.status).toBe(200);
