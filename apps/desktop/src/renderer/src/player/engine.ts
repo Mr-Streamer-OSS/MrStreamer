@@ -29,16 +29,17 @@ const WAITING_MS = 3000;
 const START_LOOK_MS = 25;
 
 /**
- * A stream that played this much started. A sound output takes its first 20 to 40 ms at once and
- * may only then begin to play, so less says nothing.
+ * A clock that ran this long without a break, up to now, runs. The look that saw it begin doesn't
+ * count: that may have been a jump. A sound output takes its first 20 to 40 ms at once and may only
+ * then begin to play, so less says nothing.
  */
-const START_PLAYED_S = 0.05;
+const RUNS_S = 0.04;
 
-/** This much has to wait beyond what played, so a stream of a few pictures is no start. */
+/** This much has to wait beyond the clock, so a stream of a few pictures is no start. */
 const START_AHEAD_S = 0.25;
 
 /**
- * The opening burst is over once this many looks brought no more than this beyond real time.
+ * The opening burst is over once this many looks in a row brought no more than this beyond real time.
  * mpegts.js hands on what arrives in pieces an eighth of a second apart, which the looks outlast.
  */
 const BURST_LOOKS = 8;
@@ -46,6 +47,15 @@ const BURST_S = 0.25;
 
 /** This much buffered media without the clock starting means the stream cannot be decoded. */
 const UNPLAYABLE_BUFFER_S = 4;
+
+/** Decoders that got some of it have this long to be ready to play. */
+const DECODE_MS = 1000;
+
+/**
+ * And the whole opening has this long from then on, whatever comes and goes meanwhile: a sound
+ * output that sleeps holds the clock for seconds, and so does a jump on a busy computer.
+ */
+const OPENING_MS = 6000;
 
 /**
  * A clock that stands still this long while that much media waits beyond it means the stream's
@@ -768,10 +778,10 @@ function failedEngine(name: EngineName, video: HTMLVideoElement, error: EngineEr
  * own resources; the video element is reset afterwards.
  *
  * A stream counts as started once its clock moves. A first frame alone is not enough: a decoder
- * that cannot handle the audio shows one frame and then freezes. A watchdog tells the cases apart:
- * data piling up without playback means the format is unplayable, no data means the network. It
- * looks once a second, so a closer look finds a start as soon as the stream plays, and leaves
- * everything it can't be sure of to the watchdog.
+ * that cannot handle the audio shows one frame and then freezes. Until then a close look tells the
+ * cases apart: a stream that plays has started, and data piling up without playback means the
+ * format is unplayable, or that the sound output sleeps, which gets longer. The watchdog, once a
+ * second, starts what the look wasn't sure of, and takes no data to mean the network.
  *
  * A stream that `ends` is over once it played that many milliseconds, or when the element reaches
  * the end of what arrived, which no watchdog counts as a stall: the engine says it ended instead.
@@ -808,6 +818,10 @@ function lifecycle(
   let lastTime = video.currentTime;
   let lastProgressAt = openedAt;
   let lastCheckAt = openedAt;
+  /** When enough to play was first buffered. */
+  let fullAt: number | null = null;
+  /** When the clock last ran, or may have only waited (see `mayWait`). */
+  let awaitedAt = openedAt;
 
   const onLoadedData = () => {
     if (!rebased && video.currentTime >= advanceFloor) {
@@ -818,23 +832,55 @@ function lifecycle(
 
   if (!rebased) video.addEventListener("loadeddata", onLoadedData);
 
-  // The element counts only what it played through: a jump, to live or over a gap, starts a new
-  // range. While the opening burst still comes in this waits: a provider's "not available" clip
-  // sent at once has not ended yet, and the jump to live may still come.
-  const looks: { at: number; end: number }[] = [];
+  // A stream that stands still jumps to live too, as more comes in: that is no progress.
+  const onSeeking = () => {
+    if (!settled) lastTime = video.currentTime;
+  };
+
+  video.addEventListener("seeking", onSeeking);
+
+  // While the opening burst still comes in, a stream that plays waits: a provider's "not available"
+  // clip sent at once has not ended yet, and the jump to live may still come.
+  const looks: { at: number; clock: number; end: number; paced: boolean }[] = [];
+  /** From where the clock runs, without a standstill or a jump since. */
+  let runsFrom = video.currentTime;
 
   const opening = setInterval(() => {
+    const now = Date.now();
+    const clock = video.currentTime;
     const ahead = bufferedAhead(video);
-    const look = { at: performance.now(), end: video.currentTime + ahead };
-    const since = looks.length < BURST_LOOKS ? (looks[0] ?? look) : looks.shift()!;
+    const at = performance.now();
+    const last = looks.at(-1) ?? { at, clock, paced: false };
+    // Between half and twice the pace of time. Slower it stands still, faster it jumped.
+    const pace = ((clock - last.clock) * 1000) / (at - last.at);
+    const look = { at, clock, end: clock + ahead, paced: !video.seeking && pace > 0.5 && pace < 2 };
+    const since = looks.length < BURST_LOOKS ? null : looks.shift();
     looks.push(look);
 
+    if (!look.paced || !last.paced) runsFrom = clock;
+    const runs = clock - runsFrom >= RUNS_S;
+
+    if (ahead >= UNPLAYABLE_BUFFER_S) fullAt ??= now;
+
+    if (fullAt === null || runs || mayWait(video)) awaitedAt = now;
+
     if (
-      playedThrough(video) >= START_PLAYED_S &&
+      runs &&
       ahead >= START_AHEAD_S &&
+      since &&
       look.end - since.end <= (look.at - since.at) / 1000 + BURST_S
-    )
+    ) {
       begin();
+    } else if (
+      fullAt !== null &&
+      !runs &&
+      (now - fullAt >= OPENING_MS || now - awaitedAt >= DECODE_MS)
+    ) {
+      fail({
+        kind: "unsupported",
+        detail: t("The stream arrives but its audio or video cannot be decoded."),
+      });
+    }
   }, START_LOOK_MS);
 
   const watchdog = setInterval(() => {
@@ -851,7 +897,7 @@ function lifecycle(
     }
 
     if (video.currentTime > lastTime + 0.05) {
-      if (!settled && video.currentTime - lastTime > 0.25) begin();
+      if (!settled && !video.seeking && video.currentTime - lastTime > 0.25) begin();
       // A jump forward to catch up with live moves the clock further than the stream played.
       played += Math.min((video.currentTime - lastTime) * 1000, sinceCheck);
       lastTime = video.currentTime;
@@ -864,12 +910,7 @@ function lifecycle(
     }
 
     if (!settled) {
-      if (bufferedAhead(video) >= UNPLAYABLE_BUFFER_S) {
-        fail({
-          kind: "unsupported",
-          detail: t("The stream arrives but its audio or video cannot be decoded."),
-        });
-      } else if (now - openedAt > START_TIMEOUT_MS) {
+      if (fullAt === null && now - openedAt > START_TIMEOUT_MS) {
         fail({
           kind: "network",
           detail: t("No picture or sound within {seconds} s.", {
@@ -893,6 +934,16 @@ function lifecycle(
       }
     }
   }, 1000);
+
+  /** With what came since the last check, counted as the check does. */
+  function playedSoFar(): number {
+    if (destroyed) return played;
+
+    return (
+      played +
+      Math.max(0, Math.min((video.currentTime - lastTime) * 1000, Date.now() - lastCheckAt))
+    );
+  }
 
   function begin(): void {
     if (settled || finished) return;
@@ -967,6 +1018,7 @@ function lifecycle(
     clearInterval(opening);
     clearInterval(watchdog);
     video.removeEventListener("loadeddata", onLoadedData);
+    video.removeEventListener("seeking", onSeeking);
     video.removeEventListener("error", onError);
     video.removeEventListener("ended", onEnded);
   }
@@ -999,12 +1051,14 @@ function lifecycle(
           listener();
         }
       },
-      played: (): number => played,
+      played: playedSoFar,
       onWaiting(listener: (waiting: boolean) => void): void {
         waitingListener = listener;
       },
       destroy(): void {
         if (destroyed) return;
+        // The element's clock goes with the stream.
+        played = playedSoFar();
         destroyed = true;
         finished = true;
         detach();
@@ -1027,12 +1081,22 @@ function bufferedAhead(video: HTMLVideoElement): number {
   return buffered.length > 0 ? buffered.end(buffered.length - 1) - currentTime : 0;
 }
 
-/** Seconds played without a jump up to the current position. */
-function playedThrough(video: HTMLVideoElement): number {
-  const { played } = video;
-  const last = played.length - 1;
-
-  return last < 0 ? 0 : played.end(last) - played.start(last);
+/**
+ * Whether a stream that stands still may only wait: for the sound output, when it is ready to play
+ * or nothing was decoded yet, as Chromium asks the output first; or for a jump, which decodes from
+ * the last keyframe on. One that cannot be decoded got further than that and is not ready.
+ */
+function mayWait(
+  video: HTMLVideoElement & {
+    readonly webkitAudioDecodedByteCount?: number;
+    readonly webkitVideoDecodedByteCount?: number;
+  },
+): boolean {
+  return (
+    video.seeking ||
+    video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA ||
+    (video.webkitAudioDecodedByteCount === 0 && video.webkitVideoDecodedByteCount === 0)
+  );
 }
 
 /** What the video element itself knows: only the picture size. */
