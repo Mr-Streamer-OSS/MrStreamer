@@ -3,6 +3,8 @@ import SQLite3
 
 private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 final class GuideIndex {
+  /// Rows a commit: each one syncs the disk, and one for the whole guide would hold more memory.
+  static let batch = 8_192
   private var db: OpaquePointer?
   private let job: GuideJob
   private let disk: GuideDisk
@@ -10,8 +12,9 @@ final class GuideIndex {
   private let connection: GuideConnection
   private var insertStatement: OpaquePointer?
   private var count = 0
-  init(_ file: URL, job: GuideJob, disk: GuideDisk, create: Bool) throws {
-    self.job = job; self.disk = disk; self.file = file
+  private let batch: Int
+  init(_ file: URL, job: GuideJob, disk: GuideDisk, create: Bool, batch: Int = GuideIndex.batch) throws {
+    self.job = job; self.disk = disk; self.file = file; self.batch = batch
     self.connection = try GuideConnection(disk: disk, job: job)
     let flags = create ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY
     let openCode = sqlite3_open_v2(file.path, &db, flags | SQLITE_OPEN_NOMUTEX, connection.name)
@@ -77,7 +80,7 @@ final class GuideIndex {
     try bind(statement, 4, title); try bind(statement, 5, description)
     if sqlite3_step(statement) != SQLITE_DONE { try job.check(); throw GuideFailure("disk") }
     count += 1
-    if count % 512 == 0 { try job.check(); try execute("COMMIT; BEGIN IMMEDIATE;") }
+    if count % batch == 0 { try job.check(); try execute("COMMIT; BEGIN IMMEDIATE;") }
   }
   func finish(now: Double, from: Double, until: Double) throws -> Double {
     sqlite3_finalize(insertStatement); insertStatement = nil
