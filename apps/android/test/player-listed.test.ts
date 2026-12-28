@@ -474,7 +474,7 @@ describe("a channel of a loaded playlist", () => {
   });
 
   it("plays from the newest list, never from one asked for before it that answers late", async () => {
-    const { id, sources, player, reads, host, urls, given, listed } = await playing();
+    const { id, sources, player, reads, host, urls, given, listed, channels } = await playing();
     const late = Promise.withResolvers<void>();
     // The first list asked for is held.
     host.hold = (read) => (read === 1 ? late.promise : undefined);
@@ -485,8 +485,10 @@ describe("a channel of a loaded playlist", () => {
     sources.retry(id);
     await listed();
     late.resolve();
-    await vi.waitFor(() => expect(reads[0]).toMatchObject({ whole: true }));
+    // Nobody waits for it any more: it is let go of, and says nothing of the list shown.
+    await vi.waitFor(() => expect(reads[0]).toMatchObject({ dropped: true, whole: false }));
     await settle();
+    expect(channels()?.kind).toBe("ready");
     player.play(live("last", id));
     await given(1);
     expect(urls()).toEqual(["http://cdn.example/key-2/last.ts"]);

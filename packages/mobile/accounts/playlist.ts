@@ -43,12 +43,14 @@ type Body = ReadableStream<Uint8Array>;
 /**
  * Hands `take` the text of `body` as it arrives, with the bytes read so far, until it answers
  * true or, with what was left as `done`, the body ends. However that goes, the body is let go of.
- * An aborted `signal` ends it at once, text already buffered included.
+ * An aborted `signal` ends it at once, text already buffered included. A piece that goes past the
+ * first `cut` bytes is handed over in two, so `take` can judge those without any byte after them.
  */
 export async function readText(
   body: Body,
   take: (text: string, bytes: number, done: boolean) => boolean,
   signal?: AbortSignal,
+  cut = 0,
 ): Promise<void> {
   const pieces = body.getReader();
 
@@ -74,9 +76,18 @@ export async function readText(
         return;
       }
 
-      bytes += value.byteLength;
+      const before = cut - bytes;
 
-      if (take(decoder.decode(value, { stream: true }), bytes, false)) return;
+      const parts =
+        before > 0 && before < value.byteLength
+          ? [value.subarray(0, before), value.subarray(before)]
+          : [value];
+
+      for (const part of parts) {
+        bytes += part.byteLength;
+
+        if (take(decoder.decode(part, { stream: true }), bytes, false)) return;
+      }
     }
   } finally {
     signal?.removeEventListener("abort", cancel);
@@ -180,6 +191,7 @@ export function playlistLink(
     await readText(
       body,
       (text, bytes, done) => {
+        if (bytes > PLAYLIST_BYTES) throw tooLarge();
         const found = reader.push(text);
 
         if (done) found.push(...reader.end());
@@ -192,7 +204,6 @@ export function playlistLink(
             throw unchecked.failure();
         }
 
-        if (bytes > PLAYLIST_BYTES) throw tooLarge();
         entries += found.length;
 
         if (entries > PLAYLIST_ENTRIES) throw tooMany();
@@ -204,6 +215,9 @@ export function playlistLink(
         return false;
       },
       signal,
+      // The longest first line and its ending: a longer one fails however its bytes arrive, and
+      // before the size limit counts.
+      check && HEADER_BYTES + 1,
     );
 
     return reader.playlist === true;

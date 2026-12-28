@@ -3,14 +3,11 @@ import { AppFailure } from "@mrstreamer/contracts/errors";
 import type { PlaylistCatalogue } from "@mrstreamer/core/playlist/catalogue";
 import { importPlaylist, unmappedEntry } from "@mrstreamer/core/playlist/import";
 import { playlistLogin } from "@mrstreamer/core/playlist/login";
-import { m3uReader } from "@mrstreamer/core/playlist/m3u";
 import { providerFetch, type LiveCatalogue } from "@mrstreamer/core/provider";
 import {
   CHECK_TIMEOUT_MS,
-  HEADER_BYTES,
   PLAYLIST_TIMEOUT_MS,
   playlistLink,
-  readText,
 } from "@mrstreamer/mobile/accounts/playlist";
 import type { CatalogueReader } from "./sources.ts";
 
@@ -38,7 +35,7 @@ export function playlistReader(
   options: { readonly userAgent: string; readonly fetch: typeof fetch },
 ): CatalogueReader {
   const get = providerFetch(options.fetch, playlistLogin(link));
-  const { open, entries, typed } = playlistLink(link, { userAgent: options.userAgent, copy });
+  const { open, read, entries, typed } = playlistLink(link, { userAgent: options.userAgent, copy });
 
   /** Every entry of the playlist, its link checked before. */
   async function listed(signal?: AbortSignal) {
@@ -53,17 +50,24 @@ export function playlistReader(
    */
   function checked(signal?: AbortSignal) {
     const silent = new AbortController();
-    const limit = AbortSignal.timeout(CHECK_TIMEOUT_MS);
-    const giveUp = () => silent.abort(limit.reason);
-    limit.addEventListener("abort", giveUp);
-    const passed = () => limit.removeEventListener("abort", giveUp);
+
+    const limit = setTimeout(() => {
+      // Named as a timeout's reason is: Hermes has no DOMException.
+      silent.abort(Object.assign(new Error("No first line in time"), { name: "TimeoutError" }));
+    }, CHECK_TIMEOUT_MS);
+
+    const passed = () => clearTimeout(limit);
     const either = signal ? AbortSignal.any([signal, silent.signal]) : silent.signal;
 
     // Typed by the caller's signal alone: running out of time is a failure, not a cancellation.
     return typed(signal, async () => {
-      const answer = await open((init) => get(link, init), PLAYLIST_TIMEOUT_MS, either);
+      try {
+        const answer = await open((init) => get(link, init), PLAYLIST_TIMEOUT_MS, either);
 
-      return entries(answer, undefined, { passed, failure: noPlaylist });
+        return await entries(answer, either, { passed, failure: noPlaylist });
+      } finally {
+        passed();
+      }
     });
   }
 
@@ -79,19 +83,13 @@ export function playlistReader(
 
     async authenticate(signal) {
       const { body } = await open((init) => get(link, init), CHECK_TIMEOUT_MS, signal);
-      const reader = m3uReader();
+      let playlist = false;
+      const passed = () => void (playlist = true);
 
+      // Only as far as the first line.
       await typed(signal, () =>
-        readText(body, (text, bytes, done) => {
-          reader.push(text);
-
-          if (done) reader.end();
-
-          return reader.playlist !== null || bytes > HEADER_BYTES;
-        }),
+        read(body, () => playlist, undefined, { passed, failure: noPlaylist }),
       );
-
-      if (!reader.playlist) throw noPlaylist();
     },
 
     async liveCatalogue(signal): Promise<LiveCatalogue> {

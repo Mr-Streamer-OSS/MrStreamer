@@ -184,6 +184,10 @@ describe("a saved playlist link", () => {
     ["entries under a line that starts no playlist", () => says(`Channels\n${entry("Two")}`)],
     ["more than 64 KiB without a line ending", () => begins("x".repeat(200_000))],
     [
+      "an #EXTM3U line a byte longer than 64 KiB, said to be 70 MB",
+      () => begins(`${"#EXTM3U".padEnd(65_537)}\n${entry("Two")}`, DECLARED),
+    ],
+    [
       "more than 64 KiB of #EXTM3U line",
       () => begins(`#EXTM3U x="${"x".repeat(300_000)}"\n${entry("Two")}`),
     ],
@@ -292,8 +296,24 @@ describe("a saved playlist link", () => {
 });
 
 describe("a saved playlist link's time limits", () => {
-  /** Each request in order: `begin` answers with a first piece of a body that stays open. */
-  let requests: { begin(text: string): void; more(text: string): void; end(): void }[] = [];
+  /** A request, whose `begin` answers with a first piece of a body that stays open. */
+  interface Asked {
+    begin(text: string, status?: number, headers?: Record<string, string>): void;
+    more(text: string): void;
+    end(): void;
+    lose(): void;
+    /** Whether its body was let go of. */
+    dropped: boolean;
+  }
+
+  let requests: Asked[] = [];
+  /** Whether a body goes on once its request is given up, as not every runtime ends one. */
+  let deaf = false;
+  /** How many whole reads were given their 90 seconds, a time that can't be taken back. */
+  let wholeReads = 0;
+
+  /** The time limits still running that could be taken back. */
+  const limits = () => vi.getTimerCount() - wholeReads;
 
   const fetchImpl: typeof fetch = (_, init) =>
     new Promise((resolve, reject) => {
@@ -303,30 +323,44 @@ describe("a saved playlist link's time limits", () => {
 
       signal.addEventListener("abort", () => {
         reject(signal.reason);
-        body?.error(signal.reason);
+
+        if (!deaf) body?.error(signal.reason);
       });
 
-      requests.push({
-        begin(text) {
-          const stream = new ReadableStream({ start: (made) => void (body = made) });
+      const asked: Asked = {
+        dropped: false,
+        begin(text, status = 200, headers = {}) {
+          const stream = new ReadableStream({
+            start: (made) => void (body = made),
+            cancel: () => void (asked.dropped = true),
+          });
+
+          const response = new Response(null, { status, headers });
           // React Native's types take no stream for a body; the tests' fetch has one all the same.
-          resolve(Object.defineProperty(new Response(null), "body", { value: stream }));
+          resolve(Object.defineProperty(response, "body", { value: stream }));
 
           if (text) body.enqueue(encode(text));
         },
         more: (text) => body.enqueue(encode(text)),
         end: () => body.close(),
-      });
+        lose: () => reject(new TypeError("Network request failed")),
+      };
+
+      requests.push(asked);
     });
 
   beforeEach(() => {
     requests = [];
+    deaf = false;
+    wholeReads = 0;
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
 
     // Node's own keeps real time.
     const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
       const timer = new AbortController();
+
+      if (ms === 90_000) wholeReads++;
       setTimeout(() => timer.abort(new DOMException("Timed out", "TimeoutError")), ms);
 
       return timer.signal;
@@ -359,7 +393,7 @@ describe("a saved playlist link's time limits", () => {
     channels: [{ title: "One" }],
   };
 
-  it.each<[string, (request: (typeof requests)[number]) => void]>([
+  it.each<[string, (request: Asked) => void]>([
     ["never answers", () => {}],
     ["answers without a body", (request) => request.begin("")],
     ["stops in its first line", (request) => request.begin('#EXTM3U x-tvg-url="https://')],
@@ -373,6 +407,62 @@ describe("a saved playlist link's time limits", () => {
     expect(channels()).toMatchObject(late);
     expect(playable()).toEqual(["http://cdn.example/One.ts"]);
     expect(requests).toHaveLength(2);
+  });
+
+  it("gives up after 15 seconds though the answer goes on without its request", async () => {
+    deaf = true;
+    const { request, channels, playable } = await retried();
+    request.begin("\r\n");
+    await pass(14_999);
+    request.more("#EXTM3U");
+    expect(channels()?.kind).toBe("loading");
+    await pass(1);
+    expect(channels()).toMatchObject(late);
+    expect(playable()).toEqual(["http://cdn.example/One.ts"]);
+    expect(request.dropped).toBe(true);
+  });
+
+  it.each<[string, (app: Awaited<ReturnType<typeof retried>>) => void | Promise<void>]>([
+    ["Try again", ({ sources }) => sources.retry(ID)],
+    ["Remove", ({ sources }) => sources.remove(ID)],
+  ])("lets go of an answer that goes on without its request, at %s", async (_, leave) => {
+    deaf = true;
+    const app = await retried();
+    app.request.begin(playlist("Two"));
+    await pass(20_000);
+    expect(app.request.dropped).toBe(false);
+    app.request.more(entry("Three"));
+    leave(app);
+    await pass(0);
+    expect(app.request.dropped).toBe(true);
+  });
+
+  it.each<[string, string, (app: Awaited<ReturnType<typeof retried>>) => void | Promise<void>]>([
+    ["the first line is in", "loading", ({ request }) => request.begin("#EXTM3U\n")],
+    [
+      "the list is in",
+      "ready",
+      ({ request }) => {
+        request.begin(playlist("Two"));
+        request.end();
+      },
+    ],
+    ["the link is refused", "failed", ({ request }) => request.begin("", 403)],
+    ["the connection is lost", "failed", ({ request }) => request.lose()],
+    ["the answer is no playlist", "failed", ({ request }) => request.begin("<html>\n")],
+    [
+      "the playlist is too large",
+      "failed",
+      ({ request }) => request.begin("#EXTM3U\n", 200, { "content-length": String(70 * MEGABYTE) }),
+    ],
+    ["the source is removed", "gone", ({ sources }) => sources.remove(ID)],
+  ])("stops the first line's 15 seconds once %s", async (_, kind, happen) => {
+    const app = await retried();
+    expect(limits()).toBe(1);
+    happen(app);
+    await pass(100);
+    expect(app.channels()?.kind ?? "gone").toBe(kind);
+    expect(limits()).toBe(0);
   });
 
   it("gives the rest 90 seconds from the request once the first line is in, listing none of it before", async () => {
