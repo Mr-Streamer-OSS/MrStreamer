@@ -29,6 +29,7 @@ import {
   addTextCue,
   clearSubtitles,
   onSubtitlesChange,
+  subtitleDelay,
   subtitlePresenter,
   subtitlesDue,
 } from "./subtitles.ts";
@@ -158,9 +159,27 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
   let stateListener: ((state: SubtitleState | null) => void) | null = null;
   let subtitleWait: ReturnType<typeof setTimeout> | null = null;
 
+  /** The title second from which a track shows again after it had nothing for the start. */
+  let showsFrom: number | null = null;
+  /** The earliest title second of a text cue received on the open live feed. */
+  let firstTextAt: number | null = null;
+  /** Until the response identifies independent text, assume the feed needs packet history. */
+  let decoding = true;
+  /** Whether this track's cues move with Earlier/Later timing (every format except pictures). */
+  let shifted = true;
+
+  /** Whether playback has reached a file-time boundary, taking text timing adjustments into account. */
+  const reached = (at: number) => video.currentTime >= (shifted ? at + subtitleDelay(video) : at);
+
   /** Says how the subtitles stand when that changed: recovery as given, coverage as it is now. */
   const report = (recovery: SubtitleRecovery | undefined = state?.recovery) => {
     if (!state || !recovery) return;
+
+    if (recovery === "unavailable" && showsFrom !== null && reached(showsFrom)) {
+      showsFrom = null;
+      recovery = "recovered";
+    }
+
     const covered = subtitlesDue(video);
 
     if (state.recovery === recovery && state.covered === covered) return;
@@ -177,10 +196,40 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
     report(recovery);
   };
 
-  /** The title second from which a track shows again after it had nothing for the start. */
-  let showsFrom: number | null = null;
-  /** Until the response identifies independent text, assume the feed needs packet history. */
-  let decoding = true;
+  /** Marks the track recovered once the picture is at or past `at`. */
+  const readyFrom = (at: number) => {
+    if (state?.recovery === "recovered") return;
+
+    if (reached(at)) {
+      showsFrom = null;
+      say("recovered");
+    } else {
+      showsFrom = showsFrom === null ? at : Math.min(showsFrom, at);
+    }
+  };
+
+  /** Ends history recovery without leaving a live text track unavailable once its lines show. */
+  const giveUpHistory = (clear: boolean) => {
+    if (clear) {
+      clearSubtitles(video);
+      firstTextAt = null;
+    }
+
+    showsFrom = null;
+
+    if (!clear && !decoding && firstTextAt !== null) {
+      if (reached(firstTextAt)) {
+        say("recovered");
+
+        return;
+      }
+
+      showsFrom = firstTextAt;
+    }
+
+    say("unavailable");
+  };
+
   const { promise: started, resolve, reject } = Promise.withResolvers<void>();
   started.catch(() => {});
 
@@ -270,6 +319,7 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
   const onSeek = () => {
     lastTime = video.currentTime;
     lastCheckAt = lastProgressAt = Date.now();
+    report();
   };
 
   /** Resolves once the subtitle picture due where the run starts is drawn. */
@@ -282,10 +332,7 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
       void drawnAtStart.then(resolve);
     }
 
-    if (showsFrom !== null && video.currentTime >= showsFrom) {
-      showsFrom = null;
-      say("recovered");
-    } else report();
+    report();
   };
 
   // Lines that come, go, or move with the timing, and seeks, change what is due without the clock.
@@ -520,6 +567,7 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
     video.currentTime = from;
     lastTime = from;
     lastCheckAt = Date.now();
+    report();
     // Chromium says which cues are due a moment after the position moves; the picture due here
     // is drawn without waiting for that.
     // A picture that can't be drawn doesn't hold the start back.
@@ -607,6 +655,7 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
     const decoderFor = () => (isCodec(codec) ? subtitleDecoder(codec, run.page) : null);
     let decoder = decoderFor();
     decoding = decoder !== null;
+    shifted = codec !== "pgs" && codec !== "dvb";
     /** Packet changes need the recovered decoder state; text lines can show as they arrive. */
     let held: SubtitleChange[] | null = [];
     const text = new TextDecoder();
@@ -628,15 +677,12 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
           // stays unless the provider replaced the file it belongs to.
           held = null;
           decoder = decoderFor();
-
-          if (decoding || line.unavailable === "changed") clearSubtitles(video);
-          showsFrom = null;
-          say("unavailable");
+          giveUpHistory(decoding || line.unavailable === "changed");
         } else if ("ready" in line) {
           if (line.at !== undefined) {
             // The track starts afresh further on: it counts as recovered once the picture gets
-            // there.
-            showsFrom = line.at;
+            // there, or at once if the picture has already reached it.
+            readyFrom(line.at);
             continue;
           }
 
@@ -653,7 +699,10 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
           void presenter?.drawNow().catch(() => {});
           say("recovered");
         } else if ("text" in line) {
+          if (firstTextAt === null || line.at < firstTextAt) firstTextAt = line.at;
           addTextCue(video, line.at, line.until, line.text);
+
+          if (state?.recovery === "unavailable") readyFrom(line.at);
         } else {
           const data = Uint8Array.from(atob(line.data), (char) => char.charCodeAt(0));
           const change = decoder?.push(data, line.at);
@@ -676,13 +725,8 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
 
       // End the wait for history. Independent text can keep showing and arriving; packet
       // decoders still need that history, so stop their read and clear their output.
-      if (decoding) {
-        subtitlesOff.abort();
-        clearSubtitles(video);
-      }
-
-      showsFrom = null;
-      say("unavailable");
+      if (decoding) subtitlesOff.abort();
+      giveUpHistory(decoding);
     }, SUBTITLE_WAIT_MS);
     readSubtitles(run.subtitle).catch(() => {
       // Turned off or stopped with the run: nothing to say.

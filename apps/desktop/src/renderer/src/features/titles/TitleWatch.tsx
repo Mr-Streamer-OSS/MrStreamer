@@ -126,6 +126,8 @@ export function TitleWatch() {
   const hasNext = useTitlePlayer(offersNext);
   const continued = useTitlePlayer((state) => state.continued);
   const subtitleNote = useSubtitleNote();
+  const subtitleChoice = useTitlePlayer((state) => state.subtitleChoice);
+  const announcedUnavailable = useRef<number | null>(null);
   const failure = phase.kind === "failed" ? phase : null;
   const closed = useClosed(failure);
   const [menu, setMenu] = useState<TitleMenu>(null);
@@ -147,9 +149,20 @@ export function TitleWatch() {
   }, [remote]);
 
   // When nothing the chosen subtitles have covers the position, where a changed speed shows:
-  // loading for as long as it lasts, and that they can't be had for a few seconds. Text that
-  // shows is never called either. The picture plays either way.
+  // loading for as long as it lasts, and that they can't be had for a few seconds, at most once
+  // for each subtitle choice. Text that shows is never called either. The picture plays either
+  // way.
   useEffect(() => {
+    if (subtitleNote === "unavailable") {
+      if (announcedUnavailable.current === subtitleChoice) {
+        flashNote(null);
+
+        return;
+      }
+
+      announcedUnavailable.current = subtitleChoice;
+    }
+
     flashNote(
       subtitleNote === "loading"
         ? t("Subtitles loading")
@@ -168,7 +181,7 @@ export function TitleWatch() {
       clearTimeout(timer);
       flashNote(null);
     };
-  }, [subtitleNote]);
+  }, [subtitleNote, subtitleChoice]);
 
   // Nothing open any more, as after a live channel took over: back to the page.
   useEffect(() => {
