@@ -80,14 +80,14 @@ describe("metadata request ownership", () => {
         }),
     );
 
-    const { store, saved } = open(tmdb({ key: "fixture", fetch: request }));
+    const { store, write } = open(tmdb({ key: "fixture", fetch: request }));
     store.want([title()]);
     await vi.advanceTimersByTimeAsync(0);
     expect(request).toHaveBeenCalledTimes(1);
     store.want([]);
     await finish(store);
     expect(aborted).toHaveBeenCalledTimes(1);
-    expect(saved()?.entries ?? {}).toEqual({});
+    expect(write).not.toHaveBeenCalled();
     expect(store.status()).toMatchObject({ known: 0, wanted: 0, refused: false });
     await store.close();
   });

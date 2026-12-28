@@ -119,6 +119,11 @@ export interface MetadataDeps {
    * doesn't match is like none: everything is fetched again.
    */
   readonly read: () => Promise<Json>;
+  /**
+   * What `read` gives isn't all in the kept file, as after a merge: it is written once read, and
+   * at each save until a write succeeds.
+   */
+  readonly unsaved?: boolean;
   /** Replaces the kept file, whole, once it changed; a failed write is tried at the next save. */
   readonly write: (file: MetadataFile) => Promise<void>;
   /** Null without a key: the store answers from disk and fetches nothing. */
@@ -145,6 +150,8 @@ export function metadataStore(deps: MetadataDeps) {
 
       if (!found || found instanceof type.errors) return;
       file = found;
+
+      if (deps.unsaved) dirty = true;
 
       // Lists built before this show the provider's names and no genres, and nothing later
       // would say so when the cache needs no fetching: that is content, told once.

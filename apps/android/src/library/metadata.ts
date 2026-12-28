@@ -342,7 +342,7 @@ export function createAndroidMetadata(
     readonly snapshot: () => MetadataFile | null;
   }
 
-  function makeStore(readSource: () => Promise<Json>): StoreHandle {
+  function makeStore(readSource: () => Promise<Json>, unsaved = false): StoreHandle {
     let storeCanWrite = true;
     let lastSnapshot: MetadataFile | null = null;
 
@@ -368,6 +368,7 @@ export function createAndroidMetadata(
 
         await rawWrite(contents);
       },
+      unsaved,
       client: trackedClient,
       region,
       ...defined({ now: options.now }),
@@ -494,15 +495,12 @@ export function createAndroidMetadata(
           const pending = previous.snapshot();
           const merged = mergeMetadataFiles(recovered, pending, now());
 
-          if (pending && (Object.keys(pending.entries).length > 0 || pending.services !== null)) {
-            const parsed = MetadataFile()(merged);
+          // The new store writes what the file lacks, and tries again after a write that fails.
+          const unsaved =
+            pending !== null &&
+            (Object.keys(pending.entries).length > 0 || pending.services !== null);
 
-            if (!(parsed instanceof type.errors)) {
-              await rawWrite(parsed).catch(() => undefined);
-            }
-          }
-
-          currentStore = makeStore(async () => merged);
+          currentStore = makeStore(async () => merged, unsaved);
           cacheUnreadable = false;
           beginDemand(lastWanted, lastLanguage, true);
         },

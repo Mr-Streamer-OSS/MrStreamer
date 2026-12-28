@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { metadataStore, type MetadataFile } from "../src/metadata/store.ts";
+import { metadataStore, type MetadataDeps, type MetadataFile } from "../src/metadata/store.ts";
 import { TmdbError, tmdb, type Tmdb } from "../src/metadata/tmdb.ts";
 
 const DAY = 86_400_000;
@@ -447,7 +447,11 @@ describe("writing the kept file", () => {
   const wanted = () => [{ kind: "movie" as const, tmdbId: "1", addedAt: 1 }];
 
   /** A store on `initial`; each write replaces `saved()` unless `disk.full`. TMDB knows nothing. */
-  function kept(initial: MetadataFile | null, answers: Partial<Tmdb> | null = {}) {
+  function kept(
+    initial: MetadataFile | null,
+    answers: Partial<Tmdb> | null = {},
+    overrides: Partial<MetadataDeps> = {},
+  ) {
     const clock = { time: START };
     const disk = { full: false };
     const told: boolean[] = [];
@@ -476,6 +480,7 @@ describe("writing the kept file", () => {
       region: "NL",
       now: () => clock.time,
       onChange: ({ content }) => told.push(content),
+      ...overrides,
     });
 
     /** One whole run. It doesn't flush, which would save again. */
@@ -525,6 +530,77 @@ describe("writing the kept file", () => {
     // Saved now, so the run after that has nothing left to write.
     await run();
     expect(write).toHaveBeenCalledTimes(2);
+  });
+
+  it("writes what it was given unsaved, at each save until a write succeeds", async () => {
+    const given = {
+      version: 1,
+      entries: { "movie:1": entry(1) },
+      services: servicesOf(1),
+    } as const;
+
+    const { client, write, disk, saved, run } = kept(given, {}, { unsaved: true });
+
+    disk.full = true;
+    await run();
+    const failed = write.mock.calls.length;
+    expect(failed).toBeGreaterThan(0);
+
+    disk.full = false;
+    await run();
+    expect(write).toHaveBeenCalledTimes(failed + 1);
+    expect(saved()).toEqual(given);
+
+    await run();
+    expect(write).toHaveBeenCalledTimes(failed + 1);
+    expect(client.details).not.toHaveBeenCalled();
+  });
+
+  it("looks through the kept titles once, not after each title TMDB doesn't answer for", async () => {
+    vi.useFakeTimers();
+    const titles = 1000;
+    /** Times the clock was read: each look through the kept titles reads it for every one. */
+    let looks = 0;
+
+    const details = vi.fn<Tmdb["details"]>(async () => {
+      throw new TmdbError({ kind: "unavailable", detail: "offline" });
+    });
+
+    const { store, write } = kept(
+      {
+        version: 1,
+        entries: Object.fromEntries(
+          Array.from({ length: titles }, (_, id) => [`movie:${1000 + id}`, { at: Date.now() }]),
+        ),
+      },
+      { details },
+      {
+        now: () => {
+          looks++;
+
+          return Date.now();
+        },
+      },
+    );
+
+    await store.flush();
+    // Long enough since the last save for the next to be due.
+    await vi.advanceTimersByTimeAsync(60_000);
+    looks = 0;
+    store.want(
+      Array.from({ length: 20 }, (_, id) => ({ kind: "movie", tmdbId: String(id), addedAt: id })),
+    );
+
+    for (let turn = 0; turn < 100 && store.status().fetching; turn++) {
+      await vi.runOnlyPendingTimersAsync();
+    }
+
+    expect(store.status()).toMatchObject({ known: 0, fetching: false });
+    expect(details).toHaveBeenCalledTimes(20 * 3);
+    // Once while fetching and once as the run ends.
+    expect(looks).toBeGreaterThan(2 * titles);
+    expect(looks).toBeLessThan(3 * titles);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it.each([
