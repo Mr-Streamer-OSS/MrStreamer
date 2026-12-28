@@ -574,6 +574,48 @@ it("does so too when its cancellation is saved but not read yet", async () => {
   );
 });
 
+it("does so too when the read after its cancellation failed", async () => {
+  const { fetched, owner } = await addedWithPosters("poster");
+  native.command.mockImplementationOnce(async (id) => {
+    native.rows = native.rows.filter((row) => row.id !== id);
+  });
+  native.snapshot.mockRejectedValueOnce(new Error("read"));
+  await act(() => owner.command(owner.state.get().rows[0]!, "cancel"));
+  // The cancelled copy is still listed here, though native has let it go.
+  expect(owner.state.get()).toMatchObject({ error: "read", rows: { length: 3 } });
+  fetched.resolve();
+  await until(() =>
+    expect(owner.state.get().rows.map((row) => !!row.artwork)).toEqual([true, true]),
+  );
+  expect(fetchedFor()).toEqual(["first", "second", "special"]);
+});
+
+it.each(["a pause under way", "a cancellation native refused"])(
+  "asks a dead address once despite %s for its copy",
+  async (command) => {
+    const { fetched, owner } = await addedWithPosters("dead");
+    const paused = Promise.withResolvers<void>();
+    const pausing = command === "a pause under way";
+    native.command.mockImplementationOnce(() =>
+      pausing ? paused.promise : Promise.reject(new Error("write")),
+    );
+    const commanded = owner.command(owner.state.get().rows[0]!, pausing ? "pause" : "cancel");
+
+    try {
+      await until(() => expect(native.command).toHaveBeenCalledOnce());
+
+      if (!pausing) await act(() => commanded);
+      fetched.reject(new Error("artwork"));
+      await settle();
+      await settle();
+      expect(fetchedFor()).toEqual(["first"]);
+    } finally {
+      paused.resolve();
+      await act(() => commanded);
+    }
+  },
+);
+
 it("keeps the picture of a replaced copy instead of fetching it again", async () => {
   const { owner, tap } = await details([
     { ...missing(["first"]), poster: "poster", artwork: "file:poster" },

@@ -50,6 +50,8 @@ function createRuntime() {
   const identity = (media: DownloadIntent["media"]) => JSON.stringify(media);
   const presentation = store(0);
   const prompt = store<ReplacePrompt | null>(null);
+  /** Copies native was told to cancel or remove, until a read no longer lists them. */
+  const leaving = new Set<string>();
 
   /** Drop stale row and enqueue errors once durable state moves past the failed snapshot. */
   model.state.subscribe(() => {
@@ -64,6 +66,10 @@ function createRuntime() {
 
     for (const [key, error] of tapErrors) {
       if (libraryDownloadRow(rows, error.media)) tapErrors.delete(key);
+    }
+
+    for (const id of leaving) {
+      if (!rows.some((entry) => entry.id === id)) leaving.delete(id);
     }
   });
 
@@ -166,9 +172,9 @@ function createRuntime() {
         await native.cacheArtwork(id, poster);
         saved = true;
       } catch {
-        // Artwork is optional. Native refuses it too once its copy was removed, by a command that
-        // may not be read yet, and that says nothing about the address.
-        if (!removing.has(id) && model.state.get().rows.some((row) => row.id === id))
+        // Artwork is optional. Native refuses it too once its copy was removed, which the rows may
+        // not show yet, and that says nothing about the address.
+        if (!leaving.has(id) && model.state.get().rows.some((row) => row.id === id))
           failed.add(poster);
       }
     }
@@ -420,12 +426,16 @@ function createRuntime() {
 
                 return;
               }
+
+              leaving.add(row.id);
             }
 
             await native.command(row.id, action);
             rowEpoch.set(row.id, (rowEpoch.get(row.id) ?? 0) + 1);
             rowErrors.delete(row.id);
           } catch (cause) {
+            leaving.delete(row.id);
+
             if (recordDetailsError) {
               rowErrors.set(row.id, {
                 serial: ++failures,
