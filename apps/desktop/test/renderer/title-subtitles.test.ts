@@ -592,6 +592,18 @@ describe("subtitles on a playing movie", () => {
       await act(async () => skipTo(141));
       expect(note()).toBeNull();
       expect(await chosenInPanel()).toBe("English");
+
+      // Captions also shift with Earlier/Later timing; PGS pictures stay on the file clock.
+      if (codec === "captions") {
+        await act(async () => {
+          for (let i = 0; i < 30; i++) nudgeSubtitles(track, -1);
+        });
+        await act(async () => vi.advanceTimersByTimeAsync(1600));
+        runs.send('{"unavailable":"unreadable"}\n{"ready":true,"at":144}\n');
+        await act(settle);
+        expect(note()).toBeNull();
+        expect(await chosenInPanel()).toBe("English");
+      }
     },
   );
 

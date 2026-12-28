@@ -164,9 +164,11 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
   let firstTextAt: number | null = null;
   /** Until the response identifies independent text, assume the feed needs packet history. */
   let decoding = true;
+  /** Whether this track's cues move with Earlier/Later timing (every format except pictures). */
+  let shifted = true;
 
   /** Whether playback has reached a file-time boundary, taking text timing adjustments into account. */
-  const reached = (at: number) => video.currentTime >= (decoding ? at : at + subtitleDelay(video));
+  const reached = (at: number) => video.currentTime >= (shifted ? at + subtitleDelay(video) : at);
 
   /** Says how the subtitles stand when that changed: recovery as given, coverage as it is now. */
   const report = (recovery: SubtitleRecovery | undefined = state?.recovery) => {
@@ -655,6 +657,7 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
     const decoderFor = () => (isCodec(codec) ? subtitleDecoder(codec, run.page) : null);
     let decoder = decoderFor();
     decoding = decoder !== null;
+    shifted = codec !== "pgs" && codec !== "dvb";
     /** Packet changes need the recovered decoder state; text lines can show as they arrive. */
     let held: SubtitleChange[] | null = [];
     const text = new TextDecoder();
