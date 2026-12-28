@@ -24,6 +24,16 @@ removal and a new login, a damaged file, a full disk and an app killed during a 
 emulator, the file is `cache/channels/` in the app's data; start once online and let it save, then
 start again with the provider stopped.
 
+## A programme's Play from start and Catch-up
+
+A programme's details offer **Watch live** at once, and **Play from start** or **Catch-up** when the
+channel's archive holds it. The days each channel keeps come with the provider's list the app loaded,
+so opening one asks the provider for nothing, and neither does a programme still to come. Saved
+channels don't say how many days, so until the provider's list is in, or when it doesn't come, the
+details look the archive up themselves, with **Couldn't check playback** and **Try again** when that
+fails or finds no single channel of that id. `apps/android/test/play-entry-archive.test.ts` covers
+this for a subscription and a playlist through the real sources, and counts the requests.
+
 ## While something plays
 
 The native player tells its position every second. Only the seek bar on Watch shows it, so nothing

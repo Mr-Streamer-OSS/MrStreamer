@@ -47,7 +47,7 @@ vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
 
 vi.mock("expo-constants", () => ({ default: { expoConfig: { version: "test" } } }));
 
-vi.mock("expo-file-system", () => ({ File: class {}, Paths: {} }));
+vi.mock("expo-file-system", async () => (await import("./phone-files.ts")).module);
 
 vi.mock("@expo/vector-icons/MaterialIcons", () => ({ default: () => null }));
 
