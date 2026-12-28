@@ -234,6 +234,17 @@ interface GridRead extends GridDay {
 
 const NO_ROWS: ReadonlyMap<string, GridDay> = new Map();
 
+/** What a row shows on: its provider's login, and whether that provider has a guide. */
+const standingOf = (
+  key: string,
+  snapshot: ReturnType<typeof guide.getSnapshot>,
+  catalogue: Library,
+) => {
+  const id = catalogue.byKey.get(key)?.subscriptionId ?? "";
+
+  return JSON.stringify([currentSource(id)?.revision ?? null, authorityOf([id], snapshot)]);
+};
+
 // With the owner's tokens for the day, which going to the background or eviction withdraws, so a
 // row's cells still open.
 const versionOf = (
@@ -245,8 +256,7 @@ const versionOf = (
   const id = catalogue.byKey.get(key)?.subscriptionId ?? "";
 
   return JSON.stringify([
-    currentSource(id)?.revision ?? null,
-    authorityOf([id], snapshot),
+    standingOf(key, snapshot, catalogue),
     snapshot.get(id)?.fetchedAt ?? null,
     guide.withdrawn(key, from),
   ]);
@@ -479,6 +489,176 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
   }, [settled, day.from, catalogue, snapshot, identity, withdrawals]);
 
   return { rows, snapshot, now };
+}
+
+interface ListingRead {
+  readonly listing: Listing;
+  /** What every row in view was read under: once any of it changes, all are read again. */
+  readonly footing: { readonly catalogue: Library };
+  /** The provider's login and authority it was read under (`standingOf`). */
+  readonly standing: string;
+  /** The minute its read began in. */
+  readonly minute: number;
+}
+
+const minuteOf = (at: number) => Math.floor(at / 60_000);
+
+/** Whether `row` still says what is on at `at`: read this minute, and nothing began or ended since. */
+const answers = (row: ListingRead | undefined, footing: ListingRead["footing"], at: number) =>
+  row !== undefined &&
+  row.footing === footing &&
+  row.minute === minuteOf(at) &&
+  (row.listing.now === null || row.listing.now.stop > at) &&
+  (row.listing.next === null || row.listing.next.start > at);
+
+/**
+ * What is on now and next on the channels a Live list shows, by channel key. Scrolling reads only
+ * the rows new to the view, two at a time and shown together: the others stay as they are, and
+ * their reads under way go on. Every row in view is read again when the guide's status, contents
+ * or mappings, a login or the catalogue changes, and on return to the screen or the app. A scroll
+ * also reads again each row that failed, was read in an earlier minute, or whose programme ended
+ * or next one began. A row keeps what it shows meanwhile, and goes blank at once only when its
+ * provider's login or guide standing (`standingOf`) or any provider's channel list changes.
+ */
+export function useLiveListings(keys: readonly string[], catalogue: Library) {
+  const signature = JSON.stringify([...new Set(keys)].slice(0, 40));
+  const requested = useMemo(() => JSON.parse(signature) as string[], [signature]);
+  // Every provider's, so scrolling to another provider's rows changes nothing of these.
+  const ids = useMemo(() => [...catalogue.labels.keys()], [catalogue]);
+  const { snapshot, focused: ownerFocused, now, identity } = useGuideOwner(ids);
+  const focused = useSyncExternalStore(guide.awake.subscribe, guide.awake.get) && ownerFocused;
+
+  // Mappings and added guides change what a channel answers, not always its provider's status.
+  const revision = useSyncExternalStore(
+    useCallback(
+      (listener: () => void) => (focused ? guide.listingRevision.subscribe(listener) : nothing()),
+      [focused],
+    ),
+    guide.listingRevision.get,
+  );
+
+  const footing = useMemo(
+    () => ({ catalogue, snapshot, revision, identity, focused }),
+    [catalogue, snapshot, revision, identity, focused],
+  );
+
+  const [rows, setRows] = useState<ReadonlyMap<string, ListingRead>>(() => new Map());
+  // `rows` as last set, and the listings read under `footing` that wait for the rest of their
+  // batch to be shown: a scroll reads neither again, and a change drops those waiting.
+  const latest = useRef(rows);
+  const landed = useRef({ footing, rows: new Map<string, ListingRead>() });
+  const committed = useRef({ requested, footing });
+  useLayoutEffect(() => {
+    committed.current = { requested, footing };
+  }, [requested, footing]);
+
+  type Reading = { footing: ListingRead["footing"]; controller: AbortController };
+
+  const reading = useRef(new Map<string, Reading>());
+  const [lane] = useState(() => lanes(2));
+  useEffect(() => {
+    const running = reading.current;
+
+    return () => {
+      for (const read of running.values()) read.controller.abort();
+      running.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const running = reading.current;
+    const visible = new Set(requested);
+
+    for (const [key, read] of running)
+      if (read.footing !== footing || !visible.has(key)) {
+        read.controller.abort();
+        running.delete(key);
+      }
+
+    if (landed.current.footing !== footing) landed.current = { footing, rows: new Map() };
+    const waiting = landed.current.rows;
+
+    if (!focused) return;
+    const at = Date.now();
+
+    const missing = requested.filter(
+      (key) =>
+        !running.has(key) &&
+        catalogue.byKey.has(key) &&
+        !answers(waiting.get(key) ?? latest.current.get(key), footing, at),
+    );
+
+    if (missing.length === 0) return;
+
+    const reads = missing.map(async (key) => {
+      const read: Reading = { footing, controller: new AbortController() };
+      const { signal } = read.controller;
+      const standing = standingOf(key, snapshot, catalogue);
+      let minute = 0;
+      running.set(key, read);
+      // Out of date, so an earlier batch that ends first doesn't show it.
+      waiting.delete(key);
+
+      const got = await lane(signal, () => {
+        minute = minuteOf(Date.now());
+
+        return guide.listings([key], { signal });
+      }).catch(() => undefined);
+
+      // A scroll or a change stopped it, and may have begun another.
+      if (running.get(key) !== read) return;
+      // Before the rest of the batch, so a scroll can read a row that failed or expired again.
+      running.delete(key);
+      const listing = got?.get(key);
+
+      // A channel that couldn't be read has no listing: its last one stays.
+      if (listing) waiting.set(key, { listing, footing, standing, minute });
+    });
+
+    void Promise.all(reads).then(() => {
+      // A change reads every row again, so none shows what was read before it. The change may not
+      // be drawn yet, as while the screen is suspended, and can leave a read with an empty answer.
+      if (
+        waiting.size === 0 ||
+        committed.current.footing !== footing ||
+        guide.getSnapshot() !== snapshot ||
+        guide.listingRevision.get() !== revision ||
+        !guide.awake.get()
+      )
+        return;
+
+      const next = new Map<string, ListingRead>();
+
+      for (const key of committed.current.requested) {
+        const read = waiting.get(key);
+
+        const row =
+          read?.standing === standingOf(key, snapshot, catalogue) ? read : latest.current.get(key);
+
+        if (row?.footing.catalogue === catalogue) next.set(key, row);
+      }
+
+      waiting.clear();
+      latest.current = next;
+      setRows(next);
+    });
+  }, [requested, footing, catalogue, snapshot, revision, focused, lane]);
+
+  const value = useMemo(() => {
+    const shown = new Map<string, Listing>();
+
+    for (const [key, row] of rows)
+      if (
+        row.footing.catalogue === catalogue &&
+        row.standing === standingOf(key, snapshot, catalogue)
+      )
+        shown.set(key, row.listing);
+
+    return shown;
+    // `identity` follows each provider's login, as `standingOf` reads it.
+  }, [rows, catalogue, snapshot, identity]);
+
+  return { value, now };
 }
 
 /** Reload the represented page span atomically; never append with a prior generation's cursor. */

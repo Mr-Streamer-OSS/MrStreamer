@@ -44,7 +44,7 @@ import {
   programmeRange,
   programmeTime,
   useGuideGrid,
-  useGuideListings,
+  useLiveListings,
 } from "./guide-ui.tsx";
 import { ChannelSchedule, dayOf, Programme } from "./guide-screen.tsx";
 import { tabHref, tabStack } from "./header.tsx";
@@ -702,7 +702,7 @@ function ChannelList({
     [],
   );
 
-  const read = useGuideListings(visible, library);
+  const read = useLiveListings(visible, library);
   const onPress = useCallback((channel: Channel) => watch(library, channel), [library]);
   // Rows draw again when a star, what plays or the interface language changes.
   const playingNow = playing && `${playing.id} ${playing.word}`;
@@ -724,7 +724,7 @@ function ChannelList({
       renderItem={({ item }) => {
         const provider = item.ambiguous ? library.labels.get(item.subscriptionId) : undefined;
         const place = library.placeOf.get(item.key) ?? "";
-        const programme = programmePresentation(read.value?.get(item.key), read.now);
+        const programme = programmePresentation(read.value.get(item.key), read.now);
         const showsProgramme = programme.line !== null || programme.next !== null;
 
         // Without programme data, the existing category/place line already names the provider.
@@ -755,7 +755,7 @@ function ChannelList({
                   </Text>
                 ) : null}
                 <ProgrammeLines
-                  listing={read.value?.get(item.key)}
+                  listing={read.value.get(item.key)}
                   fallback={fallback || t("No programme information")}
                   at={read.now}
                 />
