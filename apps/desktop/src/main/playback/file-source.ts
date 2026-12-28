@@ -118,6 +118,9 @@ export interface RecordingAccess {
 /** More access points than a day of one-second groups of pictures is refused, not truncated. */
 const ACCESS_LIMIT = 1 << 17;
 
+/** Changes of program table before they are refused too, each kept whole: one every 20 s for a day. */
+const TABLE_LIMIT = 1 << 12;
+
 /** An access unit that has not shown its first slice within this much is not an access point. */
 const ACCESS_UNIT_BYTES = 64 * 1024;
 
@@ -504,7 +507,7 @@ export function indexRecording(path: string, source: RecordingFile, from = 0): R
 
         if (layout?.signature !== inspected.signature) {
           // A table that keeps changing is refused like a flood of access points.
-          if (history.length >= ACCESS_LIMIT) refused = true;
+          if (history.length >= TABLE_LIMIT) refused = true;
           else {
             const first = known.get(inspected.signature) ?? inspected;
             known.set(inspected.signature, first);

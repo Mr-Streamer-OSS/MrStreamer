@@ -9367,6 +9367,41 @@ describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () 
     },
   );
 
+  it("keeps no more of a stream whose program table never stops changing", async () => {
+    const path = join(await tempDir(), "tables.ts");
+
+    const packets = Array.from({ length: half / 188 }, (_, at) =>
+      bytes.subarray(at * 188, (at + 1) * 188),
+    );
+
+    const pidOf = (packet: Buffer) => ((packet[1]! & 31) << 8) | packet[2]!;
+    const pat = packets.find((packet) => pidOf(packet) === 0)!;
+    const pmt = packets.find((packet) => pidOf(packet) === 4096)!;
+    const other = Buffer.from(pmt);
+    other.write("fra", pmt.indexOf("eng"), "latin1");
+
+    const changing = (times: number) =>
+      Buffer.concat([
+        bytes.subarray(0, half),
+        ...Array.from({ length: times }, (_, at) => Buffer.concat([pat, at % 2 ? pmt : other])),
+      ]);
+
+    for (const [times, tables] of [
+      [4000, 4001],
+      [5000, undefined],
+    ] as const) {
+      const whole = changing(times);
+      await writeFile(path, whole);
+      const index = indexRecording(path, await wholeFile(path));
+      give(index, whole, 65_536);
+      const facts = await index.read();
+      expect(facts.tables?.length).toBe(tables);
+      expect(facts.access === undefined).toBe(tables === undefined);
+      // It still plays, from its beginning.
+      expect(facts.layout).toBeDefined();
+    }
+  });
+
   it("knows the points of a whole recording from its pieces", async () => {
     const path = join(await tempDir(), "points.ts");
     await writeFile(path, bytes);
@@ -9379,7 +9414,7 @@ describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () 
   });
 
   it.each([Infinity, 1000])(
-    "opens without reading its file, with the facts of the whole file, written %i bytes at a time",
+    "opens without reading its file, with the facts of the whole file, at most %s bytes a write",
     async (most) => {
       const { recordings, id, holds, more, file, reads } = await capturing(
         [bytes.subarray(0, half)],
@@ -9514,7 +9549,7 @@ describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () 
     expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path, paused!.gaps));
   });
 
-  it.each(["while it pauses", "once it goes on"] as const)(
+  it.each(["while it pauses", "once it goes on", "both times"] as const)(
     "describes a file made anew in a gap as it is, at the old one's place and size, opened %s",
     async (when) => {
       // The same length of another channel: one sound track where the first has two.
@@ -9531,6 +9566,7 @@ describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () 
       // Written where it is, so it keeps its device and inode.
       if (when === "while it pauses") await writeFile(file.path, other);
       else {
+        if (when === "both times") await recordings.copy(id);
         await truncate(file.path, 0);
         await recordings.check();
 
