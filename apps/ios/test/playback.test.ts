@@ -1347,6 +1347,21 @@ describe("the system's Now Playing and remote commands", () => {
     });
   }
 
+  /** A live channel plays in Watch. */
+  async function watchChannel() {
+    await connect([null, null, null]);
+    await React.act(async () => {
+      account.playChannel(channel, "News", { watch: true });
+      await tick();
+    });
+    await until(() => opened.length === 1);
+    await React.act(async () => {
+      port.ready();
+      port.state(true);
+      await tick();
+    });
+  }
+
   beforeEach(() => {
     nexts.length = 0;
   });
@@ -1471,18 +1486,73 @@ describe("the system's Now Playing and remote commands", () => {
     expect(port.play).not.toHaveBeenCalled();
   });
 
+  it("keeps a mute chosen as Close pauses when Play is pressed after", async () => {
+    await watchEpisode();
+    playback.setMuted(false);
+    asked();
+    port.pause.mockImplementationOnce(() => playback.setMuted(true));
+    await React.act(async () => {
+      void playback.closeWatch();
+      port.state(false);
+      await tick();
+    });
+    expect(port.pause).toHaveBeenCalledOnce();
+    await React.act(async () => {
+      playback.togglePause();
+      await tick();
+    });
+    expect(port.play).toHaveBeenCalledOnce();
+    expect(port.muted).toBe(true);
+    expect(playback.playbackState.get().muted).toBe(true);
+  });
+
+  describe.each(["closeWatch", "setAside"] as const)("%s", (leave) => {
+    afterEach(() => {
+      port.emit("isExternalPlaybackActiveChange", { isExternalPlaybackActive: false });
+    });
+
+    it("holds a playing channel, so a failure over AirPlay doesn't reconnect it", async () => {
+      await watchChannel();
+      await React.act(async () => {
+        void playback[leave]();
+        port.emit("isExternalPlaybackActiveChange", { isExternalPlaybackActive: true });
+        port.failure();
+        await tick();
+      });
+      expect(phase().kind).toBe("failed");
+    });
+
+    it("leaves what the system paused free to play again", async () => {
+      await watchEpisode();
+      await React.act(async () => {
+        port.state(false);
+        await tick();
+      });
+      asked();
+      await React.act(async () => {
+        void playback[leave]();
+        port.state(true);
+        await tick();
+      });
+      expect(port.pause).not.toHaveBeenCalled();
+      expect(phase().kind).toBe("playing");
+    });
+  });
+
+  it("keeps the viewer's Pause theirs through Close and Watch shown again", async () => {
+    await watchChannel();
+    await React.act(async () => {
+      playback.togglePause();
+      void playback.closeWatch();
+      playback.openWatch();
+      port.failure();
+      await tick();
+    });
+    expect(phase().kind).toBe("failed");
+  });
+
   it("takes only play and pause for a live channel", async () => {
-    await connect([null, null, null]);
-    await React.act(async () => {
-      account.playChannel(channel, "News", { watch: true });
-      await tick();
-    });
-    await until(() => opened.length === 1);
-    await React.act(async () => {
-      port.ready();
-      port.state(true);
-      await tick();
-    });
+    await watchChannel();
     asked();
     // A channel's line can name its provider, so only its name and that it is live show.
     expect(system.shown).toMatchObject({
