@@ -363,11 +363,11 @@ function make(deps: DownloadsDeps) {
       { cancelled: boolean; controller: AbortController; settled: Promise<void> }
     >();
 
-    /** The failures only this run knows, by download: the next start goes on from its queued state. */
-    const failedForNow = new Map<string, DownloadFailure>();
+    /** The failures only this run knows: the next start goes on from the download's queued state. */
+    const failuresForNow = new WeakSet<DownloadFailure>();
 
     const failForNow = (record: StoredDownload, failure: DownloadFailure) => {
-      failedForNow.set(record.id, failure);
+      failuresForNow.add(failure);
       records.set(record.id, { ...record, state: "failed", failure });
     };
 
@@ -375,16 +375,7 @@ function make(deps: DownloadsDeps) {
     const storedForm = (record: StoredDownload): StoredDownload => {
       const { failure, ...rest } = record;
 
-      return failure && failure === failedForNow.get(record.id)
-        ? { ...rest, state: "queued" }
-        : record;
-    };
-
-    /** Keeps a record just written, and with it whether its failure is this run's alone. */
-    const keep = (record: StoredDownload) => {
-      records.set(record.id, record);
-
-      if (record.failure !== failedForNow.get(record.id)) failedForNow.delete(record.id);
+      return failure && failuresForNow.has(failure) ? { ...rest, state: "queued" } : record;
     };
 
     /**
@@ -393,7 +384,7 @@ function make(deps: DownloadsDeps) {
      */
     const write = (record: StoredDownload, durable = false) => {
       Effect.runSync(store.put(storedForm(record), durable));
-      keep(record);
+      records.set(record.id, record);
     };
 
     /** Changes a download's record as it is now; one removed meanwhile stays removed. */
@@ -412,7 +403,7 @@ function make(deps: DownloadsDeps) {
       if (changed.length === 0) return;
       Effect.runSync(store.putMany(changed.map(storedForm)));
 
-      for (const record of changed) keep(record);
+      for (const record of changed) records.set(record.id, record);
     };
 
     /** A download's place in the queue: its own, or when it was added, as an older build kept it. */
