@@ -1087,6 +1087,10 @@ export function createGuide({
           }
       }
 
+      // With no guide to read or no one waiting, no channel is worth a pass. A guide that failed
+      // is in `current` as null, so `unsearched` still says so.
+      if (current.size === 0 || signal?.aborted) return none;
+
       // By guide, the first of `keys` that reads each of its guide ids.
       const guides = new Map<
         string,

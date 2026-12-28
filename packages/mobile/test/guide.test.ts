@@ -200,3 +200,116 @@ it("says why a saved guide couldn't be read, opened empty or not at all", async 
   expect(owner.status("a")).toMatchObject({ ...unread, error: "disk" });
   expect(owner.status("b")).toMatchObject({ ...unread, error: "unavailable" });
 });
+
+/** A subscription of `size` channels, `1` up, all read by `guideId`; `read` counts the lookups. */
+function lineup(subscriptionId: string, size: number, guideId: string) {
+  const read = vi.fn();
+
+  const channels = Array.from({ length: size }, (_, n) => {
+    const id = String(n + 1);
+
+    return { id, key: `${subscriptionId}:${id}`, title: `Channel ${id}` };
+  });
+
+  class Channels extends Map<string, (typeof channels)[number]> {
+    override get(id: string) {
+      read(id);
+
+      return super.get(id);
+    }
+  }
+
+  return {
+    read,
+    keys: channels.map(({ key }) => key),
+    part: {
+      subscriptionId,
+      guideIds: new Map(channels.map(({ id }) => [id, [guideId]])),
+      byId: new Channels(channels.map((channel) => [channel.id, channel])),
+    },
+  };
+}
+
+it.each(["never opened", "ended"])(
+  "searches programmes without a pass over the channels where the only guide %s",
+  async (state) => {
+    const { owner, native } = phone();
+    const search = vi.spyOn(native, "search");
+    const { keys, part, read } = lineup("a", 25_000, "bbc1");
+    owner.setPart(part);
+
+    if (state === "ended") {
+      await owner.attach("a");
+      vi.setSystemTime(generation.until);
+    }
+
+    expect(await owner.search("on now", keys)).toEqual({ found: [], unsearched: false });
+    expect(read.mock.calls.length).toBe(0);
+    expect(search).not.toHaveBeenCalled();
+  },
+);
+
+it("stops a programme search given up during the first guide's answer at that channel", async () => {
+  const { owner, native } = phone();
+  const search = vi.spyOn(native, "search");
+  const { keys, part, read } = lineup("a", 25_000, "bbc1");
+  owner.setPart(part);
+  await owner.attach("a");
+  const giveUp = new AbortController();
+
+  native.current = async () => {
+    giveUp.abort();
+
+    return { kind: "ok", value: { ids: ["bbc1"] } };
+  };
+
+  expect(await owner.search("on now", keys, { signal: giveUp.signal })).toEqual({
+    found: [],
+    unsearched: false,
+  });
+  // The one channel whose guide was being asked.
+  expect(read.mock.calls.length).toBe(1);
+  expect(search).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["every guide", [], ["b:1", "a:1"], false],
+  ["the guides left when one fails", ["a"], ["b:1"], true],
+  ["nothing when all fail, as unsearched", ["a", "b"], [], true],
+])("finds programmes in %s", async (...test) => {
+  const [, failing, keys, unsearched] = test;
+  const { owner, native } = phone();
+  const starts: Record<string, number> = { a: NOW + 60_000, b: NOW - 1 };
+
+  native.attach = async (id) => ({ lease: id, generation });
+  native.current = async (lease) =>
+    failing.includes(lease)
+      ? { kind: "failed", error: "disk" }
+      : { kind: "ok", value: { ids: [`${lease}-guide`] } };
+  native.search = async (lease, _generation, _job, ids) => ({
+    kind: "ok",
+    value: {
+      rows: ids.map((guideId) => ({
+        guideId,
+        start: starts[lease]!,
+        stop: NOW + 3600_000,
+        title: "On now",
+      })),
+    },
+  });
+
+  const lineups = ["a", "b"].map((id) => lineup(id, 2, `${id}-guide`));
+
+  for (const { part } of lineups) {
+    owner.setPart(part);
+    await owner.attach(part.subscriptionId);
+  }
+
+  const search = await owner.search(
+    "on now",
+    lineups.flatMap((each) => each.keys),
+  );
+
+  expect(search.found.map(({ key }) => key)).toEqual(keys);
+  expect(search.unsearched).toBe(unsearched);
+});
