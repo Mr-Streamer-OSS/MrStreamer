@@ -363,12 +363,27 @@ function make(deps: DownloadsDeps) {
       { cancelled: boolean; controller: AbortController; settled: Promise<void> }
     >();
 
+    /** The failures only this run knows: the next start goes on from the download's queued state. */
+    const failuresForNow = new WeakSet<DownloadFailure>();
+
+    const failForNow = (record: StoredDownload, failure: DownloadFailure) => {
+      failuresForNow.add(failure);
+      records.set(record.id, { ...record, state: "failed", failure });
+    };
+
+    /** A record as the database keeps it, a failure of this run alone left out. */
+    const storedForm = (record: StoredDownload): StoredDownload => {
+      const { failure, ...rest } = record;
+
+      return failure && failuresForNow.has(failure) ? { ...rest, state: "queued" } : record;
+    };
+
     /**
      * Writes a record and keeps it. Every write is synchronous, as the database is: none can come
      * between a removal's and its record going, so nothing writes a removed download back.
      */
     const write = (record: StoredDownload, durable = false) => {
-      Effect.runSync(store.put(record, durable));
+      Effect.runSync(store.put(storedForm(record), durable));
       records.set(record.id, record);
     };
 
@@ -386,7 +401,7 @@ function make(deps: DownloadsDeps) {
     /** Writes several records in one transaction and keeps them: all of them, or none. */
     const writeAll = (changed: readonly StoredDownload[]) => {
       if (changed.length === 0) return;
-      Effect.runSync(store.putMany(changed));
+      Effect.runSync(store.putMany(changed.map(storedForm)));
 
       for (const record of changed) records.set(record.id, record);
     };
@@ -538,11 +553,7 @@ function make(deps: DownloadsDeps) {
             // A transient stat failure on an external/chosen volume holds back only this record in
             // memory (keeping its queued state on disk for recovery on retry or next launch)
             // without locking all of Downloads or blocking subscription removal.
-            records.set(record.id, {
-              ...record,
-              state: "failed",
-              failure: { kind: "folder", detail: messageOf(checked.failure) },
-            });
+            failForNow(record, { kind: "folder", detail: messageOf(checked.failure) });
             continue;
           }
 
@@ -918,11 +929,7 @@ function make(deps: DownloadsDeps) {
           const latest = records.get(record.id);
 
           if (latest?.state === "queued") {
-            records.set(record.id, {
-              ...latest,
-              state: "failed",
-              failure: { kind: "app", error: failure.error },
-            });
+            failForNow(latest, { kind: "app", error: failure.error });
           }
 
           return failure;

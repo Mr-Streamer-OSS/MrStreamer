@@ -22,6 +22,7 @@ import {
   hasTools,
   movie,
   partial,
+  pictures,
   read,
   useMovedClock,
   written,
@@ -79,15 +80,31 @@ describe.skipIf(!hasTools)("the queue", () => {
    * lock is taken, so the lock meets that very write. New injected cases fail that write at
    * SQLite instead; the production store preserves Failed advice and wraps other causes.
    */
-  async function pausedUnkept(settlement?: { cause: unknown; error: AppError }) {
+  async function pausedUnkept(
+    settlement?: { cause: unknown; error: AppError },
+    fetchPicture?: typeof fetch,
+    earlier?: string,
+  ) {
     const closing = Promise.withResolvers<void>();
     const closed = Promise.withResolvers<void>();
+    const queued = Promise.withResolvers<void>();
+    // `earlier` is written first, and done only once the one to pause is queued behind it.
+    let ahead = earlier !== undefined;
     let holding = true;
 
     const disk: Disk = {
       ...fileDisk,
       write: (path, start) => {
         const sink = fileDisk.write(path, start);
+
+        if (ahead) {
+          ahead = false;
+
+          return new Writable({
+            write: (chunk, encoding, done) => void sink.write(chunk, encoding, done),
+            final: (done) => void queued.promise.then(() => sink.end(() => done())),
+          });
+        }
 
         if (!holding) return sink;
         holding = false;
@@ -106,7 +123,7 @@ describe.skipIf(!hasTools)("the queue", () => {
       },
     };
 
-    const started = await connected({}, disk);
+    const started = await connected({}, disk, undefined, fetchPicture);
 
     const film = movie(
       started.provider,
@@ -115,7 +132,12 @@ describe.skipIf(!hasTools)("the queue", () => {
     );
 
     started.provider.stallMovieFile(film.id, 200_000, 60_000);
+
+    // It finishes before the one to pause starts, which leaves its place in the queue free.
+    if (earlier)
+      await started.downloads.add(movie(started.provider, started.subscriptionId, earlier).ref);
     const id = (await started.downloads.add(film.ref)).id;
+    queued.resolve();
     await vi.waitFor(
       async () => expect((await started.find(id))?.status).toMatchObject({ received: 200_000 }),
       { timeout: LONG },
@@ -548,6 +570,56 @@ describe.skipIf(!hasTools)("the queue", () => {
     });
     expect(digest(await copyOf(dataDir, id))).toBe(digest(film.bytes));
     expect(provider.fileBytes() - sent).toBe(film.bytes.length - 200_000);
+  }, 60_000);
+
+  it("keeps that pause for the next start when the copy's picture arrives after it", async () => {
+    const late = Promise.withResolvers<void>();
+
+    const { dataDir, downloads, find, quit, id } = await pausedUnkept(
+      undefined,
+      async (...asked) => {
+        await late.promise;
+
+        return pictures(...asked);
+      },
+    );
+
+    late.resolve();
+    await vi.waitFor(async () => expect(await downloads.artwork(id, "poster")).not.toBeNull());
+    expect((await find(id))?.status.kind).toBe("failed");
+    await quit();
+    const again = await app(dataDir);
+    expect((await again.find(id))?.status.kind).toBe("paused");
+    expect(await again.downloads.artwork(id, "poster")).not.toBeNull();
+  }, 60_000);
+
+  it("keeps that pause for the next start when others are moved after it", async () => {
+    const { provider, dataDir, subscriptionId, downloads, find, quit, id } = await pausedUnkept(
+      undefined,
+      undefined,
+      "TEST | Old AVI",
+    );
+
+    const [going, next, last] = [
+      "TEST | Long subtitles",
+      "TEST | Missing file",
+      "TEST | Index at the end",
+    ].map((name) => movie(provider, subscriptionId, name));
+
+    provider.stallMovieFile(going!.id, 10_000, 60_000);
+    const transferring = (await downloads.add(going!.ref)).id;
+    await downloads.add(next!.ref);
+    const moved = (await downloads.add(last!.ref)).id;
+    await vi.waitFor(
+      async () => expect((await find(transferring))?.status).toMatchObject({ received: 10_000 }),
+      { timeout: LONG },
+    );
+    // Gives every unfinished download its place anew, the one that couldn't be kept among them.
+    await downloads.move(moved, -1);
+    expect((await find(id))?.status.kind).toBe("failed");
+    await quit();
+    const again = await app(dataDir);
+    expect((await again.find(id))?.status.kind).toBe("paused");
   }, 60_000);
 
   async function expectMovedOrderThroughRestart(options?: {
