@@ -1470,7 +1470,7 @@ it("names a file several opened series list by the one that plays, and none by a
   expect(named(first!.id)).toBe(first!.id);
   expect(named(second!.id)).toBe(second!.id);
   expect([first!.id, second!.id]).toContain(named());
-  expect([first!.id, second!.id]).toContain(named(unopened!.id));
+  expect(named(unopened!.id)).toBeUndefined();
   reader = {};
   await model.refresh();
   expect(model.title("series", first!.key)).toBeDefined();

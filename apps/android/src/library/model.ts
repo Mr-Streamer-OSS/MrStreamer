@@ -1,10 +1,6 @@
-import type { Title, TitleKind, TitleDetails, TitleVersion } from "@mrstreamer/contracts/ondemand";
+import type { Title, TitleKind, TitleDetails } from "@mrstreamer/contracts/ondemand";
 import { adultIn } from "@mrstreamer/core/adult";
-import type {
-  OnDemandCatalogue,
-  ProviderDetails,
-  ProviderEpisode,
-} from "@mrstreamer/core/provider";
+import type { OnDemandCatalogue, ProviderDetails } from "@mrstreamer/core/provider";
 import {
   indexCatalogue,
   indexSteps,
@@ -551,17 +547,19 @@ export function libraryModel(options: {
     },
     /**
      * Exact episode identity from details already opened by Library, with its source still present.
-     * Where several opened versions list the same file, the one with id `playing` answers.
+     * Several opened versions can list the same file: only the one with id `playing` answers when
+     * that is given, so another never takes its place.
      */
     playbackEpisode(sourceId: string, id: string, container: string, playing?: string) {
       const source = options.sources().find((source) => source.id === sourceId);
 
       if (!source) return null;
-      let first: { title: Title; version: TitleVersion; episode: ProviderEpisode } | null = null;
 
       for (const title of kindOf(catalogue(), "series").titles) {
         for (const version of title.versions.filter(
-          (version) => version.subscriptionId === sourceId,
+          (version) =>
+            version.subscriptionId === sourceId &&
+            (playing === undefined || version.id === playing),
         )) {
           const key = `series:${sourceId}:${version.id}`;
 
@@ -571,15 +569,11 @@ export function libraryModel(options: {
             .get(key)
             ?.episodes.find((episode) => episode.id === id && episode.container === container);
 
-          if (!episode) continue;
-          const found = { title, version, episode };
-
-          if (!playing || version.id === playing) return found;
-          first ??= found;
+          if (episode) return { title, version, episode };
         }
       }
 
-      return first;
+      return null;
     },
     title(kind: TitleKind, key: string) {
       return kindOf(catalogue(), kind).titles.find((t) => t.key === key);

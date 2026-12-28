@@ -92,6 +92,11 @@ export function startViewing(): () => void {
       }
     >();
 
+    /** What a tap last asked to play, by its `playKey`, until something starts. */
+    let picked: string | undefined;
+    /** What is on, as far as known: Next stays in its series. */
+    let on: MediaIdentity | undefined;
+
     /** Saves where a channel or a known title is: a minute's checkpoint, or where it settled. */
     const save = ({
       intent,
@@ -204,14 +209,12 @@ export function startViewing(): () => void {
       subscribe: revision.subscribe,
       snapshot: revision.get,
       play(media, episode) {
-        known.set(
-          playKey(
-            media.sourceId,
-            media.kind,
-            media.kind === "movie" ? media.version.id : media.episodeId,
-          ),
-          { media, episode, since: Date.now() },
+        picked = playKey(
+          media.sourceId,
+          media.kind,
+          media.kind === "movie" ? media.version.id : media.episodeId,
         );
+        known.set(picked, { media, episode, since: Date.now() });
       },
       watchlist(title) {
         if (viewing.state.get().kind === "reading")
@@ -350,56 +353,79 @@ export function startViewing(): () => void {
     });
 
     let observed: string | undefined;
-    let lastPlayed: string | undefined;
     let lastCheckpoint = 0;
 
     const stopObservations = player.state.subscribe(() => {
       const now = player.state.get();
 
-      if (now.kind !== "playing") return;
+      if (now.kind !== "playing") {
+        on = undefined;
+
+        return;
+      }
+
       const intent = now.intent;
 
       if (now.attempt !== observed) {
         observed = now.attempt;
         lastCheckpoint = 0;
+        const before = on;
+        const tapped = picked;
+        on = undefined;
+        picked = undefined;
 
         if (intent.kind === "title") {
           const key = playKey(intent.sourceId, intent.media, intent.id);
-          const entry = known.get(key);
-          const before = lastPlayed ? known.get(lastPlayed)?.media : undefined;
           const since = Date.now();
-          lastPlayed = key;
 
-          if (entry) known.set(key, { ...entry, since });
+          const names = (media: MediaIdentity, episode?: { season: number; number: number }) => {
+            on = media;
+            known.set(key, { media, episode, since });
+          };
+
+          // The series Next or a retry goes on in. A tap names its own.
+          const from =
+            intent.media === "episode" &&
+            tapped !== key &&
+            before?.kind === "episode" &&
+            before.sourceId === intent.sourceId
+              ? before
+              : undefined;
+
+          const entry = known.get(key);
+
+          // Several series can list the same file, so one played earlier can have left its entry.
+          if (entry && (!from || sameOwned(entry.media.version, from.version)))
+            names(entry.media, entry.episode);
           else if (intent.media === "movie") {
             const played = { subscriptionId: intent.sourceId, id: intent.id };
             const title = titleWith(library().made("movie"), played);
             const version = title?.versions.find((v) => sameOwned(v, played));
 
             if (title && version)
-              known.set(key, {
-                media: {
-                  kind: "movie",
-                  sourceId: intent.sourceId,
-                  titleKey: title.key,
-                  titleId: title.id,
-                  version,
-                },
-                episode: undefined,
-                since,
+              names({
+                kind: "movie",
+                sourceId: intent.sourceId,
+                titleKey: title.key,
+                titleId: title.id,
+                version,
               });
           } else {
+            known.delete(key);
+            // Until it is named, so that a retry goes on in the same series.
+            on = from;
+
             // Next plays an episode of a series Play already read, so its numbers are at hand.
             const opened = library().playbackEpisode(
               intent.sourceId,
               intent.id,
               intent.container,
-              before?.kind === "episode" ? before.version.id : undefined,
+              from?.version.id,
             );
 
             if (opened)
-              known.set(key, {
-                media: {
+              names(
+                {
                   kind: "episode",
                   sourceId: intent.sourceId,
                   titleKey: opened.title.key,
@@ -407,47 +433,54 @@ export function startViewing(): () => void {
                   version: opened.version,
                   episodeId: opened.episode.id,
                 },
-                episode: opened.episode,
-                since,
-              });
-            else {
-              const candidates = new Map(
-                [...known.values()].flatMap((entry) =>
-                  entry.media.kind === "episode" && entry.media.sourceId === intent.sourceId
-                    ? [[entry.media.titleKey, entry.media] as const]
-                    : [],
-                ),
+                opened.episode,
               );
-
-              for (const media of candidates.values()) {
+            else {
+              /** Names it by `media`'s series. False only when that is read and doesn't list it. */
+              const read = async (media: MediaIdentity) => {
                 const title = library().title("series", media.titleKey);
 
-                if (!title) continue;
-                void library()
-                  .details({ ...title, ...media.version }, undefined, { metadata: false })
-                  .then((details) => {
-                    const current = player.state.get();
+                if (!title) return false;
 
-                    if (
-                      current.kind !== "playing" ||
-                      current.attempt !== now.attempt ||
-                      details.providerFailed ||
-                      details.value?.kind !== "series"
-                    )
-                      return;
+                const details = await library().details({ ...title, ...media.version }, undefined, {
+                  metadata: false,
+                });
 
-                    const episode = details.value.seasons
-                      .flatMap((season) => season.episodes)
-                      .find((episode) => episode.id === intent.id);
+                const current = player.state.get();
 
-                    if (episode)
-                      known.set(key, {
-                        media: { ...media, kind: "episode", episodeId: episode.id },
-                        episode,
-                        since,
-                      });
-                  });
-              }
+                if (
+                  current.kind !== "playing" ||
+                  current.attempt !== now.attempt ||
+                  details.providerFailed ||
+                  details.value?.kind !== "series"
+                )
+                  return true;
+
+                const episode = details.value.seasons
+                  .flatMap((season) => season.episodes)
+                  .find((episode) => episode.id === intent.id);
+
+                if (episode) names({ ...media, kind: "episode", episodeId: episode.id }, episode);
+
+                return !!episode;
+              };
+
+              void (async () => {
+                // Others are asked only once the series it goes on in doesn't list it: a failed
+                // read of that one leaves it unnamed rather than under another.
+                if (from && (await read(from))) return;
+
+                const candidates = new Map(
+                  [...known.values()].flatMap(({ media }) =>
+                    media.kind === "episode" && media.sourceId === intent.sourceId
+                      ? [[media.titleKey, media] as const]
+                      : [],
+                  ),
+                );
+
+                for (const media of candidates.values())
+                  if (!from || !sameOwned(media.version, from.version)) void read(media);
+              })();
             }
           }
         }

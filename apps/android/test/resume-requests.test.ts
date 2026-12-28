@@ -36,6 +36,12 @@ vi.mock("../src/bootstrap/sources.ts", async () => {
             label: "Test provider",
             channels: { kind: "ready", rows: [] },
           },
+          {
+            id: "other",
+            kind: "xtream",
+            label: "Other provider",
+            channels: { kind: "ready", rows: [] },
+          },
         ],
       }),
     },
@@ -79,6 +85,7 @@ vi.mock("../src/player/instance.ts", async () => {
 
 import { resumeEntry, startViewing, viewing } from "../src/home/index.ts";
 import type { Continuing } from "../src/home/model.ts";
+import { libraryIntents, libraryViewing } from "../src/library/intents.ts";
 import { startPlayEntries } from "../src/play-entry/runtime.ts";
 import { player } from "../src/player/instance.ts";
 
@@ -92,12 +99,12 @@ function provider() {
     /** The file type the lists name for the movie, and the details for each second episode. */
     movie: "mp4" as string | undefined,
     second: "mp4",
-    /** Every series lists the first one's episode files. */
-    sameFiles: false,
+    /** Every series lists the first one's second episode file. */
+    sameFile: false,
   };
 
-  /** Runs while the provider works out a details answer. */
-  const during = { details: (): void | Promise<void> => {} };
+  /** Runs while the provider works out the details of `id`. */
+  const during = { details: (_id: string): void | Promise<void> => {} };
 
   const answer = async (input: Parameters<typeof fetch>[0]) => {
     const query = new URL(String(input)).searchParams;
@@ -106,13 +113,13 @@ function provider() {
     if (action.includes("info")) {
       const id = query.get("series_id") ?? query.get("vod_id")!;
       asked.push(`${action} ${id}`);
-      await during.details();
+      await during.details(id);
 
       if (lists.offline) throw new Error("Offline");
 
       if (action === "get_vod_info")
         return { info: { name: "Movie" }, movie_data: { container_extension: "mp4" } };
-      const files = lists.sameFiles ? "1" : id;
+      const second = lists.sameFile ? "1-2" : `${id}-2`;
 
       return {
         info: { name: `Series ${id}` },
@@ -120,14 +127,14 @@ function provider() {
         episodes: {
           "1": [
             {
-              id: `${files}-1`,
+              id: `${id}-1`,
               season: 1,
               episode_num: 1,
               title: "One",
               container_extension: "mp4",
             },
             {
-              id: `${files}-2`,
+              id: second,
               season: 1,
               episode_num: 2,
               title: "Two",
@@ -154,19 +161,19 @@ function provider() {
     );
 
   let reader = login();
+  const ids = ["source"];
 
   const model = libraryModel({
     language: () => "en",
-    sources: () => [
-      {
-        id: "source",
-        label: "Test provider",
+    sources: () =>
+      ids.map((id) => ({
+        id,
+        label: id,
         reader,
         catalogue: () => reader.onDemandCatalogue(),
         details: (kind: TitleKind, id: string) =>
           kind === "movie" ? reader.movieDetails(id) : reader.seriesDetails(id),
-      },
-    ],
+      })),
   });
 
   return {
@@ -177,11 +184,17 @@ function provider() {
     signInAgain: () => {
       reader = login();
     },
-    titled: (kind: TitleKind, name: string) =>
+    /** Signs in to another provider, which lists the same. */
+    addOther: () => {
+      ids.push("other");
+
+      return model.refresh();
+    },
+    titled: (kind: TitleKind, name: string, sourceId = "source") =>
       model
         .made(kind)
         .list("all")
-        .find((title) => title.title === name)!,
+        .find((title) => title.title === name && title.subscriptionId === sourceId)!,
   };
 }
 
@@ -331,9 +344,10 @@ it("opens Details when the login is replaced while a series' history is read", a
 
 /** Resumes each series in turn, then plays the last one's next episode. */
 async function playOn(...names: string[]) {
-  for (const [at, name] of names.entries()) {
+  for (const name of names) {
+    const before = scenario.push.mock.calls.length;
     await resumeEntry(tile(from.titled("series", name)));
-    await opened(at + 1);
+    await opened(before + 1);
   }
 
   await expect.poll(() => player.media.state.get().next).not.toBeNull();
@@ -363,7 +377,7 @@ it("saves a next episode after three series without asking the provider for any"
 });
 
 it("saves a next episode under the series that plays, though one opened before lists the same file", async () => {
-  from.lists.sameFiles = true;
+  from.lists.sameFile = true;
   await playOn("Series 1", "Series 2");
   player.media.playNext();
   playFiveMinutes();
@@ -388,4 +402,169 @@ it("reads the series played for a next episode the opened details don't name", a
   await expect
     .poll(() => continued()?.map(({ title }) => title))
     .toMatchObject([{ id: "1-2", seriesId: "1", season: 1, episode: 2 }]);
+});
+
+/** Plays what is on for five minutes, then answers what Continue watching has. */
+async function savedAs() {
+  playFiveMinutes();
+  await expect.poll(() => continued()?.length).toBeGreaterThan(0);
+
+  return continued()!.map(({ title }) => title);
+}
+
+/** The provider names each second episode's file otherwise, and Details of `name` opens again. */
+async function relisted(name: string) {
+  from.lists.second = "mkv";
+  await from.model.details(from.titled("series", name));
+  from.asked.length = 0;
+}
+
+/** Plays Next, until the series it goes on in has answered if that had to be read. */
+async function playNext() {
+  const read = vi.spyOn(from.model, "details");
+  player.media.playNext();
+  await read.mock.results[0]?.value;
+  read.mockRestore();
+}
+
+it("saves Next under the series on, though an earlier one played on to the same file", async () => {
+  from.lists.sameFile = true;
+  await playOn("Series 1");
+  await playNext();
+  await playOn("Series 2");
+  await playNext();
+  expect(player.state.get()).toMatchObject({ intent: { id: "1-2" } });
+  expect(from.asked).toEqual([]);
+  expect(await savedAs()).toMatchObject([{ id: "1-2", seriesId: "2" }]);
+});
+
+it.each([
+  ["was opened", false],
+  ["played on to it", true],
+])(
+  "reads the series on once its file is named otherwise, though an earlier one with the old file %s",
+  async (_, playedOn) => {
+    from.lists.sameFile = true;
+    await playOn("Series 1");
+
+    if (playedOn) await playNext();
+    await playOn("Series 2");
+    await relisted("Series 2");
+    await playNext();
+    expect(player.state.get()).toMatchObject({ intent: { id: "1-2", container: "mp4" } });
+    expect(from.asked).toEqual(["get_series_info 2"]);
+    expect(await savedAs()).toMatchObject([{ id: "1-2", seriesId: "2" }]);
+  },
+);
+
+it("saves nothing under another series while the one on can't be read, and names it on a retry", async () => {
+  from.lists.sameFile = true;
+  await playOn("Series 1");
+  await playNext();
+  await playOn("Series 2");
+  await relisted("Series 2");
+  const saved = vi.spyOn(viewing, "recordProgress");
+
+  try {
+    from.during.details = (id) => {
+      if (id === "2") throw new Error("Offline");
+    };
+
+    await playNext();
+    // Series 1 would have been asked before this answers.
+    await from.model.details(from.titled("series", "Series 3"));
+    expect(from.asked).toEqual(["get_series_info 2", "get_series_info 3"]);
+    playFiveMinutes();
+    expect(saved).not.toHaveBeenCalled();
+
+    from.during.details = () => {};
+
+    from.asked.length = 0;
+    const now = player.state.get();
+
+    if (now.kind !== "playing") throw new Error("idle");
+    const read = vi.spyOn(from.model, "details");
+    player.play(now.intent);
+    await read.mock.results[0]!.value;
+    expect(from.asked).toEqual(["get_series_info 2"]);
+    expect(await savedAs()).toMatchObject([{ id: "1-2", seriesId: "2" }]);
+  } finally {
+    saved.mockRestore();
+  }
+});
+
+it("asks the other series played once the one on no longer lists what plays", async () => {
+  await playOn("Series 1", "Series 2");
+  player.play({
+    kind: "title",
+    sourceId: "source",
+    media: "episode",
+    id: "1-2",
+    container: "mkv",
+    title: "Two",
+  });
+  await expect.poll(() => from.asked).toEqual(["get_series_info 2", "get_series_info 1"]);
+  await from.model.details(from.titled("series", "Series 1"));
+  expect(await savedAs()).toMatchObject([{ id: "1-2", seriesId: "1" }]);
+});
+
+it("saves an episode picked in Library under its own series, though the one on lists it too", async () => {
+  from.lists.sameFile = true;
+  await playOn("Series 1");
+  const title = from.titled("series", "Series 2");
+
+  const media = {
+    kind: "episode",
+    sourceId: "source",
+    titleKey: title.key,
+    titleId: title.id,
+    version: title.versions[0]!,
+    episodeId: "1-2",
+  } as const;
+
+  libraryViewing.state.get()!.play(media, { season: 1, number: 2 });
+  await libraryIntents.state.get().play!(
+    {
+      kind: "title",
+      sourceId: "source",
+      media: "episode",
+      id: "1-2",
+      container: "mp4",
+      title: "Two",
+    },
+    media,
+  );
+  expect(from.asked).toEqual(["get_series_info 2"]);
+  expect(await savedAs()).toMatchObject([{ id: "1-2", seriesId: "2" }]);
+});
+
+it("knows an episode Watch plays again after a stop, whatever series was on before", async () => {
+  from.lists.sameFile = true;
+  await playOn("Series 1");
+  await playNext();
+  const first = player.state.get();
+
+  if (first.kind !== "playing") throw new Error("idle");
+  await playOn("Series 2");
+  await player.stop();
+  player.play(first.intent);
+  expect(await savedAs()).toMatchObject([{ id: "1-2", seriesId: "1" }]);
+  expect(from.asked).toEqual([]);
+});
+
+it("doesn't look for another provider's episode in the series on", async () => {
+  await from.addOther();
+  await playOn("Series 1");
+  await from.model.details(from.titled("series", "Series 2", "other"));
+  from.asked.length = 0;
+  player.play({
+    kind: "title",
+    sourceId: "other",
+    media: "episode",
+    id: "2-2",
+    container: "mp4",
+    title: "Two",
+  });
+  expect(await savedAs()).toMatchObject([{ id: "2-2", subscriptionId: "other", seriesId: "2" }]);
+  expect(from.asked).toEqual([]);
 });
