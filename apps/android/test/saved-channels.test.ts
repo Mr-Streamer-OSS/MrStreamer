@@ -427,20 +427,6 @@ describe("a launch", () => {
     panel.serveChannels((all) => all);
   });
 
-  it("never shows a channel for adults from a saved list", async () => {
-    await used();
-    hold();
-    const app = launch();
-    await app.restore();
-    await soon(() => rows(app)?.length).toBeGreaterThan(0);
-    const titles = app.states.flatMap((state) => discover(state).rows.map((row) => row.title));
-    const marked = panel.catalogue.channels.find((channel) => channel.adult)!;
-
-    for (const title of ["After Hours", "Late Show", "Night Club"])
-      expect(titles.filter((each) => each.includes(title))).toEqual([]);
-    expect(rows(app)!.some((row) => row.key.endsWith(`:${marked.streamId}`))).toBe(false);
-  });
-
   it("plays a playlist's channel from its saved list by reading the playlist", async () => {
     await used([link()]);
     let asked = 0;

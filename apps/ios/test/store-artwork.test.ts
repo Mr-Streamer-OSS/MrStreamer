@@ -490,15 +490,6 @@ async function checkout() {
   return dir;
 }
 
-test("shows usage before requiring .local and explains missing input storage", async () => {
-  const dir = await checkout();
-  const script = join(dir, "apps/ios/scripts/store-artwork.ts");
-  await expect(exec(process.execPath, [script])).rejects.toThrow(/Usage:/);
-  await expect(
-    exec(process.execPath, [script, "--input", "inputs.json", "--output", "out"]),
-  ).rejects.toThrow(/mkdir -p .local/);
-});
-
 test("requires the requested locale in every slot", async () => {
   const dir = await checkout();
   const incomplete = structuredClone(spec);

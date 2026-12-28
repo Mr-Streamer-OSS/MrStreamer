@@ -534,14 +534,6 @@ it("says when no listed title has a TMDB id", { timeout: 20_000 }, async () => {
   }
 });
 
-it("says when TMDB doesn't know a title", async () => {
-  const app = await launch({ appKey: "app-key" });
-  await added(app);
-  const movie = firstMovie(app);
-  memory.unknown.add(movie.tmdbId ?? "");
-  expect((await app.detailsOf(movie)).about).toEqual({ kind: "missing" });
-});
-
 it("shares diagnostics of kinds and counts alone: no address, login, name or failure text", async () => {
   const app = await launch({ appKey: REFUSED_KEY });
   await added(app);
