@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import "./support.ts";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nativeEngine, type Engine } from "../../src/renderer/src/player/engine.ts";
 import {
   titleEngine,
@@ -28,7 +28,7 @@ class Buffer extends EventTarget {
   updating = false;
   timestampOffset = 0;
   buffered = { length: 1, start: () => 0, end: () => 10 };
-  appendBuffer() {
+  appendBuffer(_data: Uint8Array) {
     if (append === "sync") throw new DOMException("Local refusal", "InvalidStateError");
     queueMicrotask(() => this.dispatchEvent(new Event(append === "async" ? "error" : "updateend")));
   }
@@ -461,6 +461,219 @@ it.each(["transport", "sync", "async"] as const)(
     expect(failed).toHaveBeenCalledTimes(1);
   },
 );
+
+describe("with the element's buffer full", () => {
+  /** A playing title with two pieces to come, which its buffer refuses until `fits`. */
+  async function playing(picture: "copy" | "convert" | "none" = "copy") {
+    vi.stubGlobal("HTMLMediaElement", { HAVE_CURRENT_DATA: 2, HAVE_FUTURE_DATA: 3 });
+    const state = { fits: false, ahead: 44, readyState: 4, paused: false, seeking: false };
+    const taken: number[] = [];
+    let tries = 0;
+    const buffer = new Buffer();
+    vi.spyOn(buffer, "appendBuffer").mockImplementation((data: Uint8Array) => {
+      // The start of the stream, empty here, always fits.
+      if (data.length > 0) {
+        tries++;
+
+        if (!state.fits) throw new DOMException("Full", "QuotaExceededError");
+        taken.push(...data);
+      }
+
+      queueMicrotask(() => buffer.dispatchEvent(new Event("updateend")));
+    });
+    vi.spyOn(Source.prototype, "addSourceBuffer").mockReturnValue(buffer);
+    let feed!: ReadableStreamDefaultController<Uint8Array>;
+    const cancelled = vi.fn();
+
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => void (feed = controller),
+      cancel: cancelled,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(body, { headers: { "x-title-video": picture, "x-title-audio": "copy" } }),
+    );
+    const video = document.createElement("video");
+    Object.defineProperties(video, {
+      paused: { get: () => state.paused },
+      seeking: { get: () => state.seeking },
+      readyState: { get: () => state.readyState },
+      buffered: {
+        get: () => ({ length: 1, start: () => 0, end: () => video.currentTime + state.ahead }),
+      },
+    });
+    const title = titleEngine(video, run);
+    engine = title;
+    await vi.advanceTimersByTimeAsync(0);
+
+    const say = async (event: string) => {
+      video.dispatchEvent(new Event(event));
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
+    /** The clock moves on a quarter of a second, as Chromium tells it. */
+    const tick = async () => {
+      video.currentTime += 0.25;
+      await say("timeupdate");
+    };
+
+    await tick();
+    await title.started;
+    const failed = vi.fn();
+    title.onFailure(failed);
+    feed.enqueue(new Uint8Array([1]));
+    feed.enqueue(new Uint8Array([2]));
+    await vi.advanceTimersByTimeAsync(0);
+
+    return { state, taken, tries: () => tries, say, tick, failed, cancelled, title };
+  }
+
+  const refused = expect.objectContaining({ kind: "media", rejectedTrack: "video" });
+
+  it("waits until playback makes room, however long, and loses nothing", async () => {
+    const { state, taken, tries, tick, failed } = await playing();
+    const before = tries();
+    // Paused, nothing moves: it doesn't ask again, and the title doesn't fail.
+    state.paused = true;
+    await vi.advanceTimersByTimeAsync(240_000);
+    expect(tries()).toBe(before);
+    state.paused = false;
+
+    // Playing on through a long keyframe distance, still without room.
+    for (let quarter = 0; quarter < 80; quarter++) {
+      await vi.advanceTimersByTimeAsync(250);
+      await tick();
+    }
+
+    expect(taken).toEqual([]);
+    expect(failed).not.toHaveBeenCalled();
+    state.fits = true;
+    await tick();
+    expect(taken).toEqual([1, 2]);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("asks again when the viewer seeks while paused", async () => {
+    const { state, taken, say } = await playing();
+    state.paused = state.seeking = state.fits = true;
+    await say("seeking");
+    expect(taken).toEqual([1, 2]);
+  });
+
+  it("doesn't give up on a skip into the last second of what is here", async () => {
+    const { state, taken, say, tick, failed } = await playing();
+    state.seeking = true;
+    state.readyState = 1;
+    state.ahead = 0.7;
+    await say("seeking");
+    // A slow computer decodes up to there for a while.
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(failed).not.toHaveBeenCalled();
+    state.seeking = false;
+    state.readyState = 4;
+    state.fits = true;
+    await tick();
+    expect(taken).toEqual([1, 2]);
+  });
+
+  it("gives the picture up at once when everything that fits has played", async () => {
+    const { state, say, tick, failed } = await playing();
+    state.ahead = 0.1;
+    await tick();
+    expect(failed).not.toHaveBeenCalled();
+    state.readyState = 2;
+    await say("waiting");
+    expect(failed).toHaveBeenCalledExactlyOnceWith(refused);
+  });
+
+  it.each([false, true])(
+    "gives the picture up at once when the position asked for doesn't fit, paused: %s",
+    async (paused) => {
+      const { state, say, failed } = await playing();
+      state.paused = paused;
+      state.seeking = true;
+      state.readyState = 1;
+      // What is here ends four seconds before it.
+      state.ahead = -4;
+      await say("seeking");
+      expect(failed).toHaveBeenCalledExactlyOnceWith(refused);
+    },
+  );
+
+  // So close to the end of what is here that decoding the picture takes what follows.
+  it.each([false, true])(
+    "gives the picture up when a seek never finishes, paused: %s",
+    async (paused) => {
+      const { state, say, failed } = await playing();
+      await vi.advanceTimersByTimeAsync(5000);
+      state.paused = paused;
+      state.seeking = true;
+      state.readyState = 1;
+      state.ahead = 0.02;
+      // Each seek gets the whole time.
+      await say("seeking");
+      await vi.advanceTimersByTimeAsync(19_000);
+      expect(failed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(failed).toHaveBeenCalledExactlyOnceWith(refused);
+    },
+  );
+
+  it("sits out a hitch with plenty left to play", async () => {
+    const { state, taken, say, tick, failed } = await playing();
+    state.readyState = 2;
+    await say("waiting");
+    await vi.advanceTimersByTimeAsync(5000);
+    state.readyState = 4;
+    await tick();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(failed).not.toHaveBeenCalled();
+    state.fits = true;
+    await tick();
+    expect(taken).toEqual([1, 2]);
+  });
+
+  it("gives the picture up when its clock stands still, but not for waking up", async () => {
+    const { state, say, failed } = await playing();
+    // Chromium can stop with a second or two left, which it can't decode without what follows.
+    state.ahead = 1.5;
+    state.readyState = 2;
+    await say("waiting");
+    await vi.advanceTimersByTimeAsync(3000);
+    vi.setSystemTime(Date.now() + 8 * 3_600_000);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(failed).toHaveBeenCalledExactlyOnceWith(refused);
+  });
+
+  // Copied sound has a limit of its own, and is the only one left to convert.
+  it.each(["convert", "none"] as const)(
+    "leaves the sound to blame when the picture's delivery is %s",
+    async (picture) => {
+      const { state, say, failed } = await playing(picture);
+      state.ahead = 0.1;
+      state.readyState = 2;
+      await say("waiting");
+      expect(failed).toHaveBeenCalledOnce();
+      expect(failed.mock.calls[0]?.[0]).toMatchObject({ kind: "media", audio: "copy" });
+      expect(failed.mock.calls[0]?.[0]).not.toHaveProperty("rejectedTrack");
+    },
+  );
+
+  it("ends the wait when the title closes", async () => {
+    const { state, taken, tick, failed, cancelled, title } = await playing();
+    title.destroy();
+    expect(vi.getTimerCount()).toBe(0);
+    state.fits = true;
+    await tick();
+    expect(taken).toEqual([]);
+    expect(cancelled).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
+  });
+});
 
 it("cancels a pending body read on close without a playback failure", async () => {
   const cancelled = vi.fn();
