@@ -13,14 +13,16 @@ vi.mock("../src/downloads.ts", async () => {
   const { useSyncExternalStore } = await import("react");
 
   return {
-    useDownloads: () =>
-      useSyncExternalStore(
-        (listener) => {
-          owner.listeners.add(listener);
+    useDownloadsSelect: <S>(select: (list: DownloadList) => S) =>
+      select(
+        useSyncExternalStore(
+          (listener) => {
+            owner.listeners.add(listener);
 
-          return () => owner.listeners.delete(listener);
-        },
-        () => owner.list,
+            return () => owner.listeners.delete(listener);
+          },
+          () => owner.list,
+        ),
       ),
   };
 });

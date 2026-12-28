@@ -67,7 +67,9 @@ const native = vi.hoisted(() => ({
   }>,
 }));
 
-vi.mock("../src/downloads.ts", () => ({ useDownloads: () => native.downloads }));
+vi.mock("../src/downloads.ts", () => ({
+  useDownloadsSelect: <S>(select: (list: DownloadList) => S) => select(native.downloads),
+}));
 
 vi.mock("expo-symbols", () => ({ SymbolView: () => null }));
 

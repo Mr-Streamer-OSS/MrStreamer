@@ -158,7 +158,9 @@ vi.mock("expo-router", () => ({
 
 vi.mock("expo-symbols", () => ({ SymbolView: () => null }));
 
-vi.mock("../src/downloads.ts", () => ({ useDownloads: () => scenario.downloads }));
+vi.mock("../src/downloads.ts", () => ({
+  useDownloadsSelect: <S>(select: (list: DownloadList) => S) => select(scenario.downloads),
+}));
 
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),

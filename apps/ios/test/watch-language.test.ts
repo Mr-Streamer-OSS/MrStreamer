@@ -1,6 +1,7 @@
 import { createRoot, document } from "./dom.ts";
 import { nativePlayer } from "./native-player.ts";
 import * as React from "react";
+import type { DownloadList } from "@mrstreamer/contracts/downloads";
 import type { Locale } from "@mrstreamer/contracts/language";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import type { ObservedTrackSnapshot } from "expo-video";
@@ -48,7 +49,8 @@ Object.assign(globalThis, {
 });
 
 vi.mock("../src/downloads.ts", () => ({
-  useDownloads: () => ({ items: [], series: {}, bytes: 0, free: null, ended: 0 }),
+  useDownloadsSelect: <S>(select: (list: DownloadList) => S) =>
+    select({ items: [], series: {}, bytes: 0, free: null, ended: 0 }),
 }));
 
 vi.mock("expo-symbols", () => ({ SymbolView: () => null }));

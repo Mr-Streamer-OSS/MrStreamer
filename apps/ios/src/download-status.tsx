@@ -4,37 +4,49 @@ import { formatBytes, formatNumber, percentOf } from "@mrstreamer/core/i18n";
 import { SymbolView } from "expo-symbols";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ring, transferred } from "./download-controls.tsx";
-import { useDownloads } from "./downloads.ts";
+import { useDownloadsSelect } from "./downloads.ts";
 import { useLocale } from "./i18n/catalogue.ts";
 import { t } from "./i18n/downloads.ts";
+
+interface Status {
+  readonly short: string;
+  readonly text: string;
+  readonly mark: number | "unknown" | "failed";
+}
+
+/** Whether two statuses show and read the same. */
+const sameStatus = (a: Status | null, b: Status | null) =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.short === b.short &&
+    a.text === b.text &&
+    Object.is(a.mark, b.mark));
 
 /**
  * The queue's most immediate state, derived from the existing owner without another timer: the
  * transfer, else one waiting for playback, else how many are queued, else how many the viewer
  * paused, else how many failed where Retry can still reach their provider, in the interface
  * language. `short` is the label under the glyph; `mark` is what the header's ring shows instead:
- * how far the transfer is (0 while waiting, queued or paused), an unknown total, or retries left.
+ * how far the transfer is, in the whole percents `short` says (0 while waiting, queued or paused),
+ * an unknown total, or retries left.
  */
-function downloadStatus({
-  items,
-}: DownloadList): { short: string; text: string; mark: number | "unknown" | "failed" } | null {
+function downloadStatus({ items }: DownloadList): Status | null {
   const transferring = items.find((item) => item.status.kind === "transferring");
 
   if (transferring?.status.kind === "transferring") {
     const { received } = transferring.status;
-    const done = transferred(transferring);
+    const part = transferred(transferring);
+    const done = part === null ? null : Math.min(1, Math.max(0, part));
 
     const progress =
-      done !== null
-        ? percentOf(Math.min(1, Math.max(0, done)))
-        : received < 1000
-          ? `${received} B`
-          : formatBytes(received);
+      done !== null ? percentOf(done) : received < 1000 ? `${received} B` : formatBytes(received);
 
     return {
       short: progress,
       text: t("{name}, {progress} downloaded", { name: transferring.name, progress }),
-      mark: done ?? "unknown",
+      // Floored as `percentOf` does, so the ring moves with the words, not with every tick.
+      mark: done === null ? "unknown" : Math.floor(done * 100) / 100,
     };
   }
 
@@ -73,7 +85,7 @@ function downloadStatus({
  * same symbol draws only its arrow (palette: arrow, then circle), so the arrow keeps the idle
  * glyph's size and weight; expo-symbols scales a symbol's strokes with its box.
  */
-function HeaderGlyph({ status }: { status: ReturnType<typeof downloadStatus> }) {
+function HeaderGlyph({ status }: { status: Status | null }) {
   const mark = status?.mark;
   const ring = arkType("number | number.NaN").allows(mark);
 
@@ -107,9 +119,10 @@ function HeaderGlyph({ status }: { status: ReturnType<typeof downloadStatus> }) 
 }
 
 /**
- * One Downloads action on tab headers, Search and Watch. It never starts or changes a transfer.
- * Search and Watch show a short status under the glyph; the tab header passes `ring` for one fixed
- * 44-point slot whose glyph shows the status itself. Either way VoiceOver reads the full status.
+ * One Downloads action on tab headers, Search and Watch. It never starts or changes a transfer,
+ * and draws again only as its status changes. Search and Watch show a short status under the
+ * glyph; the tab header passes `ring` for one fixed 44-point slot whose glyph shows the status
+ * itself. Either way VoiceOver reads the full status.
  */
 export function DownloadStatusButton({
   onPress,
@@ -123,7 +136,7 @@ export function DownloadStatusButton({
   ring?: boolean;
 }) {
   useLocale();
-  const status = downloadStatus(useDownloads());
+  const status = useDownloadsSelect(downloadStatus, sameStatus);
 
   if (onlyActive && !status) return null;
 

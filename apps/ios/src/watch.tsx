@@ -53,7 +53,7 @@ import { browseTvs, tvAvailable, useTvSearch, type Tv } from "./cast.ts";
 import { starChannel, useFavouriteKeys } from "./favourites.ts";
 import { Glass, IconButton } from "./glass.tsx";
 import { DownloadStatusButton } from "./download-status.tsx";
-import { useDownloads } from "./downloads.ts";
+import { useDownloadsSelect } from "./downloads.ts";
 import { guide } from "./guide.ts";
 import { catchUpOf } from "./guide-screen.tsx";
 import { dayLabel, localDay, programmeRange } from "./guide-ui.tsx";
@@ -1265,8 +1265,9 @@ function TextButtons({ item }: { item: Playing }) {
   const upNext = useUpNext();
   // The TV plays the sound chosen before it started, no subtitles, at its own speed.
   const onTv = usePlayback().tv.kind === "on";
-  // A copy's Next episode reads the downloads, so it shows again as its next copy comes or goes.
-  useDownloads();
+  // A copy's Next episode reads the downloads, so it shows again as its next copy comes or goes,
+  // and only then: a transfer's progress draws nothing here.
+  const next = useDownloadsSelect(() => item.next);
   const menu = useRef(0);
   useEffect(
     () => () => {
@@ -1358,7 +1359,7 @@ function TextButtons({ item }: { item: Playing }) {
       ) : (
         <>
           {item.past || onTv ? null : <TitleSpeed />}
-          {item.next ? (
+          {next ? (
             <TextControl label={t("Next episode")} onPress={playNext} testID="watch-next" />
           ) : null}
         </>
