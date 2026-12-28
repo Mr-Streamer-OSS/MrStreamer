@@ -1,4 +1,5 @@
 import { mkdir, rm } from "node:fs/promises";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,8 @@ import { Settings } from "../src/main/services/preferences.ts";
 import type { FakeProvider } from "./fake-provider.ts";
 import { demoLogin, fakeProvider, promised, runtimeFor, tempDir, testConfig } from "./support.ts";
 import { defined } from "@mrstreamer/core/defined";
+import { ViewingRecord } from "@mrstreamer/core/viewing/service";
+import type { WorkerRequest } from "../src/main/ondemand/protocol.ts";
 
 /** The app's services on `dir`, a new data folder unless given one, as a start of the app has them. */
 async function started(dir?: string) {
@@ -1140,4 +1143,252 @@ it("reopens mrstreamer.db in the same run when a cold launch database open faile
   } finally {
     await app.runtime.dispose();
   }
+});
+
+describe("watched series filter", () => {
+  const query = { kind: "series" as const, id: "all" as const, offset: 0, limit: 48 };
+  const states = ["watched", "in-progress", "unwatched"] as const;
+
+  /** The app on `providers`, each listing its own `names` under the same provider ids from 80001. */
+  async function watching(...names: readonly (readonly string[])[]) {
+    const config = testConfig(await tempDir());
+    const requests: WorkerRequest[] = [];
+    const listFiles: string[] = [];
+    let answers = Infinity;
+
+    const runtime = runtimeFor(
+      mainLayer({
+        ...config,
+        profiles: {
+          consent: { read: Effect.succeed(true), write: () => Effect.void },
+          stopInteractive: () => Effect.void,
+        },
+        catalogueWorker: (setup) => {
+          const worker = config.catalogueWorker(setup);
+          const send = worker.postMessage.bind(worker);
+          const emit = worker.emit.bind(worker);
+          let deliver: (() => void) | null = null;
+
+          worker.postMessage = (value: WorkerRequest, transfers) => {
+            requests.push(value);
+            send(value, transfers);
+          };
+
+          // The answer that loses the lists arrives once the worker is gone and can save nothing.
+          worker.emit = (event: string | symbol, ...args: unknown[]) => {
+            if (event === "message" && "id" in (args[0] as object) && --answers === 0) {
+              // Node drops these listeners before "exit".
+              const listeners = worker.listeners("message");
+              deliver = () => listeners.forEach((listen) => listen.call(worker, args[0]));
+              void worker.terminate();
+
+              return true;
+            }
+
+            if (event === "exit" && deliver) {
+              for (const file of listFiles) rmSync(file, { force: true });
+              deliver();
+            }
+
+            return emit(event, ...args);
+          };
+
+          return worker;
+        },
+      }),
+    );
+
+    const subscriptions = await promised(runtime, Subscriptions);
+    const titles = await promised(runtime, OnDemand);
+    const onDemand = await runtime.runPromise(OnDemand);
+    const sessions = await runtime.runPromise(ProfileSessions);
+    const sources: string[] = [];
+
+    for (const [at, listed] of names.entries()) {
+      const provider = await fakeProvider({ titles: 1, second: at > 0 });
+      const seed = provider.titles.series[0]!;
+      const episode = seed.seasons[0]![0]!;
+      provider.serveTitles((all) => ({
+        ...all,
+        movies: [],
+        series: listed.map((name, index) => ({
+          ...seed,
+          id: 80001 + index,
+          name,
+          tmdb: "",
+          adult: false,
+          seasons: [
+            [1, 2].map((number) => ({ ...episode, id: 810000 + index * 10 + number, number })),
+          ],
+        })),
+      }));
+      const { id } = await subscriptions.add(demoLogin(provider));
+      await titles.refresh(id);
+      sources.push(id);
+    }
+
+    for (const request of requests)
+      if ("owners" in request.args)
+        for (const { dir } of request.args.owners) listFiles.push(join(dir, "ondemand.json.gz"));
+
+    /** Whether any request so far was for every series at once. */
+    const askedFullList = () =>
+      requests.some(
+        ({ method, args }) => method === "collection" && args.limit === Number.MAX_SAFE_INTEGER,
+      );
+
+    /** Runs `query` again, losing the unsaved lists right before the last thing it asks for. */
+    const losingLists = async <A>(query: () => Promise<A>) => {
+      requests.length = 0;
+      await query();
+      answers = requests.length - 1;
+
+      return query();
+    };
+
+    const file = (source: string, series: number, number: number) => ({
+      kind: "episode" as const,
+      subscriptionId: source,
+      id: String(810000 + (series - 80001) * 10 + number),
+      seriesId: String(series),
+      season: 1,
+      episode: number,
+    });
+
+    const open = (source: string, series: number) =>
+      titles.details("series", { subscriptionId: source, id: String(series) });
+
+    return { runtime, onDemand, sessions, sources, askedFullList, losingLists, file, open };
+  }
+
+  it("matches nothing and never asks for the full series list while no series was opened", async () => {
+    const app = await watching(["Alpha", "Bravo"]);
+    const [source] = app.sources;
+    const admission = await app.runtime.runPromise(app.sessions.admit);
+
+    const run = <A>(effect: Effect.Effect<A, unknown>) =>
+      app.runtime.runPromise(admission.run(effect));
+
+    // A mark in the record doesn't count until its series' files are read.
+    await run(admission.services.viewing.markEpisode("mark", app.file(source!, 80001, 1), true));
+    await app.runtime.runPromise(app.onDemand.refresh(source!));
+
+    for (const watched of states) {
+      const filters = { watched };
+      expect(await run(app.onDemand.collection({ ...query, filters }))).toMatchObject({
+        total: 0,
+        unfiltered: 2,
+      });
+      expect(await run(app.onDemand.searchKind("series", "alpha", filters))).toMatchObject({
+        total: 0,
+        unfiltered: 1,
+      });
+    }
+
+    expect(app.askedFullList()).toBe(false);
+    await app.open(source!, 80001);
+    expect(
+      await run(app.onDemand.collection({ ...query, filters: { watched: "watched" } })),
+    ).toMatchObject({ total: 1, titles: [{ id: "80001" }] });
+  });
+
+  it("fails a search and a page instead of matching nothing when the lists were lost unsaved", async () => {
+    const app = await watching(["Alpha", "Bravo"]);
+    const admission = await app.runtime.runPromise(app.sessions.admit);
+    const filters = { watched: "unwatched" as const };
+
+    for (const ask of [
+      () => admission.run(app.onDemand.searchKind("series", "alpha", filters)),
+      () => admission.run(app.onDemand.collection({ ...query, filters })),
+    ]) {
+      const run = () => app.runtime.runPromise(ask());
+      await expect(app.losingLists(run)).rejects.toMatchObject({
+        error: { kind: "unexpected", detail: "Movies and series haven't loaded yet." },
+      });
+      // Trying again loads the lists once more.
+      expect(await run()).toMatchObject({ total: 0 });
+    }
+
+    expect(app.askedFullList()).toBe(false);
+  });
+
+  it("keeps each opened series' own state when two subscriptions reuse the same provider ids", async () => {
+    const app = await watching(["Alpha", "Bravo", "Charlie", "Delta"], ["Echo", "Foxtrot"]);
+    const [first, second] = app.sources as [string, string];
+    const admission = await app.runtime.runPromise(app.sessions.admit);
+    const record = admission.services.viewing;
+
+    const run = <A>(effect: Effect.Effect<A, unknown>) =>
+      app.runtime.runPromise(admission.run(effect));
+
+    for (const series of [80001, 80002, 80003]) await app.open(first, series);
+
+    for (const series of [80001, 80002]) await app.open(second, series);
+
+    // Alpha is watched whole, Bravo is started, Charlie is untouched and Delta stays unopened.
+    for (const number of [1, 2])
+      await run(record.markEpisode(`alpha-${number}`, app.file(first, 80001, number), true));
+    await run(record.recordProgress("bravo", app.file(first, 80002, 1), 600, 2700, Date.now()));
+    // Echo has Alpha's ids and only its second episode started; Foxtrot has Bravo's, one watched.
+    await run(record.recordProgress("echo", app.file(second, 80001, 2), 600, 2700, Date.now()));
+    await run(record.markEpisode("foxtrot", app.file(second, 80002, 2), true));
+
+    const matches = async (watched: (typeof states)[number]) =>
+      (await run(app.onDemand.collection({ ...query, filters: { watched } }))).titles
+        .map((title) => title.name)
+        .sort();
+
+    expect(await matches("watched")).toEqual(["Alpha", "Foxtrot"]);
+    expect(await matches("in-progress")).toEqual(["Bravo", "Echo"]);
+    expect(await matches("unwatched")).toEqual(["Bravo", "Charlie", "Echo", "Foxtrot"]);
+  });
+
+  it("never looks up a kids profile's record of an opened series it isn't approved for", async () => {
+    const app = await watching(["Alpha", "Bravo"]);
+    const [source] = app.sources;
+    const run = app.runtime.runPromise;
+    const adult = await run(app.sessions.active);
+    const created = await run(app.sessions.create("Kids", adult));
+    await run(
+      app.sessions.setPolicy({
+        current: adult,
+        newPin: "1234",
+        profiles: [
+          {
+            id: created.id,
+            approved: [{ kind: "series", subscriptionId: source!, id: "80001" }],
+          },
+        ],
+      }),
+    );
+    await run(app.sessions.switch(created.id, adult));
+    // Opened in this session for the whole household, so the loaded files hold both series.
+    await app.open(source!, 80001);
+    await app.open(source!, 80002);
+    const kid = await run(app.sessions.admit);
+    const record = kid.services.viewing;
+    const lookups: string[] = [];
+
+    const matches = async (watched: (typeof states)[number]) =>
+      (
+        await run(
+          kid.run(
+            app.onDemand.collection({ ...query, filters: { watched } }).pipe(
+              Effect.provideService(ViewingRecord, {
+                ...record,
+                episodes: (series) => {
+                  lookups.push(series.id);
+
+                  return record.episodes(series);
+                },
+              }),
+            ),
+          ),
+        )
+      ).titles.map((title) => title.id);
+
+    expect(await matches("unwatched")).toEqual(["80001"]);
+    expect(await matches("watched")).toEqual([]);
+    expect(lookups).toEqual(["80001", "80001"]);
+  });
 });

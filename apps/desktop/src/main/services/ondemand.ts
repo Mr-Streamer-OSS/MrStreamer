@@ -1621,6 +1621,11 @@ function make(deps: OnDemandDeps) {
           });
         const record = admitted.value;
 
+        const files = kind === "series" ? yield* knownFiles(kind, { verified: "skip" }) : [];
+
+        // Series match by their read episode files alone: with none read, no list is needed.
+        if (kind === "series" && files.length === 0) return [];
+
         const page = yield* rulePage({
           owners,
           language,
@@ -1680,15 +1685,15 @@ function make(deps: OnDemandDeps) {
         }
 
         if (kind === "series") {
-          const files = yield* knownFiles(kind, { verified: "skip" });
+          const bySeries = Map.groupBy(files, (file) =>
+            ownedKey({ subscriptionId: file.subscriptionId, id: file.seriesId ?? "" }),
+          );
 
+          // Files are the household's: only the profile's own listed series reach the record.
           for (const version of versions) {
-            const exact = files.filter(
-              (file) =>
-                file.subscriptionId === version.subscriptionId && file.seriesId === version.id,
-            );
+            const exact = bySeries.get(ownedKey(version));
 
-            if (exact.length === 0) continue;
+            if (!exact) continue;
             const viewing = yield* record.episodes(version);
 
             const loaded = new Set(exact.map((file) => file.id));

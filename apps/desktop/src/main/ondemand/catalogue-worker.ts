@@ -1035,7 +1035,8 @@ const handlers: {
   },
   searchKind: async ({ language, kind, query, limit, owners, filters, files = [], watched }) => {
     speaking(language);
-    const found = await catalogueOf(owners, language);
+    // What was watched comes from the lists too: with those lost, no match would be a false answer.
+    const found = await catalogueOf(owners, language, filters?.watched !== undefined);
 
     const page = searchPage(
       found.index,
