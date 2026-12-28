@@ -5,8 +5,13 @@ import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
 import type { OnDemandCatalogue, ProviderTitle } from "@mrstreamer/core/provider";
+import type { TitleFilters } from "@mrstreamer/contracts/title-filters";
+import { ownedKey } from "@mrstreamer/contracts/subscription";
+import { defined } from "@mrstreamer/core/defined";
+import { listedFileKey } from "@mrstreamer/core/ondemand/files";
 import type {
   CatalogueOwner,
+  KnownFile,
   WorkerCalls,
   WorkerReply,
   WorkerSetup,
@@ -75,29 +80,38 @@ function start(dir: string, clock?: BigInt64Array) {
   return {
     call,
     owner,
-    /** Accepts `titles` as the subscription's movies, each over the same plain row. */
-    async acceptMovies(
+    /** Accepts lists as the subscription's own, each title over the same plain row. */
+    async acceptLists(
       revision: number,
-      titles: readonly Partial<ProviderTitle>[],
-      movieCategories: OnDemandCatalogue["movieCategories"] = [],
+      {
+        movies = [],
+        series = [],
+        movieCategories = [],
+      }: {
+        readonly movies?: readonly Partial<ProviderTitle>[];
+        readonly series?: readonly Partial<ProviderTitle>[];
+        readonly movieCategories?: OnDemandCatalogue["movieCategories"];
+      },
     ) {
+      const row = (title: Partial<ProviderTitle>): ProviderTitle => ({
+        id: "1",
+        name: "Movie",
+        posterUrl: null,
+        backdropUrl: null,
+        rating: null,
+        addedAt: 1,
+        releaseDate: null,
+        categoryIds: [],
+        adult: false,
+        container: "mkv",
+        ...title,
+      });
+
       const catalogue: OnDemandCatalogue = {
         movieCategories,
         seriesCategories: [],
-        series: [],
-        movies: titles.map((title) => ({
-          id: "1",
-          name: "Movie",
-          posterUrl: null,
-          backdropUrl: null,
-          rating: null,
-          addedAt: 1,
-          releaseDate: null,
-          categoryIds: [],
-          adult: false,
-          container: "mkv",
-          ...title,
-        })),
+        series: series.map(row),
+        movies: movies.map(row),
       };
 
       await call("refresh", {
@@ -107,6 +121,13 @@ function start(dir: string, clock?: BigInt64Array) {
         account: { kind: "m3u", link: "http://unused.test/list" },
       });
       await call("finishRefresh", { ...owner, revision, keep: true });
+    },
+    acceptMovies(
+      revision: number,
+      titles: readonly Partial<ProviderTitle>[],
+      movieCategories: OnDemandCatalogue["movieCategories"] = [],
+    ) {
+      return this.acceptLists(revision, { movies: titles, movieCategories });
     },
     accept(name: string, revision: number, title: Partial<ProviderTitle> = {}) {
       return this.acceptMovies(revision, [{ name, ...title }]);
@@ -409,5 +430,282 @@ describe("reads restricted to approved titles", () => {
     expect(apart.map((title) => title.versions.length)).toEqual([1, 1]);
     // Without it both answer the one film they make together.
     expect((await ask(false)).map((title) => title.versions.length)).toEqual([2, 2]);
+  });
+});
+
+describe("files read before", () => {
+  const tracks = { audio: ["en", null], subtitles: ["nl"] };
+
+  /** A movie file as it was listed when its tracks were read. */
+  const movieFile = (
+    id: string,
+    name: string,
+    read: NonNullable<KnownFile["tracks"]> = tracks,
+    container = "mkv",
+  ): KnownFile => ({
+    subscriptionId: "saved",
+    kind: "movie",
+    id,
+    listingKey: listedFileKey("movie", { id, name, container }),
+    tracks: read,
+  });
+
+  const episodeFile = (id: string, seriesId: string, more: Partial<KnownFile> = {}): KnownFile => ({
+    subscriptionId: "saved",
+    kind: "episode",
+    id,
+    seriesId,
+    listingKey: "checked by the main process",
+    tags: [],
+    tracks,
+    ...more,
+  });
+
+  /** What each version of the titles asked for shows of its files' tracks. */
+  async function observed(
+    app: ReturnType<typeof start>,
+    kind: "movie" | "series",
+    ids: readonly string[],
+    files: readonly KnownFile[],
+    alone = false,
+  ) {
+    const titles = await app.call("byIds", {
+      owners: [app.owner],
+      language: "en",
+      kind,
+      versions: ids.map((id) => ({ subscriptionId: app.owner.subscriptionId, id })),
+      files,
+      alone,
+    });
+
+    return Object.fromEntries(
+      titles.flatMap((title) => title.versions.map((version) => [version.id, version.observed])),
+    );
+  }
+
+  it("shows a movie's tracks only on the exact file they were read from", async () => {
+    const app = start(await tempDir());
+
+    const movies = [
+      { id: "1", name: "Harbour 4K (EN)", tmdbId: "7" },
+      { id: "2", name: "Harbour HD (NL)", tmdbId: "7" },
+      { id: "3", name: "Lighthouse" },
+      { id: "4", name: "Unasked" },
+    ];
+
+    const files = [
+      movieFile("1", "Harbour 4K (EN)"),
+      movieFile("2", "Harbour SD (NL)"),
+      movieFile("3", "Lighthouse", { audio: ["de"], subtitles: [] }),
+      movieFile("4", "Unasked"),
+      movieFile("gone", "Gone"),
+    ];
+
+    await app.acceptMovies(1, movies);
+
+    const shown = { files: 1, ...tracks };
+    const german = { files: 1, audio: ["de"], subtitles: [] };
+    expect(await observed(app, "movie", ["1", "3"], files)).toEqual({
+      1: shown,
+      2: undefined,
+      3: german,
+    });
+    expect(await observed(app, "movie", ["1", "3"], files, true)).toEqual({ 1: shown, 3: german });
+
+    // The provider puts another file, then another name, under the ids whose tracks were read.
+    await app.acceptMovies(2, [
+      { ...movies[0], container: "mp4" },
+      movies[1]!,
+      { ...movies[2], name: "Lighthouse (2024)" },
+    ]);
+    expect(await observed(app, "movie", ["1", "3"], files)).toEqual({
+      1: undefined,
+      2: undefined,
+      3: undefined,
+    });
+    // The first list again: what was read of its files counts again.
+    await app.acceptMovies(3, movies);
+    expect(await observed(app, "movie", ["1"], files)).toEqual({ 1: shown, 2: undefined });
+  });
+
+  it("joins a series' episode tracks, leaving out episodes its list no longer holds", async () => {
+    const app = start(await tempDir());
+
+    const files = [
+      episodeFile("e1", "1"),
+      episodeFile("e2", "1", { tracks: { audio: ["fr", "en"], subtitles: [] } }),
+      episodeFile("gone", "1", { tracks: { audio: ["de"], subtitles: ["de"] } }),
+      episodeFile("e3", "2", { tracks: { audio: ["pl"], subtitles: [] } }),
+      episodeFile("e4", "3"),
+    ];
+
+    await app.acceptLists(1, {
+      series: [
+        { id: "1", name: "Listed", episodeFiles: ["e1", "e2"] },
+        { id: "2", name: "Without a file list" },
+        { id: "3", name: "Emptied", episodeFiles: [] },
+      ],
+    });
+    expect(await observed(app, "series", ["1", "2", "3"], files)).toEqual({
+      1: { files: 2, audio: ["en", null, "fr"], subtitles: ["nl"] },
+      2: { files: 1, audio: ["pl"], subtitles: [] },
+      3: undefined,
+    });
+  });
+
+  /** Films with and without genres, read tracks and progress, whose names all hold "Story". */
+  async function filtered() {
+    const dir = await tempDir();
+    const at = Date.now();
+    const entry = { at, names: {}, original: null, language: "en", popularity: 1, rating: 8 };
+    await writeJsonFile(join(dir, "metadata.json.gz"), {
+      version: 1,
+      entries: {
+        "movie:1": { ...entry, genres: [35], votes: 500 },
+        "movie:2": { ...entry, genres: [35, 18], votes: 500 },
+        "movie:3": { ...entry, genres: [18], votes: 500 },
+        "tv:1": { ...entry, genres: [35], votes: 500 },
+      },
+    });
+    const app = start(dir);
+    await app.acceptLists(1, {
+      movies: [
+        { id: "1", name: "Story One 4K (EN)", tmdbId: "1", addedAt: 9 },
+        { id: "2", name: "Story Two HD (NL)", tmdbId: "2", addedAt: 8 },
+        { id: "3", name: "Story Three HD (EN)", tmdbId: "3", addedAt: 7 },
+        { id: "4", name: "Story Four 4K (EN)", addedAt: 6 },
+      ],
+      series: [
+        { id: "1", name: "Story Series HD", tmdbId: "1", addedAt: 9 },
+        { id: "2", name: "Story Unopened HD", addedAt: 8 },
+      ],
+    });
+
+    const about = {
+      movie: {
+        files: [
+          { ...movieFile("1", "Story One 4K (EN)"), runtime: 5400 },
+          movieFile("2", "Story Two HD (NL)", { audio: ["nl"], subtitles: [] }),
+          // The provider listed another file under this id when its tracks were read.
+          movieFile("3", "Story Three HD (EN)", tracks, "avi"),
+        ],
+        watched: [
+          { key: ownedKey({ subscriptionId: "saved", id: "2" }), state: "watched" },
+          { key: ownedKey({ subscriptionId: "saved", id: "3" }), state: "in-progress" },
+        ],
+      },
+      series: {
+        files: [
+          episodeFile("e1", "1", { tags: ["4K"] }),
+          episodeFile("e2", "1", { tags: ["HD"], tracks: { audio: ["fr"], subtitles: [] } }),
+        ],
+        watched: [{ key: ownedKey({ subscriptionId: "saved", id: "e1" }), state: "watched" }],
+      },
+    } as const;
+
+    /** The ids a page of the kind and a search in it find, each with its total. */
+    async function matching(kind: "movie" | "series", filters: TitleFilters) {
+      const query = {
+        owners: [app.owner],
+        language: "en",
+        kind,
+        filters,
+        files: about[kind].files,
+        // Progress comes only with a filter that reads it, as the main process sends it.
+        ...defined({ watched: filters.watched ? about[kind].watched : undefined }),
+      };
+
+      const page = await app.call("collection", { ...query, id: "all", offset: 0, limit: 20 });
+      const search = await app.call("searchKind", { ...query, query: "story", limit: 20 });
+
+      return [page, search].map(({ titles, total, unfiltered }) => ({
+        ids: titles.map((title) => title.id),
+        total,
+        unfiltered,
+      }));
+    }
+
+    const options = (kind: "movie" | "series") =>
+      app.call("filterOptions", {
+        owners: [app.owner],
+        language: "en",
+        kind,
+        files: about[kind].files,
+        adults: false,
+      });
+
+    // Metadata is read in the background once the lists are in.
+    await vi.waitFor(async () => expect((await options("movie")).genres).toHaveLength(2));
+
+    return { matching, options };
+  }
+
+  it("filters pages and searches alike by hints, tracks, watching and genres", async () => {
+    const { matching } = await filtered();
+
+    const cases: readonly ["movie" | "series", TitleFilters, readonly string[]][] = [
+      ["movie", { quality: "4k" }, ["1", "4"]],
+      ["movie", { language: "nl" }, ["2"]],
+      ["movie", { runtime: { min: 5000 } }, ["1"]],
+      ["movie", { verified: { kind: "audio", language: "en" } }, ["1"]],
+      ["movie", { verified: { kind: "subtitles", language: "nl" } }, ["1"]],
+      ["movie", { verified: { kind: "audio", language: "nl" }, quality: "4k" }, []],
+      ["movie", { watched: "watched" }, ["2"]],
+      ["movie", { watched: "in-progress" }, ["3"]],
+      // Also films of which no file was read.
+      ["movie", { watched: "unwatched" }, ["1", "4"]],
+      ["movie", { watched: "unwatched", verified: { kind: "audio", language: "en" } }, ["1"]],
+      ["movie", { genres: ["Comedy"] }, ["1", "2"]],
+      ["movie", { genres: ["Comedy", "Drama"] }, ["1", "2", "3"]],
+      ["movie", { genres: ["Drama"], verified: { kind: "audio", language: "nl" } }, ["2"]],
+      ["movie", { genres: ["Drama"], watched: "in-progress" }, ["3"]],
+      ["movie", { genres: ["Western"] }, []],
+      ["series", { quality: "4k" }, ["1"]],
+      ["series", { quality: "hd" }, ["1", "2"]],
+      ["series", { quality: "4k", verified: { kind: "audio", language: "fr" } }, []],
+      ["series", { watched: "watched" }, ["1"]],
+      // A series nobody opened has no episodes to tell unwatched ones of.
+      ["series", { watched: "unwatched" }, ["1"]],
+      ["series", { genres: ["Comedy"] }, ["1"]],
+      ["series", { genres: ["Comedy"], watched: "unwatched", quality: "4k" }, []],
+    ];
+
+    for (const [kind, filters, ids] of cases) {
+      const found = { ids, total: ids.length, unfiltered: kind === "movie" ? 4 : 2 };
+      expect(await matching(kind, filters), JSON.stringify([kind, filters])).toEqual([
+        found,
+        found,
+      ]);
+    }
+  });
+
+  it("offers the genres, hints and tracks of the files listed now", async () => {
+    const { options } = await filtered();
+    expect(await options("movie")).toEqual({
+      genres: ["Comedy", "Drama"],
+      unknownRuntime: 3,
+      qualities: ["4k", "hd"],
+      languages: ["en", "nl"],
+      verified: [
+        { kind: "audio", language: "en" },
+        { kind: "audio", language: "nl" },
+        { kind: "audio", language: "unknown" },
+        { kind: "subtitles", language: "nl" },
+      ],
+      files: 2,
+    });
+    expect(await options("series")).toEqual({
+      genres: ["Comedy"],
+      unknownRuntime: 2,
+      qualities: ["4k", "hd"],
+      languages: ["unknown"],
+      verified: [
+        { kind: "audio", language: "en" },
+        { kind: "audio", language: "fr" },
+        { kind: "audio", language: "unknown" },
+        { kind: "subtitles", language: "nl" },
+      ],
+      files: 2,
+    });
   });
 });

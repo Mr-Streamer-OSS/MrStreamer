@@ -41,6 +41,7 @@ import {
   type FilterFile,
 } from "@mrstreamer/core/ondemand/filters";
 import { ownedKey, sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
+import type { TitleFilters } from "@mrstreamer/contracts/title-filters";
 import { adultIn } from "@mrstreamer/core/adult";
 import { setLanguage, t } from "@mrstreamer/core/i18n";
 import type { OnDemandCatalogue, ProviderTitle } from "@mrstreamer/core/provider";
@@ -247,8 +248,6 @@ interface Shown {
   /** What it was made of: the same lists in the same order make the same catalogue. */
   readonly members: readonly Loaded[];
   readonly index: IndexedCatalogue;
-  /** Current exact listed rows, built per kind only when local observations need validation. */
-  readonly fileListings: Map<TitleKind, ReadonlyMap<string, ProviderTitle>>;
   /** By kind and metadata version; built when first asked for. */
   readonly collections: Map<string, Collections>;
 }
@@ -572,7 +571,6 @@ async function catalogueOf(
     return {
       members: selected,
       index: indexCatalogue(selected, language),
-      fileListings: new Map(),
       collections: new Map(),
     };
   }
@@ -591,7 +589,6 @@ function shownOf(members: readonly Loaded[], language: string): Shown {
     shown = {
       members,
       index: indexCatalogue(members, language),
-      fileListings: new Map(),
       collections: new Map(),
     };
   }
@@ -649,52 +646,55 @@ function genresFor(title: Title): string[] | null {
   return meta ? genresOf(meta) : null;
 }
 
-/** Last-read tracks count only while their exact file remains in these owners' current lists. */
+/** The row a subscription lists under an id now: of rows repeating it, the last. */
+function listedRow(
+  { members }: Shown,
+  kind: TitleKind,
+  { subscriptionId, id }: OwnedId,
+): ProviderTitle | undefined {
+  const own = members.find((member) => member.subscriptionId === subscriptionId)?.catalogue;
+  const rows = (kind === "movie" ? own?.movies : own?.series) ?? [];
+  const { first, repeated } = positionsOf(rows);
+
+  return rows[repeated.get(id)?.at(-1) ?? first.get(id) ?? -1];
+}
+
+/**
+ * Last-read tracks count only while their exact file remains in these owners' current lists.
+ * Versions without an entry have no such file. Only a filter that reads genres, or whether a movie
+ * was watched, needs one for every version, which takes a pass over the whole catalogue.
+ */
 function filterFiles(
   found: Shown,
   kind: TitleKind,
   known: readonly KnownFile[],
+  filters: TitleFilters = {},
   watched?: readonly WatchedFile[],
 ): FilterFiles {
   const result = new Map<string, FilterFile[]>();
   const progress = watched ? new Map(watched.map((entry) => [entry.key, entry.state])) : undefined;
-
-  let listings = found.fileListings.get(kind);
-
-  if (!listings) {
-    listings = new Map(
-      found.members.flatMap((member) =>
-        (kind === "movie" ? member.catalogue.movies : member.catalogue.series).map(
-          (file) =>
-            [ownedKey({ subscriptionId: member.subscriptionId, id: file.id }), file] as const,
-        ),
-      ),
-    );
-    found.fileListings.set(kind, listings);
-  }
-
-  const titles = kindOf(found.index, kind).byId;
+  const { titles, byId } = kindOf(found.index, kind);
 
   for (const file of known) {
-    const key = ownedKey({
+    const owned = {
       subscriptionId: file.subscriptionId,
       id: file.kind === "movie" ? file.id : (file.seriesId ?? ""),
-    });
+    };
 
     if (kind === "movie") {
       if (file.kind !== "movie") continue;
-      const listed = listings.get(key);
+      const listed = listedRow(found, kind, owned);
 
       if (!listed || listedFileKey("movie", listed) !== file.listingKey) continue;
     } else {
       if (file.kind !== "episode" || !file.seriesId || !file.tags) continue;
-      const listed = listings.get(key);
+      const listed = listedRow(found, kind, owned);
 
       if (!listed || (listed.episodeFiles && !listed.episodeFiles.includes(file.id))) continue;
     }
 
-    const title = titles.get(key);
-    const version = title?.versions.find((version) => ownedKey(version) === key);
+    const key = ownedKey(owned);
+    const version = byId.get(key)?.versions.find((version) => ownedKey(version) === key);
 
     if (!version) continue;
     const files = result.get(key) ?? [];
@@ -709,8 +709,13 @@ function filterFiles(
     result.set(key, files);
   }
 
-  for (const title of kindOf(found.index, kind).titles) {
-    const genres = genresFor(title) ?? [];
+  // A movie nobody read a file of is unwatched all the same; a series' episodes aren't known.
+  const movies = kind === "movie" ? progress : undefined;
+
+  if (!filters.genres && !movies) return result;
+
+  for (const title of titles) {
+    const genres = filters.genres ? (genresFor(title) ?? []) : undefined;
 
     for (const version of title.versions) {
       const key = ownedKey(version);
@@ -718,10 +723,9 @@ function filterFiles(
         key,
         (result.get(key) ?? [{ tags: version.tags }]).map((file) => ({
           ...file,
-          genres,
           ...defined({
-            watched:
-              kind === "movie" && progress ? (progress.get(key) ?? "unwatched") : file.watched,
+            genres,
+            watched: movies ? (movies.get(key) ?? "unwatched") : undefined,
           }),
         })),
       );
@@ -1039,7 +1043,7 @@ const handlers: {
       query,
       aliases,
       limit,
-      filters ? { filters, files: filterFiles(found, kind, files, watched) } : undefined,
+      filters ? { filters, files: filterFiles(found, kind, files, filters, watched) } : undefined,
     );
 
     return {
@@ -1176,7 +1180,7 @@ const handlers: {
       ? filterTitles(
           unfiltered,
           filters,
-          filterFiles(found, kind, files, watched),
+          filterFiles(found, kind, files, filters, watched),
           (version) => id !== "4k" || version.tags.some((tag) => tag === "4K" || tag === "UHD"),
         )
       : unfiltered;
