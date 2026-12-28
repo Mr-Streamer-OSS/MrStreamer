@@ -24,6 +24,29 @@ removal and a new login, a damaged file, a full disk and an app killed during a 
 emulator, the file is `cache/channels/` in the app's data; start once online and let it save, then
 start again with the provider stopped.
 
+## The Guide grid as it scrolls
+
+Live's Guide tab and the pushed Guide read a day, two pages at most, for the rows in view alone, 24
+at most (`useGridRow` in `apps/android/src/guide/grid.tsx`). A row scrolled out of view keeps its
+day while that is complete and among the last 1,536 programmes seen out of view, about 32 channels
+of 48, so scrolling back shows it at once with no read, also after the list unmounted it. Past
+that, on every scroll as well as every read, the row seen longest ago goes first, and a row in view
+never goes. The rows in view renew their detail tokens and page cursors in the guide owner (`renew`
+in `packages/mobile/guide/guide.ts`), so of the 8,192 it holds it evicts those of rows no longer
+kept first.
+
+An empty row, a failed one and one with its second page refused go as they leave the view and are
+read again once back in it. So does a complete one after another day, a new login, channel list,
+guide or mapping, the background, an eviction of its detail tokens or the end of its guide. The
+rows in view stay shown while they are read again for these, except after another day or a new
+login, which takes the channels away first. The rows of a list that empties, as in a country with no
+channels, count as out of view, though the list says nothing of it. The grid keeps nothing once
+closed.
+
+`apps/android/test/guide-grid-scroll.test.ts` covers this with the real grid and guide owner over a
+stand-in native guide and list. Native scrolling needs the emulator: in Guide, scroll a few screens
+down and back, and the rows show their programmes without **Loading guide…**.
+
 ## A saved playlist at a launch and Retry
 
 A launch and **Retry** ask a saved playlist link for its list once, and check the link by that

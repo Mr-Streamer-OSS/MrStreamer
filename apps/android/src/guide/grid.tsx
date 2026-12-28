@@ -8,6 +8,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -34,7 +35,7 @@ import { discover } from "../live/discovery.ts";
 import { destinationIn, useOpenShared } from "../navigation/open.ts";
 import { Screen } from "../navigation/screen.tsx";
 import type { DestinationRoute } from "../navigation/destinations.ts";
-import { useStore } from "../platform/store.ts";
+import { store, useSelected, useStore, type Store } from "../platform/store.ts";
 import { useLocale } from "../platform/locale.ts";
 import { guides } from "./guide-sources.ts";
 import { localDay, type DayPage, type ScheduleItem } from "./guide.ts";
@@ -122,8 +123,118 @@ export function CatalogueNotice({
 const searchHref = (destination: DestinationRoute) =>
   `${destination === "(live)" ? "" : `/${destination}`}/guide/search`;
 
-/** Reads only a visible row, with no more than two owner pages for its local day. */
-function useGridRow(key: string, from: number, active: boolean) {
+/**
+ * Programmes kept of the grid's rows out of view, about 32 channels of 48. With the two pages and
+ * cursors of the 24 rows in view they are fewer than the owner's 8192 detail tokens (guide.ts). As
+ * rows in view renew theirs, the owner evicts those of rows no longer kept first.
+ */
+const GRID_KEPT = 1536;
+
+/** A channel's day as read, with no more than two owner pages. */
+interface GridRead {
+  readonly page: DayPage;
+  /** Whether a page was refused, so programmes may be missing or, kept from before, out of date. */
+  readonly failed: boolean;
+  /** What it was read under (`versionOf`). */
+  readonly version: string;
+}
+
+/** The rows read on the day from `from`, by channel key. */
+interface GridRows {
+  readonly from: number;
+  /**
+   * The keys the list last said are in view, at most 24, each with a mark it has until it leaves:
+   * only their days are read. A list that empties says nothing, nor as the same rows come back.
+   */
+  readonly view: ReadonlyMap<string, symbol>;
+  /** The keys of the rows mounted: one that isn't is out of view, whatever the list said. */
+  readonly mounted: ReadonlySet<string>;
+  /** Those out of view, the last seen last, then those in view. */
+  readonly rows: ReadonlyMap<string, GridRead>;
+}
+
+const inView = ({ view, mounted }: GridRows, key: string) => view.has(key) && mounted.has(key);
+
+/** Changes as listings do, and as the row's detail tokens are withdrawn. */
+const versionOf = (key: string, from: number) =>
+  `${guide.listingRevision.get()} ${guide.withdrawn(key, from)}`;
+
+/**
+ * Whether a row needs no read: it has its programmes, no page of them was refused, and they still
+ * open, which ends with their guide too, or their provider's login.
+ */
+function stands(key: string, from: number, { page, failed, version }: GridRead) {
+  const first = page.programmes[0];
+
+  return (
+    !failed &&
+    first !== undefined &&
+    version === versionOf(key, from) &&
+    guide.programmeStatus(key, first.start, first.detail) !== null
+  );
+}
+
+/**
+ * `before` with `change`, and the rows kept: each that stays in view, and of the rest those that
+ * stand, from the last seen, up to GRID_KEPT programmes out of view.
+ */
+function keepSeen(before: GridRows, change: Partial<GridRows>): GridRows {
+  const next = { ...before, ...change };
+  const kept: [string, GridRead][] = [];
+  let room = GRID_KEPT;
+
+  for (const [key, row] of [...next.rows].reverse()) {
+    if (inView(next, key) || !stands(key, next.from, row)) continue;
+    room -= row.page.programmes.length;
+
+    if (room < 0) break;
+    kept.push([key, row]);
+  }
+
+  const rows = new Map(kept.reverse());
+
+  for (const key of next.view.keys()) {
+    const row = next.rows.get(key);
+
+    if (row && inView(next, key) && (inView(before, key) || stands(key, next.from, row)))
+      rows.set(key, row);
+  }
+
+  return { ...next, rows };
+}
+
+/** Reads `key`'s day, up to two owner pages. */
+async function readRow(key: string, from: number, signal: AbortSignal) {
+  const day = localDay(from);
+  let page: DayPage = { programmes: [], cursor: null };
+
+  try {
+    const first = await guide.schedule(key, day, undefined, { signal });
+
+    if (!first.cursor || signal.aborted || !guide.awake.get())
+      return { page: first, failed: false };
+    page = first;
+    const second = await guide.schedule(key, day, first.cursor, { signal });
+
+    // A page after a cursor has programmes, so an empty one was refused.
+    if (second.programmes.length || second.cursor)
+      return {
+        page: { ...second, programmes: [...first.programmes, ...second.programmes] },
+        failed: false,
+      };
+  } catch {
+    // The row says so, beside the pages read before.
+  }
+
+  return { page, failed: true };
+}
+
+/**
+ * A channel's row, read while it is in view and the app in the foreground, unless the one shown
+ * still stands. A row in view stays while it is read again; one out of view shows only while it
+ * stands.
+ */
+function useGridRow(kept: Store<GridRows>, key: string, from: number) {
   const awake = useAwake();
   const revision = useListingRevision();
 
@@ -132,61 +243,60 @@ function useGridRow(key: string, from: number, active: boolean) {
   );
 
   const [attempt, retry] = useState(0);
-  const [read, setRead] = useState<{ id: string; page: DayPage; failed: boolean } | null>(null);
-  const id = `${key} ${from}`;
+  // Another each time it comes into view, so a row that left and came back before a render reads.
+  const mark = useSelected(kept, ({ view }) => view.get(key));
+
+  const read = useSelected(kept, (grid) => {
+    const row = grid.from === from ? grid.rows.get(key) : undefined;
+
+    return row && (inView(grid, key) || stands(key, from, row)) ? row : null;
+  });
+
+  // Runs before the read below: mounting drops a row kept from before that no longer stands.
   useEffect(() => {
-    if (!active || !awake) return;
+    kept.set((grid) => keepSeen(grid, { mounted: new Set(grid.mounted).add(key) }));
+
+    return () =>
+      kept.set((grid) => {
+        const mounted = new Set(grid.mounted);
+        mounted.delete(key);
+
+        return keepSeen(grid, { mounted });
+      });
+  }, [kept, key]);
+
+  useEffect(() => {
+    if (!mark || !awake) return;
+    const shown = kept.get().rows.get(key);
+
+    if (shown && stands(key, from, shown)) return;
+    const version = versionOf(key, from);
     const controller = new AbortController();
-    void (async () => {
-      const day = localDay(from);
-      const first = await guide.schedule(key, day, undefined, { signal: controller.signal });
+    const { signal } = controller;
+    void readRow(key, from, signal).then(({ page, failed }) => {
+      // A read that a change to the guide overtook is left out: the row is read again for it.
+      if (signal.aborted || !guide.awake.get() || versionOf(key, from) !== version) return;
+      kept.set((grid) => {
+        if (grid.from !== from) return grid;
+        const before = grid.rows.get(key);
 
-      if (controller.signal.aborted || !guide.awake.get()) return;
+        const landed: GridRead =
+          (failed || !page.programmes.length) && before?.page.programmes.length
+            ? {
+                page: { ...before.page, cursor: page.cursor ?? before.page.cursor },
+                failed: true,
+                version,
+              }
+            : { page, failed, version };
 
-      let second: DayPage | null = null;
-      let failed = false;
-
-      if (first.cursor) {
-        try {
-          second = await guide.schedule(key, day, first.cursor, { signal: controller.signal });
-
-          if (!second.programmes.length && !second.cursor) {
-            failed = true;
-            second = null;
-          }
-        } catch {
-          failed = true;
-        }
-      }
-
-      if (controller.signal.aborted || !guide.awake.get()) return;
-
-      const page = second
-        ? { ...second, programmes: [...first.programmes, ...second.programmes] }
-        : first;
-
-      setRead((before) =>
-        (failed || !page.programmes.length) && before?.id === id && before.page.programmes.length
-          ? {
-              ...before,
-              page: { ...before.page, cursor: page.cursor ?? before.page.cursor },
-              failed: true,
-            }
-          : { id, page, failed },
-      );
-    })().catch(() => {
-      if (!controller.signal.aborted && guide.awake.get())
-        setRead((before) => ({
-          id,
-          page: before?.id === id ? before.page : { programmes: [], cursor: null },
-          failed: true,
-        }));
+        return keepSeen(grid, { rows: new Map(grid.rows).set(key, landed) });
+      });
     });
 
     return () => controller.abort();
-  }, [key, from, id, active, awake, revision, withdrawn, attempt]);
+  }, [kept, key, from, mark, awake, revision, withdrawn, attempt]);
 
-  return { read: read?.id === id ? read : null, retry: () => retry((n) => n + 1) };
+  return { read, retry: () => retry((n) => n + 1) };
 }
 
 export function GuideGridScreen() {
@@ -260,12 +370,7 @@ function GuideGridView({
     place.last = last;
   }, [chosen, offset, last]);
   const [strip, setStrip] = useState(240);
-  const [visible, setVisible] = useState<readonly string[]>([]);
   const list = useRef<FlatList<GridChannel>>(null);
-
-  const viewability = useRef(({ viewableItems }: { viewableItems: { item: GridChannel }[] }) =>
-    setVisible(viewableItems.slice(0, 24).map(({ item }) => item.key)),
-  ).current;
 
   const { channels, unknownCountry } = useMemo(() => {
     const view = discover(state);
@@ -295,6 +400,32 @@ function GuideGridView({
   }, [country]);
   const large = useLargeText();
   const day = localDay(chosen ?? now);
+
+  const [kept] = useState(() =>
+    store<GridRows>({ from: day.from, view: new Map(), mounted: new Set(), rows: new Map() }),
+  );
+
+  useLayoutEffect(() => {
+    kept.set((grid) =>
+      grid.from === day.from ? grid : { ...grid, from: day.from, rows: new Map() },
+    );
+  }, [kept, day.from]);
+
+  // Rows out of view, as all of an emptied list, go once a change to the guide overtook them.
+  useEffect(() => {
+    kept.set((grid) => keepSeen(grid, {}));
+  }, [kept, revision]);
+
+  const viewability = useRef(({ viewableItems }: { viewableItems: { item: GridChannel }[] }) => {
+    const keys = viewableItems.slice(0, 24).map(({ item }) => item.key);
+    const mark = Symbol();
+    // Rows shown without a read keep their tokens as long as those read now.
+    guide.renew(keys, kept.get().from);
+    kept.set((grid) =>
+      keepSeen(grid, { view: new Map(keys.map((key) => [key, grid.view.get(key) ?? mark])) }),
+    );
+  }).current;
+
   const span = (large ? 45 : width >= BESIDE ? 120 : 60) * 60_000;
   const latest = day.until - day.from - span;
   // Following now, the window starts a quarter span before it, on the quarter hour (as on iOS).
@@ -540,7 +671,7 @@ function GuideGridView({
         renderItem={({ item }) => (
           <GridRow
             channel={item}
-            active={visible.includes(item.key)}
+            kept={kept}
             day={day.from}
             from={from}
             until={until}
@@ -876,7 +1007,7 @@ type GridChannel = ChannelIdentity & { key: string; title: string };
  */
 const GridRow = memo(function GridRow({
   channel,
-  active,
+  kept,
   day,
   from,
   until,
@@ -894,7 +1025,7 @@ const GridRow = memo(function GridRow({
   onProgramme,
 }: {
   channel: GridChannel;
-  active: boolean;
+  kept: Store<GridRows>;
   day: number;
   from: number;
   until: number;
@@ -918,7 +1049,7 @@ const GridRow = memo(function GridRow({
 
   useGuideStatus();
   useLocale();
-  const { read, retry } = useGridRow(channel.key, day, active);
+  const { read, retry } = useGridRow(kept, channel.key, day);
   const items = read?.page.programmes.filter((p) => p.start < until && p.stop > from) ?? [];
   const links = guides.useLinks();
   const statuses = [channel.sourceId, ...links.map((l) => l.id)].map(guide.status);
