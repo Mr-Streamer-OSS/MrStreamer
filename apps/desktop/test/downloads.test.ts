@@ -4188,18 +4188,19 @@ describe.skipIf(!hasTools)("the queue", () => {
   async function pausedUnkept(
     settlement?: { cause: unknown; error: AppError },
     fetchPicture?: typeof fetch,
+    earlier?: string,
   ) {
     const closing = Promise.withResolvers<void>();
     const closed = Promise.withResolvers<void>();
-    let holding = true;
+    // The one paused is held as it closes: the first to be written, or the one after `earlier`.
+    let before = earlier ? 1 : 0;
 
     const disk: Disk = {
       ...fileDisk,
       write: (path, start) => {
         const sink = fileDisk.write(path, start);
 
-        if (!holding) return sink;
-        holding = false;
+        if (before-- !== 0) return sink;
 
         return new Writable({
           write: (chunk, encoding, done) => void sink.write(chunk, encoding, done),
@@ -4224,6 +4225,10 @@ describe.skipIf(!hasTools)("the queue", () => {
     );
 
     started.provider.stallMovieFile(film.id, 200_000, 60_000);
+
+    // Queued ahead of it and finished before it starts, which leaves its place in the queue free.
+    if (earlier)
+      await started.downloads.add(movie(started.provider, started.subscriptionId, earlier).ref);
     const id = (await started.downloads.add(film.ref)).id;
     await vi.waitFor(
       async () => expect((await started.find(id))?.status).toMatchObject({ received: 200_000 }),
@@ -4668,6 +4673,35 @@ describe.skipIf(!hasTools)("the queue", () => {
     const again = await app(dataDir);
     expect((await again.find(id))?.status.kind).toBe("paused");
     expect(await again.downloads.artwork(id, "poster")).not.toBeNull();
+  }, 60_000);
+
+  it("keeps that pause for the next start when others are moved after it", async () => {
+    const { provider, dataDir, subscriptionId, downloads, find, quit, id } = await pausedUnkept(
+      undefined,
+      undefined,
+      "TEST | Old AVI",
+    );
+
+    const [going, next, last] = [
+      "TEST | Long subtitles",
+      "TEST | Missing file",
+      "TEST | Index at the end",
+    ].map((name) => movie(provider, subscriptionId, name));
+
+    provider.stallMovieFile(going!.id, 10_000, 60_000);
+    const transferring = (await downloads.add(going!.ref)).id;
+    await downloads.add(next!.ref);
+    const moved = (await downloads.add(last!.ref)).id;
+    await vi.waitFor(
+      async () => expect((await find(transferring))?.status).toMatchObject({ received: 10_000 }),
+      { timeout: LONG },
+    );
+    // Gives every unfinished download its place anew, the one that couldn't be kept among them.
+    await downloads.move(moved, -1);
+    expect((await find(id))?.status.kind).toBe("failed");
+    await quit();
+    const again = await app(dataDir);
+    expect((await again.find(id))?.status.kind).toBe("paused");
   }, 60_000);
 
   async function expectMovedOrderThroughRestart(options?: {

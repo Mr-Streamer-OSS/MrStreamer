@@ -363,25 +363,37 @@ function make(deps: DownloadsDeps) {
       { cancelled: boolean; controller: AbortController; settled: Promise<void> }
     >();
 
-    /**
-     * What the database holds for a download that failed only as far as this run knows: its pause
-     * or its place in the queue, which the next start goes on with.
-     */
-    const storedAs = new Map<string, StoredDownload>();
+    /** The failures only this run knows, by download: the next start goes on from its queued state. */
+    const failedForNow = new Map<string, DownloadFailure>();
+
+    const failForNow = (record: StoredDownload, failure: DownloadFailure) => {
+      failedForNow.set(record.id, failure);
+      records.set(record.id, { ...record, state: "failed", failure });
+    };
+
+    /** A record as the database keeps it, a failure of this run alone left out. */
+    const storedForm = (record: StoredDownload): StoredDownload => {
+      const { failure, ...rest } = record;
+
+      return failure && failure === failedForNow.get(record.id)
+        ? { ...rest, state: "queued" }
+        : record;
+    };
+
+    /** Keeps a record just written, and with it whether its failure is this run's alone. */
+    const keep = (record: StoredDownload) => {
+      records.set(record.id, record);
+
+      if (record.failure !== failedForNow.get(record.id)) failedForNow.delete(record.id);
+    };
 
     /**
      * Writes a record and keeps it. Every write is synchronous, as the database is: none can come
      * between a removal's and its record going, so nothing writes a removed download back.
      */
     const write = (record: StoredDownload, durable = false) => {
-      Effect.runSync(store.put(record, durable));
-      records.set(record.id, record);
-      storedAs.delete(record.id);
-    };
-
-    const failForThisRun = (record: StoredDownload, failure: DownloadFailure) => {
-      storedAs.set(record.id, record);
-      records.set(record.id, { ...record, state: "failed", failure });
+      Effect.runSync(store.put(storedForm(record), durable));
+      keep(record);
     };
 
     /** Changes a download's record as it is now; one removed meanwhile stays removed. */
@@ -398,12 +410,9 @@ function make(deps: DownloadsDeps) {
     /** Writes several records in one transaction and keeps them: all of them, or none. */
     const writeAll = (changed: readonly StoredDownload[]) => {
       if (changed.length === 0) return;
-      Effect.runSync(store.putMany(changed));
+      Effect.runSync(store.putMany(changed.map(storedForm)));
 
-      for (const record of changed) {
-        records.set(record.id, record);
-        storedAs.delete(record.id);
-      }
+      for (const record of changed) keep(record);
     };
 
     /** A download's place in the queue: its own, or when it was added, as an older build kept it. */
@@ -553,7 +562,7 @@ function make(deps: DownloadsDeps) {
             // A transient stat failure on an external/chosen volume holds back only this record in
             // memory (keeping its queued state on disk for recovery on retry or next launch)
             // without locking all of Downloads or blocking subscription removal.
-            failForThisRun(record, { kind: "folder", detail: messageOf(checked.failure) });
+            failForNow(record, { kind: "folder", detail: messageOf(checked.failure) });
             continue;
           }
 
@@ -929,7 +938,7 @@ function make(deps: DownloadsDeps) {
           const latest = records.get(record.id);
 
           if (latest?.state === "queued") {
-            failForThisRun(latest, { kind: "app", error: failure.error });
+            failForNow(latest, { kind: "app", error: failure.error });
           }
 
           return failure;
@@ -1197,7 +1206,6 @@ function make(deps: DownloadsDeps) {
 
             Effect.runSync(store.removeWithCleanup(id, pending));
             records.delete(id);
-            storedAs.delete(id);
             missing.delete(id);
             await Effect.runPromise(
               savedSubtitles.forget(subtitlesOfCopy(id, record.title)).pipe(Effect.ignore),
@@ -1238,7 +1246,6 @@ function make(deps: DownloadsDeps) {
 
         Effect.runSync(store.remove(id));
         records.delete(id);
-        storedAs.delete(id);
         missing.delete(id);
         await Effect.runPromise(
           savedSubtitles.forget(subtitlesOfCopy(id, record.title)).pipe(Effect.ignore),
@@ -2118,18 +2125,10 @@ function make(deps: DownloadsDeps) {
           await mkdir(folderOf(id), { recursive: true });
           await writeFile(join(folderOf(id), artwork), bytes, { signal: lateWrites.signal });
           lateWrites.signal.throwIfAborted();
-          const latest = records.get(id);
-
-          if (!latest) return;
-          const about: About = { ...latest.about, [artwork]: type };
-          const stored = storedAs.get(id);
-
-          if (stored) {
-            const kept = { ...stored, about };
-            Effect.runSync(store.put(kept));
-            storedAs.set(id, kept);
-            records.set(id, { ...latest, about });
-          } else update(id, (record) => ({ ...record, about }));
+          update(id, (latest) => ({
+            ...latest,
+            about: { ...latest.about, [artwork]: type } satisfies About,
+          }));
         } catch {
           // Without it, the copy shows its name.
         }
