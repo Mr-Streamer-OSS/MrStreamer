@@ -31,18 +31,15 @@ export function statusLines(
   const when = (at: number) => `${formatDate(at, "day")} ${formatDate(at, "time")}`;
 
   const kept =
-    status.fetchedAt === null
-      ? []
-      : [{ text: t("Showing the guide from {time}", { time: when(status.fetchedAt) }) }];
+    status.availability === "available" && status.fetchedAt !== null
+      ? [{ text: t("Showing the guide from {time}", { time: when(status.fetchedAt) }) }]
+      : [];
 
   if (locked) return [{ text: t("Enter the link again"), failed: true }, ...kept];
 
   if (status.activity === "loading") return [{ text: sharedT("Downloading") }];
 
   if (status.error) return [{ text: t(problems[status.error]), failed: true }, ...kept];
-
-  // The provider answered that it has no guide: nothing to download, and nothing failed.
-  if (status.availability === "none") return [{ text: t("Guide unavailable") }];
 
   if (status.fetchedAt !== null)
     return [{ text: t("Updated {time}", { time: when(status.fetchedAt) }) }];

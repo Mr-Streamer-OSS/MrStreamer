@@ -19,7 +19,6 @@ import {
   View,
 } from "react-native";
 import { retryChannels, useCatalogue, useRoster } from "./account.ts";
-import { hostOf } from "./errors.ts";
 import {
   GUIDE_LIMIT,
   LINK_MAX,
@@ -42,8 +41,8 @@ import { colors, largeText, Notice, TextButton } from "./ui.tsx";
 // named by its name or its link's host, and the link field is masked. Words follow the interface
 // language (i18n/pages.ts); guide, channel and provider names and guide ids stay as they are.
 
-/** What a guide's row and sheet call it. */
-const labelOf = (link: GuideLink) => link.name ?? hostOf(link.origin);
+/** What a guide's row and sheet call it: its name, else its link's host. */
+const labelOf = (link: GuideLink) => link.name ?? URL.parse(link.origin)?.host ?? link.origin;
 
 const when = (at: number) => `${formatDate(at, "day")} ${formatDate(at, "time")}`;
 

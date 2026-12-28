@@ -294,6 +294,16 @@ it("shows a refusal inline, then adds the guide by its host, never its link", as
   expect(screen.container.innerHTML).not.toContain("s3cret");
 });
 
+it.each([
+  ["http://tv.example.net:8080", "tv.example.net:8080"],
+  ["http://tv.example.net:80", "tv.example.net"],
+  ["https://tv.example.net:443", "tv.example.net"],
+])("names an unnamed guide at %s as %s", async (origin, name) => {
+  stores.links.set([{ id: "xmltv-a", origin, name: null, locked: false }]);
+  const screen = await render(React.createElement(GuidesScreen));
+  expect(screen.label("guides-xmltv-a")).toBe(`${name}, Not downloaded yet`);
+});
+
 it("says why a guide failed and that its last good guide stays; a locked one asks for its link", async () => {
   stores.links.set([
     { id: "xmltv-a", origin: "https://a.example", name: "Sport", locked: false },

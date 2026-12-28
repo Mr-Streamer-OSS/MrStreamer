@@ -1,3 +1,4 @@
+import { formatDate } from "@mrstreamer/core/i18n";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
@@ -10,7 +11,7 @@ import { mapSections, timeLeft, type MapInput } from "../src/guide/present.ts";
 import { statusLines } from "../src/guide/status.ts";
 
 // What the guide screens show from the service's answers: Map channels' sections and search, an
-// ongoing programme's time left, and a provider's guide row when it has no guide.
+// ongoing programme's time left, and how a guide's row says its download stands.
 
 const input: MapInput = {
   channels: new Map([
@@ -78,16 +79,45 @@ describe("Android guide screens", () => {
     expect(timeLeft(programme, programme.stop)).toBeNull();
   });
 
-  it("shows a provider without a guide as unavailable, not waiting to download", () => {
-    expect(
-      statusLines({
-        availability: "none",
-        activity: "idle",
-        fetchedAt: null,
-        stale: true,
-        error: null,
-      }),
-    ).toEqual([{ text: "Guide unavailable" }]);
+  it("says a failed or locked guide still shows only while it is available", () => {
+    const at = new Date(2026, 9, 29, 10, 12).getTime();
+    const status = { activity: "idle", fetchedAt: at, stale: true } as const;
+
+    const showing = {
+      text: `Showing the guide from ${formatDate(at, "day")} ${formatDate(at, "time")}`,
+    };
+
+    const failed = { text: "The guide's server didn't answer", failed: true };
+    const locked = { text: "Enter the link again", failed: true };
+
+    const available = { ...status, availability: "available" } as const;
+    expect(statusLines({ ...available, error: "network" })).toEqual([failed, showing]);
+    expect(statusLines({ ...available, error: null }, true)).toEqual([locked, showing]);
+
+    for (const availability of ["unknown", "none"] as const) {
+      expect(statusLines({ ...status, availability, error: "network" })).toEqual([failed]);
+      expect(statusLines({ ...status, availability, error: null }, true)).toEqual([locked]);
+    }
+  });
+
+  it("shows a provider without a guide by its error, else when it last downloaded", () => {
+    const at = new Date(2026, 9, 29, 10, 12).getTime();
+
+    const none = {
+      availability: "none",
+      activity: "idle",
+      fetchedAt: null,
+      stale: true,
+      error: null,
+    } as const;
+
+    expect(statusLines({ ...none, error: "unavailable" })).toEqual([
+      { text: "The guide couldn't be read on this phone", failed: true },
+    ]);
+    expect(statusLines({ ...none, fetchedAt: at })).toEqual([
+      { text: `Updated ${formatDate(at, "day")} ${formatDate(at, "time")}` },
+    ]);
+    expect(statusLines(none)).toEqual([{ text: "Not downloaded yet" }]);
   });
 });
 
