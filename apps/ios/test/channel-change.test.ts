@@ -1,5 +1,6 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import type { Provider } from "@mrstreamer/core/provider";
 import type { ObservedFailure } from "expo-video";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { TvLink } from "../src/cast.ts";
@@ -154,7 +155,7 @@ const catalogue = {
     logoUrl: null,
     categoryIds: ["news"],
     guideId: null,
-    catchupDays: null,
+    catchupDays: 7,
   })),
 };
 
@@ -191,6 +192,11 @@ function signIn() {
     provider: {
       ...demoProvider(),
       liveStream: async (id) => ({ url: `http://panel.example/${id}.m3u8`, format: "hls" }),
+      archiveStream: async (id, { start }) => ({
+        url: `http://panel.example/${id}.m3u8`,
+        format: "hls",
+        start,
+      }),
     },
   });
 }
@@ -453,7 +459,12 @@ describe("a channel after another on a provider with one connection", () => {
       ended: "failed",
     });
     await playing("three");
-    expect((await costs(() => watch("two"))).asked).toEqual(["two"]);
+
+    // A stream that waited and played doesn't settle it, as it does after a refusal.
+    for (const id of ["two", "one", "four"]) {
+      provider.asked = [];
+      expect(await costs(() => watch(id))).toMatchObject({ asked: [id], ended: "playing" });
+    }
   });
 
   it("goes out at once for the same channel again", async () => {
@@ -475,6 +486,7 @@ describe("a channel after another on a provider with one connection", () => {
 describe("a playlist's channel", () => {
   const LINK = "https://lists.example/tv.m3u?token=list-token-1";
   let key = "key-1";
+  let revoked = false;
 
   /** Signs in with a playlist whose addresses carry `key` as it is when read; it holds "two". */
   async function signInToPlaylist() {
@@ -489,6 +501,8 @@ describe("a playlist's channel", () => {
         fetch: async () => {
           provider.asked.push({ what: "read", refused: false });
 
+          if (revoked) return new Response(null, { status: 403 });
+
           return new Response(
             `#EXTM3U\n#EXTINF:-1 group-title="News",Two\nhttp://panel.example/${key}.m3u8\n`,
           );
@@ -500,17 +514,21 @@ describe("a playlist's channel", () => {
     sources.setSource("sub", { revision: ++revision, login: [LINK], provider: playlist });
     const { buildLibrary } = await import("../src/library.ts");
 
-    return buildLibrary([{ subscriptionId: "sub", label: "Home", catalogue: list }]).channels[0]!;
+    const [channel] = buildLibrary([
+      { subscriptionId: "sub", label: "Home", catalogue: list },
+    ]).channels;
+
+    return { playlist, channel: channel! };
   }
 
   /** Plays it, then again with `act` in between, and says what the second start cost. */
-  const changeOnPlaylist = (act: () => void, watching = true) =>
+  const changeOnPlaylist = (act: (playlist: Provider) => void | Promise<void>, watching = true) =>
     both(async () => {
-      const channel = await signInToPlaylist();
+      const { playlist, channel } = await signInToPlaylist();
       account.playChannel(channel, "News", { watch: watching });
       await passes(5_000);
       expect(phase()).toBe("playing");
-      act();
+      await act(playlist);
       provider.asked = [];
 
       return costs(() => account.playChannel(channel, "News", { watch: watching }));
@@ -521,6 +539,18 @@ describe("a playlist's channel", () => {
       before: { asked: ["key-1"], ended: "playing", ms: LATER },
       now: { asked: ["key-1"], ended: "playing", ms: SOON },
     });
+  });
+
+  it("waits before it reads the playlist for an address", async () => {
+    const { before, now } = await changeOnPlaylist(async (playlist) => {
+      // The link refused once: none of its loaded addresses counts until it is read again.
+      revoked = true;
+      await expect(playlist.authenticate()).rejects.toThrow();
+      revoked = false;
+    });
+
+    expect(now).toEqual(before);
+    expect(now).toEqual({ asked: ["read", "key-1"], ended: "playing", ms: LATER });
   });
 
   it("reads the playlist again as its one more try, once the provider's second passed", async () => {
@@ -597,6 +627,20 @@ describe("the provider's second stays", () => {
     expect(now).toEqual({ ...two, ms: LATER });
   });
 
+  it("for a programme from catch-up", async () => {
+    const start = Date.now() - 3_600_000;
+
+    const { before, now } = await change(async () => {
+      account.playChannel(await channelOf("two"), "News", {
+        watch: true,
+        programme: { start, stop: start + 1_800_000, title: "Earlier" },
+      });
+    });
+
+    expect(now).toEqual(before);
+    expect(now).toMatchObject({ asked: ["two"], ms: LATER });
+  });
+
   it("for a TV, and after it a channel here goes out at once", async () => {
     provider.lag = 300;
 
@@ -624,8 +668,12 @@ describe("before the one more try", () => {
     expect(phase()).toBe("loading");
   }
 
-  it("Pause holds it, and Play goes on", async () => {
-    await refusedOnce();
+  it.each([20, 500])("Pause after %i ms holds it, and Play goes on", async (ms) => {
+    provider.lag = 300;
+    await app("now");
+    await playing();
+    await watch("two");
+    await passes(ms);
     owner.togglePause();
     await passes(10_000);
     expect(phase()).toBe("paused");

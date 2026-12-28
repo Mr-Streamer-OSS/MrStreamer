@@ -465,10 +465,11 @@ interface Epoch {
 const SETTLED_MS = 1000;
 
 /**
- * Logins whose channels wait the provider's second, since one that went out early failed: "always"
- * once that second is what let it play, or it got no answer at all; "unsure" while it may have
- * been the channel, or a provider that needs longer, until a stream that `follows` waited and
- * played. So a provider isn't refused more than once a run for going early, whatever it needs.
+ * Logins whose channels wait the provider's second again, since one that went out early failed:
+ * "always" once that second is what let it play, or it got no answer at all; "unsure" while it may
+ * have been the channel, or a provider that needs longer, until a stream that `follows` waited and
+ * played. A provider that needs the second so refuses one early start, and another only when the
+ * viewer left the first before its one more try.
  */
 const waits = new WeakMap<SignedInSource, "unsure" | "always">();
 

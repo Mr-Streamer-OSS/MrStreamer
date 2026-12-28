@@ -631,8 +631,13 @@ Each responsibility has one owner, a plain module with a store the screens read:
   A stream of the same subscription takes the connection first with a lease of this process
   (`onAdmission` in `playback.ts`): the transfer pauses, then is cancelled, and the stream waits for
   its request's actual end and a second of grace, or fails rather than ask for a second
-  connection; damaged download storage alone never holds it back. A paused stream keeps its lease
-  until Stop. Removing a download writes its intent on its record, fences its authorization, then
+  connection; damaged download storage alone never holds it back. A stream also waits a second
+  after the stream before it, except a live channel whose address is known, after a stream that was
+  open for at least a second: it starts at once. When that is refused, it is tried once more as that
+  second ends, a playlist's channel after reading the playlist again, and then goes on as any other
+  start. Its login's channels then wait the second again, until the app ends or one that waited
+  shows a second is enough (`waits` in `playback.ts`). Films, catch-up and a TV always wait. A paused
+  stream keeps its lease until Stop. Removing a download writes its intent on its record, fences its authorization, then
   drops the record; its folder goes once its task and every player reader of the copy actually
   closed (`playbackReaders`), and otherwise stays until they do or the next launch. A copy is
   complete only once the native side moved it into place at the whole size the server announced,
