@@ -30,7 +30,7 @@ import { dropTitles, pruneDetails } from "./details-cache.ts";
 import { DEMO_ID, demoEntry, demoProvider, type DemoEntry } from "./demo.ts";
 import { transfers } from "./download-task.ts";
 import type { Erased } from "./downloads.ts";
-import { appError, hostOf } from "./errors.ts";
+import { appError, hostOf, NOT_A_PLAYLIST } from "./errors.ts";
 import { guide } from "./guide.ts";
 import { guides } from "./guide-sources.ts";
 import {
@@ -1729,15 +1729,22 @@ async function eraseHistory(id: string): Promise<void> {
 /** The last channel chosen to watch while a channel played: another one changes the channel. */
 let chosen: string | null = null;
 
-/** How long a start reads its playlist again while its loaded address may still be good. */
+/** How long a start that went out early reads its playlist before it uses the loaded address. */
 const REREAD_MS = 10_000;
+
+/** Whether a playlist's host gave no answer, or one that passes: nothing about the playlist. */
+const unanswered = (cause: unknown) =>
+  cause instanceof AppFailure &&
+  (cause.error.kind === "provider-error" ||
+    (cause.error.kind === "unreachable" && cause.error.detail !== NOT_A_PLAYLIST));
 
 /**
  * A live channel's stream. A playlist's is its loaded list's while that address didn't fail; then
  * the playlist is read again, at most once in a `start`, however many streams it goes through. One
- * that failed only for going out early (`LiveStart`) is still used when that read has no other. The
- * channels it then has show in place of those before, so a channel that is for adults by now is
- * refused as any other. `next` are the streams the start would go on to after this one.
+ * that may have failed only for going out early has its one more try at the loaded address when
+ * that read got no answer; what it did answer stands. The channels it then has show in place of
+ * those before, so a channel that is for adults by now is refused as any other. `next` are the
+ * streams the start would go on to after this one.
  */
 async function liveStreamOf(
   subscriptionId: string,
@@ -1756,48 +1763,45 @@ async function liveStreamOf(
 
     if (listed) {
       start.list = "listed";
-      start.loaded = listed;
 
       return listed;
     }
   }
 
-  try {
-    if (start.list !== "read" && start.list !== "reread") {
-      start.list = start.list === "failed" ? "reread" : "read";
-      const limit = start.loaded ? [AbortSignal.timeout(REREAD_MS)] : [];
+  if (start.list !== "read" && start.list !== "reread") {
+    start.list = start.list === "failed" ? "reread" : "read";
+    const limit = start.early ? AbortSignal.timeout(REREAD_MS) : null;
 
-      try {
-        showChannels(
-          subscriptionId,
-          source,
-          await provider.liveCatalogue(AbortSignal.any([signal, ...limit])),
-        );
-      } catch (cause) {
-        // With no address left to go on with, the start ends saying why the playlist can't be read.
-        if (!next.some((each) => provider.currentLiveStream?.(each))) start.list = "read";
-        throw cause;
-      }
-    }
-
-    const stream = provider.currentLiveStream(id);
-
-    // Refused since the start read it, or no longer listed.
-    if (!stream)
-      throw (
-        provider.currentLiveRefusal?.() ??
-        new AppFailure({ kind: "channel-not-found", channelId: id })
+    try {
+      showChannels(
+        subscriptionId,
+        source,
+        await provider.liveCatalogue(limit ? AbortSignal.any([signal, limit]) : signal),
       );
+    } catch (cause) {
+      // With no address left to go on with, the start ends saying why the playlist can't be read.
+      if (!next.some((each) => provider.currentLiveStream?.(each))) start.list = "read";
+      const listed = limit && !signal.aborted ? provider.currentLiveStream(id) : undefined;
 
-    return stream;
-  } catch (cause) {
-    if (!start.loaded || signal.aborted) throw cause;
+      if (!listed || !(limit?.aborted || unanswered(cause))) throw cause;
 
-    // Out of time says nothing of the playlist: then the stream's own failure stands.
-    if (cause instanceof AppFailure) start.unread = cause.error;
+      // Out of time says nothing to end with: then the stream's own failure stands.
+      if (cause instanceof AppFailure) start.unread = cause.error;
 
-    return start.loaded;
+      return listed;
+    }
   }
+
+  const stream = provider.currentLiveStream(id);
+
+  // Refused since the start read it, or no longer listed.
+  if (!stream)
+    throw (
+      provider.currentLiveRefusal?.() ??
+      new AppFailure({ kind: "channel-not-found", channelId: id })
+    );
+
+  return stream;
 }
 
 /**

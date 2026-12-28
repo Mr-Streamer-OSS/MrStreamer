@@ -634,9 +634,11 @@ Each responsibility has one owner, a plain module with a store the screens read:
   connection; damaged download storage alone never holds it back. A stream also waits a second
   after the stream before it, except a live channel whose address is known, after a stream that was
   open for at least a second: it starts at once. When that is refused, it is tried once more as that
-  second ends, then goes on as any other start; one that got no answer at all for 5 seconds is tried
-  a second after it closed. A playlist's channel reads the playlist again for that try, for up to 10
-  seconds, and uses its loaded address when that gives no other. Its login's channels then wait the
+  second ends, then goes on as any other start; one the player couldn't prepare within 5 seconds,
+  its playlists and tracks read, is tried a second after it closed. A playlist's channel reads the
+  playlist again for that try, and uses its loaded address only when the playlist's host can't be
+  reached, has a server error or takes over 10 seconds: a playlist that refuses its link or has the
+  channel no more, or only for adults, ends the start. Its login's channels then wait the
   second again for as long as the app runs, unless that try was refused too: then until another
   channel waited and played on its first try (`waits` in `playback.ts`). Films, catch-up and a TV
   always wait. A paused stream keeps its lease until Stop. Removing a download writes its intent on its record, fences its authorization, then

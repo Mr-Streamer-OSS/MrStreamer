@@ -636,14 +636,20 @@ describe("a channel after another on a provider with one connection", () => {
 describe("a playlist's channel", () => {
   const LINK = "https://lists.example/tv.m3u?token=list-token-1";
   let key = "key-1";
-  /** What its host answers a read with from now on: the playlist, one without "two", or a status. */
-  let host: number | "hangs" | "without" = 200;
+
+  /**
+   * What its host answers a read with from now on: the playlist, a 503 or 403, nothing, a web page, or a playlist
+   * without the channel or with it for adults. "busy", it refuses while the connection counts.
+   */
+  let host:
+    "fine" | "broken" | "refuses" | "offline" | "hangs" | "without" | "adults" | "page" | "busy" =
+    "fine";
 
   /** Signs in with a playlist whose addresses carry `key` as it is when read; it holds "two". */
   async function signInToPlaylist() {
     const { playlistProvider } = await import("../src/playlist.ts");
     key = "key-1";
-    host = 200;
+    host = "fine";
     provider.dead = [];
 
     const playlist = playlistProvider(
@@ -653,15 +659,22 @@ describe("a playlist's channel", () => {
         fetch: async () => {
           provider.asked.push({ what: "read", refused: false });
 
+          const busy = holds || Date.now() < provider.busyUntil;
+
+          if (host === "offline") throw new TypeError("fetch failed");
+
           if (host === "hangs") return new Promise<Response>(() => {});
 
-          if (host === "without")
-            return new Response("#EXTM3U\n#EXTINF:-1,Other\nhttp://panel.example/other.m3u8\n");
+          if (host === "page") return new Response("<html>Sign in</html>");
 
-          if (host !== 200) return new Response(null, { status: host });
+          if (host === "broken" || host === "refuses" || (host === "busy" && busy))
+            return new Response(null, { status: host === "broken" ? 503 : 403 });
+
+          const group = host === "adults" ? "XXX Adults" : "News";
+          const name = host === "without" ? "Other" : "Two";
 
           return new Response(
-            `#EXTM3U\n#EXTINF:-1 group-title="News",Two\nhttp://panel.example/${key}.m3u8\n`,
+            `#EXTM3U\n#EXTINF:-1 group-title="${group}",${name}\nhttp://panel.example/${key}.m3u8\n`,
           );
         },
       },
@@ -701,9 +714,9 @@ describe("a playlist's channel", () => {
   it("waits before it reads the playlist for an address", async () => {
     const { before, now } = await changeOnPlaylist(async (playlist) => {
       // The link refused once: none of its loaded addresses counts until it is read again.
-      host = 403;
+      host = "refuses";
       await expect(playlist.authenticate()).rejects.toThrow();
-      host = 200;
+      host = "fine";
     });
 
     expect(now).toEqual(before);
@@ -717,14 +730,13 @@ describe("a playlist's channel", () => {
   });
 
   it.each([
-    ["can't be read", () => (host = 503), 0],
-    ["is refused", () => (host = 403), 0],
-    ["isn't answered", () => (host = "hangs"), 10_000],
-    ["has no such channel", () => (host = "without"), 0],
-  ] as const)("still plays its loaded address when that playlist %s", async (_, change_, more) => {
+    ["can't be read", "broken", 0],
+    ["can't be reached", "offline", 0],
+    ["isn't answered", "hangs", 10_000],
+  ] as const)("still plays its loaded address when that playlist %s", async (_, answer, more) => {
     const { before, now } = await changeOnPlaylist(() => {
       provider.lag = 300;
-      change_();
+      host = answer;
     });
 
     expect(before).toEqual({ asked: ["key-1"], ended: "playing", ms: LATER });
@@ -735,22 +747,47 @@ describe("a playlist's channel", () => {
     });
   });
 
-  it.each([503, 403])("ends as before when neither gives a stream (HTTP %i)", async (status) => {
+  it.each([
+    ["refuses the link", "refuses", "Your provider refused this playlist link."],
+    ["no longer lists it", "without", "This channel is no longer in the provider's list."],
+    ["lists it for adults", "adults", "This channel is no longer in the provider's list."],
+    ["is a web page", "page", "not with a playlist"],
+  ] as const)("doesn't play it once the playlist %s", async (_, answer, why) => {
+    const { now } = await changeOnPlaylist(() => {
+      provider.lag = 300;
+      host = answer;
+    });
+
+    expect(now).toMatchObject({ asked: ["key-1 refused", "read"], ended: "failed" });
+    expect(owner.playbackState.get().phase).toMatchObject({ error: expect.stringContaining(why) });
+  });
+
+  it("isn't read before the provider had its whole second", async () => {
+    const { now } = await changeOnPlaylist(() => {
+      // Busy, it refuses its playlist too, and a refused link would end the start.
+      Object.assign(provider, { lag: 1_000 });
+      host = "busy";
+    });
+
+    expect(now).toEqual({ asked: ["key-1 refused", "read", "key-1"], ended: "playing", ms: LATER });
+  });
+
+  it.each([
+    ["broken", ["key-1 refused", "read", "key-1 refused"]],
+    ["refuses", ["key-1 refused", "read"]],
+  ] as const)("ends with the same words when its playlist's host %s", async (answer, asked) => {
     const errors: unknown[] = [];
 
     const { before, now } = await changeOnPlaylist(() => {
       provider.dead = ["key-1"];
-      host = status;
+      host = answer;
       onTestFinished(
         owner.playbackState.subscribe(() => errors.push(owner.playbackState.get().phase)),
       );
     });
 
     expect(before).toMatchObject({ asked: ["key-1 refused", "read"], ended: "failed" });
-    expect(now).toMatchObject({
-      asked: ["key-1 refused", "read", "key-1 refused"],
-      ended: "failed",
-    });
+    expect(now).toMatchObject({ asked, ended: "failed" });
     const said = errors.filter((each) => JSON.stringify(each).includes('"error"'));
     expect(new Set(said.map((each) => JSON.stringify(each))).size).toBe(1);
   });

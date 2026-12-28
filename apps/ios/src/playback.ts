@@ -6,7 +6,6 @@ import type { Quality } from "@mrstreamer/contracts/library";
 import { DEFAULT_NEXT_EPISODE_DELAY } from "@mrstreamer/contracts/preferences";
 import { languageCode } from "@mrstreamer/core/ondemand/tracks";
 import { STALL_TIMEOUT_MS, START_TIMEOUT_MS, type Speed } from "@mrstreamer/core/playback";
-import type { LiveStream } from "@mrstreamer/core/provider";
 import {
   createVideoPlayer,
   type ObservedItemIdentity,
@@ -212,12 +211,12 @@ const lengthOf = (item: Playing, known: number | null): number =>
 export interface LiveStart {
   /** How far it used its playlist's loaded list. */
   list: ListUse;
+  /** How its attempt that went out early failed, which its one more try follows. */
+  early: "refused" | "unanswered" | null;
   /**
-   * The loaded address it tried, while that may have failed only for going out early: its one
-   * more try goes there when the playlist, read again for it, has no other.
+   * Why its playlist gave no answer for that try, which then went to the loaded address: how the
+   * start ends when that fails again.
    */
-  loaded: LiveStream | null;
-  /** Why the playlist had none: how the start ends when its loaded address fails again. */
   unread: AppError | null;
 }
 
@@ -458,17 +457,14 @@ interface Epoch {
   playedMs: number;
   /** How far this start used its playlist's loaded list. */
   list: ListUse;
-  /** Its loaded address, for the one more try of a start that went out early (`LiveStart`). */
-  loaded: LiveStream | null;
-  unread: AppError | null;
+  early: LiveStart["early"];
+  unread: LiveStart["unread"];
   /**
    * How long its next attempt waits after the stream before it (`Admission`): null for the
    * provider's whole second, 0 not at all. Once an attempt went out early, when that second ends,
    * until it plays or fails, and through the one more try a refusal gives it.
    */
   until: number | null;
-  /** How the attempt that went out early failed, which its one more try follows. */
-  early: "refused" | "unanswered" | null;
   /**
    * Whether it began as a stream of its subscription ended that was open `SETTLED_MS`. Only then
    * does it go out early, so changing channels fast asks the provider hardly more than waiting.
@@ -479,8 +475,10 @@ interface Epoch {
 const SETTLED_MS = 1000;
 
 /**
- * How long a stream that went out early may get no answer at all, not even its playlist, before
- * its one more try. Any answer leaves it the ordinary time to start (`START_TIMEOUT_MS`).
+ * How long a stream that went out early may take to become an item before its one more try. That
+ * is the player's whole preparation, its playlists and tracks, so on a slow line the provider may
+ * have answered by then: the next try has the ordinary time (`START_TIMEOUT_MS`), as this one has
+ * from its item on.
  */
 const ANSWER_TIMEOUT_MS = 5000;
 
@@ -989,7 +987,6 @@ function fail(cause: PlaybackFailure): void {
     waits.set(signedIn, "unsure");
 
   epoch.until = null;
-  epoch.loaded = null;
   epoch.unread = null;
 
   if (choice.item.live && attended() && streamed)
@@ -1084,9 +1081,6 @@ function firstPlayed(epoch: Epoch) {
   const { signedIn } = epoch;
   epoch.until = null;
   epoch.unread = null;
-
-  if (epoch.early !== null) return;
-  epoch.loaded = null;
 
   if (signedIn && epoch.follows && epoch.last === null && waits.get(signedIn) === "unsure")
     waits.delete(signedIn);
@@ -1196,8 +1190,7 @@ function reconsiderWatchdog(mediaTime?: number): void {
     watchdog.lastMedia = mediaTime;
   }
 
-  // One that went out early is timed for its one more try, which no viewer has to wait for. The
-  // item comes with the provider's first answer.
+  // One that went out early is timed for its one more try, which no viewer has to wait for.
   const early = epoch.until !== null;
   const unanswered = early && resource.itemId === null;
 
@@ -1887,10 +1880,9 @@ async function start(choice: Choice, options: PlayOptions) {
     playingSince: null,
     playedMs: 0,
     list: rereads ? "failed" : "unused",
-    loaded: null,
+    early: null,
     unread: null,
     until: early ? 0 : null,
-    early: null,
     follows,
   };
 
