@@ -166,8 +166,10 @@ function createRuntime() {
         await native.cacheArtwork(id, poster);
         saved = true;
       } catch {
-        /* Artwork is optional. */
-        failed.add(poster);
+        // Artwork is optional. Native refuses it too once its copy was removed, by a command that
+        // may not be read yet, and that says nothing about the address.
+        if (!removing.has(id) && model.state.get().rows.some((row) => row.id === id))
+          failed.add(poster);
       }
     }
 

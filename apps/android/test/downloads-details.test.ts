@@ -179,6 +179,8 @@ beforeEach(() => {
   });
 
   native.artwork.mockReset().mockImplementation(async (id, address) => {
+    // Fetched all the same, a picture has nowhere to go once its copy was removed.
+    if (!native.rows.some((row) => row.id === id)) throw new Error("artwork");
     native.rows = native.rows.map((row) =>
       row.id === id ? { ...row, artwork: `file:${address}` } : row,
     );
@@ -498,14 +500,17 @@ it("saves every added episode's poster after a bulk download, then shows them wi
   expect(native.snapshot).toHaveBeenCalledTimes(2);
 });
 
-/** A finished bulk download of the series with a poster each, whose first fetch waits for `fetched`. */
-async function addedWithPosters() {
+/**
+ * A finished bulk download of the series, each episode with its own poster or all with `shared`,
+ * whose first fetch waits for `fetched`.
+ */
+async function addedWithPosters(shared?: string) {
   const page = await details([]);
   const { files, owner } = page;
   const controller = owner.series();
 
   const plan = await controller.plan(
-    files.map((file) => ({ ...file, poster: `poster of ${file.mediaId}` })),
+    files.map((file) => ({ ...file, poster: shared ?? `poster of ${file.mediaId}` })),
   );
 
   const save = native.artwork.getMockImplementation()!;
@@ -529,6 +534,44 @@ it("fetches no poster for a copy removed before its turn", async () => {
   fetched.resolve();
   await until(() => expect(owner.state.get().rows.every((row) => row.artwork)).toBe(true));
   expect(fetchedFor()).toEqual(["first", "special"]);
+});
+
+it("still fetches the series' poster for the others when a copy goes during its own fetch", async () => {
+  const { fetched, owner } = await addedWithPosters("poster");
+  native.rows = native.rows.filter((row) => row.mediaId !== "first");
+  await poll();
+  fetched.resolve();
+  await until(() => expect(owner.state.get().rows.every((row) => row.artwork)).toBe(true));
+  expect(owner.state.get().rows).toHaveLength(2);
+  expect(fetchedFor()).toEqual(["first", "second", "special"]);
+});
+
+it("does so too when its cancellation is saved but not read yet", async () => {
+  const { fetched, owner } = await addedWithPosters("poster");
+  native.command.mockImplementationOnce(async (id) => {
+    native.rows = native.rows.filter((row) => row.id !== id);
+  });
+  const read = native.snapshot.getMockImplementation()!;
+  const reading = Promise.withResolvers<void>();
+  native.snapshot.mockImplementationOnce(async () => {
+    await reading.promise;
+
+    return read();
+  });
+  const cancelled = owner.command(owner.state.get().rows[0]!, "cancel");
+
+  try {
+    await until(() => expect(native.rows).toHaveLength(2));
+    fetched.resolve();
+    await until(() => expect(fetchedFor()).toEqual(["first", "second", "special"]));
+  } finally {
+    reading.resolve();
+    await act(() => cancelled);
+  }
+
+  await until(() =>
+    expect(owner.state.get().rows.map((row) => !!row.artwork)).toEqual([true, true]),
+  );
 });
 
 it("keeps the picture of a replaced copy instead of fetching it again", async () => {

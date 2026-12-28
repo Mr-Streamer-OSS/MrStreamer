@@ -157,28 +157,32 @@ it.each([false, true])(
       return "added";
     });
     const owner = downloads();
-    const stop = owner.start();
     const controller = owner.series();
-    const plan = await controller.plan(files);
-    const result = await controller.start(plan, false, () => null);
-    expect(result).toMatchObject({
-      added: cancel ? 1 : 3,
-      failed: [],
-      stopped: cancel ? "cancelled" : null,
-    });
+    const stop = owner.start();
 
-    if (!cancel) expect(mocks.notification).toHaveBeenCalledExactlyOnceWith("notifications");
-    expect(mocks.cacheArtwork).toHaveBeenCalledTimes(1);
-    mocks.cacheArtwork.mockResolvedValue(undefined);
-    releaseArtwork();
-    await vi.waitFor(() => expect(mocks.cacheArtwork).toHaveBeenCalledTimes(cancel ? 1 : 3));
-    expect(mocks.cacheArtwork).toHaveBeenCalledWith(
-      files[0]!.key,
-      "https://fixture.invalid/poster",
-    );
-    stop();
-    mocks.rows = [];
-    mocks.playerState.intent.kind = "file";
+    try {
+      const plan = await controller.plan(files);
+      const result = await controller.start(plan, false, () => null);
+      expect(result).toMatchObject({
+        added: cancel ? 1 : 3,
+        failed: [],
+        stopped: cancel ? "cancelled" : null,
+      });
+
+      if (!cancel) expect(mocks.notification).toHaveBeenCalledExactlyOnceWith("notifications");
+      expect(mocks.cacheArtwork).toHaveBeenCalledTimes(1);
+      mocks.cacheArtwork.mockResolvedValue(undefined);
+      releaseArtwork();
+      await vi.waitFor(() => expect(mocks.cacheArtwork).toHaveBeenCalledTimes(cancel ? 1 : 3));
+      expect(mocks.cacheArtwork).toHaveBeenCalledWith(
+        files[0]!.key,
+        "https://fixture.invalid/poster",
+      );
+    } finally {
+      stop();
+      mocks.rows = [];
+      mocks.playerState.intent.kind = "file";
+    }
   },
 );
 
