@@ -157,6 +157,7 @@ it.each([false, true])(
       return "added";
     });
     const owner = downloads();
+    const stop = owner.start();
     const controller = owner.series();
     const plan = await controller.plan(files);
     const result = await controller.start(plan, false, () => null);
@@ -175,6 +176,7 @@ it.each([false, true])(
       files[0]!.key,
       "https://fixture.invalid/poster",
     );
+    stop();
     mocks.rows = [];
     mocks.playerState.intent.kind = "file";
   },

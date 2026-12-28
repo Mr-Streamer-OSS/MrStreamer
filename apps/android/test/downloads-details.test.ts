@@ -163,7 +163,16 @@ beforeEach(() => {
     const status = copyStatus(native.rows[at]);
 
     if (status !== expected || status === "held") return "skipped";
-    const queued = copy(file.mediaId, { ...file, order: [...file.order], state: "queued" });
+    const { artwork } = native.rows[at] ?? {};
+
+    // A replacement keeps the picture its copy had.
+    const queued = copy(file.mediaId, {
+      ...file,
+      ...(artwork && { artwork }),
+      order: [...file.order],
+      state: "queued",
+    });
+
     native.rows = at < 0 ? [...native.rows, queued] : native.rows.with(at, queued);
 
     return status === "none" ? "added" : status === "failed" ? "retried" : "replaced";
@@ -487,4 +496,125 @@ it("saves every added episode's poster after a bulk download, then shows them wi
   await until(() => expect(saved()).toBe(69));
   expect(native.artwork.mock.calls).toEqual(many.map((file) => [file.mediaId, file.poster]));
   expect(native.snapshot).toHaveBeenCalledTimes(2);
+});
+
+/** A finished bulk download of the series with a poster each, whose first fetch waits for `fetched`. */
+async function addedWithPosters() {
+  const page = await details([]);
+  const { files, owner } = page;
+  const controller = owner.series();
+
+  const plan = await controller.plan(
+    files.map((file) => ({ ...file, poster: `poster of ${file.mediaId}` })),
+  );
+
+  const save = native.artwork.getMockImplementation()!;
+  const fetched = Promise.withResolvers<void>();
+  native.artwork.mockImplementationOnce(async (...args) => {
+    await fetched.promise;
+    await save(...args);
+  });
+  await act(() => controller.start(plan, false, () => null));
+  await until(() => expect(native.artwork).toHaveBeenCalledOnce());
+
+  return { ...page, fetched };
+}
+
+const fetchedFor = () => native.artwork.mock.calls.map(([id]) => id);
+
+it("fetches no poster for a copy removed before its turn", async () => {
+  const { fetched, owner } = await addedWithPosters();
+  native.rows = native.rows.filter((row) => row.mediaId !== "second");
+  await poll();
+  fetched.resolve();
+  await until(() => expect(owner.state.get().rows.every((row) => row.artwork)).toBe(true));
+  expect(fetchedFor()).toEqual(["first", "special"]);
+});
+
+it("keeps the picture of a replaced copy instead of fetching it again", async () => {
+  const { owner, tap } = await details([
+    { ...missing(["first"]), poster: "poster", artwork: "file:poster" },
+  ]);
+
+  await tap("Replace");
+  await until(() => expect(owner.state.get().rows[0]).toMatchObject({ state: "queued" }));
+  await settle();
+  expect(owner.state.get().rows[0]!.artwork).toBe("file:poster");
+  expect(native.artwork).not.toHaveBeenCalled();
+});
+
+it("asks once for a series poster that can't be fetched, and reads nothing for it", async () => {
+  const { files, owner } = await details([]);
+  const controller = owner.series();
+  const plan = await controller.plan(files.map((file) => ({ ...file, poster: "dead" })));
+  native.artwork.mockReset().mockRejectedValue(new Error("artwork"));
+  native.snapshot.mockClear();
+  await act(() => controller.start(plan, false, () => null));
+  await settle();
+  expect(native.artwork).toHaveBeenCalledOnce();
+  expect(native.snapshot).toHaveBeenCalledOnce();
+});
+
+it("shows fetched posters with a later poll when the read for them failed", async () => {
+  const { fetched, owner } = await addedWithPosters();
+  // Nothing is queued or downloading any more, so only the posters are left to show.
+  native.rows = native.rows.map((row) => ({ ...row, state: "complete" }));
+  await poll();
+  native.snapshot.mockRejectedValueOnce(new Error("read"));
+  fetched.resolve();
+  await until(() => expect(owner.state.get().error).toBe("read"));
+  expect(owner.state.get().rows.some((row) => row.artwork)).toBe(false);
+  await poll();
+  expect(owner.state.get().rows.every((row) => row.artwork)).toBe(true);
+});
+
+it("fetches posters after whichever read first shows their copies", async () => {
+  const { files, owner } = await details([]);
+  const controller = owner.series();
+  const plan = await controller.plan(files.map((file) => ({ ...file, poster: "poster" })));
+  native.snapshot.mockRejectedValueOnce(new Error("read"));
+  await act(() => controller.start(plan, false, () => null));
+  expect(native.artwork).not.toHaveBeenCalled();
+  // Downloads' own Try again, with nothing under way for a poll to follow.
+  native.rows = native.rows.map((row) => ({ ...row, state: "paused" }));
+  await act(() => owner.retry());
+  await until(() => expect(owner.state.get().rows.every((row) => row.artwork)).toBe(true));
+  expect(fetchedFor()).toEqual(["first", "second", "special"]);
+});
+
+it("fetches the poster of a copy a poll showed before native said it was added", async () => {
+  const { files, owner, shown } = await details([]);
+  const controller = owner.series();
+  const plan = await controller.plan([{ ...files[0]!, poster: "poster" }]);
+  const admit = native.admit.getMockImplementation()!;
+  const answer = Promise.withResolvers<void>();
+  native.admit.mockImplementationOnce(async (...args) => {
+    const outcome = await admit(...args);
+    await answer.promise;
+
+    return outcome;
+  });
+  const run = controller.start(plan, false, () => null);
+  await until(() => expect(native.rows).toHaveLength(1));
+  await poll();
+  expect(shown.textContent).toContain("Queued");
+  answer.resolve();
+  await act(() => run);
+  await until(() => expect(owner.state.get().rows[0]!.artwork).toBeDefined());
+});
+
+it("stops fetching posters once nothing uses Downloads, and goes on when something does", async () => {
+  const { fetched, owner } = await addedWithPosters();
+  act(() => stop?.());
+  native.snapshot.mockClear();
+  fetched.resolve();
+  await settle();
+  await settle();
+  expect(fetchedFor()).toEqual(["first"]);
+  expect(native.snapshot).not.toHaveBeenCalled();
+  act(() => {
+    stop = owner.start();
+  });
+  await until(() => expect(owner.state.get().rows.every((row) => row.artwork)).toBe(true));
+  expect(fetchedFor()).toEqual(["first", "second", "special"]);
 });

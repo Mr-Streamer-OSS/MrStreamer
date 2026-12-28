@@ -136,32 +136,55 @@ function createRuntime() {
 
   /** Optional posters never delay a durable result; one worker bounds network concurrency. */
   async function cacheArtwork() {
-    if (cachingArtwork || admitted.size === 0 || model.stale()) return;
+    if (leases === 0 || cachingArtwork || admitted.size === 0 || model.stale()) return;
 
     const posters = model.state
       .get()
-      .rows.flatMap(({ id, key, poster }) => (poster && admitted.has(key) ? [{ id, poster }] : []));
+      .rows.flatMap(({ id, key, poster }) =>
+        poster && admitted.has(key) ? [{ id, key, poster }] : [],
+      );
 
     admitted.clear();
-
-    if (posters.length === 0) return;
     cachingArtwork = true;
+    // A series' episodes share one address, which can take 20 seconds to fail.
+    const failed = new Set<string>();
+    let saved = false;
 
-    for (const { id, poster } of posters) {
+    for (const { id, key, poster } of posters) {
+      // Nothing uses Downloads any more, so the rest wait until something does.
+      if (leases === 0) {
+        admitted.add(key);
+        continue;
+      }
+
+      // The copy can be gone by now, and a replaced one kept its picture.
+      const wanted = model.state.get().rows.some((row) => row.id === id && !row.artwork);
+
+      if (!wanted || failed.has(poster)) continue;
+
       try {
         await native.cacheArtwork(id, poster);
+        saved = true;
       } catch {
         /* Artwork is optional. */
+        failed.add(poster);
       }
     }
 
     cachingArtwork = false;
-    await refresh();
+
+    if (saved) model.changed();
+
+    if (leases > 0 && (saved || admitted.size > 0)) await refresh();
   }
 
+  // Every read counts, also one another screen or a retry asked for.
+  model.state.subscribe(() => void cacheArtwork());
+
   /** Reads the ledger, then saves the posters of what was added since. */
-  async function refresh() {
-    await model.refresh();
+  async function refresh(restore = false) {
+    await model.refresh(restore);
+    // The state stays the same when an earlier read already had what was added.
     void cacheArtwork();
   }
 
@@ -581,8 +604,7 @@ function createRuntime() {
           void refresh();
       }, 1500);
 
-      void model
-        .refresh(!restored)
+      void refresh(!restored)
         .then(async () => {
           if (!restored) {
             held.clear();
