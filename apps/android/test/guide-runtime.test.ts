@@ -24,6 +24,7 @@ vi.mock("../src/bootstrap/sources.ts", () => ({
       subscribe: () => () => {},
     },
     part: () => undefined,
+    asked: () => 0,
   },
 }));
 
@@ -48,6 +49,7 @@ vi.mock("../src/guide/guide.ts", () => ({
   guide: {
     restore: async () => {},
     attach: async () => {},
+    status: () => ({ availability: "unknown", error: null }),
     setPart: fixture.setPart,
     foreground: () => {},
     background: () => {},

@@ -22,9 +22,17 @@ const phone = vi.hoisted(() => ({
   begin: (_id: string) => {},
   /** Told each time a saved list is read whole. */
   read: () => {},
+  /** Tells the app it went to the background, or came back. */
+  turn: (_state: "background" | "active") => {},
 }));
 
-vi.mock("react-native", () => ({ AppState: { addEventListener: () => {} } }));
+vi.mock("react-native", () => ({
+  AppState: {
+    addEventListener: (_name: string, listener: typeof phone.turn) => {
+      phone.turn = listener;
+    },
+  },
+}));
 
 vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
 
@@ -80,6 +88,9 @@ let files: Map<string, string>;
 /** The channel list the phone saved, which each launch finds. */
 let kept: Part.Listed | null;
 
+/** What reading that list for its rows waits for. */
+let savedShows: Promise<void>;
+
 /** What was asked of the panel's channel list and of the playlist link, in order. */
 let asked: string[];
 
@@ -101,6 +112,7 @@ beforeEach(() => {
   sealed = new Map();
   files = new Map();
   kept = null;
+  savedShows = Promise.resolve();
   asked = [];
   answer = async () => null;
   busy = () => false;
@@ -127,7 +139,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  playlist.nameGuide(false);
+});
 
 /** Starts the app again with what the phone keeps. */
 async function launch() {
@@ -148,6 +163,8 @@ async function launch() {
     saved: {
       ...nothingSaved,
       read: async (_mark, begin) => {
+        await savedShows;
+
         if (kept) begin(kept.categories)(kept);
 
         return kept && 1;
@@ -169,12 +186,15 @@ async function launch() {
   });
 
   Object.assign(phone, { sources, credentials, native });
-  const { guide } = await import("../src/guide/guide.ts");
+  const { guide, origins } = await import("../src/guide/guide.ts");
   const runtime = await import("../src/guide/runtime.ts");
 
   return {
     sources,
     guide,
+    origins,
+    native,
+    attached: vi.spyOn(guide, "attach"),
     startGuide: runtime.startGuide,
     catalogueFailures: runtime.catalogueFailures,
     /** Try again, as the guide's screens offer it. */
@@ -618,3 +638,262 @@ it.each(["removed", "read again", "given another login"])(
     expectGuideOf(app);
   },
 );
+
+/** Holds the phone's guide downloads: each waits for `end`, unless the app cancels it first. */
+function holdDownloads({ native }: App) {
+  type Answer = Awaited<ReturnType<typeof native.prepare>>;
+
+  const under = new Map<string, (answer: Answer) => void>();
+  let begun = 0;
+  let cancelled = 0;
+
+  vi.spyOn(native, "prepare").mockImplementation((_lease, job) => {
+    begun++;
+
+    return new Promise<Answer>((resolve) => under.set(job, resolve));
+  });
+
+  vi.spyOn(native, "cancel").mockImplementation(async (job) => {
+    const end = under.get(job);
+
+    if (!end) return;
+    under.delete(job);
+    cancelled++;
+    end({ kind: "cancelled" });
+  });
+
+  return {
+    /** How many began and how many of those were cancelled, once one is under way. */
+    async counts() {
+      await expect.poll(() => under.size).toBe(1);
+
+      return { begun, cancelled };
+    },
+    end(answer: Answer) {
+      for (const [job, resolve] of under) {
+        under.delete(job);
+        resolve(answer);
+      }
+    },
+  };
+}
+
+/** A launch that opens the guide while nothing is listed yet, its lists and downloads held. */
+async function openLoading(login = account()) {
+  const app = await coldStart([login]);
+  const held = holdDownloads(app);
+  playlist.nameGuide(true);
+  kept = saved(1);
+  let show = () => {};
+
+  savedShows = new Promise((resolve) => {
+    show = resolve;
+  });
+
+  busy = () => true;
+  await app.sources.restore();
+  const { id } = listed(app)[0]!;
+  let states = 0;
+
+  /** Resolves once the guide has followed `count` more states of the channels. */
+  const followed = (count = 1) => {
+    states += count;
+
+    return expect
+      .poll(() => app.attached.mock.settledResults.filter((r) => r.type === "fulfilled").length)
+      .toBe(states);
+  };
+
+  return {
+    ...app,
+    held,
+    id,
+    followed,
+    status: () => app.guide.status(id),
+    async showSaved() {
+      show();
+      await expect.poll(() => shownRows(listed(app)[0]!.channels)?.length).toBe(1);
+      await followed();
+    },
+    /** Lets the provider's list through, and holds the next. */
+    async showProviders() {
+      busy = () => false;
+      waiting.splice(0).forEach(runIdle);
+      await shown(app);
+      busy = () => true;
+      await followed();
+    },
+    async failDownload() {
+      held.end({ kind: "failed", error: "network" });
+      await expect.poll(() => app.guide.status(id)).toMatchObject(FAILED);
+    },
+  };
+}
+
+const FAILED = { activity: "idle", error: "network" };
+
+it.each([
+  ["subscription", account],
+  ["playlist", link],
+])("downloads a %s's guide once, however often its list changes meanwhile", async (_, login) => {
+  const app = await openLoading(login());
+  const once = { begun: 1, cancelled: 0 };
+  await app.startGuide();
+  await app.followed();
+  const start = await app.held.counts();
+  await app.showSaved();
+  const savedRows = await app.held.counts();
+  await app.showProviders();
+  const providerRows = await app.held.counts();
+  app.sources.retry(app.id);
+  await app.followed();
+  await app.showProviders();
+  const reload = await app.held.counts();
+
+  expect({ start, savedRows, providerRows, reload }).toEqual({
+    start: once,
+    savedRows: once,
+    providerRows: once,
+    reload: once,
+  });
+
+  // Nor again once it is in.
+  app.held.end({ kind: "ok", value: { kind: "candidate", id: "one" } });
+  await expect.poll(app.status).toMatchObject({ activity: "idle", availability: "available" });
+  app.sources.retry(app.id);
+  await app.followed();
+  await app.showProviders();
+  expect(app.status()).toMatchObject({ activity: "idle", availability: "available" });
+});
+
+it.each([
+  ["the viewer loads the channels again", (app: App, id: string) => app.sources.retry(id)],
+  ["the viewer signs in again", (app: App) => app.sources.connect(account())],
+])("downloads a failed guide again, once, when %s", async (_, ask) => {
+  const app = await openLoading();
+  await app.startGuide();
+  await app.followed();
+  await app.held.counts();
+  await app.failDownload();
+
+  // Not for what a launch shows by itself.
+  await app.showSaved();
+  expect(app.status()).toMatchObject(FAILED);
+  await app.showProviders();
+  expect(app.status()).toMatchObject(FAILED);
+
+  await ask(app, app.id);
+  await app.followed();
+  expect(await app.held.counts()).toEqual({ begun: 2, cancelled: 0 });
+  await app.failDownload();
+  await app.showProviders();
+  expect(app.status()).toMatchObject(FAILED);
+});
+
+it("downloads the guide again when the one under way as the viewer asked then fails", async () => {
+  const app = await openLoading();
+  await app.startGuide();
+  await app.followed();
+  app.sources.retry(app.id);
+  await app.followed();
+  expect(await app.held.counts()).toEqual({ begun: 1, cancelled: 0 });
+  await app.failDownload();
+  await app.showProviders();
+  expect(await app.held.counts()).toEqual({ begun: 2, cancelled: 0 });
+});
+
+it("asks again on Reload channels for the guide a provider said it has none of", async () => {
+  const app = await openLoading(link());
+  playlist.nameGuide(false);
+  await app.startGuide();
+  await app.followed();
+  await expect.poll(app.status).toMatchObject({ activity: "idle", availability: "none" });
+  await app.showProviders();
+  expect(app.status()).toMatchObject({ activity: "idle", availability: "none" });
+  playlist.nameGuide(true);
+  app.sources.retry(app.id);
+  await app.followed();
+  expect(await app.held.counts()).toEqual({ begun: 1, cancelled: 0 });
+});
+
+it.each([
+  ["Try again in the guide", (app: App) => app.retry()],
+  [
+    "a return to the app",
+    () => {
+      phone.turn("background");
+      phone.turn("active");
+    },
+  ],
+])("downloads a failed guide again with its failed channels on %s", async (_, ask) => {
+  const app = await coldStart();
+  const held = holdDownloads(app);
+
+  answer = async () => {
+    throw new TypeError("Network request failed");
+  };
+
+  await app.sources.restore();
+  await expect.poll(() => kinds(app)).toEqual(["failed"]);
+  await app.startGuide();
+  await held.counts();
+  held.end({ kind: "failed", error: "network" });
+  await expect.poll(() => app.guide.status(listed(app)[0]!.id)).toMatchObject(FAILED);
+  await expect.poll(() => app.catalogueFailures.get().size).toBe(1);
+  answer = async () => null;
+  ask(app);
+  expect(await held.counts()).toEqual({ begun: 2, cancelled: 0 });
+  await guideKnows(app);
+});
+
+it.each([
+  ["subscription", account],
+  ["playlist", link],
+])("drops a %s's guide download for the one of another login", async (_, login) => {
+  const app = await openLoading(login());
+  await app.startGuide();
+  await app.followed();
+  await app.held.counts();
+  const before = app.origins.get(app.id);
+  // The same provider under another address.
+  const other = { ...login(), server: login().server.replace("127.0.0.1", "localhost") };
+  expect(await app.sources.connect(other, undefined, app.id)).toMatchObject({ id: app.id });
+  await app.followed();
+
+  expect(app.origins.get(app.id)).not.toBe(before);
+  expect(await app.held.counts()).toEqual({ begun: 2, cancelled: 1 });
+});
+
+it("forgets a removed subscription's login, and downloads for the same one added again", async () => {
+  const app = await openLoading();
+  await app.startGuide();
+  await app.followed();
+  await app.held.counts();
+  await app.sources.remove(app.id);
+  expect(app.origins.has(app.id)).toBe(false);
+  expect(await app.sources.connect(account())).toMatchObject({ id: app.id });
+  await app.followed();
+  expect(await app.held.counts()).toEqual({ begun: 2, cancelled: 1 });
+});
+
+it("downloads by itself once a login it couldn't read can be read", async () => {
+  const app = await openLoading();
+  const login = sealed.get(app.id)!;
+  sealed.delete(app.id);
+  await app.startGuide();
+  await app.followed();
+  expect(app.status()).toMatchObject({ activity: "idle", error: "login" });
+  sealed.set(app.id, login);
+  await app.showSaved();
+  expect(await app.held.counts()).toEqual({ begun: 1, cancelled: 0 });
+});
+
+it("opens a guide the phone couldn't open as soon as the channels change", async () => {
+  const app = await openLoading();
+  vi.spyOn(app.native, "attach").mockRejectedValueOnce(new Error("disk"));
+  await app.startGuide();
+  await app.followed();
+  expect(app.status()).toMatchObject({ activity: "idle", error: "unavailable" });
+  await app.showSaved();
+  expect(await app.held.counts()).toEqual({ begun: 1, cancelled: 0 });
+});

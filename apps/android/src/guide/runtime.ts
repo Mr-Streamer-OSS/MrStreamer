@@ -10,7 +10,7 @@ import { nextProviderRedirect, providerFetch, type GuideRequest } from "@mrstrea
 import { m3uReader } from "@mrstreamer/core/playlist/m3u";
 import { playlistReader } from "../connect/playlist.ts";
 import type { CatalogueReader } from "../connect/sources.ts";
-import { guide, origins } from "./guide.ts";
+import { guide, origins, type GuideOrigin } from "./guide.ts";
 import { GuideFault } from "@mrstreamer/mobile/guide/native";
 import { guides } from "./guide-sources.ts";
 import { listedSteps, partSteps } from "./part.ts";
@@ -95,8 +95,17 @@ export function startGuide(): Promise<void> {
     const pending = new Map<string, AbortController>();
     const managed = new Set(initial);
     const observed = new Map<string, unknown>();
-    /** The login each subscription's channels were read with. */
-    const logins = new Map<string, string>();
+    /** What each subscription's origin was made for: its login, and what the viewer had asked. */
+    const made = new Map<string, { readonly login: string; readonly asks: number }>();
+    /** How often the viewer pressed the guide's own Try again or came back to the app. */
+    let again = 0;
+
+    /** Whether a guide's last download failed, or its provider has none. */
+    const unanswered = (id: string) => {
+      const { availability, error } = guide.status(id);
+
+      return error !== null || availability === "none";
+    };
 
     const sync = () => {
       const snapshot = sources.state.get();
@@ -110,7 +119,7 @@ export function startGuide(): Promise<void> {
           pending.delete(id);
           managed.delete(id);
           observed.delete(id);
-          logins.delete(id);
+          made.delete(id);
           origins.delete(id);
           void guide.forget(id);
           void guides.erase(id).catch(() => {
@@ -134,11 +143,17 @@ export function startGuide(): Promise<void> {
           if (!authority) throw new GuideFault("login");
 
           const login = JSON.stringify(authority);
+          const asks = sources.asked(source.id) + again;
+          const before = made.get(source.id);
 
-          if (logins.has(source.id) && logins.get(source.id) !== login) guide.clearPart(source.id);
-          logins.set(source.id, login);
+          if (before && before.login !== login) guide.clearPart(source.id);
+
+          // One login keeps its origin, and so the download under way, whatever its channel list
+          // does. Only a viewer who asks again after it came to nothing gets another at once.
+          const renew = before?.login !== login || (before.asks !== asks && unanswered(source.id));
 
           let reader: CatalogueReader;
+          let origin: Omit<GuideOrigin, "revision">;
 
           if (authority.kind === "xtream") {
             const provider = xtreamProvider(authority, {
@@ -148,22 +163,23 @@ export function startGuide(): Promise<void> {
             });
 
             reader = provider;
-            origins.set(source.id, {
-              revision: ++revision,
-              login: [authority.username, authority.password],
-              provider,
-            });
+            origin = { login: [authority.username, authority.password], provider };
           } else {
             const { link } = authority;
             reader = playlistReader(link, { fetch: safeFetch, userAgent: USER_AGENT });
-            origins.set(source.id, {
-              revision: ++revision,
+            origin = {
               login: [...playlistSecrets(link), link],
               uncertain: playlistUncertain(link),
               provider: { liveGuideRequest: (signal) => playlistGuide(link, signal) },
-            });
+            };
           }
 
+          if (renew) {
+            origins.set(source.id, { ...origin, revision: ++revision });
+            made.set(source.id, { login, asks });
+          }
+
+          // With the same origin too: this tries again when attaching it failed before.
           await guide.attach(source.id);
 
           const listed = sources.part(source.channels);
@@ -212,12 +228,17 @@ export function startGuide(): Promise<void> {
       }
     };
 
-    retryGuideChannels = sync;
+    const retry = () => {
+      again++;
+      sync();
+    };
+
+    retryGuideChannels = retry;
     sources.state.subscribe(sync);
     sync();
     AppState.addEventListener("change", (state) => {
       if (state === "active") {
-        sync();
+        retry();
         guide.foreground();
       } else guide.background();
     });

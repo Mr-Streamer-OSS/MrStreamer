@@ -24,6 +24,17 @@ removal and a new login, a damaged file, a full disk and an app killed during a 
 emulator, the file is `cache/channels/` in the app's data; start once online and let it save, then
 start again with the provider stopped.
 
+## A guide's download at a launch
+
+Opening the Guide starts each provider's download while its channels still load. That one download
+goes on as the saved channels, the provider's list and a reload of it come in; only another login or
+removing the provider ends it. A guide that failed, or that the provider said it has none of, is
+asked for again at once when the viewer presses **Retry**, **Reload channels** or the Guide's **Try
+again**, signs in again, or comes back to the app after the channels failed too. By itself a failed
+one waits 15 minutes. A login the phone couldn't read, or a guide it couldn't open, is tried again
+as the channels change. `apps/android/test/guide-part.test.ts` covers this for a subscription and a
+playlist through the real sources, and counts the downloads begun and cancelled.
+
 ## A programme's Play from start and Catch-up
 
 A programme's details offer **Watch live** at once, and **Play from start** or **Catch-up** when the
