@@ -440,7 +440,8 @@ export function startViewing(): () => void {
               const read = async (media: MediaIdentity) => {
                 const title = library().title("series", media.titleKey);
 
-                if (!title) return true;
+                // Another version can keep the title listed once the provider drops this one.
+                if (!title?.versions.some((v) => sameOwned(v, media.version))) return true;
 
                 const details = await library().details({ ...title, ...media.version }, undefined, {
                   metadata: false,

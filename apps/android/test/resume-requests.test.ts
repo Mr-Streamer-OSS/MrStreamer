@@ -103,6 +103,8 @@ function provider() {
     sameFile: false,
     /** The series no longer listed. */
     gone: undefined as string | undefined,
+    /** The series whose details name no episode any more. */
+    emptied: undefined as string | undefined,
     /** The first two series are versions of one title. */
     oneTitle: false,
   };
@@ -123,6 +125,9 @@ function provider() {
 
       if (action === "get_vod_info")
         return { info: { name: "Movie" }, movie_data: { container_extension: "mp4" } };
+
+      if (id === lists.emptied)
+        return { info: { name: `Series ${id}` }, seasons: [], episodes: {} };
       const second = lists.sameFile ? "1-2" : `${id}-2`;
 
       return {
@@ -687,7 +692,8 @@ it("saves nothing under another series once the lists drop the one on", async ()
   }
 });
 
-it("asks each version of a series that played for an episode none of their opened details name", async () => {
+/** Resumes the first two series in turn, listed as versions of one title. */
+async function playVersions() {
   from.lists.oneTitle = true;
   await from.model.refresh();
 
@@ -703,6 +709,36 @@ it("asks each version of a series that played for an episode none of their opene
     expect(await opened(before + 1)).toMatchObject({ intent: { id: `${id}-1` } });
   }
 
+  await expect.poll(() => player.media.state.get().next).not.toBeNull();
+  from.asked.length = 0;
+
+  return title;
+}
+
+it("saves nothing under another version once the lists drop the one on and keep its title", async () => {
+  from.lists.sameFile = true;
+  const title = await playVersions();
+  from.lists.gone = "2";
+  from.lists.emptied = "2";
+  await from.model.refresh();
+  expect(from.model.title("series", title.key)?.versions).toMatchObject([{ id: "1" }]);
+  const saved = vi.spyOn(viewing, "recordProgress");
+
+  try {
+    await playNext();
+    expect(player.state.get()).toMatchObject({ intent: { id: "1-2" } });
+    // The other version would have been asked before this answers.
+    await from.model.details(from.titled("series", "Series 3"));
+    expect(from.asked).toEqual(["get_series_info 3"]);
+    playFiveMinutes();
+    expect(saved).not.toHaveBeenCalled();
+  } finally {
+    saved.mockRestore();
+  }
+});
+
+it("asks each version of a series that played for an episode none of their opened details name", async () => {
+  const title = await playVersions();
   await player.stop();
   from.asked.length = 0;
   player.play({
