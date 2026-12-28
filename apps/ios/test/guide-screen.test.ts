@@ -1668,8 +1668,48 @@ describe("Live's channel list as it scrolls", () => {
       await React.act(async () => release());
       await settle();
       expect(row(10)).toContain("On trusted-10");
+      expect(row(4)).toContain("Later trusted-4");
     },
   );
+
+  it("reads no row again on a scroll while another is still being read", async () => {
+    state.answer = async (_mode, ids) =>
+      ids[0] === "trusted-10" ? new Promise(() => {}) : named(ids);
+    await open();
+    await scrollTo(4);
+    expect(asked()).toEqual(trusted(11));
+
+    for (const n of [4, 5, 6, 7, 8, 9, 11]) expect(row(n)).toContain(`On trusted-${n}`);
+  });
+
+  it("never shows what a batch read before a change that stops the rest of it", async () => {
+    await open();
+    // Row 4 has nothing on any more, which waits to be shown until row 10 is read too.
+    state.answer = async (_mode, ids) =>
+      ids[0] === "trusted-10"
+        ? new Promise(() => {})
+        : ids[0] === "trusted-4"
+          ? answer([])
+          : named(ids, "Unseen");
+    await tick();
+
+    for (let n = 3; n <= 10; n++) expect(row(n)).toContain(`On trusted-${n}`);
+
+    const gate = holdQueries(async (_mode, ids) =>
+      ids[0] === "trusted-4" ? { kind: "failed", error: "disk" } : named(ids, "New"),
+    );
+
+    await React.act(async () => owner().configure(new Map(), new Map([["a:39", "trusted-1"]])));
+    await settle();
+    expect(row(4)).toContain("On trusted-4");
+
+    for (let n = 3; n <= 10; n++) expect(row(n)).toContain(`On trusted-${n}`);
+    await gate.release();
+
+    // Row 4 couldn't be read since, so it keeps what it last showed.
+    for (let n = 3; n <= 10; n++)
+      expect(row(n)).toContain(`${n === 4 ? "On" : "New"} trusted-${n}`);
+  });
 
   it("reads each of up to 40 channels once, however often its list names them or is made anew", async () => {
     await install("a", 60);

@@ -543,8 +543,10 @@ export function useLiveListings(keys: readonly string[], catalogue: Library) {
   );
 
   const [rows, setRows] = useState<ReadonlyMap<string, ListingRead>>(() => new Map());
-  // `rows` with those of a wave still being read, so a scroll reads none of them again.
+  // `rows` as last set, and the listings read under `footing` that wait for the rest of their
+  // batch to be shown: a scroll reads neither again, and a change drops those waiting.
   const latest = useRef(rows);
+  const landed = useRef({ footing, rows: new Map<string, ListingRead>() });
   const committed = useRef({ requested, footing });
   useLayoutEffect(() => {
     committed.current = { requested, footing };
@@ -573,6 +575,9 @@ export function useLiveListings(keys: readonly string[], catalogue: Library) {
         running.delete(key);
       }
 
+    if (landed.current.footing !== footing) landed.current = { footing, rows: new Map() };
+    const waiting = landed.current.rows;
+
     if (!focused) return;
     const at = Date.now();
 
@@ -580,7 +585,7 @@ export function useLiveListings(keys: readonly string[], catalogue: Library) {
       (key) =>
         !running.has(key) &&
         catalogue.byKey.has(key) &&
-        !answers(latest.current.get(key), footing, at),
+        !answers(waiting.get(key) ?? latest.current.get(key), footing, at),
     );
 
     if (missing.length === 0) return;
@@ -600,36 +605,41 @@ export function useLiveListings(keys: readonly string[], catalogue: Library) {
 
       // A scroll or a change stopped it, and may have begun another.
       if (running.get(key) !== read) return;
-      // Before the rest of the wave, so a scroll can read a row that failed or expired again.
+      // Before the rest of the batch, so a scroll can read a row that failed or expired again.
       running.delete(key);
       const listing = got?.get(key);
 
-      // A channel that couldn't be read has no listing: its last one stays. So it does after a
-      // change this screen hasn't drawn, as while it is suspended: the change can leave a read
-      // under way with an empty answer, and the row is read again once it is drawn.
+      // A channel that couldn't be read has no listing: its last one stays.
+      if (listing) waiting.set(key, { listing, footing, standing, minute });
+    });
+
+    void Promise.all(reads).then(() => {
+      // A change reads every row again, so none shows what was read before it. The change may not
+      // be drawn yet, as while the screen is suspended, and can leave a read with an empty answer.
       if (
-        !listing ||
+        waiting.size === 0 ||
         committed.current.footing !== footing ||
         guide.getSnapshot() !== snapshot ||
         guide.listingRevision.get() !== revision ||
-        !guide.awake.get() ||
-        standingOf(key, snapshot, catalogue) !== standing
+        !guide.awake.get()
       )
         return;
 
       const next = new Map<string, ListingRead>();
 
-      for (const shown of committed.current.requested) {
-        const row =
-          shown === key ? { listing, footing, standing, minute } : latest.current.get(shown);
+      for (const key of committed.current.requested) {
+        const read = waiting.get(key);
 
-        if (row?.footing.catalogue === catalogue) next.set(shown, row);
+        const row =
+          read?.standing === standingOf(key, snapshot, catalogue) ? read : latest.current.get(key);
+
+        if (row?.footing.catalogue === catalogue) next.set(key, row);
       }
 
+      waiting.clear();
       latest.current = next;
+      setRows(next);
     });
-
-    void Promise.all(reads).then(() => setRows(latest.current));
   }, [requested, footing, catalogue, snapshot, revision, focused, lane]);
 
   const value = useMemo(() => {
