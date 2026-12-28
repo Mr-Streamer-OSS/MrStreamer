@@ -1,6 +1,7 @@
 import { Window, type HTMLElement } from "happy-dom";
 import { act, createElement, type ReactNode, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Listing } from "@mrstreamer/contracts/guide";
 import type { Json } from "@mrstreamer/contracts/json";
 import { libraryModel, type LibraryModel } from "../src/library/model.ts";
 import { fixture } from "./library-fixture.ts";
@@ -803,7 +804,7 @@ async function manyChannels(favourites: readonly number[]) {
       })),
     });
 
-  const answer = (keys: readonly string[]) =>
+  const answer = (keys: readonly string[]): Map<string, Listing> =>
     new Map(
       keys.map((key) => [
         key,
@@ -914,6 +915,72 @@ it("keeps the first three programmes while a rotation to wide reads the guide fo
     expect(onNowRows(shown)).toEqual(
       channelNumbers(1, 5).map((n) => `Channel ${n}, Programme source:${n}`),
     );
+  } finally {
+    home.restore();
+  }
+});
+
+it.each([
+  { from: "phone", to: "wide", widths: [412, 1200], read: 5 },
+  { from: "wide", to: "phone", widths: [1200, 412], read: 3 },
+] as const)(
+  "keeps a programme that is still on when its read fails on a rotation from $from to $to",
+  async ({ widths, read: count }) => {
+    const home = await manyChannels([40]);
+
+    try {
+      scenario.width = widths[0];
+      const shown = show(createElement(HomeScreen));
+      await settle();
+      home.reads();
+
+      // `listings` leaves out a channel whose read failed, and names one with nothing on.
+      const found = home.answer(channelNumbers(1, count).map((n) => `source:${n}`));
+      found.delete("source:2");
+      home.read.mockResolvedValueOnce(found.set("source:3", { now: null, next: null }));
+      scenario.width = widths[1];
+      act(() => root?.render(createElement(HomeScreen)));
+      await settle();
+      expect(home.reads()).toEqual([channelNumbers(1, count)]);
+      expect(onNowRows(shown)).toEqual(
+        channelNumbers(1, count).map((n) =>
+          n === 3 ? "Channel 3, No programme information" : `Channel ${n}, Programme source:${n}`,
+        ),
+      );
+
+      // It goes once it ends, still without an answer.
+      const later = Date.now() + 7200_000;
+      const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+
+      try {
+        act(() => root?.render(createElement(HomeScreen)));
+        expect(onNowRows(shown)[1]).toBe("Channel 2, No programme information");
+      } finally {
+        clock.mockRestore();
+      }
+    } finally {
+      home.restore();
+    }
+  },
+);
+
+it("drops a programme whose read fails once the guide has changed", async () => {
+  const home = await manyChannels([40]);
+
+  try {
+    const shown = show(createElement(HomeScreen));
+    await settle();
+
+    const found = home.answer(["source:1", "source:3"]);
+    home.read.mockResolvedValueOnce(found);
+    scenario.guideRevision++;
+    act(() => root?.render(createElement(HomeScreen)));
+    await settle();
+    expect(onNowRows(shown)).toEqual([
+      "Channel 1, Programme source:1",
+      "Channel 2, No programme information",
+      "Channel 3, Programme source:3",
+    ]);
   } finally {
     home.restore();
   }
