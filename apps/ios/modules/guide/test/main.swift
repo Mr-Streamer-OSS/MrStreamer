@@ -179,20 +179,25 @@ import SQLite3
     try controls(owner, lease, db, root, base, now)
     try xmlHeaders(owner, lease, base, now)
     try downloads(owner, lease, root, base, now)
+    try batches(root, now)
     let beforeResources = try Data(contentsOf: manifest)
-    for scenario in ["normalize-total", "normalize-free", "finalize-total", "normalize-cancel", "finalize-cancel"] {
+    for scenario in ["parse-total", "parse-free", "parse-cancel", "normalize-total", "normalize-free", "finalize-total", "normalize-cancel", "finalize-cancel"] {
       var growths = 0
       var injected = false
       var finalFlags = Set<Int32>()
       var finalGrowths = 0
+      var journaled = false
+      let account = root.appendingPathComponent("provider-a")
       let beforeStats = owner.disk.inspect()
       owner.disk.setPolicy { request in
         if request.phase == "finalize" && request.growth > 0 { finalFlags.insert(request.flags); finalGrowths += 1 }
         let isScratch = request.flags & (SQLITE_OPEN_TEMP_DB | SQLITE_OPEN_TRANSIENT_DB | SQLITE_OPEN_TEMP_JOURNAL | SQLITE_OPEN_SUBJOURNAL) != 0
-        let phase = scenario.hasPrefix("normalize") ? "normalize" : "finalize"
+        let phase = String(scenario.prefix(while: { $0 != "-" }))
         if request.phase != phase || request.growth == 0 || (phase == "finalize" && !isScratch && request.flags & SQLITE_OPEN_MAIN_DB == 0) { return GuideIOLimits() }
         growths += 1
-        if growths < 3 { return GuideIOLimits() }
+        // Making the table takes the first few, so a parse fault waits for its rows.
+        if growths < (phase == "parse" ? 100 : 3) { return GuideIOLimits() }
+        if !injected { journaled = (try? guideFiles(account))?.contains { $0.lastPathComponent.hasSuffix(".part-journal") } == true }
         injected = true
         if scenario.hasSuffix("cancel") { return GuideIOLimits(cancel: true) }
         if scenario.hasSuffix("free") { return GuideIOLimits(available: UInt64(GuideBudget.free) + request.growth - 1) }
@@ -202,6 +207,7 @@ import SQLite3
       let result = prepare("/resources", job)
       owner.disk.setPolicy(nil)
       try require(injected, "resource-fault-not-preflight-" + scenario + "-flags-" + finalFlags.sorted().map(String.init).joined(separator: "-") + "-growths-" + String(finalGrowths))
+      if scenario.hasPrefix("parse") { try require(journaled, "parse-fault-within-a-batch") }
       if scenario.hasSuffix("cancel") {
         try require(result["kind"] as? String == "cancelled", "cancelled-sql")
         try require(owner.publish(lease, job, "invented")["kind"] as? String == "cancelled", "cancel-lease-publish")
