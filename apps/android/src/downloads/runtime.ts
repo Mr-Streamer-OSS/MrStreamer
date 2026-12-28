@@ -213,7 +213,7 @@ function createRuntime() {
 
   /**
    * A tap's download, which can go by the details Library just showed. Whatever runs it again is a
-   * Try again, on the title or in Downloads, and that asks the provider afresh.
+   * Try again, on the title or in Downloads, and that always has a request of its own.
    */
   function tapped(intent: DownloadIntent) {
     let again = false;
@@ -239,7 +239,7 @@ function createRuntime() {
         id: media.titleId,
       },
       undefined,
-      { metadata: false, reuseFor: reuse ? id : undefined },
+      { metadata: false, ...(reuse ? { reuseFor: id } : { fresh: true }) },
     );
 
     const episode =

@@ -224,6 +224,7 @@ export function libraryModel(options: {
 
   const providedReaders = new Map<string, object | undefined>();
 
+  /** Each version's read under way, which is the one that began last. */
   const pending = new Map<string, DetailsRead>();
 
   /** The read `provided` is of, while no later one began: that one can fail, or be under way. */
@@ -677,12 +678,16 @@ export function libraryModel(options: {
      * What the provider, and TMDB unless `metadata` is false, say of a title's version. With
      * `reuseFor`, a file's stream id, the provider isn't asked again while its last answer stands:
      * one from this login, since its lists last arrived and within a day, that names that file's
-     * type.
+     * type. With `fresh` it is asked even while another read is under way.
      */
     async details(
       title: Title,
       onUpdate?: (state: DetailState) => void,
-      detailOptions?: { readonly metadata?: boolean; readonly reuseFor?: string | undefined },
+      detailOptions?: {
+        readonly metadata?: boolean;
+        readonly reuseFor?: string;
+        readonly fresh?: boolean;
+      },
     ): Promise<DetailState> {
       const language = options.language();
       const key = `${title.kind}:${title.subscriptionId}:${title.id}`;
@@ -707,6 +712,8 @@ export function libraryModel(options: {
         options.sources().some((s) => s.id === title.subscriptionId && s.reader === source?.reader);
 
       let providerFailed = false;
+      /** What this call's own read answered. */
+      let own: ProviderDetails | undefined;
 
       try {
         if (!source) throw new Error("Source removed");
@@ -715,7 +722,7 @@ export function libraryModel(options: {
         if (file === undefined || !reusable(file)) {
           let read = pending.get(key);
 
-          if (!current(read)) {
+          if (detailOptions?.fresh || !current(read)) {
             read = {
               reader: source.reader,
               listings: listing,
@@ -731,9 +738,11 @@ export function libraryModel(options: {
             const value = await read.value;
 
             if (!stands()) throw new Error("Source changed");
+            own = value;
 
-            // One that began before the lists last arrived can answer after one that began since.
-            if ((latest.get(key) ?? read) === read) {
+            // Only the read that began last is kept, whichever answers first and whether or not
+            // it fails: one from before can be of older lists.
+            if (pending.get(key) === read) {
               provided.set(key, value);
               providedReaders.set(key, source.reader);
               latest.set(key, read);
@@ -752,7 +761,8 @@ export function libraryModel(options: {
       const result = (): DetailState => {
         const saved = abouts.get(aboutKey);
         const about = saved && now() - saved.at < TMDB_EXPIRE_MS ? saved.value : null;
-        const details = provided.get(key);
+        // While a later read is under way, or once it failed, the call it overtook has its own.
+        const details = latest.has(key) ? provided.get(key) : (own ?? provided.get(key));
 
         const facts = details ?? {
           originalName: null,

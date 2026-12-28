@@ -328,6 +328,35 @@ async function opened(kind: TitleKind) {
   return screen;
 }
 
+/** Sends the Download a row of the movie or the episode would, also before Details has its rows. */
+async function download(kind: TitleKind) {
+  const { libraryIntents } = await import("../src/library/intents.ts");
+  const title = from.model.made(kind).list("all")[0]!;
+
+  const media = {
+    sourceId: "source",
+    titleKey: title.key,
+    titleId: title.id,
+    version: title.versions[0]!,
+    ...(kind === "movie" ? { kind } : { kind: "episode" as const, episodeId: from.ids.series }),
+  };
+
+  await act(async () => libraryIntents.state.get().download!({ action: "download", media }));
+}
+
+/** Holds the provider's next answer about a title, made up when it is asked, until released. */
+function held() {
+  const gate = Promise.withResolvers<void>();
+  onTestFinished(() => gate.resolve());
+  from.during.details = () => {
+    from.during.details = async () => {};
+
+    return gate.promise;
+  };
+
+  return () => act(async () => gate.resolve());
+}
+
 /** What native was asked to queue, once it was `times` times. */
 async function queued(times = 1) {
   await until(() => expect(native.enqueue).toHaveBeenCalledTimes(times));
@@ -380,32 +409,16 @@ it.each(kinds)(
 it.each(kinds)(
   "asks again for a %s whose lists were refreshed while Details was being read",
   async (kind) => {
-    const old = Promise.withResolvers<void>();
-    onTestFinished(() => old.resolve());
-    from.during.details = () => old.promise;
+    const releaseOld = held();
     const { shown, button } = await open(kind);
-    from.during.details = async () => {};
-
     from.now.container = "mp4x";
     await act(() => from.model.refresh());
-    const { libraryIntents } = await import("../src/library/intents.ts");
-    const title = from.model.made(kind).list("all")[0]!;
-
-    // Series rows wait for their details, so the tap is sent as the row would.
-    const media = {
-      sourceId: "source",
-      titleKey: title.key,
-      titleId: title.id,
-      version: title.versions[0]!,
-      ...(kind === "movie" ? { kind } : { kind: "episode" as const, episodeId: from.ids.series }),
-    };
-
-    await act(async () => libraryIntents.state.get().download!({ action: "download", media }));
+    await download(kind);
     expect(await queued()).toMatchObject({ container: "mp4x" });
     expect(from.asked).toEqual([`first ${from.asks[kind]}`, `first ${from.asks[kind]}`]);
 
     // The old answer comes last, and doesn't take the place of the one the new lists got.
-    old.resolve();
+    await releaseOld();
     await until(() => expect(shown.textContent).not.toContain("Loading…"));
     native.rows = [];
     await act(() => downloads().refresh());
@@ -415,6 +428,64 @@ it.each(kinds)(
     expect(from.asked).toHaveLength(2);
   },
 );
+
+it.each([
+  ["movie", "1 h 30 min"],
+  ["series", "Episode 3"],
+] as const)(
+  "queues what the new lists got for a %s, though the read before them answers first",
+  async (kind, fact) => {
+    const releaseOld = held();
+    const { shown, tap, button } = await open(kind);
+    from.now.container = "mp4x";
+    await act(() => from.model.refresh());
+    const releaseNew = held();
+    await download(kind);
+    await until(() => expect(from.asked).toHaveLength(2));
+
+    // Details still shows what it was told, which nothing else goes by.
+    await releaseOld();
+    await until(() => expect(shown.textContent).toContain(fact));
+    expect(native.enqueue).not.toHaveBeenCalled();
+
+    await releaseNew();
+    expect(await queued()).toMatchObject({
+      key: expect.stringContaining('"mp4x"'),
+      container: "mp4x",
+    });
+
+    // The new answer is the one kept, for another tap to go by.
+    native.rows = [];
+    await act(() => downloads().refresh());
+    await until(() => expect(button("Download")).toBeDefined());
+    await tap("Download");
+    expect(await queued(2)).toMatchObject({ container: "mp4x" });
+    expect(from.asked).toHaveLength(2);
+  },
+);
+
+it.each(kinds)("keeps no older read of a %s once a later one failed", async (kind) => {
+  const title = from.model.made(kind).list("all")[0]!;
+  const file = from.ids[kind];
+  const releaseOld = held();
+  const old = from.model.details(title);
+  await until(() => expect(from.asked).toHaveLength(1));
+
+  from.now.offline = true;
+  expect(await from.model.details(title, undefined, { fresh: true })).toMatchObject({
+    providerFailed: true,
+  });
+  from.now.offline = false;
+  from.now.container = "mp4x";
+  await releaseOld();
+  const { containers, providerFailed } = await old;
+  expect(containers.get(file)).toBe("mkv");
+  expect(providerFailed).toBe(false);
+
+  const next = await from.model.details(title, undefined, { reuseFor: file });
+  expect(next.containers.get(file)).toBe("mp4x");
+  expect(from.asked).toHaveLength(3);
+});
 
 it.each(kinds)("asks the new login about a %s Details read with the old one", async (kind) => {
   const { shown, tap, button } = await opened(kind);
@@ -510,6 +581,29 @@ it.each(kinds)(
     expect(await queued(3)).toMatchObject({ container: "mp4x" });
     expect(from.asked).toEqual([`first ${from.asks[kind]}`, `first ${from.asks[kind]}`]);
     expect(owner.state.get().error).toBeNull();
+  },
+);
+
+it.each(kinds.flatMap((kind) => [[kind, "Details"] as const, [kind, "Downloads"] as const]))(
+  "has Try again of a %s in %s send its own request while an older read is under way",
+  async (kind, place) => {
+    const { owner, tap, button } = await opened(kind);
+    native.enqueue.mockRejectedValueOnce(new Error("disk"));
+    await tap("Download");
+    await until(() => expect(button("Try again")).toBeDefined());
+
+    const releaseOld = held();
+    const old = from.model.details(from.model.made(kind).list("all")[0]!);
+    await until(() => expect(from.asked).toHaveLength(1));
+    from.now.container = "mp4x";
+
+    if (place === "Details") await tap("Try again");
+    // Joining the older read, this would wait for it.
+    else await act(async () => void owner.retry());
+    expect(await queued(2)).toMatchObject({ container: "mp4x" });
+    expect(from.asked).toHaveLength(2);
+    await releaseOld();
+    await old;
   },
 );
 
