@@ -1,6 +1,7 @@
 import { nativePlayer } from "./native-player.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Payload } from "../src/cast.ts";
+import { defined } from "@mrstreamer/core/defined";
+import type { Payload, TvStatus } from "../src/cast.ts";
 
 // Play on TV through the open sender: what the TV is told, what the phone keeps, and how the
 // stream's readers and the provider's connection are let go of. The native Cast module is a
@@ -119,6 +120,10 @@ let sent: Sent[] = [];
 
 /** What the TV does with what it's sent; tests replace parts. */
 let tvTime = 0;
+
+/** Whether its statuses say where it is, which a TV can leave out. */
+let tvSaysTime = true;
+
 let tvState = "PLAYING";
 
 const listeners = new Map<string, (event: never) => void>();
@@ -142,7 +147,7 @@ function answerAsTv(channel: string, message: Sent) {
             {
               mediaSessionId: 1,
               playerState: tvState,
-              currentTime: tvTime,
+              ...defined({ currentTime: tvSaysTime ? tvTime : undefined }),
               media: { duration: 600 },
             },
           ],
@@ -252,14 +257,20 @@ Object.assign(globalThis, {
 const {
   onAdmission,
   play,
+  playbackClock,
   playbackState,
   playHere,
   playOnTv,
+  progressSettled,
   retry,
+  seekBy,
+  seekTo,
   setTvVolume,
   stop,
   togglePause,
 } = await import("../src/playback.ts");
+
+const { connectTv } = await import("../src/cast.ts");
 
 onAdmission({
   acquire: async (_subscription, lease) => void events.push(`acquire ${lease.split("-").pop()}`),
@@ -311,6 +322,7 @@ beforeEach(async () => {
   routes.clear();
   playlists.clear();
   tvTime = 0;
+  tvSaysTime = true;
   tvState = "PLAYING";
   wifi = true;
   openChannel = async () => {};
@@ -638,6 +650,178 @@ describe("Play on TV", () => {
     await relayCloses();
     fakePlayer.ready();
     expect(fakePlayer.currentTime).toBe(300);
+  });
+
+  it("keeps the last known place, shown and saved, when the TV stops saying where it is", async () => {
+    const saved: number[] = [];
+    void play(title("m1"), file("mp4"), {
+      ...options,
+      progress: async (position) => void saved.push(position),
+    });
+    await settle();
+    await playOnTv(tv);
+    await relayCloses();
+    tvTime = 300;
+    tvSays(channel, "t1", MEDIA, {
+      type: "MEDIA_STATUS",
+      status: [{ mediaSessionId: 1, playerState: "PLAYING", currentTime: 300 }],
+    });
+    expect(playbackClock.get()).toBe(300);
+    saved.length = 0;
+
+    tvSaysTime = false;
+
+    for (const playerState of ["BUFFERING", "PLAYING", "PAUSED"]) {
+      tvState = playerState;
+      tvSays(channel, "t1", MEDIA, {
+        type: "MEDIA_STATUS",
+        status: [{ mediaSessionId: 1, playerState }],
+      });
+      expect(playbackClock.get()).toBe(300);
+    }
+
+    await stop();
+    await progressSettled();
+    // Pause saves, then Stop.
+    expect(saved).toEqual([300, 300]);
+  });
+
+  it.each([
+    ["a seek", () => seekTo(400), 400],
+    [
+      "skips in a row",
+      () => {
+        seekBy(30);
+        seekBy(30);
+      },
+      360,
+    ],
+  ])("keeps where %s went while the TV doesn't say where it is", async (_, move, place) => {
+    const saved: number[] = [];
+    void play(title("m1"), file("mp4"), {
+      ...options,
+      progress: async (position) => void saved.push(position),
+    });
+    await settle();
+    await playOnTv(tv);
+    await relayCloses();
+    tvTime = 300;
+    tvSays(channel, "t1", MEDIA, {
+      type: "MEDIA_STATUS",
+      status: [{ mediaSessionId: 1, playerState: "PLAYING", currentTime: 300 }],
+    });
+    saved.length = 0;
+    tvSaysTime = false;
+
+    move();
+    expect(sent.findLast((each) => each.payload["type"] === "SEEK")?.payload).toMatchObject({
+      currentTime: place,
+    });
+    tvState = "PAUSED";
+    tvSays(channel, "t1", MEDIA, {
+      type: "MEDIA_STATUS",
+      status: [{ mediaSessionId: 1, playerState: "PAUSED" }],
+    });
+    expect(playbackClock.get()).toBe(place);
+    await progressSettled();
+    expect(saved.at(-1)).toBe(place);
+
+    playHere();
+    await relayCloses();
+    fakePlayer.ready();
+    expect(fakePlayer.currentTime).toBe(place);
+  });
+
+  it.each(["INTERRUPTED", "CANCELLED"])(
+    "takes no place from a TV idle as %s, though it says 0",
+    async (idleReason) => {
+      const idle = {
+        type: "MEDIA_STATUS",
+        status: [{ mediaSessionId: 1, playerState: "IDLE", idleReason, currentTime: 0 }],
+      };
+
+      const said: TvStatus[] = [];
+      const link = await connectTv(tv);
+      await link.load(
+        {
+          address: "http://phone.example/1",
+          contentType: "video/mp4",
+          live: false,
+          segments: null,
+          title: "Estuary",
+          subtitle: "2026",
+          from: 120,
+          paused: false,
+        },
+        (status) => void said.push(status),
+        new AbortController().signal,
+      );
+      tvSays(channel, "t1", MEDIA, idle);
+      await link.close();
+      expect(said.at(-1)).toEqual({ state: "stopped", time: null, duration: null });
+
+      const saved: number[] = [];
+      void play(title("m1"), file("mp4"), {
+        ...options,
+        progress: async (position) => void saved.push(position),
+      });
+      await settle();
+      await playOnTv(tv);
+      await relayCloses();
+      tvSays(channel, "t1", MEDIA, {
+        type: "MEDIA_STATUS",
+        status: [{ mediaSessionId: 1, playerState: "PLAYING", currentTime: 300 }],
+      });
+      tvSays(channel, "t1", MEDIA, idle);
+      await relayCloses();
+      expect(playbackState.get().tv).toEqual({ kind: "ended", tv, why: "stopped" });
+      await progressSettled();
+      expect(saved.at(-1)).toBe(300);
+      retry();
+      await settle();
+      fakePlayer.ready();
+      expect(fakePlayer.currentTime).toBe(300);
+    },
+  );
+
+  it("keeps the place it was asked to start from while the TV never says where it is", async () => {
+    const saved: number[] = [];
+    tvSaysTime = false;
+    await playOnTv(tv);
+    void play(title("m1"), file("mp4"), {
+      ...options,
+      progress: async (position) => void saved.push(position),
+    });
+    await settle();
+    expect(playbackState.get().phase.kind).toBe("playing");
+    expect(playbackClock.get()).toBe(120);
+
+    await stop();
+    await progressSettled();
+    expect(saved).toEqual([120]);
+  });
+
+  it("shows and saves the start when the TV says it is at 0", async () => {
+    const saved: number[] = [];
+    void play(title("m1"), file("mp4"), {
+      ...options,
+      progress: async (position) => void saved.push(position),
+    });
+    await settle();
+    await playOnTv(tv);
+    await relayCloses();
+    expect(playbackClock.get()).toBe(120);
+    saved.length = 0;
+
+    tvTime = 0;
+    tvState = "PAUSED";
+    tvSays(channel, "t1", MEDIA, {
+      type: "MEDIA_STATUS",
+      status: [{ mediaSessionId: 1, playerState: "PAUSED", currentTime: 0 }],
+    });
+    expect(playbackClock.get()).toBe(0);
+    await progressSettled();
+    expect(saved).toEqual([0]);
   });
 
   it("takes no answer to another load's request as this load's end", async () => {

@@ -534,7 +534,7 @@ interface Resource {
   lease: string | null;
   /** A source went to the native player or a format session: they may hold the connection. */
   submitted: boolean;
-  /** Set when it plays on the TV: its relay and load, and where the TV last said it was. */
+  /** Set when it plays on the TV: its relay and load, and what the TV last said. */
   tv: TvPlay | null;
 }
 
@@ -542,7 +542,9 @@ interface TvPlay {
   readonly link: TvLink;
   relay: Relay | null;
   loaded: TvLoaded | null;
-  status: TvStatus | null;
+  /** Seconds into the stream: where the load starts, then the TV's last word or a later seek. */
+  at: number | null;
+  status: Omit<TvStatus, "time"> | null;
 }
 
 let attempts = 0;
@@ -726,11 +728,11 @@ function giveBack(resource: Resource) {
   admission?.release(lease);
 }
 
-/** Seconds into the stream that plays: where the TV last said, else the player here. */
+/** Seconds into the stream that plays: the TV's last known place, else the player here. */
 function streamTime(): number {
   const tv = current?.resource.tv;
 
-  return tv ? (tv.status?.time ?? current?.stoppedAt ?? 0) : player().currentTime;
+  return tv ? (tv.at ?? current?.stoppedAt ?? 0) : player().currentTime;
 }
 
 /** The stream's length in seconds as whoever plays it knows it; NaN while unknown. */
@@ -1787,7 +1789,7 @@ function makeResource(choice: Choice, epoch: Epoch, automatic: boolean): Resourc
     holdInitialPlay: false,
     lease: null,
     submitted: false,
-    tv: link ? { link, relay: null, loaded: null, status: null } : null,
+    tv: link ? { link, relay: null, loaded: null, at: null, status: null } : null,
   };
 
   return resource;
@@ -2038,6 +2040,7 @@ async function attachTv(owned: NonNullable<typeof current>, resource: Resource, 
     if (!attemptStands(owned, resource)) return;
     const from = owned.seek === null ? 0 : owned.seek + owned.offset;
     owned.seek = null;
+    tv.at = from;
     tv.loaded = await tv.link.load(
       {
         address: tv.relay.address,
@@ -2102,16 +2105,20 @@ function onTvStatus(owned: NonNullable<typeof current>, resource: Resource, stat
   }
 
   const before = tv.status?.state;
-  // An idle TV says 0 or nothing for where it was: the last real place stands, or the end.
-  const idle = status.state === "ended" || status.state === "failed";
+  const duration = status.duration ?? tv.status?.duration ?? null;
+  const known = tv.at ?? 0;
 
-  const time = !idle
-    ? status.time
-    : status.state === "ended"
-      ? (status.duration ?? tv.status?.duration ?? tv.status?.time ?? 0)
-      : (tv.status?.time ?? 0);
+  // An idle TV says 0 or nothing for where it was, and a playing one can leave it out: the last
+  // known place stands, or the end.
+  const time =
+    status.state === "ended"
+      ? (duration ?? known)
+      : status.state === "failed"
+        ? known
+        : (status.time ?? known);
 
-  tv.status = { ...status, time, duration: status.duration ?? tv.status?.duration ?? null };
+  tv.at = time;
+  tv.status = { state: status.state, duration };
   clock.set(Math.max(0, time - owned.offset));
 
   if (!owned.item.live && status.duration !== null) {
@@ -2535,9 +2542,14 @@ export function seekTo(seconds: number) {
   const at = Math.max(0, seconds);
   moved(at);
   const tv = current?.resource.tv;
+  const target = at + (current?.offset ?? 0);
 
-  if (tv) tv.loaded?.seek(at + (current?.offset ?? 0));
-  else player().currentTime = at + (current?.offset ?? 0);
+  if (!tv) player().currentTime = target;
+  else if (tv.loaded) {
+    tv.loaded.seek(target);
+    tv.at = target;
+  }
+
   clock.set(at);
   endAtLength(state.get().phase.kind === "playing", at);
 }

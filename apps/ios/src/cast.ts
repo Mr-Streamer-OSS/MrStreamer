@@ -50,8 +50,8 @@ export interface TvStatus {
    * plays there now. Neither says where it got to.
    */
   readonly state: "loading" | "playing" | "paused" | "ended" | "failed" | "stopped" | "taken";
-  /** Seconds into it. */
-  readonly time: number;
+  /** Seconds into it; null when the TV didn't say. */
+  readonly time: number | null;
   /** Its length in seconds; null for a channel or before the TV knows. */
   readonly duration: number | null;
 }
@@ -774,13 +774,13 @@ export async function connectTv(tv: Tv): Promise<TvLink> {
     if (!media || media.id === null) return;
 
     if (ids.length > 0 && !ids.includes(media.id)) {
-      return media.status({ state: "taken", time: 0, duration: null });
+      return media.status({ state: "taken", time: null, duration: null });
     }
 
     // Asked, the TV no longer names this load's media: it went unannounced, as the TV's remote
     // or another sender stopping it leaves an empty answer.
     if (own && ids.length === 0 && !media.over) {
-      return media.status({ state: "stopped", time: 0, duration: null });
+      return media.status({ state: "stopped", time: null, duration: null });
     }
 
     for (const status of statuses) {
@@ -791,10 +791,14 @@ export async function connectTv(tv: Tv): Promise<TvLink> {
       const info = isRecord(status["media"]) ? status["media"] : {};
       const state = stateOf(status["playerState"], status["idleReason"]);
 
+      // A TV that stopped says 0, which is not where the title got to.
+      const time =
+        state === "stopped" || state === "taken" ? null : numberOr(status["currentTime"], null);
+
       if (state === "ended" || state === "failed") media.over = true;
       media.status({
         state,
-        time: Math.max(0, numberOr(status["currentTime"], 0)),
+        time: time === null ? null : Math.max(0, time),
         duration: numberOr(info["duration"], null),
       });
     }
