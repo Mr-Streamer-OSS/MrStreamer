@@ -214,6 +214,13 @@ export const GRID_ROWS = 24;
  */
 const GRID_PAGES = 2;
 
+/**
+ * Programmes kept of the grid's rows out of view, about 32 channels of 48. With the pages and
+ * cursors of GRID_ROWS in view they are fewer than the owner's 8192 detail tokens (guide.ts),
+ * which leaves some for a Schedule beside the grid.
+ */
+const GRID_KEPT = 1536;
+
 /** A channel's day as the grid shows it; `more` when it has programmes past the pages read. */
 export interface GridDay {
   readonly programmes: readonly ScheduleItem[];
@@ -233,6 +240,9 @@ interface GridRead extends GridDay {
 }
 
 const NO_ROWS: ReadonlyMap<string, GridDay> = new Map();
+
+/** Whether a row stands for as long as its version does: an empty or refused one is tried again. */
+const complete = (row: GridRead) => row.programmes.length > 0 && !row.refused;
 
 /** What a row shows on: its provider's login, and whether that provider has a guide. */
 const standingOf = (
@@ -330,10 +340,11 @@ async function readRow(key: string, day: Day, signal: AbortSignal) {
 /**
  * The Guide grid's days on a local day, by channel key, for the first GRID_ROWS of `keys`: those
  * in view, two at a time, as listings are read. A row shows once it is read and stays while it is
- * in view; only rows new to the view are read. A day is the same all through a guide's
- * generation, so a row is read again when its provider's login or guide changes, which first
- * takes it away, when its tokens are withdrawn, or, when it came back empty or with a page
- * refused, in the next minute. Such a change aborts only that row's read in progress.
+ * in view, and a complete one stays past it while it is among the last GRID_KEPT programmes seen,
+ * so scrolling back shows it without a read. A day is the same all through a guide's generation,
+ * so a row is read again when its provider's login or guide changes, which first takes it away,
+ * when its tokens are withdrawn, or, when it came back empty or with a page refused, in the next
+ * minute or once back in view. Such a change aborts only that row's read in progress.
  */
 export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Library) {
   const signature = JSON.stringify(keys.slice(0, GRID_ROWS));
@@ -362,15 +373,23 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
   const [settled, setSettled] = useState<Settled | null>(null);
   const latest = useRef(settled);
   const inView = useRef(requested);
+  // The rows in view and those kept, the last seen at the end.
+  const seen = useRef(requested);
   useLayoutEffect(() => {
     latest.current = settled;
     inView.current = requested;
+    seen.current = [
+      ...seen.current.filter((key) => settled?.rows.has(key) && !requested.includes(key)),
+      ...requested,
+    ];
   }, [settled, requested]);
 
   // Each row's read in progress, under what it was started, so only a change to that aborts it.
   type Reading = { from: number; catalogue: Library; version: string; controller: AbortController };
 
   const reading = useRef(new Map<string, Reading>());
+  // The rows in view when reads were last started, so one back in view is told from one that stayed.
+  const looked = useRef(requested);
   const [lane] = useState(() => lanes(2));
   useEffect(() => {
     const running = reading.current;
@@ -406,6 +425,9 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
         running.delete(key);
       }
 
+    const stayed = looked.current;
+    looked.current = requested;
+
     if (!focused) return;
 
     const before =
@@ -422,7 +444,7 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
         !catalogue.byKey.has(key) ||
         (row &&
           row.version === version &&
-          ((row.programmes.length > 0 && !row.refused) || row.minute === minute))
+          (complete(row) || (row.minute === minute && stayed.includes(key))))
       )
         continue;
 
@@ -463,11 +485,26 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
                 : landed;
 
             const rows = new Map<string, GridRead>();
+            let room = GRID_KEPT;
 
-            for (const shown of inView.current) {
-              const row = shown === key ? nextRow : kept?.get(shown);
+            // From the last seen, so those in view come first and none of them is dropped.
+            for (const each of [...seen.current].reverse()) {
+              const row = each === key ? nextRow : kept?.get(each);
 
-              if (row) rows.set(shown, row);
+              if (!row) continue;
+
+              if (!inView.current.includes(each)) {
+                if (
+                  !complete(row) ||
+                  row.version !== versionOf(each, day.from, guide.getSnapshot(), catalogue)
+                )
+                  continue;
+                room -= row.programmes.length;
+
+                if (room < 0) break;
+              }
+
+              rows.set(each, row);
             }
 
             return { from: day.from, catalogue, rows };

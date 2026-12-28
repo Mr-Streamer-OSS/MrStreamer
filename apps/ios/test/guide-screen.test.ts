@@ -2298,6 +2298,25 @@ describe("Live's Guide grid", () => {
       if (i !== 2) expect(container.querySelector(`[data-testid^="grid-a:${i}-"]`)).not.toBeNull();
   });
 
+  it("shows rows scrolled ten away and back at once, without reading them again", async () => {
+    await install("a", 40);
+    state.visible = 10;
+    state.answer = async () => answer([current, next]);
+    await guide();
+
+    for (const first of [10, 0]) {
+      state.queries = [];
+      state.first = first;
+      await draw(React.createElement(LiveTab));
+      await settle();
+    }
+
+    expect(state.queries).toEqual([]);
+
+    // Channel 2 names no guide id, so it has no programmes.
+    for (const n of [1, 3, 4, 5, 6, 7, 8, 9, 10]) expect(cell(`a:${n}`, current)).not.toBeNull();
+  });
+
   it("starts no more reads in the background, even of a day being read", async () => {
     await guide();
     const gate = holdQueries(state.answer!);
@@ -2735,5 +2754,308 @@ describe("Live's Guide grid", () => {
     await tick();
     expect(container.textContent).toContain(current.title);
     expect(container.textContent).not.toContain("Channel 1Guide unavailable");
+  });
+});
+
+describe("Live's Guide grid as it scrolls", () => {
+  const today = { from: new Date(2026, 9, 24).getTime(), until: new Date(2026, 9, 25).getTime() };
+  const tomorrow = { from: today.until, until: new Date(2026, 9, 26).getTime() };
+
+  /** The keys of `count` channels from the `first`. Channel 2 has no guide id, so none starts there. */
+  const rows = (first: number, count = 8) =>
+    Array.from({ length: count }, (_, i) => `a:${first + i}`);
+
+  /** The channels whose day was read, by key, a page each. */
+  const asked = () =>
+    state.queries
+      .filter((query) => query.mode === "day")
+      .map((query) => query.ids.join().replace("trusted-", "a:"));
+
+  /** `count` programmes through the day, each named by `word` and the guide id it is on. */
+  const programmes = (ids: readonly string[], from: number, count: number, word = "On") =>
+    Array.from({ length: count }, (_, i) => ({
+      title: `${word} ${ids.join()}`,
+      start: from + i * 60_000,
+      stop: from + (i + 1) * 60_000,
+      description: null,
+    }));
+
+  /** What the native guide has for a channel, under the id it was asked by. */
+  const reply = (
+    ids: readonly string[],
+    found: readonly Programme[],
+    more = false,
+  ): Result<Query> => ({ kind: "ok", value: { guideId: ids[0] ?? null, rows: found, more } });
+
+  /** A day of `count` programmes in native pages of 128. */
+  const paged =
+    (count: number, word?: string): NonNullable<typeof state.answer> =>
+    async (_mode, ids, from, _until, after) => {
+      const left = programmes(ids, from, count, word).filter((each) => each.start > after);
+
+      return reply(ids, left.slice(0, 128), left.length > 128);
+    };
+
+  /** What each draw of the grid showed: the titles of the rows in view, or null for a blank one. */
+  let draws: Map<string, string | null>[] = [];
+  let day = today;
+  let Grid: React.ComponentType<{ keys: readonly string[]; on: typeof today }>;
+
+  /** Scrolls to `keys` and lets their reads land. The draws and reads are of this scroll alone. */
+  async function scrollTo(keys: readonly string[]) {
+    draws = [];
+    state.queries = [];
+    await draw(React.createElement(Grid, { keys, on: day }));
+    await settle();
+  }
+
+  /** The rows in view that the draw at `index` of the last scroll left blank. */
+  const blank = (index: number) =>
+    [...(draws.at(index) ?? [])].flatMap(([key, title]) => (title === null ? [key] : []));
+
+  beforeEach(async () => {
+    const { useGuideGrid } = await import("../src/guide-ui.tsx");
+    day = today;
+
+    Grid = ({ keys, on }) => {
+      if (state.catalogue.kind !== "ready") throw new Error("Catalogue missing");
+      const read = useGuideGrid(keys, on, state.catalogue.library);
+      draws.push(
+        new Map(keys.map((key) => [key, read.rows.get(key)?.programmes[0]?.title ?? null])),
+      );
+
+      return null;
+    };
+
+    await install("a", 90);
+    state.answer = paged(4);
+  });
+
+  // Every test has the same guide owner, which `install` leaves its mappings.
+  afterEach(async () => {
+    await React.act(async () => owner().configure(new Map(), new Map()));
+  });
+
+  it("shows rows scrolled ten away and back, or a row, on the first draw without reading them", async () => {
+    await scrollTo(rows(3, 10));
+    expect(asked()).toEqual(rows(3, 10));
+    await scrollTo(rows(13, 10));
+    expect(asked()).toEqual(rows(13, 10));
+
+    for (const first of [3, 4, 3]) {
+      await scrollTo(rows(first, 10));
+      expect(blank(0)).toEqual([]);
+      expect(asked()).toEqual([]);
+    }
+  });
+
+  it("reads 16 channels once each over five screens of eight between them", async () => {
+    const reads: string[] = [];
+
+    for (const first of [3, 11, 3, 11, 3]) {
+      await scrollTo(rows(first));
+      reads.push(...asked());
+    }
+
+    expect(reads).toEqual(rows(3, 16));
+  });
+
+  it("keeps the rows out of view seen last, not read last, up to 1536 programmes", async () => {
+    // 16 rows of 96 are kept, two screens of eight.
+    state.answer = paged(96);
+
+    for (const first of [3, 11, 19, 3, 27]) await scrollTo(rows(first));
+
+    // Channels 3 to 10 were read first and seen again since; 11 to 18 were seen longest ago.
+    await scrollTo(rows(3));
+    expect(asked()).toEqual([]);
+    await scrollTo(rows(19));
+    expect(asked()).toEqual([]);
+    await scrollTo(rows(11));
+    expect(asked()).toEqual(rows(11));
+  });
+
+  it("keeps every row in view, however many programmes, and six rows of 256 out of view", async () => {
+    state.answer = paged(256);
+    await scrollTo(rows(30, 24));
+    const evictions = owner().withdrawals.get();
+
+    for (let first = 31; first <= 37; first++) await scrollTo(rows(first, 24));
+    expect(blank(-1)).toEqual([]);
+    expect(owner().withdrawals.get()).toBe(evictions);
+    await scrollTo(rows(30, 24));
+    // The seventh back, which was seen longest ago, is read again, in two pages.
+    expect(blank(0)).toEqual(["a:30"]);
+    expect(asked()).toEqual(["a:30", "a:30"]);
+  });
+
+  it("gives a withdrawn row's room to the rows seen before it", async () => {
+    const parts = ["a", "b"].map((id) => part(id, 40));
+
+    for (const { subscriptionId: id } of parts)
+      fixture().control.activations.set(id, {
+        lease: `lease-${id}`,
+        generation: { id: `db-${id}`, fetchedAt: Date.now(), until: Date.now() + 86400_000 },
+      });
+    await owner().restore(["a", "b"]);
+    parts.forEach((each) => owner().setPart(each));
+    const library = combine(parts.map((each) => ({ label: each.subscriptionId, part: each })));
+    state.catalogue = { kind: "ready", failing: [], library };
+    state.answer = paged(96);
+    await scrollTo(rows(3));
+    await scrollTo(rows(3).map((key) => key.replace("a:", "b:")));
+    await scrollTo(rows(11));
+    await React.act(async () => owner().setPart(parts[1]!));
+    await scrollTo(rows(19));
+    await scrollTo(rows(3));
+    expect(blank(0)).toEqual([]);
+    expect(asked()).toEqual([]);
+  });
+
+  it("never blanks a row in view for the tokens of rows kept out of view", async () => {
+    state.answer = paged(256);
+    let before: readonly string[] = [];
+
+    const steps = [
+      ...Array.from({ length: 31 }, (_, i) => 40 + i),
+      ...Array.from({ length: 42 }, (_, i) => 69 - i),
+    ];
+
+    for (const first of steps) {
+      await scrollTo(rows(first, 12));
+      const stayed = before.filter((key) => rows(first, 12).includes(key));
+      expect(
+        draws.flatMap((_, index) => blank(index)).filter((key) => stayed.includes(key)),
+      ).toEqual([]);
+      expect(blank(-1)).toEqual([]);
+      before = rows(first, 12);
+    }
+  });
+
+  it("reads an empty, failed or refused row again once back in view, and none of the rest", async () => {
+    const base = paged(4);
+    let broken = true;
+    state.answer = async (mode, ids, from, until, after, lease) => {
+      const id = broken ? ids[0] : undefined;
+
+      if (id === "trusted-3") return reply(ids, []);
+
+      if (id === "trusted-4") return { kind: "failed", error: "disk" };
+
+      if (id === "trusted-5")
+        return after < 0
+          ? reply(ids, programmes(ids, from, 4), true)
+          : { kind: "failed", error: "busy" };
+
+      return base(mode, ids, from, until, after, lease);
+    };
+
+    await scrollTo(rows(3));
+    await scrollTo(rows(11));
+    await scrollTo(rows(3));
+    // Channel 5's second page is refused again.
+    expect(asked().sort()).toEqual(["a:3", "a:4", "a:5", "a:5"]);
+    expect(blank(0)).toEqual(["a:3", "a:4", "a:5"]);
+    // Nothing is read on the way this time, so nothing lands to drop them.
+    await scrollTo(rows(11));
+    expect(asked()).toEqual([]);
+    broken = false;
+    await scrollTo(rows(3));
+    expect(asked().sort()).toEqual(["a:3", "a:4", "a:5"]);
+    expect(blank(-1)).toEqual([]);
+    await scrollTo(rows(11));
+    await scrollTo(rows(3));
+    expect(asked()).toEqual([]);
+  });
+
+  it("shows no row of another day, even before that day's are read", async () => {
+    // A provider of this test's own: none of its days was withdrawn, so only the day tells them apart.
+    await install("days", 20);
+    const [near, far] = [3, 11].map((first) => rows(first).map((key) => key.replace("a", "days")));
+    await scrollTo(near!);
+    await scrollTo(far!);
+
+    for (const other of [tomorrow, today]) {
+      const gate = holdQueries(paged(4, "New"));
+      day = other;
+      await scrollTo(far!);
+      await scrollTo(near!);
+      expect(blank(0)).toEqual(near);
+      expect(blank(-1)).toEqual(near);
+      await gate.release();
+      expect(blank(-1)).toEqual([]);
+      expect(asked()).toEqual(rows(3));
+      expect(new Set(state.queries.map((query) => query.from))).toEqual(new Set([other.from]));
+      await scrollTo(far!);
+    }
+  });
+
+  const provider = xtreamProvider(
+    { server: "https://fixture.test", username: "fixture", password: "canary" },
+    { userAgent: "fixture" },
+  );
+
+  it.each<[string, () => Promise<void>]>([
+    [
+      "a guide downloaded again",
+      async () => {
+        const activation = fixture().control.activations.get("a")!;
+        fixture().control.activations.set("a", {
+          ...activation,
+          generation: { id: "newer", fetchedAt: Date.now() + 1, until: Date.now() + 86400_000 },
+        });
+        await owner().restore(["a"]);
+      },
+    ],
+    ["new guide contents with no change of status", async () => owner().setPart(part("a", 90))],
+    [
+      "a channel mapping",
+      async () => owner().configure(new Map(), new Map([["a:80", "trusted-1"]])),
+    ],
+    [
+      "a new login",
+      async () => {
+        setSource("a", { revision: 2, provider, login: [], secrets: NO_SECRETS });
+        await owner().attach("a");
+      },
+    ],
+    [
+      "another catalogue",
+      async () => {
+        const library = combine([{ label: "a", part: part("a", 90) }]);
+        state.catalogue = { kind: "ready", failing: [], library };
+      },
+    ],
+    [
+      "the background and back",
+      async () => {
+        owner().background();
+        owner().foreground();
+      },
+    ],
+    [
+      "another read that evicts their tokens",
+      async () => {
+        const base = state.answer!;
+        state.answer = async (_mode, ids, from) => reply(ids, programmes(ids, from, 8200));
+        await owner().schedule("a:80", today);
+        state.answer = base;
+      },
+    ],
+  ])("shows no row kept out of view after %s, and reads it again", async (_change, change) => {
+    await scrollTo(rows(3));
+    await scrollTo(rows(11));
+    // Nothing read since the change lands before the scroll back.
+    const gate = holdQueries(paged(4, "New"));
+    await React.act(change);
+    await settle();
+    await scrollTo(rows(3));
+    expect(blank(0)).toEqual(rows(3));
+    expect(blank(-1)).toEqual(rows(3));
+    await gate.release();
+    expect(asked()).toEqual(rows(3));
+    expect([...draws.at(-1)!.values()]).toEqual(
+      rows(3).map((key) => `New ${key.replace("a:", "trusted-")}`),
+    );
   });
 });
