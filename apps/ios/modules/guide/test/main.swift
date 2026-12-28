@@ -20,6 +20,7 @@ import SQLite3
     let fm = FileManager.default
     try fm.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: root) }
+    try readerRules(root)
     let now = 1792843200000.0
     let owner = try GuideOwner(root: root)
     let activation = try owner.attach("provider-a", 1)

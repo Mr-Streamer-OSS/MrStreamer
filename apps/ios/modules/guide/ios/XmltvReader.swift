@@ -70,12 +70,15 @@ private func guideExternalDoctype(_ token: [UInt8]) -> Bool {
   return position == token.count - 1 && token[position] == 62
 }
 
+/** What the "<" being read starts. `declaration` is a "<!" that is none of the three after it yet. */
+private enum GuideMarkup { case tag, declaration, comment, cdata, doctype }
+
 /** Bound raw allocations before XMLParser. Returns the one safe external declaration's byte range.
     Subsets, ENTITY, duplicate/late declarations and all other <! markup remain refused. */
 func guidePreflight(_ file: URL, _ job: GuideJob) throws -> Range<Int>? {
   let handle = try FileHandle(forReadingFrom: file); defer { try? handle.close() }
   var token = [UInt8](); token.reserveCapacity(GuideBudget.token)
-  var inTag = false, quote: UInt8 = 0
+  var inTag = false, quote: UInt8 = 0, markup = GuideMarkup.tag
   var depth = 0, elementDepth = 0, elementBytes = 0, textBytes = 0
   var bytes = 0
   var sawTag = false
@@ -86,7 +89,7 @@ func guidePreflight(_ file: URL, _ job: GuideJob) throws -> Range<Int>? {
     try job.check()
     bytes += data.count
     if bytes > GuideBudget.plain { throw GuideFailure("body") }
-    for byte in data {
+    for byte in [UInt8](data) {
       defer { offset += 1 }
       if byte == 0 { throw GuideFailure("xml") } // UTF-16/32 cannot bypass the byte-level guards.
       if elementDepth > 0 {
@@ -103,14 +106,17 @@ func guidePreflight(_ file: URL, _ job: GuideJob) throws -> Range<Int>? {
       }
       token.append(byte)
       if token.count > GuideBudget.token { throw GuideFailure("element") }
-      let comment = token.starts(with: [60, 33, 45, 45])
-      let cdata = token.starts(with: [60, 33, 91, 67, 68, 65, 84, 65, 91])
-      let doctype = token.starts(with: [60, 33, 68, 79, 67, 84, 89, 80, 69])
-      if token.count >= 9 && token[1] == 33 && !comment && !cdata && !doctype { throw GuideFailure("xml") }
-      if comment {
-        if !token.suffix(3).elementsEqual([45, 45, 62]) { continue }
-      } else if cdata {
-        if !token.suffix(3).elementsEqual([93, 93, 62]) { continue }
+      if token.count == 2 { markup = byte == 33 ? .declaration : .tag }
+      if markup == .declaration {
+        if token == [60, 33, 45, 45] { markup = .comment }
+        else if token == [60, 33, 91, 67, 68, 65, 84, 65, 91] { markup = .cdata }
+        else if token == [60, 33, 68, 79, 67, 84, 89, 80, 69] { markup = .doctype }
+        else if token.count == 9 { throw GuideFailure("xml") }
+      }
+      if markup == .comment {
+        if byte != 62 || !token.suffix(3).elementsEqual([45, 45, 62]) { continue }
+      } else if markup == .cdata {
+        if byte != 62 || !token.suffix(3).elementsEqual([93, 93, 62]) { continue }
       } else {
         if quote != 0 { if byte == quote { quote = 0 }; continue }
         if byte == 34 || byte == 39 { quote = byte; continue }
@@ -118,17 +124,15 @@ func guidePreflight(_ file: URL, _ job: GuideJob) throws -> Range<Int>? {
       }
       if token.starts(with: [60, 63, 120, 109, 108]), token.count > 5,
          [UInt8(9), 10, 13, 32].contains(token[5]), !guideUTF8Declaration(token) { throw GuideFailure("xml") }
-      if doctype {
+      if markup == .declaration { throw GuideFailure("xml") }
+      if markup == .doctype {
         guard !rootSeen, depth == 0, external == nil, guideExternalDoctype(token) else { throw GuideFailure("xml") }
         external = tokenStart..<(offset + 1)
       }
-      if !comment && !cdata && !doctype && token.count > 2 && token[1] != 63 {
-        if token[1] == 33 { throw GuideFailure("xml") }
+      if markup == .tag && token.count > 2 && token[1] != 63 {
         let closing = token[1] == 47
         let selfClosing = token.count >= 2 && token[token.count - 2] == 47
         if !closing && depth == 0 { rootSeen = true }
-        let start = closing ? 2 : 1
-        let name = String(bytes: token[start...].prefix { $0 != 32 && $0 != 9 && $0 != 10 && $0 != 13 && $0 != 47 && $0 != 62 }, encoding: .utf8) ?? ""
         if closing {
           if depth == elementDepth { elementDepth = 0 }
           depth -= 1
@@ -136,7 +140,10 @@ func guidePreflight(_ file: URL, _ job: GuideJob) throws -> Range<Int>? {
         } else if !selfClosing {
           depth += 1
           if depth > 32 { throw GuideFailure("depth") }
-          if elementDepth == 0 && (name == "programme" || name == "channel") { elementDepth = depth; elementBytes = token.count }
+          if elementDepth == 0 {
+            let name = String(bytes: token[1...].prefix { $0 != 32 && $0 != 9 && $0 != 10 && $0 != 13 && $0 != 47 && $0 != 62 }, encoding: .utf8) ?? ""
+            if name == "programme" || name == "channel" { elementDepth = depth; elementBytes = token.count }
+          }
         }
       }
       inTag = false; token.removeAll(keepingCapacity: true)
@@ -146,12 +153,36 @@ func guidePreflight(_ file: URL, _ job: GuideJob) throws -> Range<Int>? {
   return external
 }
 
-/** XMLTV timestamps are UTC without an offset. Calendar validation rejects normalized bad dates. */
+/** `text` with one space for each run of white space, none at its ends and at most `most` scalars:
+    what splitting it at each Character that `isWhitespace` gives. Read by scalar, which is the same
+    unless a space shares its Character, with a mark after it or a sign such as U+0600 before it.
+    Always a native String: one still backed by NSString answers `contains` differently. */
+func guideClean(_ text: String, _ most: Int = .max) -> String {
+  var bytes = [UInt8](); bytes.reserveCapacity(text.utf8.count)
+  var last: Unicode.Scalar = " ", lastWhite = true
+  for scalar in text.unicodeScalars {
+    let white = scalar.value < 128 ? scalar == " " || (9...13).contains(scalar.value) : scalar.properties.isWhitespace
+    // No scalar below U+0300 shares its Character with a space.
+    if white != lastWhite, last.value >= 0x300 || scalar.value >= 0x300, "\(last)\(scalar)".count == 1 {
+      let words = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+      return String(String.UnicodeScalarView(words.unicodeScalars.prefix(most)))
+    }
+    if !white {
+      if lastWhite && !bytes.isEmpty { bytes.append(32) }
+      bytes.append(contentsOf: scalar.utf8)
+    }
+    last = scalar; lastWhite = white
+  }
+  let clean = String(decoding: bytes, as: UTF8.self)
+  return bytes.count <= most ? clean : String(String.UnicodeScalarView(clean.unicodeScalars.prefix(most)))
+}
+
+/** XMLTV timestamps are UTC without an offset. A date or time that doesn't exist is refused. */
 func guideTime(_ raw: String?) -> Double? {
   guard let raw = raw else { return nil }
-  let fields = raw.split(whereSeparator: { $0.isWhitespace })
+  let fields = guideClean(raw).utf8.split(separator: 32)
   guard let first = fields.first else { return nil }
-  let digits = Array(first.utf8)
+  let digits = Array(first)
   guard [8, 10, 12, 14].contains(digits.count), digits.allSatisfy({ (48...57).contains($0) }) else { return nil }
   func number(_ start: Int, _ count: Int, _ fallback: Int) -> Int {
     if digits.count < start + count { return fallback }
@@ -160,14 +191,24 @@ func guideTime(_ raw: String?) -> Double? {
   var offset = 0
   if fields.count > 2 { return nil }
   if fields.count == 2 {
-    let zone = Array(fields[1].utf8)
+    let zone = Array(fields[1])
     guard zone.count == 5, (zone[0] == 43 || zone[0] == 45), zone.dropFirst().allSatisfy({ (48...57).contains($0) }) else { return nil }
     let hours = Int(zone[1] - 48) * 10 + Int(zone[2] - 48), minutes = Int(zone[3] - 48) * 10 + Int(zone[4] - 48)
     guard hours <= 23 && minutes < 60 else { return nil }
     offset = (hours * 60 + minutes) * 60 * (zone[0] == 45 ? -1 : 1)
   }
+  let year = number(0,4,0), month = number(4,2,1), day = number(6,2,1), hour = number(8,2,0), minute = number(10,2,0), second = number(12,2,0)
+  if year >= 1583 {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let lengths = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    guard (1...12).contains(month), (1...lengths[month - 1]).contains(day), hour < 24, minute < 60, second < 60 else { return nil }
+    let before = year - 1
+    let days = before * 365 + before / 4 - before / 100 + before / 400 + lengths[..<(month - 1)].reduce(0, +) + day - 1 - 719162
+    return Double(days * 86400 + hour * 3600 + minute * 60 + second - offset) * 1000
+  }
+  // Before 15 October 1582 Foundation counts by the Julian calendar, and normalizes bad dates.
   var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-  let components = DateComponents(year: number(0,4,0), month: number(4,2,1), day: number(6,2,1), hour: number(8,2,0), minute: number(10,2,0), second: number(12,2,0))
+  let components = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
   guard let date = calendar.date(from: components), calendar.component(.year, from: date) == components.year, calendar.component(.month, from: date) == components.month, calendar.component(.day, from: date) == components.day, calendar.component(.hour, from: date) == components.hour, calendar.component(.minute, from: date) == components.minute, calendar.component(.second, from: date) == components.second else { return nil }
   return (date.timeIntervalSince1970 - Double(offset)) * 1000
 }
@@ -177,7 +218,7 @@ func guideTime(_ raw: String?) -> Double? {
     to four more decodings, as login-safety.ts holds() reads saved text. Text that still decodes
     after the last counts as holding one. */
 func guideHolds(_ text: String, _ passwords: [String], _ uncertain: [String]) -> Bool {
-  guard !passwords.isEmpty || !uncertain.isEmpty else { return false }
+  guard !passwords.isEmpty || !uncertain.isEmpty, guideMayHold(text, passwords, uncertain) else { return false }
   var forms: Set<String> = [text]
   var layer = [text]
   let found = { (form: String) in
@@ -195,6 +236,25 @@ func guideHolds(_ text: String, _ passwords: [String], _ uncertain: [String]) ->
     layer = Array(next)
   }
   return true
+}
+
+/** False only where `guideHolds` finds nothing, told from the bytes of `text`. True asks it in full:
+    where a value's bytes are there, and where equal text can have other bytes. That is text with a
+    "%" or "+", or with a scalar that equals an ASCII one: U+212A (K), U+37E (;), U+1FEF (`) and, in
+    NSString's search, the numerals of every script. It is also any password with an accent. */
+private func guideMayHold(_ text: String, _ passwords: [String], _ uncertain: [String]) -> Bool {
+  if passwords.contains(where: { $0.utf8.contains { $0 > 127 } }) { return true }
+  let varies: (Unicode.Scalar) -> Bool = {
+    $0 == "%" || $0 == "+" || $0.value > 127 && ($0.properties.numericType != nil || "\u{212A}\u{37E}\u{1FEF}".unicodeScalars.contains($0))
+  }
+  if text.unicodeScalars.contains(where: varies) { return true }
+  var text = text
+  return text.withUTF8 { bytes in
+    (passwords + uncertain).contains { value in
+      var value = value
+      return value.withUTF8 { memmem(bytes.baseAddress, bytes.count, $0.baseAddress, $0.count) != nil }
+    }
+  }
 }
 
 /** Whether `value` is in `text` without a name's character (a letter, digit, "-", ".", "_" or
@@ -324,9 +384,8 @@ final class XmltvReader: NSObject, XMLParserDelegate {
   }
   func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
     checked(parser) {
-      let normalized = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-      if stack == ["tv", "programme", "title"], title == nil { title = String(String.UnicodeScalarView(normalized.unicodeScalars.prefix(300))) }
-      if stack == ["tv", "programme", "desc"], descriptionText == nil { descriptionText = String(String.UnicodeScalarView(normalized.unicodeScalars.prefix(2000))) }
+      if title == nil, stack == ["tv", "programme", "title"] { title = guideClean(text, 300) }
+      if descriptionText == nil, stack == ["tv", "programme", "desc"] { descriptionText = guideClean(text, 2000) }
       if elementName == "programme", let id = channel, id.unicodeScalars.count <= 128, !id.isEmpty, let start = start, let title = title, !title.isEmpty, stop == nil || stop! - start >= 60000 {
         // login-safety.ts holds()'s policy: any password anywhere, or an uncertain value whole,
         // as written or percent/form decoded, refuses persistence. Username substrings in
