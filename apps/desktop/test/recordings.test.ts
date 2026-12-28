@@ -9618,16 +9618,20 @@ describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () 
     expect(reads.open).toBe(0);
   });
 
-  it("opens a file replaced while it records, though its index knew the one before", async () => {
-    const { recordings, id, file, reads } = await capturing([bytes]);
-    await recordings.copy(id);
-    await writeFile(file.path + ".new", bytes);
-    await rename(file.path + ".new", file.path);
-    const opened = (await recordings.copy(id))!.recording!;
-    expect(reads.bytes).toBe(bytes.length);
-    expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path));
-    await recordings.stop(id);
-  });
+  // Windows doesn't let a file go that is being written.
+  it.skipIf(process.platform === "win32")(
+    "opens a file replaced while it records, though its index knew the one before",
+    async () => {
+      const { recordings, id, file, reads } = await capturing([bytes]);
+      await recordings.copy(id);
+      await writeFile(file.path + ".new", bytes);
+      await rename(file.path + ".new", file.path);
+      const opened = (await recordings.copy(id))!.recording!;
+      expect(reads.bytes).toBe(bytes.length);
+      expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path));
+      await recordings.stop(id);
+    },
+  );
 
   it.each(["stops", "is deleted"] as const)(
     "reads nothing twice for a first open that waits as its paused recording %s",
