@@ -8348,6 +8348,8 @@ describe.runIf(hasTools)("recorder-owned file checkpoint", () => {
 
     if (started.kind !== "started") return;
     const id = started.recording.id;
+    // It can start with only part of what the provider sent first.
+    await until(recordings.list, ([row]) => row?.bytes === split);
     // Its program is read, so its copy plays while it records.
     expect(await recordings.copy(id)).toMatchObject({ id, kind: "recording" });
     const source = (await recordings.copy(id))!.recording!;
