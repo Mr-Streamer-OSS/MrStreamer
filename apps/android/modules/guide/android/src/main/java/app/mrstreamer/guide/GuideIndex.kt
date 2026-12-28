@@ -1,9 +1,13 @@
 package app.mrstreamer.guide
 
 import android.database.sqlite.SQLiteDatabase
+import android.util.LruCache
 import java.io.File
 import java.text.Normalizer
 import java.util.Locale
+
+/** How many programmes a search reads at once. */
+private const val PAGE = 512
 
 class GuideIndex(file: File, private val job: GuideJob, private val disk: GuideDisk, create: Boolean = false, databaseBytes: Long = GuideBudget.DATABASE) : AutoCloseable {
   private val db = SQLiteDatabase.openDatabase(file.path, null, if (create) SQLiteDatabase.CREATE_IF_NECESSARY else SQLiteDatabase.OPEN_READONLY)
@@ -99,19 +103,35 @@ class GuideIndex(file: File, private val job: GuideJob, private val disk: GuideD
   fun search(ids: List<String>, words: List<String>, at: Long, limit: Int): Map<String, Any?> {
     if (ids.size > 65536 || ids.any { it.toByteArray().size > 512 } || words.isEmpty() || words.size > 160 || words.any { it.isEmpty() || it.toByteArray().size > 32768 } || limit !in 1..50) throw GuideFailure("reply")
     val wanted = ids.toSet(); val needles = words.map(::fold)
-    data class Match(val id: String, val start: Long, val stop: Long, val title: String)
+    data class Match(val id: String, val start: Long, val stop: Long, val title: String = "")
     val order = compareBy<Match> { if (it.start <= at) 0 else 1 }.thenBy { it.start }.thenBy { it.id }
     val best = mutableListOf<Match>()
-    db.rawQuery("SELECT channel,start,stop,title FROM programmes WHERE stop>?", arrayOf(at.toString())).use { c ->
-      while (c.moveToNext()) {
-        job.check()
-        if (c.getString(0) !in wanted) continue
-        val title = c.getString(3); val folded = fold(title)
-        if (!needles.all { folded.contains(it) }) continue
-        best.add(Match(c.getString(0), c.getLong(1), c.getLong(2), title)); best.sortWith(order)
-        if (best.size > limit) best.removeAt(best.lastIndex)
-      }
+    // A guide repeats its titles, most on one channel. The latest are remembered, not all it may hold.
+    val matches = object : LruCache<String, Boolean>(4096) {
+      override fun create(key: String): Boolean { val folded = fold(key); return needles.all { folded.contains(it) } }
     }
+    // One cursor over the whole guide would read it from its first row again for each window it fills.
+    // SQLite drops a byte order mark that a bound text begins with, which would page back to rows already read.
+    // An x before the channel keeps it, and is cut off in bytes: substr of a text stops at a NUL.
+    val after = "(CAST(substr(CAST(? AS BLOB),2) AS TEXT),?)"
+    var channel = ""; var start = Long.MIN_VALUE
+    do {
+      job.check()
+      val rows = db.rawQuery("SELECT channel,start,stop,title FROM programmes WHERE (channel,start)>$after AND stop>? ORDER BY channel,start LIMIT $PAGE", arrayOf("x$channel", start.toString(), at.toString())).use { c ->
+        while (c.moveToNext()) {
+          job.check()
+          channel = c.getString(0); start = c.getLong(1)
+          if (channel !in wanted) continue
+          val match = Match(channel, start, c.getLong(2))
+          if (best.size == limit && order.compare(match, best.last()) >= 0) continue
+          val title = c.getString(3)
+          if (!matches.get(title)) continue
+          best.add(match.copy(title = title)); best.sortWith(order)
+          if (best.size > limit) best.removeAt(best.lastIndex)
+        }
+        c.count
+      }
+    } while (rows == PAGE)
     return bounded(mapOf("rows" to best.map { mapOf("guideId" to it.id, "start" to it.start, "stop" to it.stop, "title" to it.title) }))
   }
 }

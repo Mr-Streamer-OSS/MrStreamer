@@ -1,6 +1,6 @@
 import type { Json, JsonObject } from "@mrstreamer/contracts/json";
 import { type, type Type } from "arktype";
-import type { Download, DownloadList } from "@mrstreamer/contracts/downloads";
+import type { Download, DownloadFailure, DownloadList } from "@mrstreamer/contracts/downloads";
 import { AppFailure } from "@mrstreamer/contracts/errors";
 import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import { RawTitleRef, type TitleRef } from "@mrstreamer/contracts/ondemand";
@@ -10,7 +10,7 @@ import { episodeLabel } from "@mrstreamer/core/ondemand/names";
 import { nextEpisode } from "@mrstreamer/core/ondemand/details";
 import { isFinished } from "@mrstreamer/core/viewing/titles";
 import { Directory, File, Paths } from "expo-file-system";
-import { useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import {
   bindDownloadSource,
@@ -306,16 +306,25 @@ export function useDownloadsSelect<S>(
   select: (downloads: DownloadList) => S,
   same: (before: S, now: S) => boolean = Object.is,
 ): S {
-  const last = useRef<{ readonly value: S } | null>(null);
+  const drawn = useRef<{ readonly value: S } | null>(null);
+  // This render's own answer: another render under way may ask with another `select`.
+  let last: { readonly value: S } | null = null;
 
-  return useSyncExternalStore(list.subscribe, () => {
-    const value = select(list.get());
+  const value = useSyncExternalStore(list.subscribe, () => {
+    const now = select(list.get());
+    const before = last ?? drawn.current;
 
     // The one given before while it is the same, as React compares them by identity.
-    if (!last.current || !same(last.current.value, value)) last.current = { value };
+    last = before && same(before.value, now) ? before : { value: now };
 
-    return last.current.value;
+    return last.value;
   });
+
+  useEffect(() => {
+    drawn.current = { value };
+  }, [value]);
+
+  return value;
 }
 
 /** The list as it stands, for owners outside React. */
@@ -601,6 +610,12 @@ function pausedNow(record: Stored): boolean {
   return !unkept.has(bound.authorization) && known.get(bound.authorization)?.held !== false;
 }
 
+/** Why a download failed whose record doesn't say. */
+const STOPPED: DownloadFailure = {
+  kind: "app",
+  error: { kind: "unexpected", detail: "This download stopped." },
+};
+
 function viewOf(
   record: Stored,
   names: ReadonlyMap<string, string>,
@@ -625,13 +640,7 @@ function viewOf(
       record.state === "complete"
         ? { kind: missing.has(record.id) ? "missing" : "complete" }
         : record.state === "failed"
-          ? {
-              kind: "failed",
-              failure: record.failure ?? {
-                kind: "app",
-                error: { kind: "unexpected", detail: "This download stopped." },
-              },
-            }
+          ? { kind: "failed", failure: record.failure ?? STOPPED }
           : pausedNow(record)
             ? {
                 kind: "paused",
@@ -658,6 +667,59 @@ function viewOf(
   };
 }
 
+/** Compares two values of one type as the screens show them. */
+type Same<A> = (a: A, b: A) => boolean;
+
+/**
+ * Whether two of a download's flat parts have the same fields. A failure is compared by identity:
+ * the record keeps the same one until it fails anew.
+ */
+function samePart<Part extends object>(a: Part | null, b: Part | null): boolean {
+  if (!a || !b) return a === b;
+  const fields = Object.keys(a) as (keyof Part)[];
+
+  return (
+    fields.length === Object.keys(b).length &&
+    fields.every((field) => Object.is(a[field], b[field]))
+  );
+}
+
+/**
+ * How each field of a download is compared. One added to `Download` doesn't compile until it is
+ * named here, so no change is kept from the screens.
+ */
+const SAME: { readonly [F in keyof Required<Download>]: Same<Download[F]> } = {
+  id: Object.is,
+  title: samePart,
+  subscription: samePart,
+  name: Object.is,
+  episodeName: Object.is,
+  year: Object.is,
+  duration: Object.is,
+  originalLanguage: Object.is,
+  posterUrl: Object.is,
+  wideUrl: Object.is,
+  size: Object.is,
+  status: samePart,
+  progress: samePart,
+  series: Object.is,
+};
+
+const FIELDS = Object.keys(SAME) as (keyof Download)[];
+
+const sameField = <F extends keyof Download>(field: F, a: Download, b: Download) =>
+  SAME[field](a[field], b[field]);
+
+/**
+ * `now`, or the one the screens have of it while nothing in it changed: a row draws again only
+ * with its own download, not with every tick of another's transfer.
+ */
+function kept(now: Download): Download {
+  const before = shownOf(list.get().items, now.id)?.[0];
+
+  return before && FIELDS.every((field) => sameField(field, before, now)) ? before : now;
+}
+
 function view(): DownloadList {
   const names = new Map(members().map((member) => [member.entry.id, member.label]));
   const busy = borrowed();
@@ -675,7 +737,7 @@ function view(): DownloadList {
 
   return {
     items: [...queue.filter(leads), ...queue.filter((record) => !leads(record)), ...copies].map(
-      (record) => viewOf(record, names, busy),
+      (record) => kept(viewOf(record, names, busy)),
     ),
     series: {},
     // Partial ones included: a waiting or paused one keeps the bytes it received.
@@ -2130,12 +2192,9 @@ export function downloadOf(ref: TitleRef): Download | undefined {
   return record && shownOf(list.get().items, record.id)?.[0];
 }
 
-/** The same, rendering again as it changes. */
-export function useDownloadOf(ref: TitleRef): Download | undefined {
-  useStore(list);
-
-  return downloadOf(ref);
-}
+/** The same, rendering again as it changes, and only then. */
+export const useDownloadOf = (ref: TitleRef): Download | undefined =>
+  useSyncExternalStore(list.subscribe, () => downloadOf(ref));
 
 /** Whether a caller still wants what it asked: by default, always. */
 type Stands = () => boolean;

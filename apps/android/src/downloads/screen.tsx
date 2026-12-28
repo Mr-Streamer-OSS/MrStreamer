@@ -1,5 +1,20 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import {
+  Pressable,
+  SectionList,
+  Text,
+  useWindowDimensions,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { formatBytes } from "@mrstreamer/core/i18n";
@@ -73,47 +88,49 @@ export default function DownloadsScreen() {
   const providerRemoved = (row: DownloadRow) =>
     roster.kind === "ready" && !roster.sources.some((s) => s.id === row.sourceId);
 
-  async function change(row: DownloadRow, action: Parameters<typeof owner.command>[1]) {
-    const reason = await owner.command(row, action);
+  const change = useCallback(
+    async (row: DownloadRow, action: Parameters<typeof owner.command>[1]) => {
+      const reason = await owner.command(row, action);
 
-    if (reason) setOverlay({ kind: "refused", row, reason });
-  }
-
-  async function play(row: DownloadRow) {
-    try {
-      await owner.playCopy(row);
-      router.push("/offline/play");
-    } catch {
-      setOverlay({ kind: "unreadable", row });
-      void owner.refresh(true);
-    }
-  }
-
-  function choose(row: DownloadRow, choice: RowChoice) {
-    close();
-
-    switch (choice) {
-      case "replace":
-        return askReplace(owner, row);
-      case "play":
-        return void play(row);
-      case "cancel":
-      case "delete":
-        return setOverlay({ kind: "confirm", row, choice });
-      default:
-        return void change(row, choice);
-    }
-  }
-
-  const row = (item: DownloadRow) => (
-    <Row
-      key={item.id}
-      row={item}
-      status={rowStatus(item, providerRemoved(item))}
-      onChoose={(choice) => choose(item, choice)}
-      onMore={() => setOverlay({ kind: "sheet", row: item })}
-    />
+      if (reason) setOverlay({ kind: "refused", row, reason });
+    },
+    [owner],
   );
+
+  const play = useCallback(
+    async (row: DownloadRow) => {
+      try {
+        await owner.playCopy(row);
+        router.push("/offline/play");
+      } catch {
+        setOverlay({ kind: "unreadable", row });
+        void owner.refresh(true);
+      }
+    },
+    [owner],
+  );
+
+  // Kept the same between draws, as `onMore`, so a row draws again only when it changes.
+  const choose = useCallback(
+    (row: DownloadRow, choice: RowChoice) => {
+      setOverlay(null);
+
+      switch (choice) {
+        case "replace":
+          return askReplace(owner, row);
+        case "play":
+          return void play(row);
+        case "cancel":
+        case "delete":
+          return setOverlay({ kind: "confirm", row, choice });
+        default:
+          return void change(row, choice);
+      }
+    },
+    [owner, change, play],
+  );
+
+  const onMore = useCallback((row: DownloadRow) => setOverlay({ kind: "sheet", row }), []);
 
   const queue = state.rows.filter((r) => !isCopy(r));
   const copies = state.rows.filter(isCopy);
@@ -122,55 +139,77 @@ export default function DownloadsScreen() {
   // The row as it stands now, while its sheet or dialog shows.
   const shown = overlay && (state.rows.find((r) => r.id === overlay.row.id) ?? overlay.row);
 
-  const queueSection =
-    queue.length > 0 ? (
-      <>
-        <Heading label={t("Queue")} />
-        {queue.map(row)}
-        <Text
-          style={{
-            ...small,
-            color: colors.secondary,
-            paddingHorizontal: 16,
-            paddingTop: 4,
-            paddingBottom: 8,
-          }}
-        >
-          {t(
-            state.notifications
-              ? "Downloads go on in the background with a notification. After a force stop they wait until you open the app."
-              : "Downloads run in the background. Notifications are off. After a force stop they wait until you open the app.",
-          )}
-        </Text>
-      </>
-    ) : null;
+  const queueSection: Section = {
+    key: "queue",
+    data: queue,
+    header: <Heading label={t("Queue")} />,
+    footer: (
+      <Text
+        style={{
+          ...small,
+          color: colors.secondary,
+          paddingHorizontal: 16,
+          paddingTop: 4,
+          paddingBottom: 8,
+        }}
+      >
+        {t(
+          state.notifications
+            ? "Downloads go on in the background with a notification. After a force stop they wait until you open the app."
+            : "Downloads run in the background. Notifications are off. After a force stop they wait until you open the app.",
+        )}
+      </Text>
+    ),
+  };
 
-  const copiesSection = (
-    <>
-      <Heading label={t("On this device")} rule={queue.length > 0 && !sideBySide} />
-      {copies.map(row)}
-      {state.loading && state.rows.length === 0 ? (
-        <Line>{t("Checking downloads…")}</Line>
-      ) : !state.loading && state.rows.length === 0 && state.error !== "read" ? (
-        <View style={{ paddingHorizontal: 16, paddingVertical: 8, gap: 4 }}>
-          <Text style={{ color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: "500" }}>
-            {t("Nothing downloaded yet.")}
-          </Text>
-          <Text style={{ ...small, color: colors.secondary }}>
-            {t("Download a movie or an episode from its details.")}
-          </Text>
-        </View>
-      ) : null}
-      {/* A failed first read has no sizes to show, not zero. */}
-      {state.loading || (state.error === "read" && state.rows.length === 0) ? null : (
-        <Line>
-          {[
-            t("{size} on this device", { size: formatBytes(used) }),
-            t("{size} free", { size: formatBytes(state.free) }),
-          ].join(" · ")}
-        </Line>
+  const copiesSection: Section = {
+    key: "copies",
+    data: copies,
+    header: <Heading label={t("On this device")} rule={queue.length > 0 && !sideBySide} />,
+    footer: (
+      <>
+        {state.loading && state.rows.length === 0 ? (
+          <Line>{t("Checking downloads…")}</Line>
+        ) : !state.loading && state.rows.length === 0 && state.error !== "read" ? (
+          <View style={{ paddingHorizontal: 16, paddingVertical: 8, gap: 4 }}>
+            <Text style={{ color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: "500" }}>
+              {t("Nothing downloaded yet.")}
+            </Text>
+            <Text style={{ ...small, color: colors.secondary }}>
+              {t("Download a movie or an episode from its details.")}
+            </Text>
+          </View>
+        ) : null}
+        {/* A failed first read has no sizes to show, not zero. */}
+        {state.loading || (state.error === "read" && state.rows.length === 0) ? null : (
+          <Line>
+            {[
+              t("{size} on this device", { size: formatBytes(used) }),
+              t("{size} free", { size: formatBytes(state.free) }),
+            ].join(" · ")}
+          </Line>
+        )}
+      </>
+    ),
+  };
+
+  const list = (sections: Section[], padding: ViewStyle = {}, style?: StyleProp<ViewStyle>) => (
+    <SectionList<DownloadRow, Section>
+      style={style}
+      contentContainerStyle={{ paddingBottom: insets.bottom + 8, ...padding }}
+      sections={sections}
+      keyExtractor={(row) => row.id}
+      renderSectionHeader={({ section }) => section.header}
+      renderSectionFooter={({ section }) => section.footer}
+      renderItem={({ item }) => (
+        <Row row={item} providerRemoved={providerRemoved(item)} onChoose={choose} onMore={onMore} />
       )}
-    </>
+      stickySectionHeadersEnabled={false}
+      // Clipping can detach a row's native view and crash Fabric when it is added back.
+      removeClippedSubviews={false}
+      initialNumToRender={16}
+      windowSize={7}
+    />
   );
 
   const failure = state.error ? (
@@ -191,31 +230,20 @@ export default function DownloadsScreen() {
     </View>
   ) : null;
 
-  const bottom = { paddingBottom: insets.bottom + 8 };
-
   return (
     <Screen title={t("Downloads")} pushed>
       {failure}
       {sideBySide ? (
         <View style={{ flex: 1, flexDirection: "row" }}>
-          <ScrollView
-            style={{ flex: 1, borderRightWidth: 1, borderColor: colors.hairline }}
-            contentContainerStyle={{ ...bottom, paddingHorizontal: 8 }}
-          >
-            {queueSection}
-          </ScrollView>
-          <ScrollView
-            style={{ flex: 1 }}
-            contentContainerStyle={{ ...bottom, paddingLeft: 8, paddingRight: 16 }}
-          >
-            {copiesSection}
-          </ScrollView>
+          {list(
+            [queueSection],
+            { paddingHorizontal: 8 },
+            { flex: 1, borderRightWidth: 1, borderColor: colors.hairline },
+          )}
+          {list([copiesSection], { paddingLeft: 8, paddingRight: 16 }, { flex: 1 })}
         </View>
       ) : (
-        <ScrollView contentContainerStyle={bottom}>
-          {queueSection}
-          {copiesSection}
-        </ScrollView>
+        list(queue.length > 0 ? [queueSection, copiesSection] : [copiesSection])
       )}
       {overlay && shown ? (
         <OverlayView
@@ -233,6 +261,14 @@ export default function DownloadsScreen() {
       <ReplaceDialog owner={owner} />
     </Screen>
   );
+}
+
+/** A part of the list, with its heading and what closes it. */
+interface Section {
+  readonly key: "queue" | "copies";
+  readonly data: DownloadRow[];
+  readonly header: ReactNode;
+  readonly footer: ReactNode;
 }
 
 /** A section's 12sp caps heading; On this device draws a hairline over itself under the queue. */
@@ -272,29 +308,33 @@ function Line({ children }: { children: string }) {
 
 /**
  * One download: its 48x72 poster, title, size, one state line (a still bar over it while bytes
- * arrive) and one 48dp action. A tap or a long-press opens the sheet with the rest.
+ * arrive) and one 48dp action. A tap or a long-press opens the sheet with the rest. It draws again
+ * only when its row or its provider's presence changes, so it follows the language by itself.
  */
-function Row({
+const Row = memo(function Row({
   row,
-  status,
+  providerRemoved,
   onChoose,
   onMore,
 }: {
   row: DownloadRow;
-  status: RowStatus;
-  onChoose: (choice: RowChoice) => void;
-  onMore: () => void;
+  providerRemoved: boolean;
+  onChoose: (row: DownloadRow, choice: RowChoice) => void;
+  onMore: (row: DownloadRow) => void;
 }) {
+  useSyncExternalStore(onLanguageChange, currentLanguage);
   const { focused, handlers } = useKeyboardFocus();
+  const status = rowStatus(row, providerRemoved);
   const trailing = trailingChoice(row);
   const facts = rowFacts(row);
+  const more = () => onMore(row);
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={[row.title, facts, status.text].filter(Boolean).join(", ")}
-      onPress={onMore}
-      onLongPress={onMore}
+      onPress={more}
+      onLongPress={more}
       {...handlers}
       android_ripple={{ color: colors.ripple }}
       style={{
@@ -354,7 +394,7 @@ function Row({
       {trailing ? (
         <Press
           label={[t(choices[trailing].label), row.title, facts].filter(Boolean).join(", ")}
-          onPress={() => onChoose(trailing)}
+          onPress={() => onChoose(row, trailing)}
           style={{
             width: 48,
             height: 48,
@@ -370,7 +410,7 @@ function Row({
       )}
     </Pressable>
   );
-}
+});
 
 /** The sheet or dialog over the list, each one of Paper A's own. */
 function OverlayView({

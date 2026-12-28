@@ -170,7 +170,7 @@ vi.mock("../src/viewing.ts", () => ({
 
 vi.mock("../src/downloads.ts", () => ({
   useDownloadOf: () => undefined,
-  useDownloads: () => undefined,
+  useDownloadsSelect: <S>(select: () => S) => select(),
   downloadOf: () => undefined,
   downloadList: () => ({ items: [], bytes: 0, free: null, ended: 0 }),
   addDownload: async () => undefined,

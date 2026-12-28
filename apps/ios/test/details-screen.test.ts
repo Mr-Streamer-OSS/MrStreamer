@@ -271,7 +271,11 @@ vi.mock("../src/downloads.ts", async () => {
 
       return downloadOf(ref);
     },
-    useDownloads: () => useSyncExternalStore(subscribe, () => version),
+    useDownloadsSelect: <S>(select: () => S) => {
+      useSyncExternalStore(subscribe, () => version);
+
+      return select();
+    },
     downloadOf,
     downloadList: () => ({
       items: [...scenario.episodes.values(), ...(scenario.download ? [scenario.download] : [])],

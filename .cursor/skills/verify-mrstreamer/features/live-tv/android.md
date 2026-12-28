@@ -35,3 +35,13 @@ position, and Watch's 10 s jumps read the position at the press.
 model, and covers dragging the seek bar and what still shows at once. On the emulator, play a movie,
 let the controls hide and wait past a minute, then tap and press **Forward 10 seconds**: it goes on
 from the time the seek bar shows.
+
+## Find countries or categories
+
+**Find countries or categories**, in Live's shortcuts, opens with its field focused and lists every
+country, then every category, by name, mounting only the rows near the screen. A country goes back
+to Live showing it; a category opens its channels, and Back returns to the same text and results.
+The first tap opens a result while the keyboard is up. Providers still loading or failed are named
+under the results, also when there are none, and "No country or category is called …" shows only
+for typed text. `apps/android/test/live-find.test.ts` covers this with a stand-in list that draws
+its first rows only; scrolling and the keyboard need the emulator.

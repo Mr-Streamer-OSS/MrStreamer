@@ -1,6 +1,8 @@
 package app.mrstreamer.guide
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.os.SystemClock
 import android.util.AtomicFile
 import org.robolectric.RuntimeEnvironment
 import org.junit.Assert.*
@@ -8,8 +10,21 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import java.io.File
 import java.util.zip.GZIPOutputStream
+
+/** A clock that moves on a millisecond at each look, so a test says at which row a search's time is up or its
+ * job stops, and a search that never ends runs out of time. */
+@Implements(SystemClock::class)
+class TickingClock {
+  companion object {
+    @Volatile var now = 0L
+    @Volatile var looked: (Long) -> Unit = {}
+    @JvmStatic @Implementation fun elapsedRealtime(): Long { now++; looked(now); return now }
+  }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -333,6 +348,147 @@ class GuideTest {
       for (limit in 1..4) assertEquals(all.take(limit), titles(index.search(listOf("b", "a"), listOf("news"), at + 1, limit)))
       job.deadline = 0; refused("time") { index.search(listOf("a"), listOf("news"), at, 20) }
       job.cancel(); refused("cancelled") { index.search(listOf("a"), listOf("news"), at, 20) }
+    }
+  }
+  private val noon = guideTime("20261103120000 +0000")!!
+  /** The index of [rows] (channel, minutes from noon, title), a minute each, open for a search as [job]. */
+  private fun paged(root: File, rows: List<Triple<String, Int, String>>, job: GuideJob = GuideJob("lease"), work: (GuideIndex) -> Unit) {
+    val db = File(root, "paged.db"); db.delete()
+    GuideIndex(db, GuideJob("lease"), GuideDisk(root), true).close()
+    SQLiteDatabase.openDatabase(db.path, null, SQLiteDatabase.OPEN_READWRITE).use { sql ->
+      sql.execSQL("ALTER TABLE raw RENAME TO programmes")
+      sql.beginTransaction()
+      for ((channel, minutes, title) in rows) {
+        val start = noon + minutes * 60000L
+        sql.execSQL("INSERT INTO programmes VALUES(?,?,?,?,NULL)", arrayOf<Any>(channel, start, start + 60000, title))
+      }
+      sql.setTransactionSuccessful(); sql.endTransaction()
+    }
+    GuideIndex(db, job, GuideDisk(root)).use(work)
+  }
+  /** What a search lists when it folds and sorts every programme still to come, read at once. */
+  private fun scanned(root: File, ids: List<String>, words: List<String>, at: Long, limit: Int): List<Map<String, Any?>> {
+    fun fold(text: String) = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKD).replace(Regex("\\p{M}+"), "")
+      .lowercase(java.util.Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    val found = mutableListOf<Map<String, Any?>>()
+    SQLiteDatabase.openDatabase(File(root, "paged.db").path, null, SQLiteDatabase.OPEN_READONLY).use { sql ->
+      sql.rawQuery("SELECT channel,start,stop,title FROM programmes WHERE stop>?", arrayOf(at.toString())).use { c ->
+        while (c.moveToNext()) if (c.getString(0) in ids && words.all { fold(it) in fold(c.getString(3)) })
+          found.add(mapOf("guideId" to c.getString(0), "start" to c.getLong(1), "stop" to c.getLong(2), "title" to c.getString(3)))
+      }
+    }
+    return found.sortedWith(compareBy({ if (it["start"] as Long <= at) 0 else 1 }, { it["start"] as Long }, { it["guideId"] as String })).take(limit)
+  }
+  @Test @Config(shadows = [TickingClock::class]) fun searchReadsEveryPageOnceWhateverItsLastRowIs() = fixture { root ->
+    // A page is 512 rows: a guide that ends a row before, at and after one and two pages, on one channel and on many.
+    for (count in listOf(511, 512, 513, 1023, 1024, 1025)) for (channels in listOf(1, 7, count)) {
+      val rows = List(count) { n -> Triple("ch%04d".format(n % channels), n / channels, if (n == 0) "First" else "Other") }.sortedWith(compareBy({ it.first }, { it.second }))
+      val last = rows.last()
+      paged(root, rows.dropLast(1) + last.copy(third = "Last")) { index ->
+        val ids = rows.map { it.first }.distinct(); val name = "$count programmes on $channels channels"
+        assertEquals(name, listOf("Last"), titles(index.search(ids, listOf("last"), noon, 50)))
+        assertEquals(name, listOf("First"), titles(index.search(ids, listOf("first"), noon, 50)))
+        assertEquals(name, emptyList<Any>(), titles(index.search(ids, listOf("nowhere"), noon, 50)))
+        // Every row counts once: none is skipped or read again where a page ends.
+        assertEquals(name, scanned(root, ids, listOf("t"), noon, 50), index.search(ids, listOf("t"), noon, 50)["rows"])
+        // Pages full of channels not asked for lead on to the one that is.
+        assertEquals(name, scanned(root, listOf(last.first), listOf("last"), noon, 50), index.search(listOf(last.first), listOf("last"), noon, 50)["rows"])
+      }
+    }
+  }
+  @Test @Config(shadows = [TickingClock::class]) fun searchPutsAnEarlierProgrammeOfALaterPageFirst() = fixture { root ->
+    // The first pages fill the list with matches that all start later than those of the last page.
+    val rows = List(1200) { Triple("a", 100 + it, "News") } + List(600) { Triple("b", 50 + it, "News") } + Triple("c", 0, "News now") + Triple("d", 0, "News now") + Triple("d", 60, "News")
+    paged(root, rows) { index ->
+      val ids = listOf("a", "b", "c", "d")
+      for (limit in listOf(1, 2, 3, 14, 50)) {
+        val found = index.search(ids, listOf("news"), noon, limit)["rows"] as List<*>
+        assertEquals(scanned(root, ids, listOf("news"), noon, limit), found)
+        assertEquals("c", (found.first() as Map<*, *>)["guideId"])
+      }
+    }
+  }
+  @Test @Config(shadows = [TickingClock::class]) fun searchOrdersOneStartByItsChannelsAsTextNotAsTheFileDoes() = fixture { root ->
+    // SQLite reads these the other way round: it compares UTF-8, where a wide letter comes before an emoji.
+    val ids = listOf("\uD83D\uDCFA", "\uFF5A")
+    paged(root, ids.flatMap { id -> List(700) { Triple(id, it, "News") } }) { index ->
+      fun channels(limit: Int) = (index.search(ids, listOf("news"), noon, limit)["rows"] as List<*>).map { (it as Map<*, *>)["guideId"] }
+      assertEquals(listOf(ids[0]), channels(1))
+      assertEquals(listOf(ids[0], ids[1], ids[0]), channels(3))
+      assertEquals(scanned(root, ids, listOf("news"), noon, 50), index.search(ids, listOf("news"), noon, 50)["rows"])
+    }
+  }
+  @Test @Config(shadows = [TickingClock::class]) fun searchAnswersEachWordAnewForTitlesThatRepeat() = fixture { root ->
+    // More different titles than a search remembers, twice over, then those of the first channel again.
+    val rows = List(4500) { Triple("a", it, "Show $it") } + List(4500) { Triple("b", it, "Show $it") } + List(600) { Triple("c", it, if (it % 2 == 0) "Show 7" else "Film") }
+    paged(root, rows) { index ->
+      val ids = listOf("a", "b", "c")
+      for (words in listOf(listOf("show 7"), listOf("film"), listOf("show", "4499"), listOf("film", "7"), listOf("show 7")))
+        for (limit in listOf(3, 50)) assertEquals("$words", scanned(root, ids, words, noon, limit), index.search(ids, words, noon, limit)["rows"])
+    }
+  }
+  @Test @Config(shadows = [TickingClock::class]) fun searchListsWhatOneReadOfTheWholeGuideDoes() = fixture { root ->
+    val random = java.util.Random(20261103)
+    fun <T> pick(from: List<T>) = from[random.nextInt(from.size)]
+    val names = listOf("a", "B", "news.uk", "Één", "\uFF5A", "\uD83D\uDCFA", "界", "a b", "'", "%", "zz")
+    val shows = listOf("News", "The News at 10", "NEWS: late", "Film", "Één Crème", "ﬁlm ２４", "Новости", "ニュース「夜」", "...", "Newsnight", "news news")
+    repeat(12) { round ->
+      val rows = List(1 + random.nextInt(4000)) { Triple(pick(names), random.nextInt(1500) - 300, if (random.nextInt(4) == 0) "${pick(shows)} ${random.nextInt(900)}" else pick(shows)) }.distinctBy { it.first to it.second }
+      paged(root, rows) { index ->
+        repeat(15) {
+          val ids = names.filter { random.nextInt(3) > 0 } + "unlisted"; val words = List(1 + random.nextInt(2)) { pick(listOf("n", "news", "NEWS", "film", "een", "24", "новости", "夜", "...", "1", "nowhere")) }
+          val at = noon + (random.nextInt(1500) - 300) * 60000L + pick(listOf(0L, 1L, 30000L)); val limit = 1 + random.nextInt(50)
+          assertEquals("Round $round: $words of $ids, $limit from $at", scanned(root, ids, words, at, limit), index.search(ids, words, at, limit)["rows"])
+        }
+      }
+    }
+  }
+  @Test @Config(shadows = [TickingClock::class]) fun searchPagesPastChannelsThatSqlDoesNotKeepAsBound() = fixture { root ->
+    // SQLite drops a byte order mark that a bound text begins with, and ends a text at a NUL in some functions.
+    for (name in listOf("&#65279;&#65279;a", "\uFEFF\uFEFF\uFEFFa", "&#65279;&#65279;", "a&#0;b", "a&#0;", "&#0;a", "&#65534;ab", "&#55357;", "a&#56374;", "&#55357;a", "%_'\\")) {
+      val at = java.time.Instant.ofEpochMilli(noon); val time = java.time.format.DateTimeFormatter.ofPattern("uuuuMMddHHmmss Z").withZone(java.time.ZoneOffset.UTC)
+      fun programme(channel: String, minute: Int, title: String) = "<programme channel=\"$channel\" start='${time.format(at.plusSeconds(minute * 60L))}' stop='${time.format(at.plusSeconds(minute * 60L + 60))}'><title>$title</title></programme>"
+      // The last sorts after every other name, so a search has to page past them to reach it.
+      val last = "\uDBFF\uDFFD"
+      val file = File(root, "guide.xml").apply { writeText("<tv>" + (0..1099).joinToString("") { programme(name, it, "Film") } + programme(last, 5, "News") + "</tv>") }
+      val db = File(root, "guide.db"); db.delete()
+      GuideIndex(db, GuideJob("lease"), GuideDisk(root), true).use { it.ingest(file, emptyList(), emptyList(), noon, noon - 86400000, noon + 86400000) }
+      GuideIndex(db, GuideJob("lease"), GuideDisk(root)).use { index ->
+        val named = (index.current(noon)["ids"] as List<*>).map { it as String }
+        assertEquals(name, 2, named.size)
+        assertEquals(name, listOf("News"), titles(index.search(named, listOf("news"), noon, 20)))
+        assertEquals(name, (0..49).map { noon + it * 60000L }, (index.search(named, listOf("film"), noon, 50)["rows"] as List<*>).map { (it as Map<*, *>)["start"] })
+      }
+    }
+  }
+  @Test @Config(shadows = [TickingClock::class]) fun searchStopsAtTheCheckItsJobIsCancelledOnInAnyPage() = fixture { root ->
+    val job = GuideJob("lease")
+    paged(root, List(1300) { Triple(if (it < 900) "a" else "b", it, "Film") }, job) { index ->
+      // Each page and each row is one check, which looks at the clock.
+      for (check in listOf(1L, 300L, 512L, 513L, 514L, 700L, 1100L)) {
+        TickingClock.now = 0; job.cancelled = false; job.deadline = Long.MAX_VALUE
+        TickingClock.looked = { if (it == check) job.cancel() }
+        try { refused("cancelled") { index.search(listOf("a"), listOf("news"), noon, 20) } } finally { TickingClock.looked = {} }
+        // A cancelled job doesn't look at the clock, so none is read after it.
+        assertEquals(check, TickingClock.now)
+      }
+    }
+  }
+  @Test @Config(shadows = [TickingClock::class]) fun aSearchHasTwoSecondsForAllItsPages() = fixture { root ->
+    val owner = GuideOwner(root); val lease = owner.attach("source", 1)["lease"] as String
+    val generation = prepared(owner, lease, "first", root)
+    assertEquals("ok", owner.publish(lease, "first", generation)["kind"])
+    val saved = root.walkTopDown().first { it.name == "$generation.db" }
+    // A millisecond for each row: no page takes long, 1,900 rows fit in two seconds and 2,100 don't.
+    for ((count, kind) in listOf(1900 to "ok", 2100 to "failed")) {
+      paged(root, List(count) { Triple("a", it, "Film") }) {}
+      File(root, "paged.db").copyTo(saved, true)
+      assertTrue(owner.begin(lease, "search $count"))
+      val began = TickingClock.now
+      val answer = owner.read(lease, generation, "search $count") { it.search(listOf("a"), listOf("news"), noon, 20) }.get(30, java.util.concurrent.TimeUnit.SECONDS)
+      assertEquals("$count programmes", kind, answer["kind"])
+      if (kind == "failed") { assertEquals("time", answer["error"]); assertTrue("${TickingClock.now - began}", TickingClock.now - began in 2001..2010) }
+      owner.cancel("search $count")
     }
   }
   @Test fun repeatedPublicationsRetireOldDatabasesAndRevocationKeepsLastGood() = fixture { root ->
