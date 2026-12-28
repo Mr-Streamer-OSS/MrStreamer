@@ -145,6 +145,28 @@ interface Minted extends Token {
   readonly on: number;
 }
 
+/** Which guide answers each of `keys`, by what every guide's `current` said at `at`. */
+interface Routing {
+  readonly at: number;
+  /** Which search made it: a later one began later, whatever the clock says. */
+  readonly turn: number;
+  readonly keys: readonly string[];
+  /** The guides, sources, catalogues and mappings it was made from. */
+  readonly ground: readonly unknown[];
+  /** By guide, the first of `keys` that reads each of its guide ids. */
+  readonly guides: ReadonlyMap<
+    string,
+    { readonly asking: Token; readonly by: ReadonlyMap<string, Token> }
+  >;
+  /** Where in `keys` each channel a guide answers is first. */
+  readonly places: ReadonlyMap<string, number>;
+}
+
+const same = (a: readonly unknown[], b: readonly unknown[]) =>
+  a.length === b.length && a.every((value, n) => value === b[n]);
+
+const minuteOf = (at: number) => Math.floor(at / 60_000);
+
 const listingOf = (rows: readonly Programme[], at: number): Listing => ({
   now: rows.find((row) => row.start <= at && row.stop > at) ?? null,
   next: rows.find((row) => row.start > at) ?? null,
@@ -215,6 +237,8 @@ export function createGuide({
   let mappings: ReadonlyMap<string, string> = new Map();
   let layout = 0;
   const revision = store(0);
+  /** The last one `search` made, which the next letters of its query read by too. */
+  let routed: Routing | null = null;
   const originOf = (key: string) => sourceOf(key) ?? externals.get(key);
   const id = () => `g${++sequence}`;
 
@@ -312,8 +336,17 @@ export function createGuide({
     });
   };
 
-  const invalidate = (entry: Entry) => {
+  /**
+   * What reads stand on changed, which screens hear. The routing `search` kept no longer answers,
+   * and goes at once, as it holds the catalogues and logins it was made from.
+   */
+  const revise = () => {
+    routed = null;
     revision.set((value) => value + 1);
+  };
+
+  const invalidate = (entry: Entry) => {
+    revise();
 
     for (const [key, value] of tokens)
       if (value.entry === entry) {
@@ -365,7 +398,7 @@ export function createGuide({
 
   /** Withdraws the reads of a subscription's channels, from external guides too. */
   const withdrawChannels = (subscriptionId: string) => {
-    revision.set((value) => value + 1);
+    revise();
 
     for (const [key, value] of tokens)
       if (value.part.subscriptionId === subscriptionId) {
@@ -376,7 +409,7 @@ export function createGuide({
 
   /** Withdraws every read handed out, and refuses those under way. */
   const withdrawAll = () => {
-    revision.set((value) => value + 1);
+    revise();
     layout++;
 
     for (const value of tokens.values()) withdraw(value);
@@ -1046,12 +1079,14 @@ export function createGuide({
       const footing = () => [
         layout,
         foregroundCycle,
+        revision.get(),
         ...[...entries].flatMap(([key, entry]) => [key, entry, entry.generation, originOf(key)]),
         ...parts.values(),
       ];
 
       const before = footing();
       const at = now();
+      const turn = ++sequence;
       let unsearched = false;
 
       /** Runs `read` on `value`'s guide; `unsearched` where that guide stands but didn't answer. */
@@ -1066,57 +1101,109 @@ export function createGuide({
         return outcome.kind === "ok" ? outcome.value : null;
       };
 
-      // The guide ids each guide has programmes for now, which tell which guide answers a channel,
-      // or null for one that didn't say.
-      const current = new Map<string, ReadonlySet<string> | null>();
+      /** The guides that can be read, which one starts or stops being as time passes alone. */
+      const readable = () =>
+        [...entries].flatMap(([owner, entry]) =>
+          stands(owner, entry) && usable(entry.generation) ? [entry] : [],
+        );
 
-      const standing = [...entries].filter(
-        ([owner, entry]) => stands(owner, entry) && usable(entry.generation),
-      ).length;
+      const standing = readable();
+      const ground = [...before, ...standing];
 
-      for (const key of keys) {
-        if (current.size >= standing || signal?.aborted) break;
+      /** Asks every guide what it has now, or null with none to ask or no one waiting. */
+      const route = async (): Promise<Routing | null> => {
+        // The caller may change its own, now or once this is kept.
+        const listed = [...keys];
 
-        for (const value of candidates(key))
-          if (!current.has(value.owner)) {
-            const answer = await asked(value, (native, lease, job) =>
-              native.current(lease, value.generation.id, job, at),
-            );
+        // The guide ids each guide has programmes for now, which tell which guide answers a
+        // channel, or null for one that didn't say.
+        const current = new Map<string, ReadonlySet<string> | null>();
 
-            current.set(value.owner, answer && new Set(answer.ids));
-          }
-      }
+        for (const key of listed) {
+          if (current.size >= standing.length || signal?.aborted) break;
 
-      // With no guide to read or no one waiting, no channel is worth a pass. A guide that failed
-      // is in `current` as null, so `unsearched` still says so.
-      if (current.size === 0 || signal?.aborted) return none;
+          for (const value of candidates(key))
+            if (!current.has(value.owner)) {
+              const answer = await asked(value, (native, lease, job) =>
+                native.current(lease, value.generation.id, job, at),
+              );
 
-      // By guide, the first of `keys` that reads each of its guide ids.
-      const guides = new Map<
-        string,
-        { readonly asking: Token; readonly by: Map<string, Token & { readonly key: string }> }
-      >();
-
-      const places = new Map<string, number>();
-
-      for (const [place, key] of keys.entries())
-        for (const value of candidates(key)) {
-          const ids = current.get(value.owner);
-
-          // Which guide answers it is unknown past one that didn't say.
-          if (ids === null || signal?.aborted) break;
-          const guideId = value.ids.find((id) => ids?.has(id));
-
-          if (!guideId) continue;
-
-          if (places.has(value.key)) break;
-          places.set(value.key, place);
-          const read = guides.get(value.owner) ?? { asking: value, by: new Map() };
-          guides.set(value.owner, read);
-
-          if (!read.by.has(guideId)) read.by.set(guideId, value);
-          break;
+              current.set(value.owner, answer && new Set(answer.ids));
+            }
         }
+
+        // With no guide to read or no one waiting, no channel is worth a pass. A guide that failed
+        // is in `current` as null, so `unsearched` still says so.
+        if (current.size === 0 || signal?.aborted) return null;
+
+        const guides = new Map<string, { asking: Token; by: Map<string, Token> }>();
+        const places = new Map<string, number>();
+
+        // Whether a channel has another guide or id to be read by once its first runs out.
+        let handsOver = false;
+
+        for (const [place, key] of listed.entries()) {
+          let answered = false;
+
+          for (const value of candidates(key)) {
+            const ids = current.get(value.owner);
+
+            // Which guide answers it is unknown past one that didn't say.
+            if (ids === null) break;
+            const guideId = value.ids.find((id) => ids?.has(id));
+
+            if (!guideId) continue;
+
+            if (answered) {
+              handsOver = true;
+              break;
+            }
+
+            if (places.has(value.key)) break;
+            places.set(value.key, place);
+            const read = guides.get(value.owner) ?? { asking: value, by: new Map() };
+            guides.set(value.owner, read);
+
+            if (!read.by.has(guideId)) read.by.set(guideId, value);
+            answered = true;
+            handsOver ||= value.ids.some((id) => id !== guideId && ids?.has(id));
+
+            if (handsOver) break;
+          }
+        }
+
+        const made = { at, turn, keys: listed, ground, guides, places };
+
+        // Kept only where every guide answered, so one that failed is asked again, where no channel
+        // hands over, which can be at any moment, while what it stands on does, and never in place
+        // of a later search's.
+        if (
+          foreground &&
+          !handsOver &&
+          ![...current.values()].includes(null) &&
+          (!routed || routed.turn < turn) &&
+          same([...footing(), ...readable()], ground)
+        )
+          routed = made;
+
+        return made;
+      };
+
+      // Time alone only takes guide ids from what a guide has now, and no channel of one kept has
+      // another to go to, so it still answers as asking every guide again would.
+      const kept =
+        routed &&
+        routed.at <= at &&
+        minuteOf(routed.at) === minuteOf(at) &&
+        same(routed.ground, ground) &&
+        same(routed.keys, keys)
+          ? routed
+          : null;
+
+      const routing = kept ?? (await route());
+
+      if (!routing || signal?.aborted) return none;
+      const { guides, places } = routing;
 
       const found: { captured: Token; match: Match }[] = [];
 
@@ -1132,15 +1219,7 @@ export function createGuide({
         }
       }
 
-      const after = footing();
-
-      if (
-        signal?.aborted ||
-        !foreground ||
-        after.length !== before.length ||
-        after.some((v, n) => v !== before[n])
-      )
-        return none;
+      if (signal?.aborted || !foreground || !same(footing(), before)) return none;
       const rank = ({ match }: (typeof found)[number]) => (match.start <= at ? 0 : 1);
 
       const programmes = found
