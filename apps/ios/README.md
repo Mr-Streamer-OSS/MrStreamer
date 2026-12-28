@@ -1154,10 +1154,19 @@ its last good guide within the same budgets and redirect rules (the 256 MiB guid
 every guide), and removal revokes its work before erasure. Its link, which may hold a key, is a
 Keychain item; `guides.json` keeps its origin, name and a fingerprint, and a guide whose link the
 Keychain lost still reads its saved guide until the link is entered again, which keeps it. Another
-link is a new guide in the old one's place. A `guides.json` that can't be read at launch, or that
-another build wrote, shows no guides and isn't written over; the native store keeps their saved
-programmes unread and their links stay, for a launch that reads it. Without `guides.json`, or with
-one that isn't JSON (`src/files.ts`), every external guide's saved programmes go. A name can't hold "://". Map
+link is a new guide in the old one's place. `guides.json.next` is read when `guides.json` is gone or
+isn't a guides file, unless a later version wrote it (`src/files.ts` `readSavedJson`). A `guides.json`
+that can't be read at launch shows no guides and offers **Retry**, which shows every guide's saved
+programmes again once it reads, a locked one's too. When neither file is a guides file of this
+version, **Start over** asks first, then writes an empty list and erases the saved programmes and
+links of the guide ids either file still names. It moves the damaged file aside as
+`guides.json.damaged` until the empty one, written as `guides.json.reset`, is in place, so one that
+fails or is cut short leaves the list damaged rather than empty, or gives way to a whole
+`guides.json.next`. The next save clears what it left.
+Until then nothing writes over it, the native store keeps the guides' saved programmes unread and
+their links stay. Without either file, every external guide's saved programmes go. A new link is at
+most 8,192 characters and a new guide's name 200; a longer one already saved stays. A name can't hold
+"://". Map
 channels maps a channel, by its key, to a guide id typed by hand, with a preview of which guide
 answers; mappings go with the subscription's history. A channel reads its mapped id in every guide
 first, then its own ids, its provider's guide before the external ones in order. The native store

@@ -251,6 +251,14 @@ export const en = {
   "That isn't a web link": "That isn't a web link",
   "That guide is added already": "That guide is added already",
   "A name can't be a link": "A name can't be a link",
+  "A link is at most {count} characters": {
+    one: "A link is at most {count} character",
+    other: "A link is at most {count} characters",
+  },
+  "A name is at most {count} characters": {
+    one: "A name is at most {count} character",
+    other: "A name is at most {count} characters",
+  },
   "A guide id is at most {count} bytes": {
     one: "A guide id is at most {count} byte",
     other: "A guide id is at most {count} bytes",
@@ -263,6 +271,11 @@ export const en = {
   "Remove {name}?": "Remove {name}?",
   "{count} mapped": "{count} mapped",
   "Map channels, {count} mapped": "Map channels, {count} mapped",
+  "Couldn't read your added guides": "Couldn't read your added guides",
+  "Start over": "Start over",
+  "Start over?": "Start over?",
+  "This clears your added guides and channel mappings.":
+    "This clears your added guides and channel mappings.",
   "New link for {name}": "New link for {name}",
   "Add guide": "Add guide",
   "XMLTV link": "XMLTV link",

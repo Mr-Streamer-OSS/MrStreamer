@@ -40,10 +40,11 @@ vi.mock("expo-file-system", async () => {
   const actual = await import("./native-files.ts");
 
   class File extends actual.File {
-    override textSync() {
+    /** Every read goes through its bytes, `textSync` too. */
+    override bytesSync() {
       if (scenario.refuseRead?.(this.path)) throw new Error("Operation not permitted");
 
-      return super.textSync();
+      return super.bytesSync();
     }
   }
 

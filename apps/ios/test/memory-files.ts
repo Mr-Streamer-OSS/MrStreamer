@@ -51,6 +51,9 @@ export function memoryFiles(memory: { files: Map<string, string>; full: Set<stri
     create() {
       if (!this.exists) memory.files.set(this.path, "");
     }
+    bytesSync() {
+      return new TextEncoder().encode(this.textSync());
+    }
     textSync() {
       const text = memory.files.get(this.path);
 

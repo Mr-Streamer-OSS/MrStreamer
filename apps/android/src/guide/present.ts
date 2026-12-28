@@ -1,6 +1,13 @@
 import type { Programme } from "@mrstreamer/contracts/guide";
 import { formatDate, t as sharedT } from "@mrstreamer/core/i18n";
-import { GUIDE_LIMIT, MAPPING_MAX, type GuideLink, type GuideRefusal } from "./guide-sources.ts";
+import {
+  GUIDE_LIMIT,
+  LINK_MAX,
+  MAPPING_MAX,
+  NAME_MAX,
+  type GuideLink,
+  type GuideRefusal,
+} from "./guide-sources.ts";
 import { localDay, type Day, type GuideChannel } from "./guide.ts";
 import { t } from "./strings.ts";
 
@@ -55,6 +62,10 @@ export function refusalText(refusal: GuideRefusal): string {
       return t("{count} guides is the most this phone reads", { count: GUIDE_LIMIT });
     case "long":
       return t("A guide id is at most {count} bytes", { count: MAPPING_MAX });
+    case "long-link":
+      return t("A link is at most {count} characters", { count: LINK_MAX });
+    case "long-name":
+      return t("A name is at most {count} characters", { count: NAME_MAX });
     case "saving":
       return t("Couldn't save. Nothing changed.");
   }

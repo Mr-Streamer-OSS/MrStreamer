@@ -4,7 +4,7 @@ import { lazy, type Infer } from "@mrstreamer/contracts/lazy";
 import type { GuideRequest } from "@mrstreamer/core/provider";
 import { sha256Hex } from "@mrstreamer/core/sha256";
 import Constants from "expo-constants";
-import { readJsonStrictly, writeJson } from "./files.ts";
+import { DamagedJson, readSavedJson, writeSavedJson } from "./files.ts";
 import { guide, type GuideOrigin } from "./guide.ts";
 import { playlistSecrets, playlistUncertain } from "./playlist.ts";
 import { keychainSecrets, type SecretStore } from "./secrets.ts";
@@ -42,6 +42,8 @@ const File = lazy(() =>
 
 type GuidesFile = Infer<typeof File>;
 
+const isGuidesFile = (value: Json) => File().allows(value);
+
 /** An external guide as Settings shows it: nothing of its link but the origin. */
 export interface GuideLink extends Omit<GuidesFile["guides"][number], "key"> {
   /** The Keychain didn't give its link back: its saved guide still shows, and nothing refreshes. */
@@ -60,19 +62,37 @@ export type GuideRefusal =
   | "limit"
   /** A guide id longer than the native store reads, `MAPPING_MAX` bytes. */
   | "long"
+  /** A new link longer than `LINK_MAX`. */
+  | "long-link"
+  /** A new guide's name longer than `NAME_MAX`. */
+  | "long-name"
   /** The Keychain or the file refused the change: nothing changed. */
   | "saving";
+
+/**
+ * How reading guides.json went. Unless it is "ready", no added guide shows and nothing is written
+ * over the file: "unreadable" couldn't be read now and `retry` reads it again; "damaged" was read
+ * and isn't a guides file, and only `startOver` replaces it.
+ */
+export type GuidesHealth = "ready" | "unreadable" | "damaged";
 
 /** Each guide a channel without one is looked for in costs a native read: a handful at most. */
 export const GUIDE_LIMIT = 8;
 
 /** The longest guide id the native store reads (GuideIndex.swift). */
 export const MAPPING_MAX = 512;
+
+/** The longest link and name a new guide takes. One saved longer, by an earlier build, stays. */
+export const LINK_MAX = 8192;
+export const NAME_MAX = 200;
 const FILE_NAME = "guides.json";
 
 /** Every external guide's id starts with it, and no subscription's does. */
 const PREFIX = "xmltv-";
 const EMPTY: GuidesFile = { version: 1, guides: [], mappings: {}, pendingSecrets: [] };
+
+/** The external guide ids a damaged file still names (`newId`). */
+const idsIn = (text: string) => [...new Set(text.match(/xmltv-[\da-z]+(?:-\d+)?/g))];
 
 /** As account.ts's providers send. */
 const USER_AGENT = `MrStreamer/${Constants.expoConfig?.version ?? "0.0.0"} (iOS)`;
@@ -81,14 +101,22 @@ const USER_AGENT = `MrStreamer/${Constants.expoConfig?.version ?? "0.0.0"} (iOS)
 export function createGuides(
   secrets: SecretStore = keychainSecrets,
   owner: Pick<typeof guide, "configure" | "attach" | "forget" | "refresh"> = guide,
-  read: () => Json = () => readJsonStrictly(FILE_NAME),
-  write: (value: GuidesFile) => void = (value) => writeJson(FILE_NAME, value),
+  read: () => Json = () => readSavedJson(FILE_NAME, isGuidesFile),
+  write: (value: GuidesFile) => void = (value) => writeSavedJson(FILE_NAME, value, isGuidesFile),
   now: () => number = Date.now,
 ) {
   let saved = EMPTY;
-  /** False after a launch couldn't read the file there: nothing writes over it until the next. */
-  let writable = true;
+  const health = store<GuidesHealth>("ready");
+  /** False until the file was looked at: nothing is written over what it may hold. */
+  let loaded = false;
+  /** The ids a damaged file names, whose links and saved guides go when the viewer starts over. */
+  let stranded: readonly string[] = [];
   const origins = new Map<string, GuideOrigin>();
+  /**
+   * What `retry` attaches a guide with when the Keychain didn't give its link back, as the owner
+   * attaches none without an origin: its saved guide reads, and there is nothing to refresh from.
+   */
+  const linkless = new Map<string, GuideOrigin>();
   const shown = store<readonly GuideLink[]>([]);
   const mapped = store<ReadonlyMap<string, string>>(new Map());
   let revisions = 0;
@@ -103,7 +131,7 @@ export function createGuides(
   };
 
   const commit = (next: GuidesFile) => {
-    if (!writable) throw new Error("The guides file couldn't be read.");
+    if (!loaded || health.get() !== "ready") throw new Error("The guides file wasn't read.");
     write(next);
     saved = next;
   };
@@ -114,7 +142,10 @@ export function createGuides(
       saved.guides.map(({ key: _key, ...link }) => ({ ...link, locked: !origins.has(link.id) })),
     );
     mapped.set(new Map(Object.entries(saved.mappings)));
-    owner.configure(new Map(saved.guides.map(({ id }) => [id, origins.get(id)])), mapped.get());
+    owner.configure(
+      new Map(saved.guides.map(({ id }) => [id, origins.get(id) ?? linkless.get(id)])),
+      mapped.get(),
+    );
   };
 
   const originFor = (link: string): GuideOrigin => {
@@ -184,6 +215,9 @@ export function createGuides(
 
     if (saved.guides.some((each) => each.key === key && each.id !== replacing)) return "duplicate";
     const at = replacing ? saved.guides.findIndex((each) => each.id === replacing) : -1;
+
+    // A guide's own link again isn't a new one, however long an earlier build let it be.
+    if (link.trim().length > LINK_MAX && saved.guides[at]?.key !== key) return "long-link";
     const id = newId();
 
     try {
@@ -204,7 +238,11 @@ export function createGuides(
 
     origins.set(id, originFor(url.href));
 
-    if (replacing) origins.delete(replacing);
+    if (replacing) {
+      origins.delete(replacing);
+      linkless.delete(replacing);
+    }
+
     publish();
     void owner.attach(id);
 
@@ -228,58 +266,123 @@ export function createGuides(
     }
 
     origins.delete(id);
+    linkless.delete(id);
     publish();
     await retire(id);
 
     return null;
   };
 
+  /** Reads the file into `saved`, or shows none and says why not. */
+  const load = () => {
+    let next: GuidesHealth = "ready";
+    saved = EMPTY;
+    stranded = [];
+
+    try {
+      const contents = read();
+      const parsed = contents === null ? EMPTY : File()(contents);
+
+      if (parsed instanceof type.errors) throw new DamagedJson(JSON.stringify(contents));
+      saved = parsed;
+    } catch (cause) {
+      next = cause instanceof DamagedJson ? "damaged" : "unreadable";
+
+      if (cause instanceof DamagedJson) stranded = idsIn(cause.text);
+    }
+
+    loaded = true;
+    health.set(next);
+    origins.clear();
+    publish();
+  };
+
+  /** Removes links left pending, and signs each guide in. */
+  const signIn = async () => {
+    for (const id of saved.pendingSecrets)
+      if (!saved.guides.some((each) => each.id === id)) await dropSecret(id);
+
+    for (const { id, key } of saved.guides) {
+      const link = await secrets.read(id).catch(() => null);
+
+      if (link && sha256Hex(link) === key) origins.set(id, originFor(link));
+    }
+
+    publish();
+
+    for (const id of origins.keys()) void owner.attach(id);
+  };
+
   return {
+    useHealth: () => useStore(health),
+    health: health.get,
     useLinks: () => useStore(shown),
     links: shown.get,
     useMappings: () => useStore(mapped),
     mappings: mapped.get,
     /**
      * At launch, before the native guide store restores: the saved guides' ids, which it restores,
-     * and the id prefixes it keeps unread (guide.ts `restore`). Without a file, or with text that
-     * isn't JSON (files.ts), it starts empty, and every external guide's saved programmes go. A
-     * file that can't be read now, or that another build wrote (custom-lists-file.ts "foreign"),
-     * shows none and is never written over: its guides' saved programmes and links stay for a
-     * launch that reads it.
+     * and the id prefixes it keeps unread (guide.ts `restore`). Without a file it starts empty,
+     * and every external guide's saved programmes go. A file that can't be read now, or is damaged
+     * (`GuidesHealth`), shows none: its guides' saved programmes and links stay until it is read
+     * or the viewer starts over.
      */
     load(): { readonly ids: readonly string[]; readonly kept: readonly string[] } {
-      let parsed: GuidesFile | type.errors | null = null;
+      load();
 
-      try {
-        const contents = read();
-
-        if (contents !== null) parsed = File()(contents);
-        writable = !(parsed instanceof type.errors);
-      } catch {
-        writable = false;
-      }
-
-      saved = parsed === null || parsed instanceof type.errors ? EMPTY : parsed;
-      origins.clear();
-      publish();
-
-      return { ids: saved.guides.map(({ id }) => id), kept: writable ? [] : [PREFIX] };
+      return {
+        ids: saved.guides.map(({ id }) => id),
+        kept: health.get() === "ready" ? [] : [PREFIX],
+      };
     },
     /** After the native store restored: removes links left pending, and signs each guide in. */
-    restore: () =>
+    restore: () => serially(signIn),
+    /**
+     * Reads a file again that couldn't be read. Once it can, signs its guides in and shows every
+     * one's saved programmes, a locked one's too.
+     */
+    retry: () =>
       serially(async () => {
-        for (const id of saved.pendingSecrets)
-          if (!saved.guides.some((each) => each.id === id)) await dropSecret(id);
+        if (health.get() === "ready") return;
+        load();
 
-        for (const { id, key } of saved.guides) {
-          const link = await secrets.read(id).catch(() => null);
+        if (health.get() !== "ready") return;
+        await signIn();
 
-          if (link && sha256Hex(link) === key) origins.set(id, originFor(link));
-        }
+        // The launch restored none of these from the native store, so the locked ones need it too.
+        for (const { id, locked } of shown.get())
+          if (locked) linkless.set(id, { revision: ++revisions, provider: {}, login: [] });
 
+        if (!linkless.size) return;
         publish();
 
-        for (const id of origins.keys()) void owner.attach(id);
+        for (const id of linkless.keys()) void owner.attach(id);
+      }),
+    /**
+     * Once the viewer confirms it: replaces a damaged file with an empty one, then erases the saved
+     * guides and links of the ids it still named. Answers "saving", leaving it damaged, when the
+     * empty file isn't written, with what was saved still on disk.
+     */
+    startOver: () =>
+      serially(async (): Promise<GuideRefusal | null> => {
+        if (health.get() !== "damaged") return null;
+        const ids = stranded;
+        const next = { ...EMPTY, pendingSecrets: [...ids] };
+
+        try {
+          write(next);
+        } catch {
+          return "saving";
+        }
+
+        saved = next;
+        stranded = [];
+        health.set("ready");
+        publish();
+
+        for (const id of ids) await retire(id);
+
+        return null;
       }),
     /**
      * Adds an XMLTV guide by its link, named `name` or by its origin, and downloads it. Answers
@@ -290,8 +393,11 @@ export function createGuides(
         if (saved.guides.length >= GUIDE_LIMIT) return "limit";
 
         if (name.includes("://")) return "name";
+        const named = name.trim();
 
-        return added(link, name.trim() || null);
+        if (named.length > NAME_MAX) return "long-name";
+
+        return added(link, named || null);
       }),
     /**
      * Gives guide `id` a new link, its own one again included: a new guide in its place, with its
@@ -313,6 +419,7 @@ export function createGuides(
           }
 
           origins.set(id, originFor(url.href));
+          linkless.delete(id);
           publish();
           void owner.attach(id);
 
@@ -345,7 +452,7 @@ export function createGuides(
     erase: (subscriptionId: string) =>
       serially(async () => {
         // Mappings not read can't be known erased: the erasure stays pending.
-        if (!writable) throw new Error("The guides file couldn't be read.");
+        if (!loaded || health.get() !== "ready") throw new Error("The guides file wasn't read.");
         const prefix = `${subscriptionId}:`;
         const kept = Object.entries(saved.mappings).filter(([key]) => !key.startsWith(prefix));
 

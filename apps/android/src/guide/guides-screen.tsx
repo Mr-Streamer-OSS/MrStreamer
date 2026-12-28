@@ -20,7 +20,7 @@ import { guide, useGuideStatus } from "./runtime.ts";
 import { statusLines } from "./status.ts";
 import { useLocale } from "../platform/locale.ts";
 import { t } from "./strings.ts";
-import { Field, guideColors, Press, text } from "./ui.tsx";
+import { Button, Field, guideColors, Press, text } from "./ui.tsx";
 
 // Settings > Guides: each provider's own guide first, read only with how it stands, then the
 // XMLTV guides added apart from them (guide-sources.ts) in the order channels read them, each
@@ -75,13 +75,15 @@ function GuideRow({
 /**
  * Guides: providers' guides, added guides with their sheet and Remove's confirmation, Map
  * channels, then the form, which adds a guide or, after Replace link or Enter link, gives that
- * one its new link.
+ * one its new link. While guides.json isn't read, that and what can be done about it stand in the
+ * place of everything after the providers' guides.
  */
 export function GuidesScreen() {
   useGuideStart();
   useLocale();
   useGuideStatus();
   const state = useStore(sources.state);
+  const health = guides.useHealth();
   const links = guides.useLinks();
   const mappings = guides.useMappings();
   const destination = destinationIn(useSegments());
@@ -89,6 +91,7 @@ export function GuidesScreen() {
   const [menu, setMenu] = useState<GuideLink | null>(null);
   const [removing, setRemoving] = useState<GuideLink | null>(null);
   const [replacing, setReplacing] = useState<GuideLink | null>(null);
+  const [startingOver, setStartingOver] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
   const actions: readonly {
@@ -117,6 +120,34 @@ export function GuidesScreen() {
       ]
     : [];
 
+  const fail = (words: string) => {
+    setFailure(words);
+    AccessibilityInfo.announceForAccessibility(words);
+  };
+
+  const retry = () => {
+    setFailure(null);
+    void guides.retry().then(() => {
+      const now = guides.health();
+
+      // A file found damaged keeps the words on screen but offers another way out, so that is said.
+      if (now !== "ready")
+        AccessibilityInfo.announceForAccessibility(
+          [
+            t("Couldn't read your added guides"),
+            ...(now === "damaged" ? [t("Start over")] : []),
+          ].join(". "),
+        );
+    });
+  };
+
+  const startOver = () => {
+    setFailure(null);
+    void guides.startOver().then((refused) => {
+      if (refused) fail(refusalText(refused));
+    });
+  };
+
   const remove = (link: GuideLink) => {
     setReplacing((now) => (now?.id === link.id ? null : now));
     setFailure(null);
@@ -125,11 +156,22 @@ export function GuidesScreen() {
       .catch((): GuideRefusal => "saving")
       .then((refused) => {
         if (!refused) return;
-        const words = t("Couldn't remove {name}", { name: labelOf(link) });
-        setFailure(words);
-        AccessibilityInfo.announceForAccessibility(words);
+        fail(t("Couldn't remove {name}", { name: labelOf(link) }));
       });
   };
+
+  const failureLine = failure ? (
+    <Text
+      accessibilityLiveRegion="polite"
+      style={[
+        text.secondary,
+        { color: guideColors.failure },
+        health === "ready" && { paddingHorizontal: 16, paddingVertical: 12 },
+      ]}
+    >
+      {failure}
+    </Text>
+  ) : null;
 
   return (
     <Screen title={sharedT("Guides")} pushed>
@@ -174,52 +216,62 @@ export function GuidesScreen() {
             }
           />
         ))}
-        {failure ? (
-          <Text
-            accessibilityLiveRegion="polite"
-            style={[
-              text.secondary,
-              { color: guideColors.failure, paddingHorizontal: 16, paddingVertical: 12 },
-            ]}
-          >
-            {failure}
-          </Text>
-        ) : null}
-        <Press
-          accessibilityLabel={
-            mappings.size
-              ? t("Map channels, {count} mapped", { count: mappings.size })
-              : sharedT("Map channels")
-          }
-          onPress={() => router.push(mapHref(destination))}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 16,
-            minHeight: 56,
-            paddingLeft: 16,
-            paddingRight: 4,
-            borderBottomWidth: 1,
-            borderColor: colors.hairline,
-          }}
-        >
-          <Icon name="swap-horiz" />
-          <Text style={[text.title, { flex: 1 }]}>{sharedT("Map channels")}</Text>
-          {mappings.size ? (
-            <Text style={[text.secondary, { flexShrink: 1 }]}>
-              {t("{count} mapped", { count: mappings.size })}
+        {health === "ready" ? (
+          <>
+            {failureLine}
+            <Press
+              accessibilityLabel={
+                mappings.size
+                  ? t("Map channels, {count} mapped", { count: mappings.size })
+                  : sharedT("Map channels")
+              }
+              onPress={() => router.push(mapHref(destination))}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 16,
+                minHeight: 56,
+                paddingLeft: 16,
+                paddingRight: 4,
+                borderBottomWidth: 1,
+                borderColor: colors.hairline,
+              }}
+            >
+              <Icon name="swap-horiz" />
+              <Text style={[text.title, { flex: 1 }]}>{sharedT("Map channels")}</Text>
+              {mappings.size ? (
+                <Text style={[text.secondary, { flexShrink: 1 }]}>
+                  {t("{count} mapped", { count: mappings.size })}
+                </Text>
+              ) : null}
+              <View
+                style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}
+              >
+                <Icon name="chevron-right" color={colors.secondary} />
+              </View>
+            </Press>
+            <LinkForm
+              // A new guide's form starts again empty, as does another guide's.
+              key={replacing?.id ?? "add"}
+              replacing={replacing}
+              onDone={() => setReplacing(null)}
+            />
+          </>
+        ) : (
+          <View style={{ gap: 16, paddingHorizontal: 16, paddingVertical: 24 }}>
+            <Text accessibilityLiveRegion="polite" style={text.heading}>
+              {t("Couldn't read your added guides")}
             </Text>
-          ) : null}
-          <View style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}>
-            <Icon name="chevron-right" color={colors.secondary} />
+            <View style={{ flexDirection: "row" }}>
+              {health === "damaged" ? (
+                <Button label={t("Start over")} onPress={() => setStartingOver(true)} />
+              ) : (
+                <Button label={t("Retry")} onPress={retry} />
+              )}
+            </View>
+            {failureLine}
           </View>
-        </Press>
-        <LinkForm
-          // A new guide's form starts again empty, as does another guide's.
-          key={replacing?.id ?? "add"}
-          replacing={replacing}
-          onDone={() => setReplacing(null)}
-        />
+        )}
       </ScrollView>
       <Sheet
         visible={menu !== null}
@@ -279,6 +331,38 @@ export function GuidesScreen() {
                 setRemoving(null);
 
                 if (target) remove(target);
+              }}
+            />
+          </>
+        }
+      />
+      <Dialog
+        visible={startingOver}
+        title={t("Start over?")}
+        body={t("This clears your added guides and channel mappings.")}
+        dismissOnScrim={false}
+        paddingHorizontal={48}
+        paddingBottom={16}
+        onClose={() => setStartingOver(false)}
+        actions={
+          <>
+            <TextButton
+              label={sharedT("Cancel")}
+              accessibilityLabel={sharedT("Cancel")}
+              fontSize={15}
+              clipRipple
+              onPress={() => setStartingOver(false)}
+            />
+            <TextButton
+              label={t("Start over")}
+              accessibilityLabel={t("Start over")}
+              strong
+              color={colors.failure}
+              fontSize={15}
+              clipRipple
+              onPress={() => {
+                setStartingOver(false);
+                startOver();
               }}
             />
           </>
@@ -373,7 +457,6 @@ function LinkForm({ replacing, onDone }: { replacing: GuideLink | null; onDone: 
       <Field
         icon="link"
         label={t("XMLTV link")}
-        maxLength={8192}
         value={link}
         onChangeText={edit(setLink)}
         // A link can hold a key: masked, and nothing for autofill to offer or keep.
@@ -391,7 +474,6 @@ function LinkForm({ replacing, onDone }: { replacing: GuideLink | null; onDone: 
         <Field
           icon="label-outline"
           label={sharedT("Name")}
-          maxLength={200}
           hint={t("Optional")}
           value={name}
           onChangeText={edit(setName)}

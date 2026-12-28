@@ -1,7 +1,8 @@
 import type { Json } from "@mrstreamer/contracts/json";
 import { describe, expect, it, vi } from "vitest";
 import { createGuide } from "../src/guide.ts";
-import { createGuides, GUIDE_LIMIT } from "../src/guide-sources.ts";
+import { sha256Hex } from "@mrstreamer/core/sha256";
+import { createGuides, GUIDE_LIMIT, LINK_MAX, NAME_MAX } from "../src/guide-sources.ts";
 import type { SecretStore } from "../src/secrets.ts";
 import { guideFixture } from "./native-guide.ts";
 
@@ -110,6 +111,63 @@ describe("external guides", () => {
     next.guides.load();
     await next.guides.restore();
     expect(next.guides.links().filter((each) => !each.locked)).toHaveLength(GUIDE_LIMIT);
+  });
+
+  it("caps a new link and a new name, each with its own reason", async () => {
+    const { guides, disk } = launch(fresh());
+    guides.load();
+    const base = "https://guide.test/";
+    const longest = base.padEnd(LINK_MAX, "x");
+    expect(await guides.add(`${longest}x`)).toBe("long-link");
+    expect(await guides.add(LINK, "n".repeat(NAME_MAX + 1))).toBe("long-name");
+    expect(disk.items.size).toBe(0);
+    expect(await guides.add(` ${longest} `, ` ${"n".repeat(NAME_MAX)} `)).toBeNull();
+    const { id } = guides.links()[0]!;
+    expect(await guides.replace(id, `${longest}y`)).toBe("long-link");
+    expect(guides.links()[0]!.id).toBe(id);
+  });
+
+  it("keeps a guide saved with a longer name and link, and still replaces its link", async () => {
+    const name = "n".repeat(300);
+    const link = `https://guide.test/${"x".repeat(9000)}`;
+    const items = new Map([["xmltv-old", link]]);
+
+    const saved = (): { file: Json; items: Map<string, string> } => ({
+      file: {
+        version: 1,
+        guides: [{ id: "xmltv-old", origin: "https://guide.test", name, key: sha256Hex(link) }],
+        mappings: {},
+        pendingSecrets: [],
+      },
+      items: new Map(items),
+    });
+
+    const { guides, prepared } = launch(saved());
+    guides.load();
+    await guides.restore();
+    await flush();
+    expect(guides.links()).toMatchObject([{ id: "xmltv-old", name, locked: false }]);
+    expect(prepared).toEqual([link]);
+    expect(await guides.replace("xmltv-old", LINK)).toBeNull();
+    expect(guides.links()).toMatchObject([{ name, locked: false }]);
+
+    // Its own link again isn't a new one, whether the Keychain lost it or not.
+    const lost = launch({ ...saved(), items: new Map() });
+    lost.guides.load();
+    await lost.guides.restore();
+    expect(lost.guides.links()[0]!.locked).toBe(true);
+    expect(await lost.guides.replace("xmltv-old", link)).toBeNull();
+    expect(lost.guides.links()).toMatchObject([{ id: "xmltv-old", locked: false }]);
+    expect(await lost.guides.replace("xmltv-old", link)).toBeNull();
+    expect(lost.guides.links()).toMatchObject([{ name, locked: false }]);
+  });
+
+  it("writes nothing before the file was looked at", async () => {
+    const disk = fresh();
+    const { guides, written } = launch(disk);
+    expect(await guides.add(LINK)).toBe("saving");
+    await expect(guides.erase("a")).rejects.toThrow();
+    expect(written).toEqual([]);
   });
 
   it("revokes a removed guide's native work before erasing it, then its link", async () => {

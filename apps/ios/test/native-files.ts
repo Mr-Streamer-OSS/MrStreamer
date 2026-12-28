@@ -57,7 +57,14 @@ interface Native {
    */
   gate: ((operation: FileOperation, path: string) => Promise<void> | undefined) | null;
   /** Synchronous I/O faults; move-after-delete runs after an existing destination is removed. */
-  sync: ((operation: "text" | "write" | "move" | "move-after-delete", path: string) => void) | null;
+  sync:
+    | ((
+        operation: "text" | "write" | "move" | "move-after-delete",
+        path: string,
+        /** Where a move goes. */
+        to?: string,
+      ) => void)
+    | null;
   /** Answers true for a file whose deletion the disk refuses. Null: every deletion goes ahead. */
   undeletable: ((path: string) => boolean) | null;
   /**
@@ -130,10 +137,15 @@ export class File {
   create() {
     if (!this.exists) writeFileSync(this.path, "");
   }
+  /** As on iOS, bytes that aren't UTF-8 throw. */
   textSync() {
+    return new TextDecoder("utf-8", { fatal: true }).decode(this.bytesSync());
+  }
+  /** The same read as `textSync`, so the same fault stops it. */
+  bytesSync() {
     native.sync?.("text", this.path);
 
-    return readFileSync(this.path, "utf8");
+    return new Uint8Array(readFileSync(this.path));
   }
   async text() {
     await through("text", this.path);
@@ -150,12 +162,12 @@ export class File {
   }
   /** Matches pinned Expo: refuse an existing destination unless overwrite, then delete before move. */
   moveSync(to: File, options?: { readonly overwrite?: boolean }) {
-    native.sync?.("move", this.path);
+    native.sync?.("move", this.path, to.path);
 
     if (to.exists) {
       if (!options?.overwrite) throw new Error(`A file is already at ${to.path}`);
       to.delete();
-      native.sync?.("move-after-delete", this.path);
+      native.sync?.("move-after-delete", this.path, to.path);
     }
 
     renameSync(this.path, to.path);
