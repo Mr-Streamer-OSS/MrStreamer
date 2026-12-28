@@ -1,7 +1,8 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import type { ReactNode } from "react";
-import { Image, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
+import { Image, PixelRatio, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
 import type { Title } from "@mrstreamer/contracts/ondemand";
+import { tmdbSized } from "@mrstreamer/core/artwork";
 import { formatNumber } from "@mrstreamer/core/i18n";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import type { IconName } from "../ui/icon-button.tsx";
@@ -395,8 +396,33 @@ export function TextButton({
   );
 }
 
+/** The widths artwork is asked of TMDB at, all of which it serves. */
+const TMDB_WIDTHS = [154, 342, 500, 780, 1280];
+
+/** How far a picture may be stretched rather than ask for the next width: 10% doesn't show. */
+const STRETCH = 1.1;
+
+/** TMDB's widest poster. A wider link can be a backdrop. */
+const WIDEST_POSTER = 780;
+
+/**
+ * A TMDB picture's link at the width a frame of this size, in dp, needs on this screen, and never
+ * wider than the one linked. Any other link as it is.
+ */
+function sizedFor(url: string, width: number, height: number): string {
+  // "original" and the like name no width.
+  const linked = Number(/\/t\/p\/w(\d+)/.exec(url)?.[1] ?? Infinity);
+  // Continue watching crops a 16:9 backdrop to a poster's frame, so the height sets its width.
+  const across = linked > WIDEST_POSTER ? Math.max(width, (height * 16) / 9) : width;
+  const pixels = across * PixelRatio.get();
+  const enough = TMDB_WIDTHS.find((each) => each * STRETCH >= pixels) ?? Infinity;
+
+  return enough < linked ? tmdbSized(url, enough) : url;
+}
+
 /**
  * Artwork, or the dark fill a missing image leaves, with the title's name on it when `name`.
+ * Without a `width` it fills its parent and shows the picture linked, as a details backdrop does.
  * Hidden from TalkBack: the row or poster it sits in names the title.
  */
 export function Artwork({
@@ -427,7 +453,11 @@ export function Artwork({
       }}
     >
       {url ? (
-        <Image source={{ uri: url }} resizeMode="cover" style={{ width: "100%", height: "100%" }} />
+        <Image
+          source={{ uri: width === undefined ? url : sizedFor(url, width, height) }}
+          resizeMode="cover"
+          style={{ width: "100%", height: "100%" }}
+        />
       ) : name ? (
         <Text
           numberOfLines={4}
@@ -460,6 +490,7 @@ export function Poster({
     <Press label={title.title} onPress={onPress} style={{ width }}>
       <Artwork
         url={title.posterUrl}
+        width={width}
         height={Math.round(width * 1.5)}
         radius={8}
         name={title.title}
