@@ -234,6 +234,17 @@ interface GridRead extends GridDay {
 
 const NO_ROWS: ReadonlyMap<string, GridDay> = new Map();
 
+/** What a row shows on: its provider's login, and whether that provider has a guide. */
+const standingOf = (
+  key: string,
+  snapshot: ReturnType<typeof guide.getSnapshot>,
+  catalogue: Library,
+) => {
+  const id = catalogue.byKey.get(key)?.subscriptionId ?? "";
+
+  return JSON.stringify([currentSource(id)?.revision ?? null, authorityOf([id], snapshot)]);
+};
+
 // With the owner's tokens for the day, which going to the background or eviction withdraws, so a
 // row's cells still open.
 const versionOf = (
@@ -245,8 +256,7 @@ const versionOf = (
   const id = catalogue.byKey.get(key)?.subscriptionId ?? "";
 
   return JSON.stringify([
-    currentSource(id)?.revision ?? null,
-    authorityOf([id], snapshot),
+    standingOf(key, snapshot, catalogue),
     snapshot.get(id)?.fetchedAt ?? null,
     guide.withdrawn(key, from),
   ]);
@@ -479,6 +489,149 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
   }, [settled, day.from, catalogue, snapshot, identity, withdrawals]);
 
   return { rows, snapshot, now };
+}
+
+interface ListingRead {
+  readonly listing: Listing;
+  /** What every row in view was read under: once any of it changes, all are read again. */
+  readonly footing: { readonly catalogue: Library };
+  /** The provider's login and authority it was read under (`standingOf`). */
+  readonly standing: string;
+  /** The minute its read began in. */
+  readonly minute: number;
+}
+
+const minuteOf = (at: number) => Math.floor(at / 60_000);
+
+/** Whether `row` still says what is on at `at`: read this minute, and nothing began or ended since. */
+const answers = (row: ListingRead | undefined, footing: ListingRead["footing"], at: number) =>
+  row !== undefined &&
+  row.footing === footing &&
+  row.minute === minuteOf(at) &&
+  (row.listing.now === null || row.listing.now.stop > at) &&
+  (row.listing.next === null || row.listing.next.start > at);
+
+/**
+ * What is on now and next on the channels a Live list shows, by channel key. Scrolling reads only
+ * the rows new to the view, two at a time and shown together: the others stay as they are, and
+ * their reads under way go on. Every row in view is read again when the guide's status, contents
+ * or mappings, a login or the catalogue changes, and on return to the screen or the app. A scroll
+ * also reads again each row that failed, was read in an earlier minute, or whose programme ended
+ * or next one began. A row keeps what it shows until then, unless its login, guide or catalogue
+ * went.
+ */
+export function useLiveListings(keys: readonly string[], catalogue: Library) {
+  // Every provider's, so scrolling to another provider's rows changes nothing of these.
+  const ids = useMemo(() => [...catalogue.labels.keys()], [catalogue]);
+  const { snapshot, focused: ownerFocused, now, identity } = useGuideOwner(ids);
+  const focused = useSyncExternalStore(guide.awake.subscribe, guide.awake.get) && ownerFocused;
+  // Mappings and added guides change what a channel answers, not always its provider's status.
+  const revision = useSyncExternalStore(guide.listingRevision.subscribe, guide.listingRevision.get);
+
+  const footing = useMemo(
+    () => ({ catalogue, snapshot, revision, identity, focused }),
+    [catalogue, snapshot, revision, identity, focused],
+  );
+
+  const [rows, setRows] = useState<ReadonlyMap<string, ListingRead>>(() => new Map());
+  // As `rows` is set, before it draws, so a scroll in between reads nothing twice.
+  const latest = useRef(rows);
+  const inView = useRef(keys);
+  useLayoutEffect(() => {
+    inView.current = keys;
+  }, [keys]);
+
+  type Reading = { footing: ListingRead["footing"]; controller: AbortController };
+
+  const reading = useRef(new Map<string, Reading>());
+  const [lane] = useState(() => lanes(2));
+  useEffect(() => {
+    const running = reading.current;
+
+    return () => {
+      for (const read of running.values()) read.controller.abort();
+      running.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const running = reading.current;
+    const visible = new Set(keys);
+
+    for (const [key, read] of running)
+      if (read.footing !== footing || !visible.has(key)) {
+        read.controller.abort();
+        running.delete(key);
+      }
+
+    if (!focused) return;
+    const at = Date.now();
+
+    const missing = keys.filter(
+      (key) =>
+        !running.has(key) &&
+        catalogue.byKey.has(key) &&
+        !answers(latest.current.get(key), footing, at),
+    );
+
+    if (missing.length === 0) return;
+
+    const reads = missing.map(async (key) => {
+      const read: Reading = { footing, controller: new AbortController() };
+      const { signal } = read.controller;
+      const standing = standingOf(key, snapshot, catalogue);
+      let minute = 0;
+      running.set(key, read);
+
+      const got = await lane(signal, () => {
+        minute = minuteOf(Date.now());
+
+        return guide.listings([key], { signal });
+      }).catch(() => undefined);
+
+      return { key, read, listing: got?.get(key), standing, minute };
+    });
+
+    void Promise.all(reads).then((landed) => {
+      const next = new Map<string, ListingRead>();
+
+      for (const { key, read, listing, standing, minute } of landed) {
+        // One a change or a scroll overtook may answer with nothing: what replaced it answers.
+        if (running.get(key) !== read) continue;
+        running.delete(key);
+
+        // A channel that couldn't be read has no listing: its last one stays, and it is read again.
+        if (listing) next.set(key, { listing, footing, standing, minute });
+      }
+
+      if (next.size === 0) return;
+
+      for (const key of inView.current) {
+        const row = latest.current.get(key);
+
+        if (row?.footing.catalogue === catalogue && !next.has(key)) next.set(key, row);
+      }
+
+      latest.current = next;
+      setRows(next);
+    });
+  }, [keys, footing, catalogue, snapshot, focused, lane]);
+
+  const value = useMemo(() => {
+    const shown = new Map<string, Listing>();
+
+    for (const [key, row] of rows)
+      if (
+        row.footing.catalogue === catalogue &&
+        row.standing === standingOf(key, snapshot, catalogue)
+      )
+        shown.set(key, row.listing);
+
+    return shown;
+    // `identity` follows each provider's login, as `standingOf` reads it.
+  }, [rows, catalogue, snapshot, identity]);
+
+  return { value, now };
 }
 
 /** Reload the represented page span atomically; never append with a prior generation's cursor. */

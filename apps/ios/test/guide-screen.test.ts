@@ -1446,6 +1446,365 @@ describe("a source whose id has a colon", () => {
   });
 });
 
+describe("Live's channel list as it scrolls", () => {
+  /** Channels `from` to `to` by their own guide ids, which `state.queries` names them by. */
+  const trusted = (from: number, to = from) =>
+    Array.from({ length: to - from + 1 }, (_, i) => `trusted-${from + i}`);
+
+  const asked = () => state.queries.flatMap((query) => query.ids);
+
+  const row = (n: number, id = "a") =>
+    container.querySelector(`[data-testid="channel-${id}:${n}"]`)?.textContent;
+
+  /** What each guide id has on now, then next, as titles that name it. */
+  const named = (ids: readonly string[], word = "On", from = current, then = next) =>
+    answer([
+      { ...from, title: `${word} ${ids[0]}` },
+      { ...then, title: `After ${word} ${ids[0]}` },
+    ]);
+
+  /** Scrolls so channel `first` is the top of the eight in view, and lets its reads land. */
+  async function scrollTo(first: number) {
+    state.first = first - 1;
+    await draw(React.createElement(LiveHome));
+    await settle();
+  }
+
+  /** Live's All tab at channels 3 to 10, read; `state.queries` then has only what follows. */
+  async function open() {
+    state.visible = 8;
+    state.first = 2;
+    await draw(React.createElement(LiveHome));
+    await settle();
+    await click("All");
+    state.queries = [];
+  }
+
+  beforeEach(async () => {
+    await install("a", 40);
+    state.answer = async (_mode, ids) => named(ids);
+  });
+
+  it("keeps the programmes of rows still in view while the row that came in is read", async () => {
+    await open();
+    expect(row(3)).toContain("On trusted-3");
+    const gate = holdQueries(async (_mode, ids) => named(ids));
+    await scrollTo(4);
+
+    for (let n = 4; n <= 10; n++) {
+      expect(row(n)).toContain(`On trusted-${n}`);
+      expect(row(n)).toContain(`After On trusted-${n}`);
+    }
+
+    expect(row(11)).not.toContain("On trusted-11");
+    expect(asked()).toEqual(trusted(11));
+    await gate.release();
+
+    for (let n = 4; n <= 11; n++) expect(row(n)).toContain(`On trusted-${n}`);
+  });
+
+  it("reads each channel once over thirty scrolls of a row", async () => {
+    await open();
+
+    for (let first = 4; first <= 33; first++) await scrollTo(first);
+    expect(asked()).toEqual(trusted(11, 40));
+
+    for (let n = 33; n <= 40; n++) expect(row(n)).toContain(`On trusted-${n}`);
+  });
+
+  it("goes on reading rows still in view as others come in, and stops those that left", async () => {
+    await open();
+    const gate = holdQueries(async (_mode, ids) => named(ids));
+    await scrollTo(11);
+    expect(asked()).toEqual(trusted(11, 12));
+    await scrollTo(12);
+    // Row 11's read gives its place to the next one waiting; row 12's goes on.
+    expect(asked()).toEqual(trusted(11, 13));
+    await scrollTo(30);
+    expect(asked()).toEqual([...trusted(11, 13), ...trusted(30, 31)]);
+    await gate.release();
+    expect(asked()).toEqual([...trusted(11, 13), ...trusted(30, 37)]);
+
+    for (let n = 30; n <= 37; n++) expect(row(n)).toContain(`On trusted-${n}`);
+  });
+
+  it("goes on with the reads that replaced older ones as others come in", async () => {
+    await open();
+    const gate = holdQueries(async (_mode, ids) => named(ids, "New"));
+    await tick();
+    await tick();
+    state.queries = [];
+    await scrollTo(4);
+    // Row 3's read gives its place to the next one waiting; row 4's goes on.
+    expect(asked()).toEqual(trusted(5));
+    await gate.release();
+    expect(asked()).toEqual(trusted(5, 11));
+
+    for (let n = 4; n <= 11; n++) expect(row(n)).toContain(`New trusted-${n}`);
+  });
+
+  it.each<[string, () => void, () => Promise<Result<Query>>]>([
+    [
+      "a mapping",
+      () => owner().configure(new Map(), new Map([["a:39", "trusted-1"]])),
+      async () => answer([current]),
+    ],
+    [
+      "another return to the app",
+      () => owner().foreground(),
+      async () => {
+        throw new Error("private read failure");
+      },
+    ],
+  ])("keeps what rows show when %s overtakes their read", async (_change, change, reply) => {
+    await open();
+    const releases: (() => void)[] = [];
+    state.answer = () =>
+      new Promise((resolve, reject) => releases.push(() => void reply().then(resolve, reject)));
+    await tick();
+    const gate = holdQueries(async (_mode, ids) => named(ids, "New"));
+    await React.act(async () => {
+      releases.forEach((release) => release());
+      change();
+    });
+    await settle();
+
+    for (let n = 3; n <= 10; n++) expect(row(n)).toContain(`On trusted-${n}`);
+    await gate.release();
+
+    for (let n = 3; n <= 10; n++) expect(row(n)).toContain(`New trusted-${n}`);
+  });
+
+  const provider = xtreamProvider(
+    { server: "https://fixture.test", username: "fixture", password: "canary" },
+    { userAgent: "fixture" },
+  );
+
+  it.each<[string, () => Promise<void>]>([
+    [
+      "a channel mapping",
+      () => React.act(async () => owner().configure(new Map(), new Map([["a:39", "trusted-1"]]))),
+    ],
+    [
+      "guide contents with no change of status",
+      () => React.act(async () => owner().setPart(part("a", 40))),
+    ],
+    [
+      "a guide downloaded again",
+      async () => {
+        const activation = fixture().control.activations.get("a")!;
+        fixture().control.activations.set("a", {
+          ...activation,
+          generation: { id: "newer", fetchedAt: Date.now() + 1, until: Date.now() + 86400_000 },
+        });
+        await React.act(async () => owner().restore(["a"]));
+      },
+    ],
+    [
+      "the app's return",
+      async () => {
+        await React.act(async () => owner().background());
+        await React.act(async () => owner().foreground());
+      },
+    ],
+    [
+      "the screen's return",
+      async () => {
+        state.focused = false;
+        await draw(React.createElement(LiveHome));
+        state.focused = true;
+        await draw(React.createElement(LiveHome));
+      },
+    ],
+  ])("reads every row in view again after %s, keeping what they show", async (_change, change) => {
+    await open();
+    const gate = holdQueries(async (_mode, ids) => named(ids, "New"));
+    await change();
+    await settle();
+
+    for (let n = 3; n <= 10; n++) expect(row(n)).toContain(`On trusted-${n}`);
+    await gate.release();
+    expect(new Set(asked())).toEqual(new Set(trusted(3, 10)));
+
+    for (let n = 3; n <= 10; n++) expect(row(n)).toContain(`New trusted-${n}`);
+    state.queries = [];
+    await scrollTo(4);
+    expect(asked()).toEqual(trusted(11));
+  });
+
+  it("shows a channel's new mapping, and what an added guide has for it", async () => {
+    await open();
+    await React.act(async () => owner().configure(new Map(), new Map([["a:5", "trusted-30"]])));
+    await settle();
+    expect(row(5)).toContain("On trusted-30");
+    const link = "guide-1";
+    fixture().control.activations.set(link, {
+      lease: `lease-${link}`,
+      generation: { id: `db-${link}`, fetchedAt: Date.now(), until: Date.now() + 86400_000 },
+    });
+
+    state.answer = async (_mode, ids, _from, _until, _after, lease) =>
+      lease !== `lease-a`
+        ? named(ids, "Added")
+        : ids[0] === "trusted-6"
+          ? { kind: "ok", value: { guideId: null, rows: [], more: false } }
+          : named(ids);
+
+    await React.act(async () => {
+      await owner().restore(["a", link]);
+      owner().configure(new Map([[link, undefined]]), new Map());
+    });
+    await settle();
+    expect(row(5)).toContain("On trusted-5");
+    expect(row(6)).toContain("Added trusted-6");
+  });
+
+  it("takes programmes away at once with their login or catalogue, never showing an old answer", async () => {
+    await React.act(async () => {
+      setSource("a", { revision: 1, provider, login: [], secrets: NO_SECRETS });
+      await owner().attach("a");
+    });
+    await open();
+    const lease = fixture().control.activations.get("a")!.lease;
+
+    const reply: NonNullable<typeof state.answer> = async (_mode, ids, _from, _until, _after, by) =>
+      named(ids, by === lease ? "Retired" : "New");
+
+    let gate = holdQueries(reply);
+    await scrollTo(4);
+    await React.act(async () =>
+      setSource("a", { revision: 2, provider, login: [], secrets: NO_SECRETS }),
+    );
+
+    for (let n = 4; n <= 11; n++) expect(row(n)).not.toContain("trusted-");
+    await React.act(async () => owner().attach("a"));
+    await settle();
+
+    for (let n = 4; n <= 11; n++) expect(row(n)).not.toContain("trusted-");
+    await gate.release();
+
+    for (let n = 4; n <= 11; n++) expect(row(n)).toContain(`New trusted-${n}`);
+    gate = holdQueries(async (_mode, ids) => named(ids, "Newest"));
+    await React.act(async () => {
+      await install("a", 41);
+      await owner().attach("a");
+    });
+    await draw(React.createElement(LiveHome));
+    await settle();
+
+    for (let n = 4; n <= 11; n++) expect(row(n)).not.toContain("trusted-");
+    await gate.release();
+
+    for (let n = 4; n <= 11; n++) expect(row(n)).toContain(`Newest trusted-${n}`);
+  });
+
+  it("keeps one provider's rows while another's guide goes", async () => {
+    const a = part("a", 5),
+      b = part("b", 5);
+
+    fixture().control.activations.set("b", {
+      lease: "lease-b",
+      generation: { id: "db-b", fetchedAt: Date.now(), until: Date.now() + 86400_000 },
+    });
+    await owner().restore(["a", "b"]);
+    owner().setPart(a);
+    owner().setPart(b);
+    state.catalogue = {
+      kind: "ready",
+      failing: [],
+      library: combine([
+        { label: "a", part: a },
+        { label: "b", part: b },
+      ]),
+    };
+    await open();
+    expect(row(3)).toContain("On trusted-3");
+    expect(row(3, "b")).toContain("On trusted-3");
+    const gate = holdQueries(async (_mode, ids) => named(ids));
+    await React.act(async () => {
+      await owner().forget("b");
+    });
+    await settle();
+    expect(row(3)).toContain("On trusted-3");
+    expect(row(3, "b")).not.toContain("trusted-");
+    await gate.release();
+  });
+
+  it("reads a row again on a scroll once its programme is over, its next one begins, or its minute ends", async () => {
+    const soon = at + 20_000;
+
+    state.answer = async (_mode, ids) =>
+      ids[0] === "trusted-5"
+        ? named(ids, "On", { ...current, stop: soon }, { ...next, start: at + 40_000 })
+        : ids[0] === "trusted-6"
+          ? answer([{ ...next, title: "Starts soon", start: soon }])
+          : named(ids);
+    await open();
+    vi.setSystemTime(soon - 1);
+    await scrollTo(4);
+    expect(asked()).toEqual(trusted(11));
+    state.queries = [];
+    vi.setSystemTime(soon);
+    state.answer = async (_mode, ids) => named(ids, "Later");
+    await scrollTo(5);
+    expect(asked().sort()).toEqual([...trusted(5, 6), ...trusted(12)].sort());
+    expect(row(5)).toContain("Later trusted-5");
+    expect(row(6)).toContain("Later trusted-6");
+    expect(row(7)).toContain("On trusted-7");
+    state.queries = [];
+    vi.setSystemTime(at + 60_000);
+    await scrollTo(6);
+    expect(asked()).toEqual(trusted(6, 13));
+  });
+
+  it("reads a row that failed again on the next scroll, keeping what it last showed", async () => {
+    const failing = new Set(["trusted-5"]);
+    let word = "On";
+
+    state.answer = async (_mode, ids) => {
+      if (failing.has(ids[0] ?? "")) throw new Error("private read failure");
+
+      return named(ids, word);
+    };
+
+    await open();
+    expect(row(4)).toContain("On trusted-4");
+    expect(row(5)).not.toContain("trusted-");
+    await scrollTo(4);
+    expect(asked()).toEqual([...trusted(5), ...trusted(11)]);
+    state.queries = [];
+    failing.clear();
+    await scrollTo(5);
+    expect(asked()).toEqual([...trusted(5), ...trusted(12)]);
+    expect(row(5)).toContain("On trusted-5");
+    failing.add("trusted-7");
+    word = "New";
+    await tick();
+    expect(row(6)).toContain("New trusted-6");
+    expect(row(7)).toContain("On trusted-7");
+    state.queries = [];
+    failing.clear();
+    await scrollTo(6);
+    expect(asked()).toEqual([...trusted(7), ...trusted(13)]);
+    expect(row(7)).toContain("New trusted-7");
+  });
+
+  it("reads nothing in the background, nor under another screen", async () => {
+    await open();
+    await React.act(async () => owner().background());
+    await scrollTo(4);
+    expect(asked()).toEqual([]);
+    expect(row(5)).toContain("On trusted-5");
+    await React.act(async () => owner().foreground());
+    await settle();
+    expect(asked()).toEqual(trusted(4, 11));
+    state.queries = [];
+    state.focused = false;
+    await scrollTo(5);
+    expect(asked()).toEqual([]);
+  });
+});
+
 describe("Live's Guide grid", () => {
   it("keeps a visible row when a different row's render is suspended", async () => {
     const { useGuideGrid, localDay } = await import("../src/guide-ui.tsx");
