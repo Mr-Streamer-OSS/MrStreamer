@@ -1,7 +1,7 @@
 import { type } from "arktype";
 import { DEFAULT_NEXT_EPISODE_DELAY } from "@mrstreamer/contracts/preferences";
 import type { OfflineNext } from "../downloads/offline-next.ts";
-import { store, type Store } from "../platform/store.ts";
+import { holds, store, type Store } from "../platform/store.ts";
 import type { PlayIntent } from "./intent.ts";
 import type { NativePlayer, Track } from "./native.ts";
 import { onTvOrConnecting } from "./output.ts";
@@ -114,7 +114,10 @@ export function mediaModel(
     error: null,
   });
 
-  const patch = (change: Partial<MediaState>) => state.set((now) => ({ ...now, ...change }));
+  // Much of this is told again every second while it plays, and changes nothing.
+  const patch = (change: Partial<MediaState>) =>
+    state.set((now) => (holds(now, change) ? now : { ...now, ...change }));
+
   let saved: MediaPreferences = {};
   let unread = false;
   let unsaved: MediaPreferences | null = null;

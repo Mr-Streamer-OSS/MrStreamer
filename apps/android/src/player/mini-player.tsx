@@ -17,7 +17,8 @@ import { IconButton, type IconName } from "../ui/icon-button.tsx";
 import { colors } from "../ui/theme.ts";
 import { player } from "./instance.ts";
 import { watchHref } from "./intent.ts";
-import type { Playing } from "./player.ts";
+import { usePlayback } from "./playback.ts";
+import type { Playback } from "./player.ts";
 import { PlayerSurface } from "./surface.ts";
 
 /** Paper A's mini player sits one step above the true black behind it. */
@@ -36,7 +37,7 @@ const NAVIGATION_BAR = 80;
  * What the play button does for what plays: pause it, play it on (a finished title from its start),
  * or try a failed attempt again where it was. Watch and the mini player share it.
  */
-export function playPause(now: Playing): { icon: IconName; label: string; run: () => void } {
+export function playPause(now: Playback): { icon: IconName; label: string; run: () => void } {
   const output = player.cast.state.get();
 
   if (output.kind === "stopped" && output.detached)
@@ -70,7 +71,7 @@ export function playPause(now: Playing): { icon: IconName; label: string; run: (
  * Close stops the TV and disconnects.
  */
 export function MiniPlayer() {
-  const state = useStore(player.state);
+  const state = usePlayback();
   const output = useStore(player.cast.state);
   const stoppedOnTv = output.kind === "stopped" && output.detached;
   const remote = output.kind === "remote" || stoppedOnTv;

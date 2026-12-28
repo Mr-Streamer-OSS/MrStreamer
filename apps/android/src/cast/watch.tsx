@@ -12,7 +12,8 @@ import { t as playerT } from "../player/copy.ts";
 import { DIM, PlayerDialog } from "../player/dialog.tsx";
 import { player } from "../player/instance.ts";
 import { onTv, type OutputState } from "../player/output.ts";
-import type { Playing } from "../player/player.ts";
+import { usePlayback } from "../player/playback.ts";
+import type { Playback } from "../player/player.ts";
 import { SIDECAR_TRACK } from "../subtitles/model.ts";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import { IconButton, type IconName } from "../ui/icon-button.tsx";
@@ -179,7 +180,7 @@ function Panel({ title, line, live = false }: { title: string; line: string; liv
 export function OnTvRow({ onOpen }: { onOpen: (sheet: TvSheet) => void }) {
   useLocale();
 
-  const now = useStore(player.state);
+  const now = usePlayback();
   const media = useStore(player.media.state);
 
   const refuse = () => player.media.refuseOutput();
@@ -276,7 +277,7 @@ export function TvSheets({
   onClose,
 }: {
   open: TvSheet | null;
-  now: Playing | null;
+  now: Playback | null;
   onClose: () => void;
 }) {
   useLocale();
@@ -503,7 +504,7 @@ function Problem({ title, line, actions }: { title: string; line: string; action
 }
 
 /** The TV sheet: what it plays, its own volume once it reported one, play here, or move. */
-function Connected({ tv, now, onPlayHere }: { tv: Tv; now: Playing; onPlayHere: () => void }) {
+function Connected({ tv, now, onPlayHere }: { tv: Tv; now: Playback; onPlayHere: () => void }) {
   const { search } = useBrowsing();
   const volume = useStore(player.cast.volume);
   const others = search.kind === "searching" ? search.tvs.filter((each) => each.id !== tv.id) : [];
@@ -641,7 +642,7 @@ function VolumeRow({ level, muted }: { level: number; muted: boolean }) {
  * so and that it shows again here; any other says the TV offers no choice, without claiming the
  * TV can't show subtitles at all.
  */
-function OnTvSubtitles({ now, onPlayHere }: { now: Playing; onPlayHere: () => void }) {
+function OnTvSubtitles({ now, onPlayHere }: { now: Playback; onPlayHere: () => void }) {
   const sidecar = now.tracks.find((track) => track.id === SIDECAR_TRACK);
   const name = sidecar ? (languageName(sidecar.language) ?? sidecar.label?.trim() ?? null) : null;
 
