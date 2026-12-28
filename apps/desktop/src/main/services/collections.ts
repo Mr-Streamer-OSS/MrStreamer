@@ -347,6 +347,8 @@ export class Collections extends Context.Service<
             return yield* unavailable();
           const { owner, current } = admission.value;
           const approved = kids.value.approved;
+          // Before the subscriptions are read, so none can join unnoticed in between.
+          const joinedOrLeft = subscriptions.changesNow();
           const sources = yield* subscriptions.saved;
 
           let catalogueCurrent: Effect.Effect<void, Failed> = Effect.void;
@@ -488,15 +490,17 @@ export class Collections extends Context.Service<
           }
 
           // The lists gather a title's versions across every loaded source before rules pick any, so
-          // one that came in since this request began would name and order matches it has no part
-          // in. A status that couldn't be read says no source is loaded, not that nothing matches.
+          // one that came in since this request began, even if it left again, would name and order
+          // matches it has no part in; one left out for a while would take its matches with it. A
+          // status that couldn't be read says no source is loaded, not that nothing matches.
           if (evaluating.length > 0) {
             const now = loadedIn(yield* onDemand.status);
 
             if (
               (now.length === 0 && statuses.lists.length > 0) ||
-              now.join() !== loadedSources.join() ||
-              now.some((id) => !sources.some((source) => source.id === id))
+              now.length !== loadedSources.length ||
+              now.some((id, at) => id !== loadedSources[at]) ||
+              subscriptions.changesNow() !== joinedOrLeft
             )
               return yield* unavailable();
           }

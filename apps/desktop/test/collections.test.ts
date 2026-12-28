@@ -4,7 +4,9 @@ import { OnDemand } from "../src/main/services/ondemand.ts";
 import { Subscriptions } from "../src/main/services/subscription.ts";
 import { CollectionCurrent, Collections } from "../src/main/services/collections.ts";
 import { Settings } from "../src/main/services/preferences.ts";
+import { Roster } from "../src/main/services/roster.ts";
 import { demoLogin, fakeProvider, promised, runtimeFor, tempDir, testConfig } from "./support.ts";
+import { Failed } from "@mrstreamer/core/failure";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { mkdtempSync, rmSync, mkdirSync, statSync } from "node:fs";
@@ -788,13 +790,16 @@ describe("what personal collections read of a loaded catalogue", () => {
     const sessions = await runtime.runPromise(ProfileSessions);
     /** Subscriptions whose lists count as not loaded. */
     const unloaded = new Set<string>();
-    /** Done once, right before a request next asks for the lists' status or a page of them. */
-    const before: { status?: () => Promise<void>; page?: () => Promise<void> } = {};
+    /**
+     * Done once, as a request next reaches there: right before it asks for the lists' status, right
+     * before it asks for a page of them, or right after that page was answered.
+     */
+    const during: Partial<Record<"status" | "page" | "counted", () => Promise<void>>> = {};
 
-    const arriving = (at: keyof typeof before) =>
+    const reaching = (at: keyof typeof during) =>
       Effect.promise(async () => {
-        const work = before[at];
-        delete before[at];
+        const work = during[at];
+        delete during[at];
         await work?.();
       });
 
@@ -877,7 +882,7 @@ describe("what personal collections read of a loaded catalogue", () => {
                 Layer.succeed(OnDemand, {
                   ...onDemand,
                   status: Effect.map(
-                    Effect.andThen(arriving("status"), onDemand.status),
+                    Effect.andThen(reaching("status"), onDemand.status),
                     (status) => ({
                       ...status,
                       lists: status.lists.map((list) =>
@@ -893,7 +898,10 @@ describe("what personal collections read of a loaded catalogue", () => {
                   collection: (query, ...rest) => {
                     pages.push({ offset: query.offset, limit: query.limit });
 
-                    return Effect.andThen(arriving("page"), onDemand.collection(query, ...rest));
+                    return reaching("page").pipe(
+                      Effect.andThen(onDemand.collection(query, ...rest)),
+                      Effect.tap(() => reaching("counted")),
+                    );
                   },
                 }),
               ),
@@ -936,7 +944,7 @@ describe("what personal collections read of a loaded catalogue", () => {
       sessions,
       subscriptions,
       unloaded,
-      before,
+      during,
       near,
       far,
       title,
@@ -1106,7 +1114,7 @@ describe("what personal collections read of a loaded catalogue", () => {
   ] as const)(
     "never lets a subscription %s name or order a smart collection's titles",
     async (_, moment, already) => {
-      const { subscriptions, runtime, before, viewer, provides, add, refresh } = await app();
+      const { subscriptions, runtime, during, viewer, provides, add, refresh } = await app();
       const { collections, run } = await viewer();
       await run(collections.change({ kind: "create", id: "smart", name: "Smart", rules }));
       // Another version of "90006", newer than every other movie, so the film moves to the top.
@@ -1129,7 +1137,7 @@ describe("what personal collections read of a loaded catalogue", () => {
 
       for (const effect of [collections.page("smart", 0, 2), collections.list]) {
         let late = "";
-        before[moment] = async () => {
+        during[moment] = async () => {
           late = await arrive();
         };
 
@@ -1151,6 +1159,60 @@ describe("what personal collections read of a loaded catalogue", () => {
       }
     },
   );
+
+  it("refuses a smart collection a subscription joined and left again while its matches were counted", async () => {
+    const { runtime, during, viewer, provides, add } = await app();
+    const { collections, run } = await viewer();
+    const roster = await promised(runtime, Roster);
+    await run(collections.change({ kind: "create", id: "smart", name: "Smart", rules }));
+    const provider = await provides(true, [[90201, "Late name 4K (EN)", "90006"]], 1000);
+    let late = "";
+    during.page = async () => {
+      late = await add(provider);
+    };
+
+    during.counted = () => roster.remove(late, false);
+    const page = collections.page("smart", 0, 2);
+    await expect(run(page)).rejects.toMatchObject({ error: { kind: "unexpected" } });
+    expect(late).not.toBe("");
+    expect(await run(page)).toMatchObject({
+      total: 7,
+      members: [
+        { titleId: "90001", name: "Movie 90001" },
+        { titleId: "90002", name: "Movie 90002" },
+      ],
+    });
+  });
+
+  it("refuses a smart collection counted while a removal that was given up left its subscription out", async () => {
+    const { runtime, subscriptions, during, near, viewer } = await app();
+    const { collections, run } = await viewer();
+    await run(collections.change({ kind: "create", id: "smart", name: "Smart", rules }));
+    const excluded = Promise.withResolvers<void>();
+    const giveUp = Promise.withResolvers<void>();
+    let removal = Promise.resolve<unknown>(null);
+
+    const erase = Effect.gen(function* () {
+      excluded.resolve();
+      yield* Effect.promise(() => giveUp.promise);
+
+      return yield* new Failed({ error: { kind: "unexpected", detail: "Couldn't erase." } });
+    });
+
+    during.page = async () => {
+      removal = runtime.runPromise(Effect.flip(subscriptions.remove(near, { erase })));
+      await excluded.promise;
+    };
+
+    during.counted = async () => {
+      giveUp.resolve();
+      expect(await removal).toMatchObject({ error: { detail: "Couldn't erase." } });
+    };
+
+    const page = collections.page("smart", 0, 48);
+    await expect(run(page)).rejects.toMatchObject({ error: { kind: "unexpected" } });
+    expect(ids(await run(page))).toEqual(matches);
+  });
 
   it("counts and pages only a kids profile's approved movies in a smart collection", async () => {
     const { runtime, sessions, near, viewer } = await app();
