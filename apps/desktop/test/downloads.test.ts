@@ -2097,56 +2097,83 @@ describe.skipIf(!hasTools)("downloads", () => {
     });
 
     it.each([
-      ["keeps the poster TMDB gave, and asks for no picture it may have another of", true],
-      ["asks for no poster while TMDB's isn't at hand", false],
-    ])("%s", async (_, atHand) => {
-      const tmdb = await startFakeTmdb();
-      onTestFinished(() => tmdb.close());
-      const host = pictureHost();
-      const provider = await fakeProvider({ maxConnections: 1, slotReleaseMs: 50 });
-      const dataDir = await tempDir();
-      const started = await app(dataDir, undefined, tmdb, undefined, host.fetch);
-      const { id: subscriptionId } = await started.subscriptions.add(demoLogin(provider));
-      await started.onDemand.refresh(subscriptionId);
-      await played(started, subscriptionId);
-      const show = await started.downloads.add(episode(provider, subscriptionId).ref);
-      const [first] = await host.requests(1);
+      ["both", "TMDB's answers are kept", "", ["poster", "still"]],
+      [
+        "only the poster",
+        "its season isn't",
+        "delete from title_detail_cache where key like '[\"season\"%'",
+        ["poster"],
+      ],
+      [
+        "only the poster",
+        "its season is damaged",
+        "update title_detail_cache set payload = '{' where key like '[\"season\"%'",
+        ["poster"],
+      ],
+      ["neither", "nothing is", "delete from title_detail_cache", []],
+    ])(
+      "asks again for %s of an episode's TMDB pictures when %s, and for none of a film",
+      async (_, __, change, asked) => {
+        const tmdb = await startFakeTmdb();
+        onTestFinished(() => tmdb.close());
+        const host = pictureHost();
+        const provider = await fakeProvider({ maxConnections: 1, slotReleaseMs: 50 });
+        const dataDir = await tempDir();
+        const started = await app(dataDir, undefined, tmdb, undefined, host.fetch);
+        const { id: subscriptionId } = await started.subscriptions.add(demoLogin(provider));
+        await started.onDemand.refresh(subscriptionId);
+        await played(started, subscriptionId);
+        const { ref } = episode(provider, subscriptionId);
+        const show = await started.downloads.add(ref);
+        const [poster] = await host.requests(1);
 
-      const film = await started.downloads.add({
-        kind: "movie",
-        subscriptionId,
-        id: String(provider.titles.movies[0]!.id),
-      });
-
-      await started.downloads.pauseAll();
-      await started.quit();
-
-      if (!atHand) {
-        const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
-        db.exec("delete from title_detail_cache");
-        db.close();
-      }
-
-      // TMDB answers nothing now: neither the transfer nor quitting may wait for it.
-      tmdb.failSeasons("hold");
-      tmdb.holdAbout(true);
-      const seasons = tmdb.seasonRequests().length;
-      const next = pictureHost();
-      const again = await app(dataDir, undefined, tmdb, undefined, next.fetch);
-      await again.downloads.resumeAll();
-      await next.answerUntil(async () => {
-        const items = await Promise.all([show.id, film.id].map(again.find));
-
-        return (
-          items.every((item) => item?.status.kind === "complete") &&
-          (!atHand || items[0]?.posterUrl !== null)
+        const listed = await started.onDemand.season(
+          { subscriptionId, id: ref.seriesId },
+          ref.season,
         );
-      });
-      await again.quit();
-      expect(first!.url).toMatch(/^https:\/\/image\.tmdb\.org\//);
-      expect(next.asked()).toEqual(atHand ? [first!.url] : []);
-      expect(tmdb.seasonRequests()).toHaveLength(seasons);
-    });
+
+        const still = listed.find(({ id }) => id === ref.id)!.stillUrl!;
+
+        const film = await started.downloads.add({
+          kind: "movie",
+          subscriptionId,
+          id: String(provider.titles.movies[0]!.id),
+        });
+
+        await started.downloads.pauseAll();
+        await started.quit();
+        const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+        db.exec(change);
+        db.close();
+
+        // TMDB answers nothing now: neither the transfer nor quitting may wait for it.
+        tmdb.failSeasons("hold");
+        tmdb.holdAbout(true);
+        const seasons = tmdb.seasonRequests().length;
+        const next = pictureHost();
+        const again = await app(dataDir, undefined, tmdb, undefined, next.fetch);
+        await again.downloads.resumeAll();
+        await next.answerUntil(async () => {
+          const items = await Promise.all([show.id, film.id].map(again.find));
+          const kept = [items[0]?.posterUrl, items[0]?.wideUrl].filter(Boolean);
+
+          return (
+            items.every((item) => item?.status.kind === "complete") && kept.length === asked.length
+          );
+        });
+
+        const at = performance.now();
+        await again.quit();
+        expect(performance.now() - at).toBeLessThan(1500);
+
+        const chosen: Record<string, string> = { poster: poster!.url, still };
+        expect(Object.values(chosen).join()).toMatch(
+          /^https:\/\/image\.tmdb\.org.*,https:\/\/image\.tmdb\.org/,
+        );
+        expect(next.asked()).toEqual(asked.map((name) => chosen[name]));
+        expect(tmdb.seasonRequests()).toHaveLength(seasons);
+      },
+    );
 
     it("keeps the pictures of the series its file was found in, though the lists change next", async () => {
       const started = await season(1, true);

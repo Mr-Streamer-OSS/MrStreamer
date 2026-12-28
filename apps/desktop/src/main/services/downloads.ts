@@ -2050,13 +2050,12 @@ function make(deps: DownloadsDeps) {
     function askLacking(id: string, { artwork }: Pick<TitleFile, "artwork">) {
       const about = records.get(id)?.about;
 
-      if (!about || !artwork || artworkJobs.has(id)) return;
+      if (!about || (about.poster && about.wide) || !artwork || artworkJobs.has(id)) return;
       artworkJob(
         id,
-        keepArtwork(id, {
-          poster: about.poster ? null : artwork.poster,
-          wide: about.wide ? null : artwork.wide,
-        }),
+        Effect.runPromise(artwork).then(({ poster, wide }) =>
+          keepArtwork(id, { poster: about.poster ? null : poster, wide: about.wide ? null : wide }),
+        ),
       );
     }
 

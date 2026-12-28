@@ -17,7 +17,7 @@ import { Settings } from "../src/main/services/preferences.ts";
 import { Subscriptions } from "../src/main/services/subscription.ts";
 import { DetailCache } from "../src/main/platform/detail-cache.ts";
 import { AdmittedKids } from "../src/main/services/profile-policy.ts";
-import type { LinkedTitles, Title } from "@mrstreamer/contracts/ondemand";
+import type { LinkedTitles, Title, TitleRef } from "@mrstreamer/contracts/ondemand";
 import { startFakeTmdb, type FakeTmdb } from "./fake-tmdb.ts";
 import { demoLogin, fakeProvider, promised, runtimeFor, tempDir, testConfig } from "./support.ts";
 import { defined } from "@mrstreamer/core/defined";
@@ -548,6 +548,86 @@ describe("persistent opened details through OnDemand", { timeout: 20_000 }, () =
       ).toBe(true);
     },
   );
+
+  it.each(["en", "nl"])(
+    "names for every episode's file the pictures its details show in %s, asking TMDB nothing",
+    async (titleLanguage) => {
+      const { first, start, provider, remote, own, subscriptionId } = await app({ metadata: true });
+      await first.settings.update({ titleLanguage });
+      const shown: { file: TitleRef; poster: string | null; wide: string | null }[] = [];
+
+      for (const { id } of provider.titles.series) {
+        const series = own(String(id));
+        const details = await first.service.details("series", series);
+
+        if (details.kind !== "series") continue;
+
+        for (const { number } of details.seasons)
+          for (const each of await first.service.season(series, number))
+            shown.push({
+              file: {
+                kind: "episode",
+                subscriptionId,
+                id: each.id,
+                seriesId: series.id,
+                season: number,
+                episode: each.number,
+              },
+              // TMDB's poster may have come only after the details did.
+              poster: (await first.service.details("series", series)).title.posterUrl,
+              wide: each.stillUrl ?? details.backdropUrl,
+            });
+      }
+
+      await first.runtime.dispose();
+      remote!.failSeasons("hold");
+      const asked = remote!.seasonRequests().length;
+      const again = await start();
+
+      for (const { file, ...pictures } of shown) {
+        const { artwork } = await again.service.file(file);
+        expect(await again.runtime.runPromise(artwork!)).toEqual(pictures);
+      }
+
+      expect(remote!.seasonRequests()).toHaveLength(asked);
+      // TMDB leaves out some episodes, which show the provider's still.
+      const hosts = new Set(shown.map(({ wide }) => URL.parse(wide ?? "")?.host));
+      expect(hosts).toEqual(new Set(["image.tmdb.org", "image.example"]));
+    },
+  );
+
+  it("leaves out an episode's pictures where TMDB is still being asked, without waiting for it", async () => {
+    const a = await app({ metadata: true });
+    // Refused once, the lists learn no language of the series, which its episodes' names fall
+    // back to: only its own details, held here, can say it.
+    a.remote!.refuse(true);
+    await a.service.refresh(a.subscriptionId);
+    await expect.poll(async () => (await a.service.status()).metadata?.refused).toBe(true);
+    a.remote!.refuse(false);
+    a.remote!.holdAbout(true);
+    await a.settings.update({ titleLanguage: "en" });
+
+    const unnamed = {
+      number: 1,
+      name: null,
+      overview: null,
+      still: "/kept.jpg",
+      airDate: null,
+      runtime: null,
+      rating: null,
+      cast: [],
+      directors: [],
+    };
+
+    await a.cache.remember(
+      { kind: "season", id: "90000", number: 1, language: "en" },
+      { kind: "season", at: NOW, value: [unnamed] },
+    );
+    const { artwork } = await a.service.file(a.episode);
+    expect((await a.service.details("series", a.series)).title.originalLanguage).toBeNull();
+    expect(await a.runtime.runPromise(artwork!)).toEqual({ poster: null, wide: null });
+    expect(a.remote!.seasonRequests()).toEqual([]);
+  });
 
   it("rejects a held season whose source was replaced before key rotation", async () => {
     const a = await app({ metadata: true });
