@@ -28,7 +28,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { exactOrder } from "./collections-store.ts";
-import { attempt, Database, hasTable, transaction, unavailable } from "./database.ts";
+import { attempt, Database, erasing, hasTable, transaction, unavailable } from "./database.ts";
 
 /** The table that holds an account's channels of every list, with an `account` column. */
 export const CUSTOM_LIST_MEMBERS_TABLE = "custom_list_members";
@@ -77,17 +77,7 @@ export function prepareCustomLists(db: DatabaseSync): void {
   db.exec(SCHEMA);
 
   if (!hasTable(db, "events") || !db.prepare(`select 1 ${ERASED} limit 1`).get()) return;
-  // As an erase deletes: SQLite zeroes what it deletes, and the checkpoint moves it out of the
-  // write-ahead log.
-  db.exec("pragma secure_delete = on");
-
-  try {
-    transaction(db, () => db.prepare(`delete ${ERASED}`).run());
-  } finally {
-    db.exec("pragma secure_delete = off");
-  }
-
-  db.exec("pragma wal_checkpoint(truncate)");
+  erasing(db, () => db.prepare(`delete ${ERASED}`).run());
 }
 
 /** A channel of a list as stored: one account's, by every stream id it was seen with. */

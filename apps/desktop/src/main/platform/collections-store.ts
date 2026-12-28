@@ -19,7 +19,7 @@ import {
   StrictSmartCollectionRules,
   savedRules,
 } from "@mrstreamer/contracts/collections";
-import { attempt, Database, hasTable, transaction, unavailable } from "./database.ts";
+import { attempt, Database, erasing, hasTable, transaction, unavailable } from "./database.ts";
 
 export interface StoredTitle extends Omit<CollectionTitle, "sourceId"> {
   readonly account: string;
@@ -126,22 +126,20 @@ function storeOn(db: DatabaseSync): CollectionsStore["Service"] {
 
   // Securely deletes these accounts' members and anchors, then runs `then` in the same transaction.
   const forget = (accounts: readonly string[], then = () => {}) => {
-    if (accounts.length) db.exec("pragma secure_delete = on");
+    if (!accounts.length) {
+      transaction(db, then);
 
-    try {
-      transaction(db, () => {
-        for (const account of accounts) {
-          db.prepare("delete from collection_members where account = ?").run(account);
-          db.prepare("delete from collection_accounts where account = ?").run(account);
-        }
-
-        then();
-      });
-    } finally {
-      if (accounts.length) db.exec("pragma secure_delete = off");
+      return;
     }
 
-    if (accounts.length) db.exec("pragma wal_checkpoint(truncate)");
+    erasing(db, () => {
+      for (const account of accounts) {
+        db.prepare("delete from collection_members where account = ?").run(account);
+        db.prepare("delete from collection_accounts where account = ?").run(account);
+      }
+
+      then();
+    });
   };
 
   // Forgets accounts whose anchor the viewing record no longer holds, then anchors the rest.

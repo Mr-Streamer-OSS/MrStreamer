@@ -103,6 +103,22 @@ export function transaction<A>(db: DatabaseSync, run: () => A): A {
   }
 }
 
+/**
+ * `transaction` for a `run` that deletes for good: SQLite zeroes what it deletes, and once it is
+ * kept, the checkpoint moves it out of the write-ahead log.
+ */
+export function erasing(db: DatabaseSync, run: () => void): void {
+  db.exec("pragma secure_delete = on");
+
+  try {
+    transaction(db, run);
+  } finally {
+    db.exec("pragma secure_delete = off");
+  }
+
+  db.exec("pragma wal_checkpoint(truncate)");
+}
+
 /** A read or change of the database as an Effect, which fails with what the UI can show. */
 export function attempt<A>(run: () => A): Effect.Effect<A, Failed> {
   return Effect.try({

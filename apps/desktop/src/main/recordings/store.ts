@@ -21,7 +21,6 @@
 //
 // A file this build can't make sense of, or one a later version wrote as newer, is never written
 // over: nothing of it is used, and nothing records until it can be read.
-import { readFile } from "node:fs/promises";
 import { type, type Type } from "arktype";
 import { lazy } from "@mrstreamer/contracts/lazy";
 import { owned } from "@mrstreamer/contracts/preferences";
@@ -32,9 +31,9 @@ import {
   type RecordingLimits,
   type RecordingPlan,
 } from "@mrstreamer/contracts/recordings";
-import { writeJsonFile } from "../platform/json-file.ts";
+import { readJsonResult, writeJsonFile } from "../platform/json-file.ts";
 
-/** The version this build writes, and the newest it reads. */
+/** The version this build writes, and the only one its schemas read. */
 const VERSION = 1;
 
 /**
@@ -92,7 +91,7 @@ const Entry = lazy(() =>
   }),
 );
 
-const File = lazy(() => type({ version: "number.integer", recordings: Entry().array() }));
+const File = lazy(() => type({ version: "1", recordings: Entry().array() }));
 
 /** Where new recordings go, and the room they may take, as storage.json keeps it. */
 export interface KeptStorage extends RecordingLimits {
@@ -102,7 +101,7 @@ export interface KeptStorage extends RecordingLimits {
 
 const Storage = lazy(() =>
   type({
-    version: "number.integer",
+    version: "1",
     "folder?": "string > 0",
     keepFree: "number.integer >= 0",
     space: "number.integer > 0 | null",
@@ -114,15 +113,14 @@ const Storage = lazy(() =>
  * read, as one a newer version wrote.
  */
 export async function readStorage(path: string): Promise<KeptStorage | null> {
-  const read = await readOurs(path, Storage(), (parsed) => {
-    const { version, ...kept } = parsed;
-
-    return { version, items: [kept] };
-  });
+  const read = await readOurs(path, Storage());
 
   if (read.kind === "refused") return null;
 
-  return read.items[0] ?? { keepFree: DEFAULT_KEEP_FREE, space: null };
+  if (!read.value) return { keepFree: DEFAULT_KEEP_FREE, space: null };
+  const { version: _version, ...kept } = read.value;
+
+  return kept;
 }
 
 export function writeStorage(path: string, storage: KeptStorage): Promise<void> {
@@ -159,59 +157,62 @@ const Schedule = lazy(() =>
   }),
 );
 
-const Schedules = lazy(() => type({ version: "number.integer", schedules: Schedule().array() }));
+const Schedules = lazy(() => type({ version: "1", schedules: Schedule().array() }));
 
 /** A file of ours as read: what it holds, or that none of it can be used. */
 export type Read<A> =
   { readonly kind: "read"; readonly items: readonly A[] } | { readonly kind: "refused" };
 
-/** Reads one of our files at `path` through `parse`. A file that isn't there holds nothing. */
-async function readOurs<S, A>(
+/**
+ * Reads one of our files at `path`, whose `schema` names the version it reads: null when it isn't
+ * there, refused when it can't be read, doesn't match or names another version.
+ */
+export async function readOurs<S>(
   path: string,
   schema: Type<S>,
-  parse: (data: Type<S>["infer"]) => { readonly version: number; readonly items: readonly A[] },
-): Promise<Read<A>> {
-  let text: string;
+): Promise<
+  { readonly kind: "read"; readonly value: Type<S>["infer"] | null } | { readonly kind: "refused" }
+> {
+  const read = await readJsonResult<Type<S>["infer"], null>(
+    path,
+    (json) => {
+      try {
+        const data = schema(json);
 
-  try {
-    text = await readFile(path, "utf8");
-  } catch (cause) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return { kind: "read", items: [] };
+        return data instanceof type.errors
+          ? { kind: "unreadable", error: null }
+          : { kind: "read", value: data };
+      } catch {
+        return { kind: "unreadable", error: null };
+      }
+    },
+    () => null,
+  );
 
-    return { kind: "refused" };
-  }
+  if (read.kind === "missing") return { kind: "read", value: null };
 
-  try {
-    const data = schema(JSON.parse(text));
-
-    if (data instanceof type.errors) return { kind: "refused" };
-    const parsed = parse(data);
-
-    if (parsed.version !== VERSION) return { kind: "refused" };
-
-    return { kind: "read", items: parsed.items };
-  } catch {
-    return { kind: "refused" };
-  }
+  return read.kind === "read" ? read : { kind: "refused" };
 }
 
-export function readRecordings(path: string): Promise<Read<StoredRecording>> {
-  return readOurs(path, File(), (parsed) => ({
-    version: parsed.version,
-    items: parsed.recordings.map((entry) => {
+export async function readRecordings(path: string): Promise<Read<StoredRecording>> {
+  const read = await readOurs(path, File());
+
+  if (read.kind === "refused") return read;
+
+  return {
+    kind: "read",
+    items: (read.value?.recordings ?? []).map((entry) => {
       const { protected: _protected, ...record } = entry;
 
       return { ...record, ...("protected" in entry && { protected: true as const }) };
     }),
-  }));
+  };
 }
 
-export function readSchedules(path: string): Promise<Read<KeptSchedule>> {
-  return readOurs(path, Schedules(), (parsed) => ({
-    version: parsed.version,
-    items: parsed.schedules,
-  }));
+export async function readSchedules(path: string): Promise<Read<KeptSchedule>> {
+  const read = await readOurs(path, Schedules());
+
+  return read.kind === "refused" ? read : { kind: "read", items: read.value?.schedules ?? [] };
 }
 
 export function writeSchedules(path: string, schedules: readonly KeptSchedule[]): Promise<void> {

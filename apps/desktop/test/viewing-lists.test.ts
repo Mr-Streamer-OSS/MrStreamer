@@ -361,3 +361,57 @@ describe("the lists between writes", () => {
     });
   });
 });
+
+describe("the events table", () => {
+  // Every build reads these rows again, so what each holds stays the same to the byte.
+  it("keeps what each title and mark event says, without its type", async () => {
+    const { db, viewing } = await open(await tempDir());
+    const [film, first] = [movie("a", "m1"), episodeOf("a", "s1", 1)];
+    const owned = { subscriptionId: "a", id: "s1" };
+    await viewing.recordProgress(randomUUID(), film, 900, 2700, 5);
+    await viewing.recordProgress(randomUUID(), first, 900, 2700, 6);
+    await viewing.finishSeries(randomUUID(), [owned], Date.now());
+    await viewing.removeFromContinue(randomUUID(), { movies: [{ subscriptionId: "a", id: "m1" }] });
+    const versions = [{ subscriptionId: "a", id: "m2" }];
+    const film2 = await viewing.markTitles(randomUUID(), { kind: "film", versions }, true);
+    await viewing.undoMarks(randomUUID(), film2.made);
+    await viewing.markEpisode(randomUUID(), first, true);
+    const season = { kind: "season", series: owned, season: 1 } as const;
+    const marked = await viewing.markTitles(randomUUID(), season, true);
+    await viewing.undoMarks(randomUUID(), marked.made);
+    await viewing.relist(randomUUID(), owned, [
+      { number: 1, episodes: [{ id: "s1-1", season: 1, number: 1 }] },
+    ]);
+
+    const episode = (number: number) =>
+      `{"kind":"episode","id":"s1-${number}","seriesId":"s1","season":1,"episode":${number}}`;
+
+    const listed = '"versions":["s1"],"listing":[{"number":1,"episodes":[1,2,3,4]}]';
+    expect(
+      db
+        .prepare("select type, payload from events order by sequence")
+        .all()
+        .map((row) => [row["type"], row["payload"]]),
+    ).toEqual([
+      [
+        "title-progress",
+        '{"title":{"kind":"movie","id":"m1"},"position":900,"duration":2700,"since":5}',
+      ],
+      ["title-progress", `{"title":${episode(1)},"position":900,"duration":2700,"since":6}`],
+      ["series-finished", `{"title":${episode(1)}}`],
+      ["title-removed", '{"title":{"kind":"movie","id":"m1"}}'],
+      ["movie-marked", '{"title":{"kind":"movie","id":"m2"},"watched":true}'],
+      ["movie-mark-undone", '{"title":{"kind":"movie","id":"m2"},"revision":5}'],
+      ["episode-marked", `{"series":"id:s1","title":${episode(1)},"watched":true,${listed}}`],
+      [
+        "episodes-marked",
+        `{"series":"id:s1","titles":[${[2, 3, 4].map(episode).join()}],"watched":true,${listed}}`,
+      ],
+      ["episode-mark-undone", `{"series":"id:s1","title":${episode(2)},"revision":8}`],
+      [
+        "series-listed",
+        '{"series":"id:s1","versions":["s1"],"listing":[{"number":1,"episodes":[1]}]}',
+      ],
+    ]);
+  });
+});
