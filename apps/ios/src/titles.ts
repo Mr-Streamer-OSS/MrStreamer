@@ -1157,7 +1157,10 @@ async function detailsUnder(
   const stands = () => savable(id, source);
 
   if (metadata && title.tmdbId) await readKey();
-  const saved = await readTitle(id, title.kind, title.id, source, stands);
+  // With no `show`, an answer this run already has makes the saved one no use. One still on its
+  // way may fail, and the saved facts then stand in for it.
+  const answered = !show && asked.get(askedKey(title, source))?.value;
+  const saved = answered ? null : await readTitle(id, title.kind, title.id, source, stands);
 
   // Provider records belong to the source, not the presentation language. A retired
   // attempt must return before it can launch work or rejoin the current metadata map.

@@ -33,7 +33,7 @@ import {
   appGoes,
   type App,
 } from "./downloads-harness.ts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { defined } from "@mrstreamer/core/defined";
 import { finish } from "@mrstreamer/core/steps";
 
@@ -53,6 +53,47 @@ const { startFakeTmdb } = (await import(FAKE_TMDB)) as {
 // receipts. The app, its fake providers and the native models come from downloads-harness.ts.
 
 describe("downloads", { timeout: 30_000 }, () => {
+  it("queues a series' episodes without reading its saved details again for each", async () => {
+    const app = await installedApp();
+    const { a } = await withProviders(app);
+    const { series } = episode();
+    const reads: string[] = [];
+
+    native.gate = (operation, path) => {
+      if (operation === "text" && path.endsWith(`/series.${series.id}.json`)) reads.push(path);
+
+      return undefined;
+    };
+
+    onTestFinished(() => {
+      native.gate = null;
+    });
+
+    const refs = series.seasons.flatMap((files, season) =>
+      files.map((file, place) => ({
+        kind: "episode" as const,
+        subscriptionId: a,
+        id: String(file.id),
+        seriesId: String(series.id),
+        season: season + 1,
+        episode: place + 1,
+      })),
+    );
+
+    expect(refs.length).toBeGreaterThan(2);
+
+    for (const ref of refs) await app.addDownload(ref);
+
+    const stored = doc().items as {
+      title: { id: string };
+      about: { episodeName: string | null };
+    }[];
+
+    expect(stored.map((each) => each.title.id)).toEqual(refs.map((ref) => ref.id));
+    expect(stored.some((each) => each.about.episodeName)).toBe(true);
+    expect(reads).toHaveLength(0);
+  });
+
   it("excludes recognised catalogues and saved actions after refresh and restore, keeping personal copies", async () => {
     await install();
     let app = await launch();
