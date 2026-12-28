@@ -18,6 +18,7 @@ const scenario = vi.hoisted(() => ({
   params: {} as Record<string, string>,
   opened: [] as Href[],
   width: 412,
+  fontScale: 1,
   awake: true,
   guideRevision: 0,
 }));
@@ -200,11 +201,16 @@ vi.mock("react-native", async () => {
     KeyboardAvoidingView: view("div"),
     Pressable: view("button"),
     Modal: (p: Props) => (p.visible ? h("dialog", { open: true }, p.children) : null),
-    Image: () => null,
+    Image: ({ source }: { source: { uri: string } }) => h("img", { src: source.uri }),
+    PixelRatio: { get: () => 3 },
     FlatList: () => null,
     TextInput: () => null,
     Alert: { alert: () => {} },
-    useWindowDimensions: () => ({ width: scenario.width, height: 900, fontScale: 1 }),
+    useWindowDimensions: () => ({
+      width: scenario.width,
+      height: 900,
+      fontScale: scenario.fontScale,
+    }),
     AccessibilityInfo: { sendAccessibilityEvent: () => {} },
     BackHandler: { addEventListener: () => ({ remove: () => {} }) },
   };
@@ -318,6 +324,7 @@ afterEach(async () => {
   await viewing.dispose();
   scenario.refused = false;
   scenario.width = 412;
+  scenario.fontScale = 1;
   scenario.guideRevision = 0;
   scenario.params = {};
   scenario.opened = [];
@@ -399,6 +406,65 @@ it("holds a Continue watching tile for Details and Remove, and Resume only with 
   expect(find(shown, tile).getAttribute("data-actions")).toBe("Resume|Details|Remove");
   hold(shown, tile);
   expect(sheet(shown)).toContain("Resume");
+});
+
+/** Makes every movie's list carry these pictures. */
+async function illustrate(pictures: { posterUrl: string; backdropUrl: string | null }) {
+  const { source } = fixture();
+
+  const catalogue = async () => {
+    const lists = await source.catalogue();
+
+    return { ...lists, movies: lists.movies.map((movie) => ({ ...movie, ...pictures })) };
+  };
+
+  scenario.model = libraryModel({
+    sources: () => [{ ...source, catalogue, reader: source }],
+    language: () => "en",
+  });
+  await scenario.model.refresh();
+}
+
+const tmdb = (size: string, name: string) => `https://image.tmdb.org/t/p/${size}/${name}.jpg`;
+
+it.each([
+  { linked: "w780", tile: "w780", row: "w500", sheet: "w500" },
+  { linked: "w1280", tile: "w1280", row: "w500", sheet: "w500" },
+  { linked: "original", tile: "w1280", row: "w500", sheet: "w500" },
+])(
+  "fills Continue watching's portrait frames with a $linked backdrop at 3x",
+  async ({ linked, tile, row, sheet: held }) => {
+    await illustrate({
+      posterUrl: tmdb("w780", "poster"),
+      backdropUrl: tmdb(linked, "backdrop"),
+    });
+    const label = `${(await watched(0, 300)).title}, 25 min left`;
+    const shown = show(createElement(HomeScreen));
+    await settle();
+
+    const picture = (within: string) =>
+      (within === "dialog" ? shown.querySelector(within) : find(shown, label))
+        ?.querySelector("img")
+        ?.getAttribute("src");
+
+    expect(picture("tile")).toBe(tmdb(tile, "backdrop"));
+    hold(shown, label);
+    expect(picture("dialog")).toBe(tmdb(held, "backdrop"));
+
+    // At 200% text the tiles are rows.
+    scenario.fontScale = 2;
+    act(() => root?.render(createElement(HomeScreen, { key: "large" })));
+    await settle();
+    expect(picture("row")).toBe(tmdb(row, "backdrop"));
+  },
+);
+
+it("sizes the poster of a Continue watching title without a backdrop by its width", async () => {
+  await illustrate({ posterUrl: tmdb("w780", "poster"), backdropUrl: null });
+  const label = `${(await watched(0, 300)).title}, 25 min left`;
+  const shown = show(createElement(HomeScreen));
+  await settle();
+  expect(find(shown, label).querySelector("img")?.getAttribute("src")).toBe(tmdb("w342", "poster"));
 });
 
 it("keeps a Continue watching entry when its removal is refused, and removes it on Try again", async () => {

@@ -402,18 +402,16 @@ const TMDB_WIDTHS = [154, 342, 500, 780, 1280];
 /** How far a picture may be stretched rather than ask for the next width: 10% doesn't show. */
 const STRETCH = 1.1;
 
-/** TMDB's widest poster. A wider link can be a backdrop. */
-const WIDEST_POSTER = 780;
-
 /**
  * A TMDB picture's link at the width a frame of this size, in dp, needs on this screen, and never
- * wider than the one linked. Any other link as it is.
+ * wider than the one linked. Any other link as it is, and any link in a frame without a size.
  */
-function sizedFor(url: string, width: number, height: number): string {
+function sizedFor(url: string, width: number, height: number, landscape: boolean): string {
+  if (![width, height].every((side) => Number.isFinite(side) && side > 0)) return url;
   // "original" and the like name no width.
-  const linked = Number(/\/t\/p\/w(\d+)/.exec(url)?.[1] ?? Infinity);
-  // Continue watching crops a 16:9 backdrop to a poster's frame, so the height sets its width.
-  const across = linked > WIDEST_POSTER ? Math.max(width, (height * 16) / 9) : width;
+  const linked = Number(/^https?:\/\/image\.tmdb\.org\/t\/p\/w(\d+)/.exec(url)?.[1] ?? Infinity);
+  // A 16:9 picture cropped to a taller frame needs the width that fills the frame's height.
+  const across = landscape ? Math.max(width, (height * 16) / 9) : width;
   const pixels = across * PixelRatio.get();
   const enough = TMDB_WIDTHS.find((each) => each * STRETCH >= pixels) ?? Infinity;
 
@@ -431,12 +429,15 @@ export function Artwork({
   height,
   radius,
   name,
+  landscape = false,
 }: {
   url: string | null;
   width?: number;
   height: number;
   radius: number;
   name?: string;
+  /** Whether the picture is a 16:9 backdrop, which a portrait frame crops. */
+  landscape?: boolean;
 }) {
   return (
     <View
@@ -454,7 +455,7 @@ export function Artwork({
     >
       {url ? (
         <Image
-          source={{ uri: width === undefined ? url : sizedFor(url, width, height) }}
+          source={{ uri: width === undefined ? url : sizedFor(url, width, height, landscape) }}
           resizeMode="cover"
           style={{ width: "100%", height: "100%" }}
         />

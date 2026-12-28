@@ -239,6 +239,7 @@ export function ChannelTile({
 export function TitleTile({
   name,
   url,
+  landscape = false,
   line,
   done,
   label,
@@ -248,6 +249,8 @@ export function TitleTile({
 }: {
   name: string;
   url: string | null;
+  /** Whether `url` is a 16:9 backdrop, not a poster. */
+  landscape?: boolean;
   line: string;
   done?: number | null | undefined;
   label: string;
@@ -263,7 +266,14 @@ export function TitleTile({
       actions={actions ?? []}
       style={{ width: TILE }}
     >
-      <Artwork url={url} width={TILE} height={TILE * 1.5} radius={8} name={name} />
+      <Artwork
+        url={url}
+        width={TILE}
+        height={TILE * 1.5}
+        radius={8}
+        name={name}
+        landscape={landscape}
+      />
       {done === undefined ? null : (
         <View style={{ marginTop: 6 }}>
           <Progress done={done} />
@@ -291,6 +301,7 @@ export function TitleTile({
 export function TitleRow({
   name,
   url,
+  landscape = false,
   line,
   done,
   label,
@@ -312,7 +323,7 @@ export function TitleRow({
         paddingHorizontal: 16,
       }}
     >
-      <Artwork url={url} width={64} height={96} radius={8} />
+      <Artwork url={url} width={64} height={96} radius={8} landscape={landscape} />
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <Text style={{ ...typeScale.label, fontWeight: "500" }}>{name}</Text>
         {line ? <Text style={{ ...typeScale.small, lineHeight: 17 }}>{line}</Text> : null}
@@ -515,12 +526,15 @@ export function DockedLine({ icon, message }: { icon: IconName; message: string 
 export function SheetHeader({
   name,
   url,
+  landscape = false,
   width = 48,
   height = 72,
   lines,
 }: {
   name: string;
   url: string | null;
+  /** Whether `url` is a 16:9 backdrop, not a poster. */
+  landscape?: boolean;
   width?: number;
   height?: number;
   lines: readonly string[];
@@ -537,7 +551,7 @@ export function SheetHeader({
         borderColor: PROGRAMME_TRACK,
       }}
     >
-      <Artwork url={url} width={width} height={height} radius={6} />
+      <Artwork url={url} width={width} height={height} radius={6} landscape={landscape} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text
           accessibilityRole="header"

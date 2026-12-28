@@ -154,8 +154,8 @@ async function illustrated() {
 }
 
 /** The picture asked for in a frame of this size. */
-function asked(url: string, width: number | undefined, height: number) {
-  const shown = show(createElement(Artwork, { url, height, radius: 8, ...(width && { width }) }));
+function asked(url: string, width: number, height: number, landscape = false) {
+  const shown = show(createElement(Artwork, { url, width, height, radius: 8, landscape }));
   const [src] = shown();
   act(() => root?.unmount());
 
@@ -218,19 +218,46 @@ it("never asks for a larger picture than the one linked", () => {
   expect(asked(tmdb("w185"), 171, 256)).toBe(tmdb("w185"));
 });
 
-it("keeps enough of a backdrop to fill a poster's height", () => {
-  // Continue watching's 120x180 tiles show the middle of a landscape picture.
-  phone.density = 2.625;
-  expect(asked(tmdb("w1280", "backdrop"), 120, 180)).toBe(tmdb("w780", "backdrop"));
-  phone.density = 3;
-  expect(asked(tmdb("w1280", "backdrop"), 120, 180)).toBe(tmdb("w1280", "backdrop"));
-  expect(asked(tmdb("w1280", "backdrop"), 48, 72)).toBe(tmdb("w500", "backdrop"));
+it("sizes a poster whose link names no width by its frame's width", () => {
+  expect(asked(tmdb("original"), 120, 180)).toBe(tmdb("w342"));
 });
+
+it.each([
+  { linked: "w780", density: 2, size: "w780" },
+  { linked: "w780", density: 3, size: "w780" },
+  { linked: "w1280", density: 2.625, size: "w780" },
+  { linked: "w1280", density: 3, size: "w1280" },
+  { linked: "original", density: 3, size: "w1280" },
+])(
+  "asks for $size of a $linked backdrop to fill a poster's height at $density",
+  ({ linked, density, size }) => {
+    phone.density = density;
+    expect(asked(tmdb(linked, "backdrop"), 120, 180, true)).toBe(tmdb(size, "backdrop"));
+  },
+);
 
 it.each([
   "https://provider.invalid/t/p/w600/poster.jpg",
   "http://provider.invalid:8080/images/poster.jpg",
+  "https://provider.invalid/image?of=https://image.tmdb.org/t/p/w780/poster.jpg",
   "file:///data/user/0/app/files/downloads/t/p/w780/poster.jpg",
 ])("leaves a picture from elsewhere as linked: %s", (url) => {
   expect(asked(url, 40, 60)).toBe(url);
+});
+
+it("reads the linked width from TMDB's path, not from what follows it", () => {
+  const query = "?from=/t/p/w92/poster.jpg";
+  expect(asked(tmdb("original") + query, 40, 60)).toBe(tmdb("w154") + query);
+});
+
+it.each([
+  [0, 60],
+  [-40, 60],
+  [NaN, 60],
+  [Infinity, 60],
+  [40, 0],
+  [40, NaN],
+])("leaves a picture as linked in a frame without a size: %s by %s", (width, height) => {
+  expect(asked(tmdb("original"), width, height)).toBe(tmdb("original"));
+  expect(asked(tmdb("original"), width, height, true)).toBe(tmdb("original"));
 });
