@@ -1430,8 +1430,6 @@ describe("a channel with a receiver connected", () => {
   });
 });
 
-describe("a channel that plays here", () => {});
-
 describe("a preview", () => {
   it("says it is one, so a receiver that connects as it opens keeps the connection", async () => {
     await emit(HERE);

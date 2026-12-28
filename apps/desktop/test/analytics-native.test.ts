@@ -125,8 +125,6 @@ describe("native telemetry verification CLI", () => {
   }, 30_000);
 });
 
-describe("Windows retry acceptance CLI", () => {});
-
 describe("ambiguous native HTTP delivery reconciliation", () => {
   const body = JSON.stringify({
     uuid: "play",

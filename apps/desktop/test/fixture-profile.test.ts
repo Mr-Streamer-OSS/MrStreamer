@@ -78,5 +78,3 @@ describe("the measurement profile", () => {
     }
   });
 });
-
-describe("PNG logos", () => {});
