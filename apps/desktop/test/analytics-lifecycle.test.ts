@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { cp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { analyticsStore } from "../src/main/analytics/storage.ts";
 import { localCapture, type CaptureTransport } from "../src/main/analytics/transport.ts";
 import { type BuildProperties, CaptureEvent, SUMMARY_TTL_MS } from "../src/main/analytics/model.ts";
@@ -21,6 +21,13 @@ const properties: BuildProperties = {
 };
 
 const { start, servers } = analyticsFixture(properties);
+
+/** Every test's clock: it stands still until the test moves it, so no day ends under one. */
+const NOON = Date.parse("2026-10-23T12:00:00Z");
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOON });
+});
 
 async function until(check: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 1000; i++) {
@@ -293,7 +300,6 @@ describe("foreground version lifecycle", () => {
   );
 
   it("bounds offline lifecycle work by shared count and bytes and expires it after seven days", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
     const store = memoryStore();
 
     for (let i = 0; i < 70; i++) {
@@ -374,6 +380,8 @@ describe("loopback lifecycle delivery", () => {
     }
 
     bodies.length = 0;
+    // The refused observations are due again two seconds on.
+    vi.setSystemTime(NOON + 2000);
     const restarted = await start({ dataDir: directory, store, transport });
     await until(
       async () =>
@@ -410,19 +418,34 @@ describe("loopback lifecycle delivery", () => {
 
     if (!address || type.keywords.string.root.allows(address)) throw new Error("No port.");
     const transport = localCapture(`http://127.0.0.1:${address.port}/i/v0/e/`)!;
-    vi.useFakeTimers({ toFake: ["Date"] });
+    // The transport's second for an answer passes as soon as the server has a body.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: NOON });
+    let unanswered = 0;
+
+    const giveUp = async () => {
+      if (bodies.length === unanswered) return;
+      unanswered = bodies.length;
+      const now = Date.now();
+      await vi.advanceTimersByTimeAsync(1000);
+      // The day's clock stands still meanwhile, so nothing is due again within this session.
+      vi.setSystemTime(now);
+    };
+
     const store = memoryStore();
 
     for (let attempt = 0; attempt < 3; attempt++) {
       const session = await start({ store, transport });
       session.owner.setForeground(true);
-      await until(
-        async () =>
+      await until(async () => {
+        await giveUp();
+
+        return (
           ((await store.load())?.pending.length === 0 &&
             (await store.load())?.lifecycle?.pending.length === 0) ||
           ((await store.load())?.lifecycle?.pending[0]?.attempts === attempt + 1 &&
-            (await store.load())?.lifecycle?.pending[0]?.failures === attempt + 1),
-      );
+            (await store.load())?.lifecycle?.pending[0]?.failures === attempt + 1)
+        );
+      });
       await session.owner.close();
       vi.setSystemTime(Date.now() + 310000);
     }

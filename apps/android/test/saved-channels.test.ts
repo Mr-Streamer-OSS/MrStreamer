@@ -80,7 +80,13 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation((...said) => void warnings.push(said.join(" ")));
 });
 
-afterEach(() => {
+/** The apps the test launched: whether each still runs, and its changes of the files under way. */
+const launched: { over: boolean; readonly changing: Set<Promise<void>> }[] = [];
+
+afterEach(async () => {
+  // Its apps end with it: a save still to come, or under way, would land in the next test's files.
+  for (const app of launched) app.over = true;
+  await Promise.all(launched.splice(0).flatMap(({ changing }) => [...changing]));
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -125,6 +131,18 @@ function launch() {
       return answer;
     };
 
+  const life = { over: false, changing: new Set<Promise<void>>() };
+  launched.push(life);
+
+  /** Changes the files while the app runs. */
+  const changing = async (change: () => Promise<void>) => {
+    if (life.over) return;
+    const under = change();
+    life.changing.add(under);
+    await under;
+    life.changing.delete(under);
+  };
+
   const owner = sourcesOwner({
     credentials,
     readJson: (name, decode) => {
@@ -140,8 +158,10 @@ function launch() {
       read: noting("read", lists.read),
       list: noting("list", lists.list),
       same: noting("same", lists.same),
-      save: noting("save", lists.save),
-      drop: noting("drop", lists.drop),
+      save: noting("save", (mark, authority, list, wanted) =>
+        changing(() => lists.save(mark, authority, list, () => !life.over && wanted())),
+      ),
+      drop: noting("drop", (which) => changing(() => lists.drop(which))),
     },
     fetch: platformFetch,
     userAgent: "MrStreamer-Android/test",
@@ -150,7 +170,10 @@ function launch() {
   const states: Sources[] = [owner.state.get()];
   owner.state.subscribe(() => states.push(owner.state.get()));
 
-  return { ...owner, states, asked, done };
+  /** The system killed it: what it was writing never ends, so nothing waits for it. */
+  const killed = () => life.changing.clear();
+
+  return { ...owner, states, asked, done, killed };
 }
 
 type App = ReturnType<typeof launch>;
@@ -169,19 +192,25 @@ const rows = (app: App, at = 0) => {
 
 const kinds = (app: App) => listed(app).map((source) => source.channels.kind);
 
-const settled = (app: App, ...expected: string[]) =>
-  expect.poll(() => kinds(app)).toEqual(expected);
+/**
+ * What `look` sees, looked at again every few milliseconds until it is as expected. Only the test's
+ * own time ends the wait: loopback requests and lists worked out in idle slices, which it waits
+ * for, are as slow as the machine is busy.
+ */
+const soon = <A>(look: () => A) => expect.poll(look, { interval: 5, timeout: 60_000 });
+
+const settled = (app: App, ...expected: string[]) => soon(() => kinds(app)).toEqual(expected);
 
 const account = () => ({ server: panel.url, username: USER, password: PASSWORD });
 const link = () => ({ server: playlist.link, username: "", password: "" });
 
 /** Resolves once `count` saves were asked for and are over, well or not. */
 const saves = (app: App, count = 1) =>
-  expect.poll(() => app.done.filter((what) => what === "save").length).toBe(count);
+  soon(() => app.done.filter((what) => what === "save").length).toBe(count);
 
 /** Resolves once what the phone saved was read, whether there was any. */
 const looked = (app: App, count = 1) =>
-  expect.poll(() => app.done.filter((what) => what === "read").length).toBe(count);
+  soon(() => app.done.filter((what) => what === "read").length).toBe(count);
 
 /** A phone that connected `logins` before, whose lists are saved; none of it runs any more. */
 async function used(logins = [account()]) {
@@ -235,7 +264,7 @@ describe("a launch", () => {
     const release = hold();
     const app = launch();
     await app.restore();
-    await expect.poll(() => rows(app)?.length).toBeGreaterThan(0);
+    await soon(() => rows(app)?.length).toBeGreaterThan(0);
 
     expect(kinds(app)).toEqual(["loading"]);
     expect(rows(app)).toEqual(rows(before));
@@ -305,7 +334,7 @@ describe("a launch", () => {
     const app = launch();
     await app.restore();
     await settled(app, "ready");
-    await expect.poll(() => warnings.length).toBe(1);
+    await soon(() => warnings.length).toBe(1);
     expect(rows(app)!.length).toBeLessThan(rows(before)!.length);
     panel.serveChannels((all) => all);
     app.retry(listed(app)[0]!.id);
@@ -319,7 +348,7 @@ describe("a launch", () => {
     hold();
     const app = launch();
     await app.restore();
-    await expect.poll(() => rows(app)?.length).toBeGreaterThan(0);
+    await soon(() => rows(app)?.length).toBeGreaterThan(0);
     const part = await app.part(listed(app)[0]!.channels);
 
     expect(fresh?.guideIds.size).toBeGreaterThan(0);
@@ -331,9 +360,7 @@ describe("a launch", () => {
     offline();
     const app = launch();
     await app.restore();
-    await expect
-      .poll(() => [kinds(app)[0], (rows(app)?.length ?? 0) > 0])
-      .toEqual(["failed", true]);
+    await soon(() => [kinds(app)[0], (rows(app)?.length ?? 0) > 0]).toEqual(["failed", true]);
 
     const [source] = listed(app);
     expect(rows(app)).toEqual(rows(before));
@@ -390,7 +417,7 @@ describe("a launch", () => {
     const release = hold((address) => address.includes("get_live_streams"));
     const app = launch();
     await app.restore();
-    await expect.poll(() => rows(app)?.length).toBeGreaterThan(0);
+    await soon(() => rows(app)?.length).toBeGreaterThan(0);
     const of = (channelId: string) => resolve({ sourceId: id, channelId }, app.state.get()).kind;
 
     expect([of(gone), of(added)]).toEqual(["listed", "loading"]);
@@ -405,7 +432,7 @@ describe("a launch", () => {
     hold();
     const app = launch();
     await app.restore();
-    await expect.poll(() => rows(app)?.length).toBeGreaterThan(0);
+    await soon(() => rows(app)?.length).toBeGreaterThan(0);
     const titles = app.states.flatMap((state) => discover(state).rows.map((row) => row.title));
     const marked = panel.catalogue.channels.find((channel) => channel.adult)!;
 
@@ -427,7 +454,7 @@ describe("a launch", () => {
 
     const app = launch();
     await app.restore();
-    await expect.poll(() => rows(app)?.length).toBeGreaterThan(0);
+    await soon(() => rows(app)?.length).toBeGreaterThan(0);
     const [source] = listed(app);
 
     const intent = playIntent({ sourceId: source!.id, channelId: "plain.test" }, app.state.get())!;
@@ -470,7 +497,7 @@ describe("a launch", () => {
 
     const app = launch();
     await app.restore();
-    await expect.poll(() => rows(app)?.length).toBe(1);
+    await soon(() => rows(app)?.length).toBe(1);
     const intent = playIntent({ sourceId, channelId: "one" }, app.state.get())!;
 
     const streams = listedFirst(
@@ -591,11 +618,11 @@ describe("a launch", () => {
         const intent = playIntent({ sourceId, channelId }, app.state.get())!;
         const { owner, given, observe } = player(app);
         owner.play(intent);
-        await expect.poll(() => given).toHaveLength(1);
+        await soon(() => given).toHaveLength(1);
 
         after();
         app.retry(sourceId);
-        await expect.poll(() => playIntent({ sourceId, channelId }, app.state.get())).toBeNull();
+        await soon(() => playIntent({ sourceId, channelId }, app.state.get())).toBeNull();
 
         // What plays goes on, but not on a TV.
         const refuse = vi.spyOn(owner.media, "refuseOutput");
@@ -606,26 +633,26 @@ describe("a launch", () => {
         // Its address fails: a playlist's channel is looked up again by itself, then by Retry.
         const failure = { kind: "network", code: "ERROR_CODE_IO", status: null } as const;
         observe({ phase: "failed", failure });
-        await expect.poll(() => owner.state.get()).toMatchObject({ phase: "failed" });
+        await soon(() => owner.state.get()).toMatchObject({ phase: "failed" });
 
-        if (kind === "playlist") await expect.poll(() => owner.state.get()).toMatchObject(refused);
+        if (kind === "playlist") await soon(() => owner.state.get()).toMatchObject(refused);
         owner.retry();
-        await expect.poll(() => owner.state.get()).toMatchObject(refused);
+        await soon(() => owner.state.get()).toMatchObject(refused);
         owner.play(intent);
-        await expect.poll(() => owner.state.get()).toMatchObject(refused);
+        await soon(() => owner.state.get()).toMatchObject(refused);
         const now = Date.now();
         const window = { start: now - 7_200_000, end: now - 3_600_000 };
         owner.play({ ...intent, kind: "catch-up", window, days: 3 } as PlayIntent);
-        await expect.poll(() => owner.state.get()).toMatchObject(refused);
+        await soon(() => owner.state.get()).toMatchObject(refused);
         await owner.stop();
         owner.preview(intent);
-        await expect.poll(() => owner.previewState.get()).toMatchObject({ phase: "failed" });
+        await soon(() => owner.previewState.get()).toMatchObject({ phase: "failed" });
         expect(given).toHaveLength(1);
 
         // Nor by the address its loaded list has, where none failed before.
         const next = player(app);
         next.owner.play(intent);
-        await expect.poll(() => next.owner.state.get()).toMatchObject(refused);
+        await soon(() => next.owner.state.get()).toMatchObject(refused);
         expect(next.given).toEqual([]);
         panel.serveChannels((all) => all);
       },
@@ -643,19 +670,19 @@ describe("a launch", () => {
         stop();
         const app = launch();
         await app.restore();
-        await expect.poll(() => rows(app)?.length).toBeGreaterThan(0);
+        await soon(() => rows(app)?.length).toBeGreaterThan(0);
         await settled(app, kind);
         const { sourceId } = plain!;
         const channelId = plain!.key.slice(sourceId.length + 1);
         const intent = playIntent({ sourceId, channelId }, app.state.get())!;
         const { owner, given } = player(app);
         owner.play({ ...intent, channelId: String(marked.streamId) } as PlayIntent);
-        await expect.poll(() => owner.state.get()).toMatchObject(refused);
+        await soon(() => owner.state.get()).toMatchObject(refused);
         expect(given).toEqual([]);
 
         // Any other channel of it plays.
         owner.play(intent);
-        await expect.poll(() => given).toHaveLength(1);
+        await soon(() => given).toHaveLength(1);
       },
     );
 
@@ -674,12 +701,12 @@ describe("a launch", () => {
 
       const { owner, given } = player(app);
       owner.play(intent);
-      await expect.poll(() => reading.mock.calls.length).toBe(1);
+      await soon(() => reading.mock.calls.length).toBe(1);
       turned.account.after();
       app.retry(sourceId);
-      await expect.poll(() => app.adult(sourceId, "1000")).toBe(true);
+      await soon(() => app.adult(sourceId, "1000")).toBe(true);
       read();
-      await expect.poll(() => owner.state.get()).toMatchObject(refused);
+      await soon(() => owner.state.get()).toMatchObject(refused);
       expect(given).toEqual([]);
       panel.serveChannels((all) => all);
     });
@@ -693,9 +720,10 @@ describe("a launch", () => {
         : null;
     const app = launch();
     await app.restore();
-    await expect
-      .poll(() => [kinds(app), rows(app)?.length])
-      .toEqual([["failed", "ready"], rows(before)!.length]);
+    await soon(() => [kinds(app), rows(app)?.length]).toEqual([
+      ["failed", "ready"],
+      rows(before)!.length,
+    ]);
     expect(rows(app, 0)).toEqual(rows(before, 0));
     expect(rows(app, 1)).toEqual(rows(before, 1));
   });
@@ -796,7 +824,7 @@ describe("the saved file", () => {
     const [gone, stays] = listed(app).map(({ id }) => marks.get(id));
     expect(new Set(saved())).toEqual(new Set([`${gone}.1`, `${stays}.1`]));
     await app.remove(listed(app)[0]!.id);
-    await expect.poll(saved).toEqual([`${stays}.1`]);
+    await soon(saved).toEqual([`${stays}.1`]);
   });
 
   it.each([
@@ -826,7 +854,7 @@ describe("the saved file", () => {
 
       app.retry(source!.id);
       await saves(app, 2);
-      await expect.poll(saved).toEqual([]);
+      await soon(saved).toEqual([]);
       expect(warnings).toEqual([]);
       // Its own file first: it never took the place of the one before, which went with the login.
       expect(deleted).toEqual([".2", ".1"]);
@@ -868,7 +896,7 @@ describe("the saved file", () => {
     loginsOnly();
     expect(await app.connect(login(), undefined, source!.id)).toMatchObject({ kind: "connected" });
     await settled(app, "failed");
-    await expect.poll(saved).toEqual([]);
+    await soon(saved).toEqual([]);
 
     expect(await launchedOffline()).toEqual([]);
   });
@@ -899,7 +927,7 @@ describe("the saved file", () => {
       expect(saved()).toEqual([`${before}.1`]);
 
       expect(await launchedOffline()).toEqual([]);
-      await expect.poll(saved).toEqual([]);
+      await soon(saved).toEqual([]);
     },
   );
 
@@ -927,7 +955,7 @@ describe("the saved file", () => {
       phone.refuse = () => {};
 
       expect(await launchedOffline()).toEqual([]);
-      await expect.poll(saved).toEqual([]);
+      await soon(saved).toEqual([]);
     },
   );
 
@@ -1066,8 +1094,10 @@ describe("the saved file", () => {
       return new Promise(() => {});
     });
     renamed("New");
-    await launch().restore();
+    const app = launch();
+    await app.restore();
     await stopped;
+    app.killed();
     expect(files.size).toBe(2);
     vi.mocked(module.File.prototype.write).mockRestore();
 
@@ -1181,7 +1211,7 @@ describe("the saved file", () => {
       vi.spyOn(module.File.prototype, "text").mockRejectedValueOnce(new Error("EIO"));
       const app = launch();
       await app.restore();
-      await expect.poll(() => rows(app)).toEqual(expect.arrayContaining([...shown]));
+      await soon(() => rows(app)).toEqual(expect.arrayContaining([...shown]));
       expect(rows(app)!.map((row) => row.key)).toContain(gone);
 
       return app;

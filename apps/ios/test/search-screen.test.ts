@@ -414,9 +414,12 @@ async function subscriptions(members: Member[]) {
   scenario.members = members;
   await React.act(async () => {
     for (const listener of [...scenario.roster]) listener();
-    await vi.waitFor(() => {
-      if (!titlesWorkedOut()) throw new Error("Still indexing");
-    });
+    await vi.waitFor(
+      () => {
+        if (!titlesWorkedOut()) throw new Error("Still indexing");
+      },
+      { interval: 2 },
+    );
   });
 
   if (activeRoot) {

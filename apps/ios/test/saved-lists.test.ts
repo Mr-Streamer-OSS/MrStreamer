@@ -183,7 +183,23 @@ const pathOf = (name: string) => join(folder, name);
 const saved = () => (existsSync(folder) ? readdirSync(folder).toSorted() : []);
 const savedOf = (id: string) => saved().filter((name) => name.startsWith(`${id}.`));
 const contents = (name: string) => JSON.parse(readFileSync(pathOf(name), "utf8"));
-const settle = (ms = 100) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * Lets the app do what it still would: it saves in a later task and copies a list's rows a task at
+ * a time, over files that answer within one, so 25 turns of its own timers see a small list's
+ * unwanted save or request land, however busy the machine is.
+ */
+async function settle() {
+  for (let turn = 0; turn < 25; turn++) await new Promise((done) => setTimeout(done, 0));
+}
+
+/** The same for a large list, whose rows take many of those turns: it waits `ms` instead. */
+const settleLarge = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** The ids whose passwords the registry has on their way in or out. */
+const pendingSecrets = (): readonly string[] =>
+  JSON.parse(readFileSync(join(native.root, "documents", "subscriptions.json"), "utf8"))
+    .pendingSecrets;
 
 /** List requests since `from`, an index into `memory.requests`. */
 const listsAskedSince = (from: number) =>
@@ -621,7 +637,7 @@ describe("saving lists", () => {
 
     if (!id) throw new Error("The add was cancelled");
     await until(() => savedOf(id).includes(`${id}.titles.json`), "the movie lists saved");
-    await settle(200);
+    await settle();
     expect(savedOf(id)).toEqual([`${id}.titles.json`]);
     expect(member(app, id).live.kind).toBe("ready");
   });
@@ -767,7 +783,7 @@ describe("saving lists", () => {
         rows.map((row, at) => (at === 0 ? { ...row, name: badName } : row));
       const again = await launch();
       await until(() => member(again, id).live.kind === "ready", `live ready for ${badName}`);
-      await settle(150);
+      await settle();
       expect(existsSync(pathOf(`${id}.live.json`)), badName).toBe(false);
     }
   });
@@ -853,7 +869,7 @@ describe("saving lists", () => {
     rmSync(liveFile, { force: true });
     native.gate = null;
     releaseUpgrade?.();
-    await settle(150);
+    await settle();
     expect(existsSync(liveFile)).toBe(false);
 
     // A newer writeList queued during a legacy readList is never overwritten by the upgrade.
@@ -876,7 +892,7 @@ describe("saving lists", () => {
     );
 
     await Promise.all([reading, writing]);
-    await settle(150);
+    await settle();
     expect(JSON.parse(readFileSync(liveFile, "utf8"))).toMatchObject({
       version: 2,
       fetchedAt: newerFetchedAt,
@@ -914,7 +930,7 @@ describe("saving lists", () => {
     releaseMove?.();
     await queuedFailingWrite;
     native.gate = null;
-    await settle(150);
+    await settle();
     expect(JSON.parse(readFileSync(liveFile, "utf8"))).toMatchObject({
       version: 2,
       fetchedAt: oldFetchedAt,
@@ -945,7 +961,7 @@ describe("saving lists", () => {
 
     if (!id) throw new Error("The add was cancelled");
     await until(() => member(app, id).titles.kind === "ready", "the lists");
-    await settle(200);
+    await settle();
     expect(member(app, id).live.kind).toBe("ready");
     expect(saved()).toEqual([]);
   });
@@ -1061,7 +1077,7 @@ describe("a login replaced or removed", () => {
     held.release?.();
     await removing;
     await until(() => savedOf(id).length === 0, "its files deleted");
-    await settle(200);
+    await settle();
     expect(saved()).toEqual([]);
   });
 
@@ -1077,13 +1093,15 @@ describe("a login replaced or removed", () => {
     await until(() => held.release !== undefined, "the write under way");
     await app.remove(id, { keepHistory: true });
     const adding = app.add({ server: one.url, ...ONE });
+    // Its login is accepted and its id taken back: it waits for the old files to go.
+    await until(() => pendingSecrets().includes(id), "the add under way");
     await settle();
     native.gate = null;
     memory.holdLists = true;
     held.release?.();
     expect(await adding).toBe(id);
     // The app stops before the new lists land.
-    await settle(200);
+    await settle();
     expect(savedOf(id)).toEqual([]);
     const waiting = memory.heldLists.length;
     const again = await launch();
@@ -1245,7 +1263,7 @@ describe("a large provider's lists", () => {
     expect(member(app, id).titles.kind).toBe("idle");
     await app.remove(id, { keepHistory: true });
     await until(() => savedOf(id).length === 0, "its files deleted");
-    await settle(300);
+    await settleLarge(300);
     expect(fromCache.at).toBe(-1);
     expect(app.members()).toEqual([]);
     expect(savedOf(id)).toEqual([]);
@@ -1264,7 +1282,7 @@ describe("a large provider's lists", () => {
     await until(() => shown.at >= 0 && counted.ticks >= shown.at + 5, "the copy under way");
     expect(written.has(`${id}.titles.json.next`)).toBe(false);
     await app.remove(id, { keepHistory: true });
-    await settle(300);
+    await settleLarge(300);
     expect(written.has(`${id}.titles.json.next`)).toBe(false);
     expect(savedOf(id).filter((name) => name.includes(".titles."))).toEqual([]);
     await until(() => savedOf(id).length === 0, "its files deleted");

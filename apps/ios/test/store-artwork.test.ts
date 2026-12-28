@@ -36,6 +36,28 @@ const exec = promisify(execFile);
 const temporary: string[] = [];
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
+/** The bytes `render` makes for `key`, made once for the file: full-size PNGs take a while each. */
+function once(render: (key: string) => Promise<Buffer>) {
+  const made = new Map<string, Promise<Buffer>>();
+
+  return (key: string) => {
+    const known = made.get(key) ?? render(key);
+    made.set(key, known);
+
+    return known;
+  };
+}
+
+const slotOf = (id: string) => spec.slots.find((slot) => slot.id === id)!;
+
+const captureOf = once((slotId) => {
+  const { width, height } = slotOf(slotId);
+
+  return sharp({ create: { width, height, channels: 3, background: "#125678" } })
+    .png()
+    .toBuffer();
+});
+
 async function inputs() {
   await mkdir(".local", { recursive: true });
   const dir = await mkdtemp(resolve(".local/store-artwork-test-"));
@@ -44,13 +66,7 @@ async function inputs() {
 
   for (const slot of spec.slots) {
     const file = `${slot.id}.png`;
-
-    const bytes = await sharp({
-      create: { width: slot.width, height: slot.height, channels: 3, background: "#125678" },
-    })
-      .png()
-      .toBuffer();
-
+    const bytes = await captureOf(slot.id);
     await writeFile(join(dir, file), bytes);
     slots[slot.id] = {
       file,
@@ -258,19 +274,15 @@ test("places a local frame at its cutout without losing the captured screen", as
 // that ignored cornerRadius and inspected a square opening would refuse these frames.
 const RADIUS = 300;
 
-async function withFrame(
-  dir: string,
-  slots: Record<string, Capture>,
-  slotId = "ipad-13",
-  openingOpacity = 0,
-) {
-  const slot = spec.slots.find((candidate) => candidate.id === slotId)!;
-  const width = slot.width + 80;
-  const height = slot.height + 80;
+/** Synthetic geometry only: a rounded, anti-aliased opening and a small opaque island. */
+const drawnFrame = (openingOpacity: number) =>
+  once((slotId) => {
+    const slot = slotOf(slotId);
+    const width = slot.width + 80;
+    const height = slot.height + 80;
 
-  // Synthetic geometry only: a rounded, anti-aliased opening and a small opaque island.
-  const bytes = await sharp(
-    Buffer.from(`
+    return sharp(
+      Buffer.from(`
     <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
       <mask id="opening">
         <rect width="${width}" height="${height}" fill="white"/>
@@ -280,9 +292,22 @@ async function withFrame(
       <rect x="40" y="40" width="${slot.width}" height="${slot.height}" rx="${RADIUS}" fill="white" opacity="${openingOpacity}"/>
       <rect x="${width / 2 - 75}" y="60" width="150" height="40" rx="20" fill="#abcdef"/>
     </svg>`),
-  )
-    .png()
-    .toBuffer();
+    )
+      .png()
+      .toBuffer();
+  });
+
+const openFrame = drawnFrame(0);
+const filledFrame = drawnFrame(0.9);
+
+async function withFrame(
+  dir: string,
+  slots: Record<string, Capture>,
+  slotId = "ipad-13",
+  frame = openFrame,
+) {
+  const slot = slotOf(slotId);
+  const bytes = await frame(slotId);
 
   await writeFile(join(dir, "frame.png"), bytes);
   await writeFile(join(dir, "terms.txt"), "Synthetic frame licence record.");
@@ -322,7 +347,7 @@ test.each(["capture", "provenance", "frame", "cutout"])(
 
 test("rejects a mostly opaque frame opening and names its opaque share", async () => {
   const { dir, slots } = await inputs();
-  await withFrame(dir, slots, "ipad-13", 0.9);
+  await withFrame(dir, slots, "ipad-13", filledFrame);
   await expect(run(dir, slots)).rejects.toThrow(/opaque share 100.00%.*at most 1%/);
   await expect(stat(join(dir, "en-US"))).rejects.toMatchObject({ code: "ENOENT" });
 });

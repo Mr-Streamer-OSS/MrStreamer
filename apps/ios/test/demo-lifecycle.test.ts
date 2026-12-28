@@ -245,6 +245,7 @@ async function withDemo() {
 }
 
 async function copy(app: App, ref = movie) {
+  rested();
   const item = await app.addDownload(ref);
   await until(() =>
     app.downloadList().items.some((each) => each.id === item.id && each.status.kind === "complete"),
@@ -255,6 +256,16 @@ async function copy(app: App, ref = movie) {
 
 const folder = (id: string) => new Folder(native.root, "documents", "downloads", id);
 const player = () => memory.players.at(-1)!;
+
+/**
+ * Passes the second the phone leaves a provider alone after a launch or its last request, which a
+ * stream's lease and a download wait out, as if both had been a second earlier.
+ */
+function rested() {
+  background.launchedAt -= 1000;
+
+  for (const [source, at] of background.closes) background.closes.set(source, at - 1000);
+}
 
 function holdReader() {
   const close = held();
@@ -562,6 +573,7 @@ describe("Demo through the production lifecycle", () => {
       },
       details: async () => details,
     });
+    rested();
     app.resumeEpisode(details, episode, undefined, () => undefined);
     await until(() => reading);
     app.startDownloads();
@@ -938,6 +950,7 @@ describe("Demo through the production lifecycle", () => {
     const first = await withDemo();
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    rested();
     const kept = await first.addDownload(movie);
     clock.mockRestore();
     await until(() =>
@@ -948,6 +961,7 @@ describe("Demo through the production lifecycle", () => {
     await wait(30);
     const app = await launch();
     await until(() => app.titleLists().kind === "ready");
+    rested();
     app.playDownload(kept.id);
     await until(() => memory.played.length === 1);
     player().ready();
@@ -992,6 +1006,7 @@ describe("Demo through the production lifecycle", () => {
 
     const before = arkType({ accounts: JsonRecord }).assert(json("viewing.json")).accounts[id];
 
+    rested();
     app.playDownload(kept.id);
     await until(() => memory.played.length === 1);
     const close = holdReader();
@@ -1098,6 +1113,7 @@ describe("Demo through the production lifecycle", () => {
       },
       details: async () => details,
     });
+    rested();
     app.playEpisode(details, last, 0, () => undefined);
     await until(() => memory.played.length === 1);
     player().duration = 90;
