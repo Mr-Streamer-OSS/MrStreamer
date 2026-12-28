@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import { defined } from "@mrstreamer/core/defined";
 import { ViewingErasure } from "@mrstreamer/core/viewing/service";
-import type { Title } from "@mrstreamer/contracts/ondemand";
+import type { OnDemandStatus, Title } from "@mrstreamer/contracts/ondemand";
 import { t } from "@mrstreamer/core/i18n";
 import { Failed } from "@mrstreamer/core/failure";
 import { sameProfile, type ActiveProfile } from "@mrstreamer/contracts/profiles";
@@ -45,11 +45,18 @@ export interface CollectionVisibility {
   readonly smart?: ReadonlyMap<string, SmartPage>;
 }
 
-/** What a smart collection's rules match now: how many titles, with only those of the page asked for. */
+/**
+ * What a smart collection's rules match now: how many titles, with only those of the page asked
+ * for. The lists count only what the viewer may see, so of `total` just `titles` are checked again.
+ */
 interface SmartPage {
   readonly total: number;
   readonly titles: readonly CollectionTitle[];
 }
+
+/** The subscriptions whose lists are loaded. */
+const loadedIn = ({ lists }: OnDemandStatus) =>
+  lists.filter((list) => list.fetchedAt !== null).map((list) => list.subscriptionId);
 
 /** Refuses a page no collection has, before anything is read for it. */
 const checkPage = (offset: number, limit: number) =>
@@ -386,12 +393,7 @@ export class Collections extends Context.Service<
           // grouping and artwork; a sibling version must never become this member's primary.
           const statuses = yield* onDemand.status;
 
-          // A source first saved or accepted during this read belongs to the next snapshot: a smart
-          // collection's count is the lists' own, so it must never reach them.
-          const loadedSources = statuses.lists
-            .filter((list) => list.fetchedAt !== null)
-            .map((list) => list.subscriptionId)
-            .filter((id) => sources.some((source) => source.id === id));
+          const loadedSources = loadedIn(statuses);
 
           const evaluating = read.filter((list) => list.rules);
 
@@ -483,6 +485,20 @@ export class Collections extends Context.Service<
             }
 
             smart.set(list.id, { total: found.total, titles: matches });
+          }
+
+          // The lists gather a title's versions across every loaded source before rules pick any, so
+          // one that came in since this request began would name and order matches it has no part
+          // in. A status that couldn't be read says no source is loaded, not that nothing matches.
+          if (evaluating.length > 0) {
+            const now = loadedIn(yield* onDemand.status);
+
+            if (
+              (now.length === 0 && statuses.lists.length > 0) ||
+              now.join() !== loadedSources.join() ||
+              now.some((id) => !sources.some((source) => source.id === id))
+            )
+              return yield* unavailable();
           }
 
           if (!stands()) return yield* unavailable();

@@ -22,6 +22,7 @@ import { makeCollections, type CollectionVisibility } from "../src/main/services
 import type { CollectionTitle } from "@mrstreamer/contracts/collections";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import { ipcInputs } from "@mrstreamer/contracts/ipc";
+import type { WorkerRequest } from "../src/main/ondemand/protocol.ts";
 import { type } from "arktype";
 
 const owner = { id: "default", revision: 1 };
@@ -756,9 +757,25 @@ describe("what personal collections read of a loaded catalogue", () => {
    * second only "90101". `viewer` has the collections of whoever is viewing and what each reads.
    */
   async function app() {
+    const config = testConfig(await tempDir());
+    /** How many more times the lists' worker answers what it holds before it once fails to. */
+    let failsAfter = Infinity;
+
     const runtime = runtimeFor(
       mainLayer({
-        ...testConfig(await tempDir()),
+        ...config,
+        catalogueWorker: (setup) => {
+          const worker = config.catalogueWorker(setup);
+          const send = worker.postMessage.bind(worker);
+
+          worker.postMessage = (request: WorkerRequest, transfers) => {
+            if (request.method !== "status" || failsAfter-- !== 0) return send(request, transfers);
+            const error = { kind: "unexpected", detail: "The lists can't be read." };
+            setImmediate(() => worker.emit("message", { id: request.id, ok: false, error }));
+          };
+
+          return worker;
+        },
         profiles: {
           consent: { read: Effect.succeed(true), write: () => Effect.void },
           stopInteractive: () => Effect.void,
@@ -769,38 +786,60 @@ describe("what personal collections read of a loaded catalogue", () => {
     const subscriptions = await runtime.runPromise(Subscriptions);
     const onDemand = await runtime.runPromise(OnDemand);
     const sessions = await runtime.runPromise(ProfileSessions);
-    /** Subscriptions whose lists count as not loaded, and those saved only after a read began. */
+    /** Subscriptions whose lists count as not loaded. */
     const unloaded = new Set<string>();
-    const late = new Set<string>();
+    /** Done once, right before a request next asks for the lists' status or a page of them. */
+    const before: { status?: () => Promise<void>; page?: () => Promise<void> } = {};
 
-    const listing = async (second: boolean, movies: readonly (readonly [number, string])[]) => {
+    const arriving = (at: keyof typeof before) =>
+      Effect.promise(async () => {
+        const work = before[at];
+        delete before[at];
+        await work?.();
+      });
+
+    /** A provider of `movies`, newest first, each with its TMDB id when it has one. */
+    const provides = async (
+      second: boolean,
+      movies: readonly (readonly [id: number, name: string, tmdb?: string])[],
+      newer = 0,
+    ) => {
       const provider = await fakeProvider({ titles: 1, second });
       const seed = provider.titles.movies.find((movie) => !movie.adult)!;
       provider.serveTitles((all) => ({
         ...all,
-        movies: movies.map(([id, name], at) => ({
+        movies: movies.map(([id, name, tmdb = ""], at) => ({
           ...seed,
           id,
           name,
-          tmdb: "",
-          added: seed.added - at,
+          tmdb,
+          added: seed.added + newer - at,
           ...(name.startsWith("Adult") && { adult: true, categoryId: "505" }),
         })),
         series: [],
       }));
+
+      return provider;
+    };
+
+    const refresh = (id: string) => runtime.runPromise(onDemand.refresh(id));
+
+    const add = async (provider: Awaited<ReturnType<typeof provides>>) => {
       const { id } = await runtime.runPromise(subscriptions.add(demoLogin(provider)));
-      await runtime.runPromise(onDemand.refresh(id));
+      await refresh(id);
 
       return id;
     };
 
-    const near = await listing(false, [
-      ...matches.map((id) => [Number(id), `Movie ${id} 4K (EN)`] as const),
-      [90008, "Movie 90008 HD (EN)"],
-      [90009, "Adult 90009 4K (EN)"],
-    ]);
+    const near = await add(
+      await provides(false, [
+        ...matches.map((id) => [Number(id), `Movie ${id} 4K (EN)`, id] as const),
+        [90008, "Movie 90008 HD (EN)"],
+        [90009, "Adult 90009 4K (EN)"],
+      ]),
+    );
 
-    const far = await listing(true, [[90101, "Movie 90101 HD (EN)"]]);
+    const far = await add(await provides(true, [[90101, "Movie 90101 HD (EN)"]]));
 
     const title = (sourceId: string, titleId: string) => ({
       sourceId,
@@ -825,12 +864,7 @@ describe("what personal collections read of a loaded catalogue", () => {
           Layer.fresh(Collections.layer).pipe(
             Layer.provide(
               Layer.mergeAll(
-                Layer.succeed(Subscriptions, {
-                  ...subscriptions,
-                  saved: Effect.map(subscriptions.saved, (all) =>
-                    all.filter((source) => !late.has(source.id)),
-                  ),
-                }),
+                Layer.succeed(Subscriptions, subscriptions),
                 Layer.succeed(Settings, admission.services.settings),
                 Layer.succeed(CollectionsStore, {
                   ...store,
@@ -842,12 +876,15 @@ describe("what personal collections read of a loaded catalogue", () => {
                 }),
                 Layer.succeed(OnDemand, {
                   ...onDemand,
-                  status: Effect.map(onDemand.status, (status) => ({
-                    ...status,
-                    lists: status.lists.map((list) =>
-                      unloaded.has(list.subscriptionId) ? { ...list, fetchedAt: null } : list,
-                    ),
-                  })),
+                  status: Effect.map(
+                    Effect.andThen(arriving("status"), onDemand.status),
+                    (status) => ({
+                      ...status,
+                      lists: status.lists.map((list) =>
+                        unloaded.has(list.subscriptionId) ? { ...list, fetchedAt: null } : list,
+                      ),
+                    }),
+                  ),
                   titles: (kind, versions: readonly OwnedId[], alone) => {
                     titles.push(...versions.map((version) => version.id));
 
@@ -856,7 +893,7 @@ describe("what personal collections read of a loaded catalogue", () => {
                   collection: (query, ...rest) => {
                     pages.push({ offset: query.offset, limit: query.limit });
 
-                    return onDemand.collection(query, ...rest);
+                    return Effect.andThen(arriving("page"), onDemand.collection(query, ...rest));
                   },
                 }),
               ),
@@ -887,7 +924,28 @@ describe("what personal collections read of a loaded catalogue", () => {
       return { collections, settings: admission.services.settings, run, reading };
     };
 
-    return { runtime, sessions, unloaded, late, near, far, title, viewer };
+    /** Fails the status read after the next `reads`. The answer says whether there was one. */
+    const failStatus = (reads: number) => {
+      failsAfter = reads;
+
+      return () => failsAfter < 0;
+    };
+
+    return {
+      runtime,
+      sessions,
+      subscriptions,
+      unloaded,
+      before,
+      near,
+      far,
+      title,
+      viewer,
+      provides,
+      add,
+      refresh,
+      failStatus,
+    };
   }
 
   /** `app` with a smart collection, "one" holding two of the first subscription's movies and "two" the second's. */
@@ -1009,17 +1067,90 @@ describe("what personal collections read of a loaded catalogue", () => {
     });
   });
 
-  it("leaves a subscription saved during the read out of a smart collection's count", async () => {
-    const { late, far, viewer } = await app();
-    const { collections, run } = await viewer();
-    const hd = { kind: "movie" as const, filters: { quality: "hd" as const } };
-    await run(collections.change({ kind: "create", id: "hd", name: "HD", rules: hd }));
-    late.add(far);
-    expect(await run(collections.list)).toMatchObject([{ total: 1 }]);
-    expect(ids(await run(collections.page("hd", 0, 48)))).toEqual(["90008"]);
-    late.clear();
-    expect(await run(collections.list)).toMatchObject([{ total: 2 }]);
+  it("refuses a smart collection when its lists' status can't be read, never calling it empty", async () => {
+    const { collections, run, failStatus, unloaded, near, far } = await saved();
+
+    for (const id of [near, far]) unloaded.add(id);
+    await expect(run(collections.page("smart", 0, 48))).rejects.toMatchObject({
+      error: { kind: "unexpected" },
+    });
+    unloaded.clear();
+
+    for (const effect of [collections.page("smart", 0, 48), collections.list]) {
+      let refusals = 0;
+
+      // Each status read the request makes fails in turn, until it makes no further one.
+      for (; ; refusals++) {
+        const failed = failStatus(refusals);
+        const result = await run(Effect.result<unknown, unknown, never>(effect));
+
+        if (!failed()) break;
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { error: { kind: "unexpected" } },
+        });
+      }
+
+      expect(refusals).toBeGreaterThan(0);
+      failStatus(Infinity);
+    }
+
+    expect(ids(await run(collections.page("smart", 0, 48)))).toEqual(matches);
+    expect(await run(collections.list)).toMatchObject([{ total: 7 }, { total: 2 }, { total: 1 }]);
   });
+
+  it.each([
+    ["saved before a request reads which lists are loaded", "status", false],
+    ["saved while a request counts the matches", "page", false],
+    ["already saved, whose lists load while a request counts the matches", "page", true],
+  ] as const)(
+    "never lets a subscription %s name or order a smart collection's titles",
+    async (_, moment, already) => {
+      const { subscriptions, runtime, before, viewer, provides, add, refresh } = await app();
+      const { collections, run } = await viewer();
+      await run(collections.change({ kind: "create", id: "smart", name: "Smart", rules }));
+      // Another version of "90006", newer than every other movie, so the film moves to the top.
+      const provider = await provides(true, [[90201, "Late name 4K (EN)", "90006"]], 1000);
+      let arrive = () => add(provider);
+
+      if (already) {
+        provider.failTitles(503);
+        const { id } = await runtime.runPromise(subscriptions.add(demoLogin(provider)));
+        await expect(refresh(id)).rejects.toThrow();
+        provider.failTitles(null);
+        arrive = async () => {
+          await refresh(id);
+
+          return id;
+        };
+      }
+
+      expect(ids(await run(collections.page("smart", 0, 2)))).toEqual(["90001", "90002"]);
+
+      for (const effect of [collections.page("smart", 0, 2), collections.list]) {
+        let late = "";
+        before[moment] = async () => {
+          late = await arrive();
+        };
+
+        await expect(run<unknown>(effect)).rejects.toMatchObject({ error: { kind: "unexpected" } });
+
+        // Asked again, both subscriptions are there from the start and share the film.
+        const page = await run(collections.page("smart", 0, 2));
+        expect(page).toMatchObject({
+          total: 7,
+          members: [
+            { name: "Late name", sourceId: late, titleId: "90201" },
+            { titleId: "90001", available: true },
+          ],
+        });
+        expect(await run(collections.list)).toMatchObject([{ total: 7 }]);
+
+        if (already) break;
+        await runtime.runPromise(subscriptions.remove(late));
+      }
+    },
+  );
 
   it("counts and pages only a kids profile's approved movies in a smart collection", async () => {
     const { runtime, sessions, near, viewer } = await app();
