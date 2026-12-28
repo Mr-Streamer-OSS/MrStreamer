@@ -13,12 +13,19 @@ extension GuideFixtures {
     let from = now - 86400000, until = now + 7 * 86400000
     let file = folder.appendingPathComponent("guide.sqlite")
 
+    for batch in [0, -1] {
+      var refused: String?
+      do { _ = try GuideIndex(file, job: GuideJob("batch-refused", "fixture"), disk: disk, create: true, batch: batch) }
+      catch let error as GuideFailure { refused = error.code }
+      try require(refused == "batch" && !fm.fileExists(atPath: file.path), "batch-refused-" + String(batch))
+    }
+
     /// The rows another connection finds committed.
-    func committed() throws -> Int {
+    func committed(_ rows: String = "raw") throws -> Int {
       var db: OpaquePointer?, statement: OpaquePointer?
       defer { sqlite3_finalize(statement); sqlite3_close(db) }
       guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
-            sqlite3_prepare_v2(db, "SELECT count(*) FROM raw", -1, &statement, nil) == SQLITE_OK,
+            sqlite3_prepare_v2(db, "SELECT count(*) FROM " + rows, -1, &statement, nil) == SQLITE_OK,
             sqlite3_step(statement) == SQLITE_ROW else { throw GuideFailure("batch-reader") }
       return Int(sqlite3_column_int(statement, 0))
     }
@@ -42,6 +49,7 @@ extension GuideFixtures {
         if n >= 9000 && n % 11 == 0 { try index.insert("c" + String(n % 40), start - 9000 / 40 * 1200000, nil, "Repeat", nil) }
       }
       _ = try index.finish(now: now, from: from, until: until)
+      try require(try committed("programmes WHERE title='Repeat'") == 0, "batch-first-start-wins-" + String(batch))
       let bytes = try Data(contentsOf: file)
       try fm.removeItem(at: file)
       return bytes

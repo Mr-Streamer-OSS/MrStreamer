@@ -14,6 +14,7 @@ final class GuideIndex {
   private var count = 0
   private let batch: Int
   init(_ file: URL, job: GuideJob, disk: GuideDisk, create: Bool, batch: Int = GuideIndex.batch) throws {
+    guard batch > 0 else { throw GuideFailure("batch") }
     self.job = job; self.disk = disk; self.file = file; self.batch = batch
     self.connection = try GuideConnection(disk: disk, job: job)
     let flags = create ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY
