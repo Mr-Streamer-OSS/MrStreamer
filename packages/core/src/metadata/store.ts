@@ -119,7 +119,7 @@ export interface MetadataDeps {
    * doesn't match is like none: everything is fetched again.
    */
   readonly read: () => Promise<Json>;
-  /** Replaces the kept file, whole; a write that fails is tried again with the next. */
+  /** Replaces the kept file, whole, once it changed; a failed write is tried at the next save. */
   readonly write: (file: MetadataFile) => Promise<void>;
   /** Null without a key: the store answers from disk and fetches nothing. */
   readonly client: Tmdb | null;
@@ -154,10 +154,7 @@ export function metadataStore(deps: MetadataDeps) {
       }
 
       // What is past TMDB's limit goes, key or no key.
-      if (Object.values(file.entries).some((entry) => !fresh(entry.at, TMDB_EXPIRE_MS))) {
-        dirty = true;
-        void save();
-      }
+      void save();
     },
     () => {},
   );
@@ -170,6 +167,7 @@ export function metadataStore(deps: MetadataDeps) {
   let controller: AbortController | null = null;
   let closing: Promise<void> | null = null;
   let closed = false;
+  /** Whether `file` holds what the kept file doesn't, a write that failed included. */
   let dirty = false;
   let saving: Promise<void> = Promise.resolve();
   let lastSave = now();
@@ -213,13 +211,13 @@ export function metadataStore(deps: MetadataDeps) {
   };
 
   /**
-   * Records a change and tells the UI when its turn comes. `content` is what lists show, `status`
-   * is only the status, and `same` is a refetched entry that changed in nothing: saved, and told
-   * to nobody unless content is waiting. Every arrival checks whether content not yet told is
-   * due, so a title that changed is not held back by the unchanged answers after it. A forced
-   * notice is not held to any spacing and carries any content not yet told. While TMDB has
+   * Records a change to save and tells the UI when its turn comes. `content` is what lists show,
+   * `status` is only the status, and `same` is a refetched entry that changed in nothing: saved,
+   * and told to nobody unless content is waiting. Every arrival checks whether content not yet
+   * told is due, so a title that changed is not held back by the unchanged answers after it. A
+   * forced notice is not held to any spacing and carries any content not yet told. While TMDB has
    * everyone paused (a busy answer) no answer arrives, and waiting content waits for the next
-   * one: bounded by the pause, and a run that gives up ends with a forced notice.
+   * one: bounded by the pause, and a run that gives up ends with a notice.
    */
   function changed(change: "content" | "status" | "same", force = false): void {
     dirty = true;
@@ -233,6 +231,7 @@ export function metadataStore(deps: MetadataDeps) {
     }
   }
 
+  /** Tells the UI now. A notice alone, as of a run's end, leaves nothing to save. */
   function notify(content: boolean): void {
     lastNotice = now();
 
@@ -245,20 +244,30 @@ export function metadataStore(deps: MetadataDeps) {
     deps.onChange({ content });
   }
 
-  /** Writes what changed, one write at a time, leaving out what is past TMDB's limit. */
+  /** Drops what is past TMDB's limit, which the kept file must then lose too. */
+  function prune(): void {
+    for (const [key, entry] of Object.entries(file.entries)) {
+      if (fresh(entry.at, TMDB_EXPIRE_MS)) continue;
+      delete file.entries[key];
+      dirty = true;
+    }
+
+    if (file.services && !fresh(file.services.at, TMDB_EXPIRE_MS)) {
+      file.services = null;
+      dirty = true;
+    }
+  }
+
+  /** Writes what changed or went past TMDB's limit, one write at a time; else writes nothing. */
   function save(): Promise<void> {
     saving = saving.then(async () => {
       await loading;
+      // Also when nothing is written, so unanswered requests don't each look through every entry.
+      lastSave = now();
+      prune();
 
       if (!dirty) return;
       dirty = false;
-      lastSave = now();
-
-      for (const [key, entry] of Object.entries(file.entries)) {
-        if (!fresh(entry.at, TMDB_EXPIRE_MS)) delete file.entries[key];
-      }
-
-      if (file.services && !fresh(file.services.at, TMDB_EXPIRE_MS)) file.services = null;
       await deps.write(file).catch(() => {
         dirty = true;
       });
@@ -346,7 +355,7 @@ export function metadataStore(deps: MetadataDeps) {
 
         if (failure.kind === "refused") {
           refused = true;
-          changed("status", true);
+          notify(untold);
 
           return null;
         }
@@ -534,10 +543,10 @@ export function metadataStore(deps: MetadataDeps) {
     await fetchTitles(client, list, asked, signal);
 
     // The services take minutes to crawl; the titles' names needn't wait for them.
-    if (untold) changed("status", true);
+    if (untold) notify(true);
 
     if (!refused && !signal.aborted && !unreachable()) await fetchServices(client, signal);
-    changed("status", true);
+    notify(untold);
     await save();
   }
 

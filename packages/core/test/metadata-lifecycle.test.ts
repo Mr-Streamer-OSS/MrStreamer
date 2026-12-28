@@ -87,7 +87,7 @@ describe("metadata request ownership", () => {
     store.want([]);
     await finish(store);
     expect(aborted).toHaveBeenCalledTimes(1);
-    expect(saved()?.entries).toEqual({});
+    expect(saved()?.entries ?? {}).toEqual({});
     expect(store.status()).toMatchObject({ known: 0, wanted: 0, refused: false });
     await store.close();
   });

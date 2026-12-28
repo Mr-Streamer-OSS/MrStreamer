@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { metadataStore, type MetadataFile } from "../src/metadata/store.ts";
-import { TmdbError, tmdb } from "../src/metadata/tmdb.ts";
+import { TmdbError, tmdb, type Tmdb } from "../src/metadata/tmdb.ts";
 
 const DAY = 86_400_000;
 
@@ -414,5 +414,210 @@ describe("warmed metadata aliases", () => {
     expect(store.status().known).toBe(1);
     expect(store.get("movie", "1")).toBeNull();
     expect(store.searchAliases("movie", "1")).toEqual([]);
+  });
+});
+
+describe("writing the kept file", () => {
+  const START = 1000 * DAY;
+
+  const known = {
+    genres: [35],
+    language: "en",
+    popularity: 1,
+    rating: 7,
+    votes: 10,
+    collection: null,
+    backdrop: null,
+    original: "Title",
+  };
+
+  const entry = (age: number) => ({
+    at: START - age * DAY,
+    ...known,
+    names: { en: "Title", nl: "Titel" },
+  });
+
+  const servicesOf = (age: number) => ({
+    region: "NL",
+    at: START - age * DAY,
+    movie: [{ id: 1, name: "Cinema", priority: 1, ids: ["1"] }],
+    tv: [],
+  });
+
+  const wanted = () => [{ kind: "movie" as const, tmdbId: "1", addedAt: 1 }];
+
+  /** A store on `initial`; each write replaces `saved()` unless `disk.full`. TMDB knows nothing. */
+  function kept(initial: MetadataFile | null, answers: Partial<Tmdb> | null = {}) {
+    const clock = { time: START };
+    const disk = { full: false };
+    const told: boolean[] = [];
+    let saved = initial;
+
+    const unknown = async () => {
+      throw new TmdbError({ kind: "missing" });
+    };
+
+    const client = {
+      ...tmdb({ key: "test" }),
+      details: vi.fn<Tmdb["details"]>(answers?.details ?? unknown),
+      services: vi.fn<Tmdb["services"]>(answers?.services ?? unknown),
+      onService: vi.fn<Tmdb["onService"]>(answers?.onService ?? unknown),
+    };
+
+    const write = vi.fn(async (file: MetadataFile) => {
+      if (disk.full) throw new Error("disk full");
+      saved = structuredClone(file);
+    });
+
+    const store = metadataStore({
+      read: async () => structuredClone(initial),
+      write,
+      client: answers && client,
+      region: "NL",
+      now: () => clock.time,
+      onChange: ({ content }) => told.push(content),
+    });
+
+    /** One whole run. It doesn't flush, which would save again. */
+    const run = async (language = "en") => {
+      store.want(wanted(), language);
+      await vi.waitFor(() => expect(store.status().fetching).toBe(false));
+    };
+
+    return { store, client, write, clock, disk, told, saved: () => saved, run };
+  }
+
+  it("writes nothing for runs that find everything kept, and still tells of each", async () => {
+    const { store, client, write, told, run } = kept({
+      version: 1,
+      entries: { "movie:1": entry(1) },
+      services: servicesOf(1),
+    });
+
+    await run();
+    expect(told).toEqual([true, false, false]);
+    await run("nl");
+    expect(told).toEqual([true, false, false, false, false]);
+    await store.close();
+
+    expect(client.details).not.toHaveBeenCalled();
+    expect(client.services).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("writes at the next run what a failed write left, with everything else kept", async () => {
+    const { client, write, disk, saved, run } = kept(
+      { version: 1, entries: {}, services: servicesOf(1) },
+      { details: async () => ({ ...known, name: "Title" }) },
+    );
+
+    disk.full = true;
+    await run();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(saved()?.entries).toEqual({});
+
+    disk.full = false;
+    await run();
+    expect(client.details).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(saved()?.entries["movie:1"]?.names).toEqual({ en: "Title" });
+
+    // Saved now, so the run after that has nothing left to write.
+    await run();
+    expect(write).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    {
+      what: "a title no longer listed",
+      initial: {
+        version: 1,
+        entries: { "movie:1": entry(1), "movie:2": entry(181) },
+        services: servicesOf(1),
+      },
+      left: { version: 1, entries: { "movie:1": entry(1) }, services: servicesOf(1) },
+    },
+    {
+      what: "services TMDB gives no new answer for",
+      initial: { version: 1, entries: { "movie:1": entry(1) }, services: servicesOf(181) },
+      left: { version: 1, entries: { "movie:1": entry(1) }, services: null },
+    },
+  ] satisfies { what: string; initial: MetadataFile; left: MetadataFile }[])(
+    "drops from the file $what once six months pass while the app is open",
+    async ({ initial, left }) => {
+      const { client, write, clock, saved, run } = kept(initial);
+
+      await run();
+      expect(write).not.toHaveBeenCalled();
+
+      clock.time += 2 * DAY;
+      await run();
+      expect(client.details).not.toHaveBeenCalled();
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(saved()).toEqual(left);
+    },
+  );
+
+  it("drops from the file what is past six months as it loads, without a key", async () => {
+    const { write, saved } = kept(
+      {
+        version: 1,
+        entries: { "movie:1": entry(1) },
+        services: servicesOf(183),
+      },
+      null,
+    );
+
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(saved()).toEqual({ version: 1, entries: { "movie:1": entry(1) }, services: null });
+  });
+
+  it.each([
+    {
+      what: "an answer that only got a new date",
+      initial: { version: 1, entries: { "movie:1": entry(151) }, services: servicesOf(1) },
+      answers: { details: async () => ({ ...known, name: "Title" }) },
+      left: { version: 1, entries: { "movie:1": entry(0) }, services: servicesOf(1) },
+    },
+    {
+      what: "a title TMDB no longer knows",
+      initial: { version: 1, entries: { "movie:1": entry(151) }, services: servicesOf(1) },
+      answers: {},
+      left: {
+        version: 1,
+        entries: { "movie:1": { at: START, missing: true } },
+        services: servicesOf(1),
+      },
+    },
+    {
+      what: "a new title TMDB doesn't know",
+      initial: { version: 1, entries: {}, services: servicesOf(1) },
+      answers: {},
+      left: {
+        version: 1,
+        entries: { "movie:1": { at: START, missing: true } },
+        services: servicesOf(1),
+      },
+    },
+    {
+      what: "new services",
+      initial: { version: 1, entries: { "movie:1": entry(1) }, services: servicesOf(8) },
+      answers: {
+        services: async (kind) =>
+          kind === "movie" ? [{ id: 1, name: "Cinema", priority: 1 }] : [],
+        onService: async () => ({ ids: ["1"], pages: 1 }),
+      },
+      left: { version: 1, entries: { "movie:1": entry(1) }, services: servicesOf(0) },
+    },
+  ] satisfies {
+    what: string;
+    initial: MetadataFile;
+    answers: Partial<Tmdb>;
+    left: MetadataFile;
+  }[])("still writes $what", async ({ initial, answers, left }) => {
+    const { write, saved, run } = kept(initial, answers);
+    await run();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(saved()).toEqual(left);
   });
 });
