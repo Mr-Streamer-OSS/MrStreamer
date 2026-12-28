@@ -1981,11 +1981,11 @@ export function startDownloads(): void {
 
   if (loaded.kind === "ready") look();
   onAdmission({
-    acquire: async (subscriptionId, lease) => {
-      if (!transfers.available()) return;
+    acquire: async (subscriptionId, lease, until) => {
+      if (!transfers.available()) return null;
 
       try {
-        await transfers.acquirePlayback(subscriptionId, lease);
+        return await transfers.acquirePlayback(subscriptionId, lease, until);
       } catch {
         throw new AppFailure({
           kind: "stream",

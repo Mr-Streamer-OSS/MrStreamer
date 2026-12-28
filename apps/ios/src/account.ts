@@ -1845,6 +1845,15 @@ function livePlan(channel: Channel, asked?: string, past?: ArchiveWindow): Plan 
     (variant, at, all) => ({
       variantId: variant.id,
       quality: variant.quality,
+      atHand: () => {
+        const provider = currentSource(channel.subscriptionId)?.provider;
+
+        return (
+          !past &&
+          provider !== undefined &&
+          (!provider.currentLiveStream || provider.currentLiveStream(variant.id) !== undefined)
+        );
+      },
       open: async (signal: AbortSignal, start: { list: ListUse }) => {
         if (!permitted())
           throw new AppFailure({ kind: "channel-not-found", channelId: channel.id });

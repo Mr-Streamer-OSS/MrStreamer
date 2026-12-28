@@ -69,7 +69,9 @@ import { defined } from "@mrstreamer/core/defined";
 // shows this player and no other: Home's preview, Watch, Picture in Picture and AirPlay, and the
 // accessory above the tabs controls it. Nothing opens a second stream for a preview. Playing
 // something else, stopping, removing its subscription and a failure each let go of the stream,
-// so its local readers drain. Provider disconnect is unobservable. A stream takes its
+// so its local readers drain. Provider disconnect is unobservable, so a stream gives the provider
+// a second after the one before it. A channel after a stream that was open a while goes out at once
+// and, refused, tries once more after that second (`again`). A stream takes its
 // subscription's connection from downloads before it opens, with a lease of this process
 // (`onAdmission`), and gives it back only once its native and format readers actually closed; a
 // downloaded copy plays from the phone and takes none. Downloads deleting a copy waits for every
@@ -215,6 +217,8 @@ export interface LiveCandidate {
   readonly variantId: string;
   /** The quality its name says; absent or null when unknown, which Automatic never steps from. */
   readonly quality?: Quality | null;
+  /** Whether it plays live from an address known already: only its stream asks the provider. */
+  readonly atHand?: () => boolean;
   readonly open: Open;
 }
 
@@ -443,7 +447,30 @@ interface Epoch {
   playedMs: number;
   /** How far this start used its playlist's loaded list. */
   list: ListUse;
+  /**
+   * How long its next attempt waits after the stream before it (`Admission`): null for the
+   * provider's whole second, 0 not at all. Once an attempt went out early, when that second ends,
+   * until it plays or fails, and through the one try that gives it.
+   */
+  until: number | null;
+  /** Whether an attempt of it went out early and was refused. */
+  refused: boolean;
+  /**
+   * Whether it began as a stream of its subscription ended that was open `SETTLED_MS`. Only then
+   * does it go out early, so changing channels fast asks the provider no more than waiting would.
+   */
+  readonly follows: boolean;
 }
+
+const SETTLED_MS = 1000;
+
+/**
+ * Logins whose channels wait the provider's second, since one that went out early failed: "always"
+ * once that second is what let it play, or it got no answer at all; "unsure" while it may have
+ * been the channel, or a provider that needs longer, until a stream that `follows` waited and
+ * played. So a provider isn't refused more than once a run for going early, whatever it needs.
+ */
+const waits = new WeakMap<SignedInSource, "unsure" | "always">();
 
 /**
  * The live channel whose stream last failed on this phone as someone watched it, and its login's
@@ -545,8 +572,8 @@ interface Resource {
   holdInitialPlay: boolean;
   /** Its subscription's connection lease from downloads, while held. */
   lease: string | null;
-  /** A source went to the native player or a format session: they may hold the connection. */
-  submitted: boolean;
+  /** When a source went to the native player or a format session, which may hold the connection. */
+  submitted: number | null;
   /** Set when it plays on the TV: its relay and load, and what the TV last said. */
   tv: TvPlay | null;
 }
@@ -626,7 +653,7 @@ function retire(resource: Resource) {
 
   closing.add(resource);
 
-  if (!resource.submitted) giveBack(resource);
+  if (resource.submitted === null) giveBack(resource);
   const { tv } = resource;
 
   // A TV's stream never reached the player here: its readers are the relay's.
@@ -720,10 +747,16 @@ let endPictureInPicture: (() => void) | null = null;
  * How a stream takes its subscription's connection from downloads and gives it back; downloads.ts
  * registers it. `acquire` resolves once the download requests of that subscription ended and the
  * provider had its moment to free the connection, and rejects, so the stream fails, when one
- * didn't end. The same lease asked again joins; `release` of it, early or twice, is harmless.
+ * didn't end. After another stream alone, `until` ends that moment sooner: 0 at once, or when an
+ * earlier `acquire` said it ends; null doesn't. It answers when it ends, unless it has. The
+ * same lease asked again joins; `release` of it, early or twice, is harmless.
  */
 export interface Admission {
-  acquire(subscriptionId: string, lease: string): Promise<void>;
+  acquire(
+    subscriptionId: string,
+    lease: string,
+    until: number | null,
+  ): Promise<number | null | void>;
   release(lease: string): void;
 }
 
@@ -756,7 +789,10 @@ function streamLength(): number {
 }
 
 /** Abort this pre-reader wait only. Downloads still settles the real acquisition. */
-async function acquireBeforeLookup(resource: Resource, subscriptionId: string) {
+async function acquireBeforeLookup(resource: Resource, subscriptionId: string, epoch: Epoch) {
+  const { until } = epoch;
+  epoch.until = null;
+
   if (!admission) return;
   const lease = `${LEASES}-${resource.id}`;
   resource.lease = lease;
@@ -771,7 +807,9 @@ async function acquireBeforeLookup(resource: Resource, subscriptionId: string) {
   });
 
   try {
-    await Promise.race([admission.acquire(subscriptionId, lease), cancelled]);
+    const ends = await Promise.race([admission.acquire(subscriptionId, lease, until), cancelled]);
+
+    if (until === 0) epoch.until = ends ?? null;
   } finally {
     signal.removeEventListener("abort", abort);
   }
@@ -917,6 +955,22 @@ function fail(failure: PlaybackFailure): void {
   playingTime(epoch, false);
   clearWatchdog(epoch);
 
+  if (
+    epoch.signedIn &&
+    epoch.playedOn === null &&
+    (failure.kind === "native" || failure.kind === "deadline")
+  ) {
+    // Went out early: a refusal is tried again, but not one that never came.
+    if (epoch.until !== null) {
+      epoch.refused = failure.kind === "native";
+      waits.set(epoch.signedIn, epoch.refused ? "unsure" : "always");
+
+      if (epoch.refused && sourceStands(owned)) return again(owned);
+    }
+  }
+
+  epoch.until = null;
+
   if (choice.item.live && attended() && (failure.kind === "native" || failure.kind === "deadline"))
     lastFailed = { id: choice.item.id, revision: epoch.signedIn?.revision };
 
@@ -965,6 +1019,40 @@ function fail(failure: PlaybackFailure): void {
     if (!attended() || held !== null || !sourceStands(owned)) return terminal(owned);
     void admit(owned);
   }, step.delayMs);
+}
+
+/**
+ * Tries a stream that went out early and was refused once more, when the provider's second ends,
+ * as a start that waited would have: whatever its failure says, as a full connection is refused
+ * with any status. For a playlist's loaded address this is also the try after reading it again.
+ */
+function again(owned: NonNullable<typeof current>): void {
+  const { choice, epoch } = owned;
+  release();
+  owned.loaded = false;
+
+  if (epoch.list === "listed") epoch.list = attended() ? "failed" : "read";
+
+  if (held) {
+    held.acknowledged = false;
+    pauseOnStart = held.by;
+  }
+
+  state.set((s) => ({ ...s, phase: { kind: "loading", item: choice.item } }));
+
+  if (current !== owned) return;
+  owned.resource = makeResource(choice, epoch, false);
+  void runAttempt(owned, owned.resource);
+}
+
+/** What a start that waited says, by playing, of its provider's second (`waits`). */
+function secondSettled({ signedIn, refused, follows, candidate }: Epoch) {
+  if (!signedIn || waits.get(signedIn) !== "unsure") return;
+
+  if (refused) {
+    // Another stream than the one refused says nothing of it.
+    if (candidate === 0) waits.set(signedIn, "always");
+  } else if (follows) waits.delete(signedIn);
 }
 
 /** Publishes once even when backoff left every reader retired. */
@@ -1586,6 +1674,8 @@ function observe(event: PlaybackObservation) {
 
       if (playing && !current.loaded) {
         current.loaded = true;
+
+        if (current.epoch.playedOn === null) secondSettled(current.epoch);
         current.epoch.playedOn = current.epoch.candidate;
 
         if (!current.epoch.played) {
@@ -1704,6 +1794,14 @@ async function start(choice: Choice, options: PlayOptions) {
   seekAt = -Infinity;
 
   if (current) cancelEpoch(current.epoch);
+
+  const follows =
+    current !== null &&
+    !current.resource.retired &&
+    current.item.subscriptionId === choice.item.subscriptionId &&
+    current.resource.submitted !== null &&
+    Date.now() - current.resource.submitted >= SETTLED_MS;
+
   release();
 
   const signedIn =
@@ -1716,6 +1814,15 @@ async function start(choice: Choice, options: PlayOptions) {
     (options.watch || attended()) &&
     lastFailed?.id === choice.item.id &&
     lastFailed.revision === signedIn?.revision;
+
+  const early =
+    choice.plan.kind === "live" &&
+    choice.plan.candidates[0].atHand?.() === true &&
+    !link &&
+    !rereads &&
+    follows &&
+    signedIn !== undefined &&
+    !waits.has(signedIn);
 
   const epoch: Epoch = {
     id: ++epochs,
@@ -1732,6 +1839,9 @@ async function start(choice: Choice, options: PlayOptions) {
     playingSince: null,
     playedMs: 0,
     list: rereads ? "failed" : "unused",
+    until: early ? 0 : null,
+    refused: false,
+    follows,
   };
 
   const resource = makeResource(choice, epoch, false);
@@ -1825,7 +1935,7 @@ function makeResource(choice: Choice, epoch: Epoch, automatic: boolean): Resourc
     factsRevision: -1,
     holdInitialPlay: false,
     lease: null,
-    submitted: false,
+    submitted: null,
     tv: link ? { link, relay: null, loaded: null, at: null, status: null } : null,
   };
 
@@ -1896,7 +2006,8 @@ async function runAttempt(owned: NonNullable<typeof current>, resource: Resource
     if (!attemptStands(owned, resource)) return;
     stage = "lookup";
 
-    if (item.subscriptionId !== null) await acquireBeforeLookup(resource, item.subscriptionId);
+    if (item.subscriptionId !== null)
+      await acquireBeforeLookup(resource, item.subscriptionId, epoch);
 
     if (!attemptStands(owned, resource)) return;
 
@@ -1928,7 +2039,7 @@ async function runAttempt(owned: NonNullable<typeof current>, resource: Resource
     };
 
     if (!item.live && THROUGH_SESSION.has(source.container.toLowerCase())) {
-      resource.submitted = true;
+      resource.submitted ??= Date.now();
       const opening = openFormat(source.url, source.headers, options.from ?? 0, controller.signal);
       resource.formats.push(opening);
       // Observe failure now, even if opening itself is still pending.
@@ -1959,7 +2070,7 @@ async function runAttempt(owned: NonNullable<typeof current>, resource: Resource
     }
 
     stage = "native";
-    resource.submitted = true;
+    resource.submitted ??= Date.now();
 
     if (plan.kind === "live") {
       epoch.watchdog = {
@@ -2034,7 +2145,7 @@ async function attachTv(owned: NonNullable<typeof current>, resource: Resource, 
     const way = tvPath(source.container, item.live);
 
     if (way.kind === "refused") throw new TvRefused(way.refusal);
-    resource.submitted = true;
+    resource.submitted ??= Date.now();
     let url = source.url;
     let headers = source.headers;
 

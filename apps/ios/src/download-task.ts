@@ -174,6 +174,8 @@ const ProgressEvent = lazy(() =>
   }),
 );
 
+const Hold = lazy(() => type({ graceEnds: "number | null" }));
+
 /** How a reset ended when it did. */
 export interface Reset {
   readonly queueEpoch: string;
@@ -218,7 +220,11 @@ interface Native {
   holdAuthorization(authorization: string, held: boolean): Promise<void>;
   arrangeAuthorizations(authorizations: string[]): Promise<void>;
   drainDownload(id: string): Promise<void>;
-  acquirePlayback(request: { sourceId: string; lease: string }): Promise<Json>;
+  acquirePlayback(request: {
+    sourceId: string;
+    lease: string;
+    until: number | null;
+  }): Promise<Json>;
   releasePlayback(lease: string): Promise<void>;
   reconcile(context: "first-foreground" | "background" | "ordinary"): Promise<Json>;
   finishForegroundReconcile(token: string): Promise<void>;
@@ -390,11 +396,16 @@ export const transfers = {
   drainDownload: async (id: string): Promise<void> => bounded(native().drainDownload(id), 12_000),
   /**
    * Takes `sourceId`'s connection for stream `lease`: resolves once its download requests ended
-   * and the provider had its grace. Process memory only.
+   * and the provider had its grace after them, and after the stream before it unless `until`, in
+   * the native side's own time, ends that sooner: 0 at once. Answers when that stream's grace
+   * ends, while it hasn't. Process memory only.
    */
-  acquirePlayback: async (sourceId: string, lease: string): Promise<void> => {
-    await native().acquirePlayback({ sourceId, lease });
-  },
+  acquirePlayback: async (
+    sourceId: string,
+    lease: string,
+    until: number | null,
+  ): Promise<number | null> =>
+    parsed(Hold(), await native().acquirePlayback({ sourceId, lease, until })).graceEnds,
   /** Gives stream `lease`'s connection back. Again, or before it was granted, is harmless. */
   releasePlayback: async (lease: string): Promise<void> => native().releasePlayback(lease),
   /** The queue at one moment; the first foreground reconcile installs the barrier first. */
