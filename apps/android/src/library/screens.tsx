@@ -752,9 +752,8 @@ const noDownloadSnapshot = () => undefined;
 
 function useDownloadPresentation(media: MediaIdentity) {
   const adapter = useStore(libraryDownloads.state);
-  useSyncExternalStore(
-    adapter?.subscribe ?? noDownloadSubscription,
-    adapter?.snapshot ?? noDownloadSnapshot,
+  useSyncExternalStore(adapter?.subscribe ?? noDownloadSubscription, () =>
+    adapter?.snapshot(media),
   );
 
   return adapter?.read(media);
@@ -1069,10 +1068,10 @@ function EpisodeRow({
                 borderRadius: 13,
                 borderWidth: 2,
                 borderColor: colors.secondary,
-                borderTopColor: saved.progress > 0 ? colors.text : colors.secondary,
-                borderRightColor: saved.progress >= 0.25 ? colors.text : colors.secondary,
-                borderBottomColor: saved.progress >= 0.5 ? colors.text : colors.secondary,
-                borderLeftColor: saved.progress >= 0.75 ? colors.text : colors.secondary,
+                borderTopColor: saved.quarters > 0 ? colors.text : colors.secondary,
+                borderRightColor: saved.quarters > 1 ? colors.text : colors.secondary,
+                borderBottomColor: saved.quarters > 2 ? colors.text : colors.secondary,
+                borderLeftColor: saved.quarters > 3 ? colors.text : colors.secondary,
                 alignItems: "center",
                 justifyContent: "center",
               }}

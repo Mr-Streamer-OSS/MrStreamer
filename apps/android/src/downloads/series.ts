@@ -1,11 +1,17 @@
 import { type } from "arktype";
-import type { SeriesDetails } from "@mrstreamer/contracts/ondemand";
+import type { Episode, SeriesDetails } from "@mrstreamer/contracts/ondemand";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import { episodesIn, type Scope } from "@mrstreamer/mobile/series-download";
 import { store, type Store } from "../platform/store.ts";
 import { fileProblem } from "./presentation.ts";
 import type { ReplaceOwner } from "./replace.ts";
-import { Snapshot, type DownloadRow, type BulkTransferPort, type DownloadState } from "./state.ts";
+import {
+  perRows,
+  Snapshot,
+  type DownloadRow,
+  type BulkTransferPort,
+  type DownloadState,
+} from "./state.ts";
 
 export interface SeriesFile {
   readonly key: string;
@@ -35,6 +41,18 @@ export function copyStatus(row: DownloadRow | undefined): Status {
   return fileProblem(row) ?? "failed";
 }
 
+/** The keys of the files whose copy is saved, queued or on its way. */
+const heldKeys = perRows(
+  (rows) => new Set(rows.filter((row) => copyStatus(row) === "held").map((row) => row.key)),
+);
+
+/** How many of `files` are saved or queued. */
+export function heldCount(files: readonly SeriesFile[], rows: readonly DownloadRow[]): number {
+  const held = heldKeys(rows);
+
+  return files.reduce((count, file) => count + (held.has(file.key) ? 1 : 0), 0);
+}
+
 /** Uses the iOS exact-file ordering contract rather than sorting season or episode labels. */
 export function seriesFiles(
   details: SeriesDetails,
@@ -45,12 +63,19 @@ export function seriesFiles(
 ): SeriesFile[] {
   const all = episodesIn(details, version, { kind: "series" });
   const order = all.map((ref) => ref.id);
+  const listed = new Map<string, Episode>();
+
+  for (const season of details.seasons) {
+    for (const episode of season.episodes) {
+      if (!listed.has(episode.id)) listed.set(episode.id, episode);
+    }
+  }
 
   return episodesIn(details, version, scope).map((ref) => {
     const container = containers.get(ref.id)?.trim() || version.container?.trim();
 
     if (!container) throw new Error("container");
-    const episode = details.seasons.flatMap((s) => s.episodes).find((e) => e.id === ref.id);
+    const episode = listed.get(ref.id);
 
     const file: SeriesFile = {
       key: JSON.stringify([ref.subscriptionId, "episode", ref.id, container]),
@@ -254,17 +279,21 @@ export function seriesDownloads(
 
           done++;
           publish();
-          await refresh();
         }
       } finally {
-        runningOwner = undefined;
-        seriesBusy.set(false);
-        active = false;
-
         try {
-          await port.endReview(plan.token);
+          // One read shows all it queued, however it ended, before its row counts them again.
+          await refresh();
         } finally {
-          publish();
+          runningOwner = undefined;
+          seriesBusy.set(false);
+          active = false;
+
+          try {
+            await port.endReview(plan.token);
+          } finally {
+            publish();
+          }
         }
       }
 

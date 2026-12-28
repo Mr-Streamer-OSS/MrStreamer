@@ -67,15 +67,16 @@ export interface DownloadPresentation {
   readonly text: string;
   readonly label: string;
   readonly icon: "done" | "stop" | "empty" | "retry";
-  readonly progress: number;
+  /** The quarters of the ring around its icon that are lit, 0 to 4: the first as bytes arrive. */
+  readonly quarters: number;
   readonly activate: () => void;
 }
 
 export interface DownloadPresentationAdapter {
   readonly read: (media: MediaIdentity) => DownloadPresentation | undefined;
   readonly subscribe: (listener: () => void) => () => void;
-  /** A change token for useSyncExternalStore: equal strings mean nothing to redraw. */
-  readonly snapshot: () => string;
+  /** `media`'s change token for useSyncExternalStore: equal strings mean nothing to redraw. */
+  readonly snapshot: (media: MediaIdentity) => string;
 }
 
 /** Single-adapter store whose unregister removes only the registration it came from. */

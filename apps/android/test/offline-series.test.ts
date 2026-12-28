@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { resolveLanguage, setLanguage } from "@mrstreamer/core/i18n";
 import { offlineNext, offlineNextNotice } from "../src/downloads/offline-next.ts";
-import { seriesDownloads, seriesFiles } from "../src/downloads/series.ts";
+import { seriesBusy, seriesDownloads, seriesFiles } from "../src/downloads/series.ts";
 import type { DownloadRow } from "../src/downloads/state.ts";
 import { fixture } from "./library-fixture.ts";
 
@@ -75,7 +75,7 @@ async function files() {
 }
 
 /** A series controller over a native port with no rows yet, whose admissions `admit` answers. */
-const controllerFor = (admit: () => Promise<string>) =>
+const controllerFor = (admit: () => Promise<string>, refresh = async () => {}) =>
   seriesDownloads(
     {
       review: async () => JSON.stringify({ token: "review", snapshot: { rows: [], free: 1 } }),
@@ -83,7 +83,7 @@ const controllerFor = (admit: () => Promise<string>) =>
       endReview: async () => {},
     },
     async () => true,
-    async () => {},
+    refresh,
   );
 
 it("freezes exact counts and iOS order including Specials, then cancels only unqueued work", async () => {
@@ -225,4 +225,108 @@ it("uses the selected version container and retains episode duration for bulk", 
     details.value.seasons.flatMap((s) => s.episodes).find((e) => e.id === files[0]!.mediaId)
       ?.duration,
   );
+});
+
+it("names each episode's file in the same few steps however long the series is", async () => {
+  const f = fixture();
+  await f.model.refresh();
+  const title = f.model.made("series").list("all")[0]!;
+  const { value } = await f.model.details(title);
+
+  if (value?.kind !== "series") throw new Error("series");
+  const season = value.seasons[0]!;
+  let read = 0;
+
+  /** The fixture series with `count` episodes, and how often naming its files read an id. */
+  const named = (count: number) => {
+    const episodes = Array.from({ length: count }, (_, at) => {
+      const id = String(at);
+
+      return Object.defineProperty(
+        { ...season.episodes[0]!, title: `Episode ${id}`, duration: at, number: at },
+        "id",
+        {
+          get() {
+            read++;
+
+            return id;
+          },
+        },
+      );
+    });
+
+    read = 0;
+
+    const files = seriesFiles(
+      { ...value, seasons: [{ ...season, episodes }] },
+      { ...title, container: "mkv" },
+      new Map([["3", "mp4"]]),
+      "Source",
+      { kind: "series" },
+    );
+
+    const reads = read;
+
+    expect(
+      files.map((file) => [file.mediaId, file.episodeName, file.duration, file.container]),
+    ).toEqual(episodes.map((_, at) => [String(at), `Episode ${at}`, at, at === 3 ? "mp4" : "mkv"]));
+
+    return reads / count;
+  };
+
+  expect(named(400)).toBe(named(100));
+});
+
+it.each([
+  ["it finishes", ["added", "skipped", "retried"], { stopped: null, unqueued: 0 }],
+  ["an episode fails", ["added", "refused", "added"], { stopped: null, unqueued: 0 }],
+  ["it is cancelled", ["added", "cancel"], { stopped: "cancelled", unqueued: 1 }],
+  ["the login changes", ["added", "login"], { stopped: "login", unqueued: 2 }],
+] as const)("reads the ledger once after a bulk download, when %s", async (_, answers, result) => {
+  const all = await files();
+  const left: string[] = [...answers];
+  const seen: unknown[] = [];
+
+  const controller = controllerFor(
+    async () => {
+      const answer = left.shift()!;
+
+      if (answer !== "cancel") return answer;
+      controller.stop();
+
+      return "added";
+    },
+    async () => {
+      // The row still says it is adding, so its count is right once it no longer does.
+      seen.push([left.length, controller.state.get()?.running]);
+    },
+  );
+
+  const plan = await controller.plan(all);
+  expect(await controller.start(plan, false, () => null)).toMatchObject(result);
+  expect(seen).toEqual([[0, true]]);
+  expect(controller.state.get()?.running).toBe(false);
+});
+
+it("lets another bulk download start after the ledger couldn't be read at the end of one", async () => {
+  const all = await files();
+  const endReview = vi.fn(async () => {});
+
+  const controller = seriesDownloads(
+    {
+      review: async () => JSON.stringify({ token: "review", snapshot: { rows: [], free: 1 } }),
+      admit: async () => "added",
+      endReview,
+    },
+    async () => true,
+    async () => {
+      throw new Error("read");
+    },
+  );
+
+  const plan = await controller.plan(all);
+  await expect(controller.start(plan, false, () => null)).rejects.toThrow("read");
+  expect(endReview).toHaveBeenCalledExactlyOnceWith("review");
+  expect(controller.state.get()).toMatchObject({ running: false, done: 3 });
+  expect(seriesBusy.get()).toBe(false);
 });

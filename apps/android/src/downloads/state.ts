@@ -36,6 +36,22 @@ export const Snapshot = type({
 
 export type DownloadRow = typeof Row.infer;
 
+/** Works `make` out once for each list of rows, however many views ask about the same one. */
+export function perRows<T extends object>(make: (rows: readonly DownloadRow[]) => T) {
+  const made = new WeakMap<readonly DownloadRow[], T>();
+
+  return (rows: readonly DownloadRow[]): T => {
+    let known = made.get(rows);
+
+    if (!known) {
+      known = make(rows);
+      made.set(rows, known);
+    }
+
+    return known;
+  };
+}
+
 export type Action = "pause" | "resume" | "retry" | "cancel" | "remove" | "up" | "down";
 
 export interface TransferPort {

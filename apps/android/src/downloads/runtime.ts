@@ -6,7 +6,11 @@ import { requireNativeModule } from "expo";
 import { Alert, AppState, PermissionsAndroid, Platform } from "react-native";
 import { sources } from "../bootstrap/sources.ts";
 import { library } from "../library/runtime.ts";
-import { libraryDownload, libraryDownloadRow } from "./library-presentation.ts";
+import {
+  libraryDownload,
+  libraryDownloadRow,
+  libraryDownloadToken,
+} from "./library-presentation.ts";
 import { libraryDownloads, libraryIntents, type DownloadIntent } from "../library/intents.ts";
 import { player } from "../player/instance.ts";
 import { store } from "../platform/store.ts";
@@ -28,21 +32,21 @@ function createRuntime() {
   const native = requireNativeModule<BulkTransferPort>("Transfers");
   const model = downloadState(native);
 
-  type TapError = {
-    readonly media: DownloadIntent["media"];
-    readonly retry: () => void;
-  };
-
-  type RowError = {
-    readonly state: DownloadRow["state"];
-    readonly reason: string;
+  /** A library row's failed change. Its serial tells it from the one before, already on screen. */
+  type Failure = {
+    readonly serial: number;
     readonly kind: "read" | "write";
     readonly retry: () => void;
   };
 
+  type TapError = Failure & { readonly media: DownloadIntent["media"] };
+
+  type RowError = Failure & Pick<DownloadRow, "state" | "reason">;
+
   let askedNotifications = false;
   const tapErrors = new Map<string, TapError>();
   const rowErrors = new Map<string, RowError>();
+  let failures = 0;
   const identity = (media: DownloadIntent["media"]) => JSON.stringify(media);
   const presentation = store(0);
   const prompt = store<ReplacePrompt | null>(null);
@@ -62,6 +66,17 @@ function createRuntime() {
       if (libraryDownloadRow(rows, error.media)) tapErrors.delete(key);
     }
   });
+
+  /** What a library row offers to try again: its copy's failed change, or without a copy its tap's. */
+  function failureOf(
+    media: DownloadIntent["media"],
+    row: DownloadRow | undefined,
+  ): Failure | undefined {
+    if (!row) return tapErrors.get(identity(media));
+    const error = rowErrors.get(row.id);
+
+    return error?.state === row.state && error.reason === row.reason ? error : undefined;
+  }
 
   function alertRefusal(reason: "playing" | "closing" | null) {
     if (!reason) return;
@@ -94,6 +109,8 @@ function createRuntime() {
         tapErrors.delete(identity(media));
       } catch {
         tapErrors.set(identity(media), {
+          serial: ++failures,
+          kind: "write",
           media,
           retry: () => tapAction(media, operation),
         });
@@ -381,6 +398,7 @@ function createRuntime() {
           } catch (cause) {
             if (recordDetailsError) {
               rowErrors.set(row.id, {
+                serial: ++failures,
                 state: row.state,
                 reason: row.reason,
                 kind: "write",
@@ -401,6 +419,16 @@ function createRuntime() {
     } finally {
       removing.delete(row.id);
     }
+  }
+
+  /**
+   * The ledger's row now, for one the library drew. That one is drawn again only when what it shows
+   * changes, so it can hold an older series order, which Replace would save again.
+   */
+  function latest(row: DownloadRow) {
+    const now = model.state.get().rows.find((entry) => entry.id === row.id);
+
+    return now?.state === row.state && now.reason === row.reason ? now : row;
   }
 
   async function openCopy(row: DownloadRow) {
@@ -429,6 +457,7 @@ function createRuntime() {
 
       if (current?.state === "complete") {
         rowErrors.set(row.id, {
+          serial: ++failures,
           state: current.state,
           reason: current.reason,
           kind: model.state.get().error === "read" ? "read" : "write",
@@ -494,7 +523,12 @@ function createRuntime() {
       });
 
       const unregisterPresentation = libraryDownloads.register({
-        snapshot: () => `${JSON.stringify(model.state.get())}:${presentation.get()}`,
+        snapshot: (media) => {
+          const row = libraryDownloadRow(model.state.get().rows, media);
+          const failure = failureOf(media, row)?.serial ?? "";
+
+          return `${failure}:${row ? libraryDownloadToken(row) : ""}`;
+        },
         subscribe: (listener) => {
           const first = model.state.subscribe(listener);
           const second = presentation.subscribe(listener);
@@ -506,45 +540,29 @@ function createRuntime() {
         },
         read: (media) => {
           const rows = model.state.get().rows;
-          const matched = libraryDownloadRow(rows, media);
+          const failure = failureOf(media, libraryDownloadRow(rows, media));
 
-          if (matched) {
-            const error = rowErrors.get(matched.id);
+          if (failure)
+            return {
+              text: t(
+                failure.kind === "read" ? "Couldn't read downloads." : "Couldn't save that change.",
+              ),
+              label: t("Try again"),
+              icon: "retry",
+              quarters: 0,
+              activate: failure.retry,
+            };
 
-            if (error && error.state === matched.state && error.reason === matched.reason)
-              return {
-                text: t(
-                  error.kind === "read" ? "Couldn't read downloads." : "Couldn't save that change.",
-                ),
-                label: t("Try again"),
-                icon: "retry",
-                progress: 0,
-                activate: error.retry,
-              };
-
-            return libraryDownload(rows, media, (row, action) => {
-              if (action === "open") {
-                void openCopy(row);
-              } else if (action === "replace") {
-                if (providerRequired("download", row.sourceId)) return;
-                askReplace(downloads(), row);
-              } else {
-                void runCommand(row, action, true).then(alertRefusal);
-              }
-            });
-          }
-
-          const error = tapErrors.get(identity(media));
-
-          if (!error) return undefined;
-
-          return {
-            text: t("Couldn't save that change."),
-            label: t("Try again"),
-            icon: "retry",
-            progress: 0,
-            activate: error.retry,
-          };
+          return libraryDownload(rows, media, (row, action) => {
+            if (action === "open") {
+              void openCopy(row);
+            } else if (action === "replace") {
+              if (providerRequired("download", row.sourceId)) return;
+              askReplace(downloads(), latest(row));
+            } else {
+              void runCommand(row, action, true).then(alertRefusal);
+            }
+          });
         },
       });
 
