@@ -190,6 +190,11 @@ export interface TitleFile {
   readonly revision: number;
   /** The cached provider row this exact file was resolved from. */
   readonly listingKey: string;
+  /**
+   * An episode's pictures as its details show them, of what finding its file read anyway. One that
+   * TMDB may have another of is null.
+   */
+  readonly artwork?: { readonly poster: string | null; readonly wide: string | null };
 }
 
 export class OnDemand extends Context.Service<
@@ -1395,6 +1400,9 @@ function make(deps: OnDemandDeps) {
           raw,
           source,
           evidence: downloaded,
+          /** Whether TMDB is still asked about the title, and whether it may know its episodes. */
+          asking: metadata.flight !== undefined,
+          tmdbEpisodes: Boolean(title.tmdbId && (about || keyOf(yield* preferences))),
           about: Effect.gen(function* () {
             if (metadata.flight)
               yield* joinFlight(metadata.flight, source, Effect.succeed(undefined));
@@ -2238,10 +2246,22 @@ function make(deps: OnDemandDeps) {
 
           if (!current) return yield* overtaken;
 
+          const { shown } = series;
+
+          const still =
+            shown.kind === "series"
+              ? shown.seasons.flatMap((each) => each.episodes).find((each) => each.id === title.id)
+                  ?.stillUrl
+              : null;
+
           return {
             ...file,
             revision: source.revision,
             listingKey: listedFileKey("episode", episode),
+            artwork: {
+              poster: series.asking ? null : shown.title.posterUrl,
+              wide: series.tmdbEpisodes ? null : (still ?? shown.backdropUrl),
+            },
           };
         }),
 

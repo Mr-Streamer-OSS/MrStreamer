@@ -29,7 +29,8 @@
 // A copy keeps what it needs to show and play without asking anyone: its details and artwork,
 // read as it was queued, how far it was watched here, and the subtitles saved for the exact file
 // it was made from (see `subtitlesOfCopy`). Removing a subscription cancels its unfinished
-// downloads; its copies stay, and play, until the viewer deletes them.
+// downloads; its copies stay, and play, until the viewer deletes them. An episode's picture that
+// didn't come, as when the app quit first, is asked for again as its own transfer starts.
 //
 // An episode also keeps what its series version listed then, from the details its queuing read
 // anyway: its seasons in order and its TMDB id. The window hears each series version of an account
@@ -88,7 +89,7 @@ import {
   type StoredDownload,
 } from "../platform/downloads-store.ts";
 import { SavedSubtitles, subtitlesOfCopy } from "../platform/saved-subtitles.ts";
-import { OnDemand, Overtaken, subscriptionChanged } from "./ondemand.ts";
+import { OnDemand, Overtaken, subscriptionChanged, type TitleFile } from "./ondemand.ts";
 import { Playback, type LocalCopy } from "./playback.ts";
 import { PlaybackCoordination, type Lent } from "./playback-coordination.ts";
 import { Subscriptions } from "./subscription.ts";
@@ -341,8 +342,8 @@ function make(deps: DownloadsDeps) {
     const missing = new Set<string>();
     let active: Active | null = null;
     let ended = 0;
-    /** What fetches each download's pictures, which quitting waits for. */
-    const artworkJobs = new Set<Promise<void>>();
+    /** What fetches each download's pictures, by its id, which quitting waits for. */
+    const artworkJobs = new Map<string, Promise<void>>();
     /** Pictures being written into a download's folder, which a removal or a move waits for. */
     const artworkWork = new Map<string, Promise<void>>();
     const artworkWrites = Semaphore.makeUnsafe(ARTWORK_WRITES);
@@ -997,6 +998,7 @@ function make(deps: DownloadsDeps) {
       }
 
       if (signal.aborted) return { kind: "stopped" };
+      askLacking(record.id, file);
       let savedAt = performance.now();
       let measured = { at: performance.now(), received: record.received };
 
@@ -1284,7 +1286,7 @@ function make(deps: DownloadsDeps) {
         await Promise.all([...moving.values()].map((work) => work.settled.catch(() => {})));
         stopping?.controller.abort();
         await Effect.runPromise(
-          Effect.promise(() => Promise.all(artworkJobs)).pipe(
+          Effect.promise(() => Promise.all(artworkJobs.values())).pipe(
             Effect.timeoutOption(ARTWORK_QUIT_MS),
           ),
         );
@@ -1737,9 +1739,7 @@ function make(deps: DownloadsDeps) {
               throw new Failed({ error: { kind: "no-subscription" } });
             write(record);
           });
-          const job = keepArtwork(record.id, kept.artwork);
-          artworkJobs.add(job);
-          void job.finally(() => artworkJobs.delete(job));
+          artworkJob(record.id, keepArtwork(record.id, kept.artwork));
           tell();
           wake();
 
@@ -2038,6 +2038,28 @@ function make(deps: DownloadsDeps) {
       });
     }
 
+    function artworkJob(id: string, job: Promise<void>) {
+      artworkJobs.set(id, job);
+      void job.finally(() => artworkJobs.delete(id));
+    }
+
+    /**
+     * Asks again for the pictures a download lacks, of those the lookup of its file told, unless
+     * they are still on their way. The transfer doesn't wait for them.
+     */
+    function askLacking(id: string, { artwork }: Pick<TitleFile, "artwork">) {
+      const about = records.get(id)?.about;
+
+      if (!about || !artwork || artworkJobs.has(id)) return;
+      artworkJob(
+        id,
+        keepArtwork(id, {
+          poster: about.poster ? null : artwork.poster,
+          wide: about.wide ? null : artwork.wide,
+        }),
+      );
+    }
+
     /**
      * Fetches a download's pictures into its folder, so the copy shows them with no network. One
      * that doesn't come leaves the copy without it.
@@ -2073,6 +2095,16 @@ function make(deps: DownloadsDeps) {
     function writePicture(id: string, artwork: DownloadArtwork, { bytes, type }: Picture) {
       const write = async () => {
         try {
+          const { directory, directoryMark } = records.get(id) ?? {};
+
+          // The drive may have gone since the picture was asked for, or another be in its place.
+          if (
+            directory !== undefined &&
+            directory !== root &&
+            directoryMark !== undefined &&
+            (await readMark(directory)) !== directoryMark
+          )
+            throw disconnectedError();
           await mkdir(folderOf(id), { recursive: true });
           await writeFile(join(folderOf(id), artwork), bytes, { signal: lateWrites.signal });
           lateWrites.signal.throwIfAborted();
@@ -2081,7 +2113,7 @@ function make(deps: DownloadsDeps) {
             about: { ...latest.about, [artwork]: type } satisfies About,
           }));
         } catch {
-          // Fetched again by nothing: the copy shows its name.
+          // Without it, the copy shows its name.
         }
       };
 

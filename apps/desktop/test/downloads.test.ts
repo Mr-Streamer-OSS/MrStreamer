@@ -1605,11 +1605,26 @@ describe.skipIf(!hasTools)("downloads", () => {
   });
 
   describe("pictures", () => {
-    /** The first episodes of a long series, queued, with a picture host a test answers for. */
-    async function season(count: number) {
+    /**
+     * Something of the subscription plays, so its downloads wait their turn, until the function
+     * this gives is called.
+     */
+    async function played({ runtime }: Awaited<ReturnType<typeof app>>, subscriptionId: string) {
+      const coordination = await runtime.runPromise(PlaybackCoordination);
+      coordination.opened("live", subscriptionId);
+
+      return () => coordination.closed("live");
+    }
+
+    /**
+     * The first episodes of a long series, queued, with a picture host a test answers for. With
+     * `waiting`, none transfers until `play` is called.
+     */
+    async function season(count: number, waiting = false) {
       const host = pictureHost();
 
       const started = await connected({ longSeries: true }, undefined, undefined, host.fetch);
+      const play = waiting ? await played(started, started.subscriptionId) : () => {};
 
       const { poster, episodes } = longSeason(started.provider, started.subscriptionId, count);
       const ids: string[] = [];
@@ -1627,7 +1642,9 @@ describe.skipIf(!hasTools)("downloads", () => {
         });
       };
 
-      return { ...started, host, poster, stills: episodes.map((each) => each.still), ids, shown };
+      const stills = episodes.map((each) => each.still);
+
+      return { ...started, host, poster, stills, ids, shown, play };
     }
 
     it("asks for a series' shared poster once and a few pictures at a time, and keeps them all", async () => {
@@ -1649,7 +1666,7 @@ describe.skipIf(!hasTools)("downloads", () => {
 
     it("keeps pictures however long they wait or take, but not one that goes silent", async () => {
       useMovedClock();
-      const { host, poster, stills, shown } = await season(4);
+      const { host, poster, stills, shown } = await season(4, true);
       (await host.request(poster)).end();
       const [slow, silent] = await host.requests(2);
 
@@ -1672,7 +1689,7 @@ describe.skipIf(!hasTools)("downloads", () => {
       ["is refused for now", () => new Response(null, { status: 403 })],
       ["gets a page", () => new Response("<p>", { headers: { "Content-Type": "text/html" } })],
     ])("costs only its own download the poster when a shared request %s", async (_, answer) => {
-      const { host, poster, shown } = await season(3);
+      const { host, poster, shown } = await season(3, true);
       (await host.request(poster)).refuse(answer?.());
       await host.answerUntil(async () => (await shown()).every((each) => each?.[1]));
       expect(await shown()).toEqual([
@@ -1727,7 +1744,12 @@ describe.skipIf(!hasTools)("downloads", () => {
 
     it("asks again a minute after a host had no such poster, however busy that minute is", async () => {
       useMovedClock();
-      const { host, poster, ids, downloads, find, provider, subscriptionId } = await season(1);
+
+      const { host, poster, ids, downloads, find, provider, subscriptionId } = await season(
+        1,
+        true,
+      );
+
       const now = performance.now.bind(performance);
       let ahead = 0;
       const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + ahead);
@@ -1754,7 +1776,7 @@ describe.skipIf(!hasTools)("downloads", () => {
     });
 
     it("keeps no endless list of the pictures hosts don't have", async () => {
-      const { host, poster, stills, downloads, provider, subscriptionId } = await season(110);
+      const { host, poster, stills, downloads, provider, subscriptionId } = await season(110, true);
       const gone = () => new Response(null, { status: 404 });
       (await host.request(poster)).refuse(gone());
       await vi.waitFor(
@@ -1964,6 +1986,270 @@ describe.skipIf(!hasTools)("downloads", () => {
       } finally {
         release.resolve();
       }
+    });
+
+    it("fetches what hadn't come when it quit as each episode's own transfer starts, not before", async () => {
+      const { host, poster, stills, ids, downloads, dataDir, quit } = await season(3, true);
+      await host.request(poster);
+      await downloads.pauseAll();
+      await quit();
+      const next = pictureHost();
+      const again = await app(dataDir, undefined, undefined, undefined, next.fetch);
+
+      const kept = async (id: string) => {
+        const item = await again.find(id);
+
+        return Boolean(item?.posterUrl && item.wideUrl);
+      };
+
+      expect((await again.find(ids[1]!))?.status.kind).toBe("paused");
+      await again.downloads.resume(ids[1]!);
+      await next.answerUntil(() => kept(ids[1]!));
+      // Those asked for at the start would have been first in line.
+      expect(next.asked()).toEqual([poster, stills[1]]);
+
+      await again.downloads.resumeAll();
+      await next.answerUntil(async () => (await kept(ids[0]!)) && (await kept(ids[2]!)));
+
+      for (const [index, id] of ids.entries()) {
+        const wide = await again.downloads.artwork(id, "wide");
+        expect(await readFile(wide!.path, "utf8")).toBe(`picture of ${stills[index]}`);
+      }
+    });
+
+    it("asks again as a failed download is tried again, once its own drive is back", async () => {
+      const host = pictureHost();
+      const started = await connected({ longSeries: true }, undefined, undefined, host.fetch);
+      const { provider, subscriptionId, downloads, find } = started;
+      const base = await tempDir();
+      const drive = join(base, "drive");
+      await mkdir(drive);
+      await downloads.setFolder(drive);
+      const play = await played(started, subscriptionId);
+      const { poster, episodes } = longSeason(provider, subscriptionId, 1);
+      const { id } = await downloads.add(episodes[0]!.ref);
+
+      for (const url of [poster, episodes[0]!.still]) (await host.request(url)).refuse();
+
+      const failed = () =>
+        vi.waitFor(async () => expect((await find(id))?.status.kind).toBe("failed"));
+
+      // The drive is away, its mount folder left behind, and then another one is in its place.
+      await files.rename(drive, join(base, "away"));
+      await mkdir(drive);
+      play();
+      await failed();
+      await writeFile(join(drive, ".mrstreamer-storage"), randomUUID());
+      await downloads.retry(id);
+      await failed();
+      expect(host.asked()).toEqual([poster, episodes[0]!.still]);
+      expect(await readdir(drive)).toEqual([".mrstreamer-storage"]);
+
+      await rm(drive, { recursive: true });
+      await files.rename(join(base, "away"), drive);
+      await downloads.retry(id);
+      await host.answerUntil(async () => {
+        const item = await find(id);
+
+        return Boolean(item?.posterUrl && item.wideUrl);
+      });
+      expect((await readdir(join(drive, id))).toSorted()).toEqual(
+        expect.arrayContaining(["poster", "wide"]),
+      );
+    });
+
+    it("asks its provider for nothing more than a transfer needs, and for no picture of a film", async () => {
+      const host = pictureHost();
+      const started = await connected({ longSeries: true }, undefined, undefined, host.fetch);
+      const { provider, subscriptionId, dataDir } = started;
+      await played(started, subscriptionId);
+      const [episode] = longSeason(provider, subscriptionId, 1).episodes;
+
+      for (const { id } of provider.titles.movies.slice(0, 3))
+        await started.downloads.add({ kind: "movie", subscriptionId, id: String(id) });
+
+      await started.downloads.add(episode!.ref);
+      await started.downloads.pauseAll();
+      await started.quit();
+      const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+
+      try {
+        expect(db.prepare("delete from title_detail_cache").run().changes).toBeGreaterThan(0);
+      } finally {
+        db.close();
+      }
+
+      const before = provider.detailRequests();
+      const again = await app(dataDir, undefined, undefined, undefined, pictures);
+      await again.downloads.resumeAll();
+      const shown = async () => (await again.downloads.list()).items;
+      await vi.waitFor(
+        async () => {
+          for (const item of await shown()) {
+            expect(item.status.kind).toBe("complete");
+            expect(item.posterUrl !== null).toBe(item.title.kind === "episode");
+          }
+        },
+        { timeout: LONG },
+      );
+      // The episode's file is looked up in its series' details.
+      expect(provider.detailRequests() - before).toBe(1);
+    });
+
+    it.each([
+      ["keeps the poster TMDB gave, and asks for no picture it may have another of", true],
+      ["asks for no poster while TMDB's isn't at hand", false],
+    ])("%s", async (_, atHand) => {
+      const tmdb = await startFakeTmdb();
+      onTestFinished(() => tmdb.close());
+      const host = pictureHost();
+      const provider = await fakeProvider({ maxConnections: 1, slotReleaseMs: 50 });
+      const dataDir = await tempDir();
+      const started = await app(dataDir, undefined, tmdb, undefined, host.fetch);
+      const { id: subscriptionId } = await started.subscriptions.add(demoLogin(provider));
+      await started.onDemand.refresh(subscriptionId);
+      await played(started, subscriptionId);
+      const show = await started.downloads.add(episode(provider, subscriptionId).ref);
+      const [first] = await host.requests(1);
+
+      const film = await started.downloads.add({
+        kind: "movie",
+        subscriptionId,
+        id: String(provider.titles.movies[0]!.id),
+      });
+
+      await started.downloads.pauseAll();
+      await started.quit();
+
+      if (!atHand) {
+        const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+        db.exec("delete from title_detail_cache");
+        db.close();
+      }
+
+      // TMDB answers nothing now: neither the transfer nor quitting may wait for it.
+      tmdb.failSeasons("hold");
+      tmdb.holdAbout(true);
+      const seasons = tmdb.seasonRequests().length;
+      const next = pictureHost();
+      const again = await app(dataDir, undefined, tmdb, undefined, next.fetch);
+      await again.downloads.resumeAll();
+      await next.answerUntil(async () => {
+        const items = await Promise.all([show.id, film.id].map(again.find));
+
+        return (
+          items.every((item) => item?.status.kind === "complete") &&
+          (!atHand || items[0]?.posterUrl !== null)
+        );
+      });
+      await again.quit();
+      expect(first!.url).toMatch(/^https:\/\/image\.tmdb\.org\//);
+      expect(next.asked()).toEqual(atHand ? [first!.url] : []);
+      expect(tmdb.seasonRequests()).toHaveLength(seasons);
+    });
+
+    it("keeps the pictures of the series its file was found in, though the lists change next", async () => {
+      const started = await season(1, true);
+      const { host, poster, stills, ids, shown, play } = started;
+      const [id] = ids;
+
+      for (const url of [poster, stills[0]!]) (await host.request(url)).refuse();
+
+      const found = Promise.withResolvers<void>();
+      const refreshed = Promise.withResolvers<void>();
+
+      // Its file is found by the time its folder is made.
+      const making = vi.spyOn(files, "mkdir").mockImplementation(async (...args) => {
+        if (basename(String(args[0])) === id) {
+          found.resolve();
+          await refreshed.promise;
+        }
+
+        return actualFiles.mkdir(...args);
+      });
+
+      onTestFinished(() => {
+        refreshed.resolve();
+        making.mockRestore();
+      });
+      const details = started.provider.detailRequests();
+      play();
+      await found.promise;
+      started.provider.serveTitles((all) => ({
+        ...all,
+        series: all.series.map((series) => ({
+          ...series,
+          seasons: series.seasons.map((files) =>
+            files.map((file) => ({
+              ...file,
+              info: { ...file.info, movie_image: "https://image.example/other.jpg" },
+            })),
+          ),
+        })),
+      }));
+      await started.onDemand.refresh(started.subscriptionId);
+      refreshed.resolve();
+      await host.answerUntil(async () => (await shown()).every((each) => each?.[0] && each[1]));
+      const wide = await started.downloads.artwork(id!, "wide");
+      expect(await readFile(wide!.path, "utf8")).toBe(`picture of ${stills[0]}`);
+      expect(started.provider.detailRequests()).toBe(details);
+    });
+
+    it.each([
+      ["as it was queued", true],
+      ["as its transfer started", false],
+    ])(
+      "writes no picture asked for %s once another drive is in its folder's place",
+      async (_, queued) => {
+        const host = pictureHost();
+        const started = await connected({ longSeries: true }, undefined, undefined, host.fetch);
+        const { provider, subscriptionId, downloads, find } = started;
+        const base = await tempDir();
+        const drive = join(base, "drive");
+        await mkdir(drive);
+        await downloads.setFolder(drive);
+        const play = await played(started, subscriptionId);
+        const { poster, episodes } = longSeason(provider, subscriptionId, 1);
+        const { still, ref } = episodes[0]!;
+        const { id } = await downloads.add(ref);
+
+        if (!queued) {
+          for (const url of [poster, still]) (await host.request(url)).refuse();
+          play();
+          await vi.waitFor(async () => expect((await find(id))?.status.kind).toBe("complete"), {
+            timeout: LONG,
+          });
+        }
+
+        const asked = await host.request(poster);
+        await files.rename(drive, join(base, "away"));
+        await mkdir(drive);
+        await writeFile(join(drive, ".mrstreamer-storage"), randomUUID());
+        asked.end();
+        // Asked for once the poster is done with.
+        (await host.request(still)).end();
+        await started.quit();
+        expect(await readdir(drive, { recursive: true })).toEqual([".mrstreamer-storage"]);
+        const again = await app(started.dataDir);
+        expect(await again.downloads.artwork(id, "poster")).toBeNull();
+        expect(await again.downloads.artwork(id, "wide")).toBeNull();
+      },
+    );
+
+    it("keeps each picture once when its transfer starts while it is still on its way", async () => {
+      const { host, poster, stills, ids, shown, find, play } = await season(1, true);
+      await host.request(poster);
+      const saving = vi.spyOn(files, "writeFile");
+      onTestFinished(() => void saving.mockRestore());
+      play();
+      await vi.waitFor(async () => expect((await find(ids[0]!))?.status.kind).toBe("complete"), {
+        timeout: LONG,
+      });
+      await host.answerUntil(async () => (await shown()).every((each) => each?.[0] && each[1]));
+
+      const saved = saving.mock.calls.map(([path]) => basename(String(path)));
+      expect(saved.filter((name) => /^(poster|wide)$/.test(name))).toEqual(["poster", "wide"]);
+      expect(host.asked()).toEqual([poster, stills[0]]);
     });
 
     it("puts a picture that comes during a move into the copy's new folder", async () => {
