@@ -2852,6 +2852,19 @@ export function openWatch() {
 }
 
 /**
+ * Holds what plays or loads while Watch is away: what plays pauses now, what loads as it starts.
+ * A hold or Pause the viewer already asked for stays theirs.
+ */
+function holdAway(phase: Phase) {
+  if (phase.kind !== "playing" && phase.kind !== "loading") return;
+  held ??= { by: "away", acknowledged: false };
+
+  if (!pauseOnStart) pauseOnStart = "away";
+
+  if (phase.kind === "playing") player().pause();
+}
+
+/**
  * Back to the tabs at once, saving where a title got to. Picture in Picture or AirPlay already
  * showing it plays on there, muted or not as it was. Otherwise nothing plays unseen: what plays
  * pauses; what still loads pauses as it starts; what was paused or failed stays so. It goes
@@ -2865,19 +2878,10 @@ export function closeWatch(): Promise<Saved> {
   const away = !pip && !external && tv.kind !== "on";
 
   if (away) {
-    if (phase.kind === "playing" || phase.kind === "loading") {
-      held ??= { by: "away", acknowledged: false };
-    }
-
     resumeOnReturn = false;
-
-    if ((phase.kind === "playing" || phase.kind === "loading") && !pauseOnStart) {
-      pauseOnStart = "away";
-    }
-
+    // Set before the pause, so a mute chosen as it pauses still ends it.
     soundOnPlay = !muted;
-
-    if (phase.kind === "playing") player().pause();
+    holdAway(phase);
   }
 
   const silent = away || muted;
@@ -2900,20 +2904,12 @@ export function setAside() {
 
   if (phase.kind === "idle" || external || tv.kind === "on") return void closeWatch();
 
-  if (phase.kind === "playing" || phase.kind === "loading") {
-    held ??= { by: "away", acknowledged: false };
-  }
-
   resumeOnReturn =
     (phase.kind === "playing" || phase.kind === "loading") &&
     pauseOnStart !== "viewer" &&
     pauseOnStart !== "viewer-applied";
 
-  if ((phase.kind === "playing" || phase.kind === "loading") && !pauseOnStart) {
-    pauseOnStart = "away";
-  }
-
-  if (phase.kind === "playing") player().pause();
+  holdAway(phase);
   // Paused, it makes no sound; played again from the accessory, it plays as Watch would.
   player().muted = false;
   state.set((s) => ({ ...s, watch: false, aside: true, muted: false }));
