@@ -8,6 +8,7 @@
   },
   "include": [
     "accounts",
+    "cast",
     "language",
     "consent",
     "guide",

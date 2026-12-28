@@ -1,7 +1,8 @@
 # Play on TV source contract
 
 Android owns its open sender in `apps/android/src/cast/` and its platform networking in
-`apps/android/modules/cast/`. It uses Android NSD and a dedicated CASTV2 TLS socket, with no
+`apps/android/modules/cast/`. The protocol, the session with a TV and the playlist rewriting are
+`packages/mobile/cast/`, shared with iOS. It uses Android NSD and a dedicated CASTV2 TLS socket, with no
 Google sender SDK or new dependency. Cast native sources compile with the existing player
 module and are registered beside Player so they share its one admission and reader hold.
 

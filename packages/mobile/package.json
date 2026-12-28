@@ -6,6 +6,7 @@
   "license": "GPL-3.0-only",
   "exports": {
     "./accounts/*": "./accounts/*.ts",
+    "./cast/*": "./cast/*.ts",
     "./consent/*": "./consent/*.ts",
     "./guide/*": "./guide/*.ts",
     "./library/*": "./library/*.ts",
