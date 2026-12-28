@@ -797,6 +797,94 @@ describe("details saved on the phone", () => {
       }
     }
   });
+
+  it("checks saved title records on read and replaces an earlier copy holding a Base64 login", async () => {
+    const b64 = Buffer.from(`http://panel.example/${ONE.password}/still.jpg`).toString("base64");
+    const app = await launch();
+    await added(app);
+    const movie = await first(app, "movie");
+    await opened(app, movie);
+    const [savedPath] = providerRecords();
+
+    if (!savedPath) throw new Error("Nothing saved");
+    const older = JSON.parse(textOf(savedPath));
+    older.value.plot = `Old plot with ${b64}`;
+    older.value.posterUrl = `${panel.url}/poster.jpg?d=${b64}`;
+    writeFileSync(join(folder, savedPath), JSON.stringify(older));
+
+    const again = await launch();
+    const movieAgain = await first(again, "movie");
+    const from = memory.requests.length;
+    const shown: string[] = [];
+
+    const result = await again.detailsOf(movieAgain, (each) => {
+      if (each.plot) shown.push(each.plot);
+    });
+
+    expect(detailsAskedSince(from)).toBeGreaterThan(0);
+    expect(shown.every((plot) => !plot.includes(b64))).toBe(true);
+    expect(result.plot ?? "").not.toContain(b64);
+    await until(
+      () =>
+        providerRecords().some((path) => path === savedPath) && !textOf(savedPath).includes(b64),
+      "replaced title record on disk",
+    );
+  });
+
+  it("refuses to save or read a title record whose provider id holds a login secret", async () => {
+    const app = await launch();
+    const id = await added(app);
+    const cache = await import("../src/details-cache.ts");
+    const { currentSource } = await import("../src/sources.ts");
+    const source = currentSource(id);
+
+    if (!source) throw new Error("No signed-in source");
+    const leakyId = `x-${ONE.password}-1`;
+
+    const sample = {
+      at: Date.now(),
+      listedAt: null,
+      value: {
+        originalName: null,
+        plot: "Clean plot.",
+        genres: [],
+        cast: [],
+        directors: [],
+        releaseDate: null,
+        duration: null,
+        posterUrl: null,
+        backdropUrl: null,
+        seasons: [],
+        episodes: [],
+        container: "mp4",
+      },
+    };
+
+    await cache.writeTitle(id, "movie", leakyId, sample, source, () => true);
+    expect(providerRecords()).toEqual([]);
+
+    // An older copy on disk whose id holds the secret is rejected and deleted on read.
+    const { encoded } = await import("../src/cache-file.ts");
+    const subFolder = join(folder, "providers", encoded(id));
+    mkdirSync(subFolder, { recursive: true });
+    const legacyPath = join(subFolder, `movie.${encoded(leakyId)}.json`);
+
+    writeFileSync(
+      legacyPath,
+      JSON.stringify({
+        version: 1,
+        subscriptionId: id,
+        kind: "movie",
+        id: leakyId,
+        at: sample.at,
+        listedAt: null,
+        value: sample.value,
+      }),
+    );
+
+    expect(await cache.readTitle(id, "movie", leakyId, source, () => true)).toBeNull();
+    expect(existsSync(legacyPath)).toBe(false);
+  });
 });
 
 describe("details while they are asked again", () => {
@@ -1214,8 +1302,14 @@ describe("the records", () => {
       await until(() => records().some((path) => path.startsWith("tmdb/season.")), "the season");
 
       const cache = await import("../src/details-cache.ts");
+      const { currentSource } = await import("../src/sources.ts");
+      const source = currentSource(id);
+
+      if (!source) throw new Error("No signed-in source");
       vi.setSystemTime(start + age);
-      expect((await cache.readTitle(id, "series", series.id, () => true)) !== null).toBe(valid);
+      expect((await cache.readTitle(id, "series", series.id, source, () => true)) !== null).toBe(
+        valid,
+      );
       expect((await cache.readAbout("series", series.tmdbId!, "en")) !== null).toBe(valid);
       expect(
         (await cache.readSeason(series.tmdbId!, details.seasons[0]!.number, "en")) !== null,

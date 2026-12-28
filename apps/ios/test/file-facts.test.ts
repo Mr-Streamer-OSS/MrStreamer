@@ -13,6 +13,7 @@ import type { FilterFiles } from "@mrstreamer/core/ondemand/filters";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { secretsOf } from "@mrstreamer/mobile/accounts/login-in-text";
 import { browseCollection } from "../src/title-browse.ts";
 import { nativePlayer } from "./native-player.ts";
 
@@ -116,7 +117,7 @@ const { startFakeProvider } = (await import(FAKE_PROVIDER)) as {
 };
 
 const ONE = { username: "canaryuser", password: "canary+Pw@1" };
-const LOGIN = [ONE.username, ONE.password];
+const LOGIN = { secrets: secretsOf({ kind: "xtream", ...ONE }) };
 let panel: FakeProvider;
 
 beforeAll(async () => {
@@ -266,7 +267,7 @@ async function found(
 }
 
 const savedIds = async (app: App, id: string) =>
-  ((await app.readFiles(id, { login: LOGIN }, () => true)) ?? []).map((file) => file.id).toSorted();
+  ((await app.readFiles(id, LOGIN, () => true)) ?? []).map((file) => file.id).toSorted();
 
 const versionTags = (app: App, kind: TitleKind, version: string) => {
   const index = indexOf(app);
@@ -748,7 +749,7 @@ describe("tracks found in a movie's file", () => {
       held.release();
       await change;
       // In the subscription's turn on the disk: after anything the late file asked to write.
-      expect(await app.readFiles(id, { login: LOGIN }, () => true)).toBeNull();
+      expect(await app.readFiles(id, LOGIN, () => true)).toBeNull();
       expect(savedPath()).toBeUndefined();
 
       if (how === "replaced") {
@@ -761,7 +762,7 @@ describe("tracks found in a movie's file", () => {
           ).toBeUndefined();
         }
 
-        expect(await app.readFiles(id, { login: LOGIN }, () => true)).toBeNull();
+        expect(await app.readFiles(id, LOGIN, () => true)).toBeNull();
         expect(savedPath()).toBeUndefined();
       }
     },
@@ -844,10 +845,87 @@ describe("tracks found in a movie's file", () => {
       join(folder, path),
       JSON.stringify({ version: 1, subscriptionId: id, at: now, files }),
     );
-    const read = (await app.readFiles(id, { login: LOGIN }, () => true)) ?? [];
+    const read = (await app.readFiles(id, LOGIN, () => true)) ?? [];
     expect(read.map((file) => file.id).toSorted()).toEqual(
       Array.from({ length: 2048 }, (_, place) => String(place + 2)).toSorted(),
     );
+  });
+
+  it("replaces or deletes an earlier files.json on read when entries hold a Base64 login", async () => {
+    panel.serveTitles(twoVersions);
+    const app = await launch();
+    const id = await added(app);
+    await found(app, movieRef(id, "91000"), { audio: ["nl"], subtitles: [] });
+    await expect.poll(() => savedIds(app, id)).toEqual(["91000"]);
+    const path = savedPath();
+
+    if (!path) throw new Error("Nothing saved");
+    const file = join(folder, path);
+    const b64 = Buffer.from(`x:${ONE.password}:y`).toString("base64");
+    const now = Date.now();
+
+    const safe = {
+      kind: "movie",
+      id: "91000",
+      name: "Same Film 2024 (NL)",
+      container: "mp4",
+      audio: ["nl"],
+      subtitles: [],
+      at: now,
+    };
+
+    const leaky = { ...safe, id: "91001", name: `Film ${b64}` };
+
+    // Mix of safe and unsafe: unsafe row is removed and files.json rewritten immediately on read.
+    writeFileSync(
+      file,
+      JSON.stringify({ version: 1, subscriptionId: id, at: now, files: [safe, leaky] }),
+    );
+    const partial = await app.readFiles(id, LOGIN, () => true);
+    expect(partial?.map((each) => each.id)).toEqual(["91000"]);
+    expect(readFileSync(file, "utf8")).not.toContain(b64);
+
+    // Only unsafe rows: files.json is deleted immediately on read.
+    writeFileSync(
+      file,
+      JSON.stringify({ version: 1, subscriptionId: id, at: now, files: [leaky] }),
+    );
+    const empty = await app.readFiles(id, LOGIN, () => true);
+    expect(empty).toEqual([]);
+    expect(existsSync(file)).toBe(false);
+
+    // Mixed file when rewriting fails: deletes the unsafe file instead of leaving secrets on disk.
+    writeFileSync(
+      file,
+      JSON.stringify({ version: 1, subscriptionId: id, at: now, files: [safe, leaky] }),
+    );
+    native.gate = (operation, target) =>
+      operation === "write" && target.endsWith("files.json.next")
+        ? Promise.reject(new Error("disk full"))
+        : undefined;
+    const afterFailure = await app.readFiles(id, LOGIN, () => true);
+    native.gate = null;
+    expect(afterFailure?.map((each) => each.id)).toEqual(["91000"]);
+    expect(existsSync(file)).toBe(false);
+
+    // Mixed file when store() throws before writing (e.g. folder creation or budget listing fails).
+    writeFileSync(
+      file,
+      JSON.stringify({ version: 1, subscriptionId: id, at: now, files: [safe, leaky] }),
+    );
+    const { Directory } = await import("expo-file-system");
+
+    const failCreate = vi.spyOn(Directory.prototype, "create").mockImplementationOnce(() => {
+      throw new Error("disk error");
+    });
+
+    try {
+      const afterCreateFailure = await app.readFiles(id, LOGIN, () => true);
+      expect(afterCreateFailure?.map((each) => each.id)).toEqual(["91000"]);
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      failCreate.mockRestore();
+    }
   });
 });
 
@@ -1016,7 +1094,7 @@ describe("tracks found under a login whose saved lists are being deleted", () =>
     await until(() => app.members()[0]?.titles.kind === "ready", "the new login's lists");
     expect(tracksOf(app.filterFilesOf("movie"), movie)).toBeUndefined();
     expect(shows()).toBe("0 0");
-    expect(await app.readFiles(id, { login: LOGIN }, () => true)).toBeNull();
+    expect(await app.readFiles(id, LOGIN, () => true)).toBeNull();
   });
 
   it.each(["held", "still being read"] as const)(

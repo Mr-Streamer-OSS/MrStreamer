@@ -120,7 +120,7 @@ const { startFakeProvider } = (await import(FAKE_PROVIDER)) as {
 };
 
 const ONE = { username: "one", password: "one+Pw@1" };
-const TWO = { username: "two", password: "two+Pw@2" };
+const TWO = { username: "acct-two", password: "two+Pw@2" };
 let one: FakeProvider;
 let two: FakeProvider;
 
@@ -360,7 +360,7 @@ describe("a launch with lists saved", () => {
       unreadable: () => writeFileSync(pathOf(titles), "{not json"),
       partial: () => writeFileSync(pathOf(titles), whole.slice(0, whole.length / 2)),
       "another version": () =>
-        writeFileSync(pathOf(titles), JSON.stringify({ ...envelope, version: 2 })),
+        writeFileSync(pathOf(titles), JSON.stringify({ ...envelope, version: 3 })),
       "another subscription": () =>
         writeFileSync(
           pathOf(titles),
@@ -634,10 +634,11 @@ describe("saving lists", () => {
       `https://img.example/logo.png?${new URLSearchParams({ token: `prefix${password}suffix` })}`,
       `https://proxy.example/image?${new URLSearchParams({ url: `http://panel.example/live/three/${password}/7.png` })}`,
       `https://img.example/logo.png?${new URLSearchParams({ [`k${password}`]: "1" })}`,
+      // A four-byte or longer username counts anywhere, inside longer words too.
+      "https://img.example/threefold/logo.png?ref=three-ish",
     ];
 
-    // The username within a longer part is no login.
-    const safe = "https://img.example/threefold/logo.png?ref=three-ish";
+    const safe = "https://img.example/public/logo.png?ref=ordinary";
     const art = [...unsafe, safe];
     memory.channels = (rows) =>
       rows.map((row, at) => (at < art.length ? { ...row, stream_icon: art[at] } : row));
@@ -663,7 +664,7 @@ describe("saving lists", () => {
   });
 
   it("writes as none artwork whose address within an address holds the password encoded again", async () => {
-    const login = { username: "five", password: "canary space" };
+    const login = { username: "bob", password: "canary space" };
     const { password } = login;
 
     /** An image proxy's address for `inner`, encoded as its query value. */
@@ -681,7 +682,7 @@ describe("saving lists", () => {
       return address.href;
     };
 
-    const encodedPath = `https://panel.example/art/five/${encodeURIComponent(password)}/7.png`;
+    const encodedPath = `https://panel.example/art/bob/${encodeURIComponent(password)}/7.png`;
 
     const unsafe = [
       proxied(encodedPath),
@@ -692,9 +693,10 @@ describe("saving lists", () => {
       "https://img.example/logo.png?x=%E0%A4%A",
     ];
 
+    // A short username (< 4 bytes) counts only as a standalone word, not inside a longer word.
     const safe = [
       proxied("https://img.example/art/7.png?size=w500"),
-      proxied(asked("https://panel.example/logo.png", "ref", "fivefold")),
+      proxied(asked("https://panel.example/logo.png", "ref", "bobby")),
     ];
 
     const art = [...unsafe, ...safe];
@@ -720,6 +722,203 @@ describe("saving lists", () => {
     ]) {
       expect(text).not.toContain(spelling);
     }
+  });
+
+  it("writes as none artwork carrying the login in Base64, uppercase, or substring username, and skips lists with those in text", async () => {
+    const login = { username: "viewer-7f3k", password: "s3cret-Pass" };
+    const b64 = Buffer.from(`http://panel.example/live/${login.password}/1.ts`).toString("base64");
+
+    const b64url = Buffer.from(`x:${login.username}/logo.png`).toString("base64url");
+
+    const unsafeArt = [
+      `https://img.example/logo.png?d=${b64}`,
+      `https://img.example/${b64url}/logo.png`,
+      `https://img.example/${login.password.toUpperCase()}/logo.png`,
+      `https://img.example/VIP_${login.username}/logo.png`,
+    ];
+
+    const safeArt = "https://img.example/public/channel-1.png";
+    const art = [...unsafeArt, safeArt];
+    memory.channels = (rows) =>
+      rows.map((row, at) => (at < art.length ? { ...row, stream_icon: art[at] } : row));
+    const panel = await panelFor(login);
+    const app = await launch();
+    const id = await added(app, panel, login);
+    const kept = contents(`${id}.live.json`).catalogue.channels as { logoUrl: string | null }[];
+    expect(kept.slice(0, art.length).map((each) => each.logoUrl)).toEqual([
+      ...unsafeArt.map(() => null),
+      safeArt,
+    ]);
+    const savedText = readFileSync(pathOf(`${id}.live.json`), "utf8");
+    expect(savedText).not.toContain(b64);
+    expect(savedText).not.toContain(b64url);
+    expect(savedText).not.toContain(login.password.toUpperCase());
+    expect(savedText).not.toContain(login.username);
+
+    // Channel text carrying Base64 password, uppercase password, username, or userinfo stays unsaved.
+    for (const badName of [
+      `VIP ${b64}`,
+      `VIP ${login.password.toUpperCase()}`,
+      `VIP ${login.username}`,
+      "http://other:pass@tv.example/1.ts",
+    ]) {
+      rmSync(pathOf(`${id}.live.json`), { force: true });
+      memory.channels = (rows) =>
+        rows.map((row, at) => (at === 0 ? { ...row, name: badName } : row));
+      const again = await launch();
+      await until(() => member(again, id).live.kind === "ready", `live ready for ${badName}`);
+      await settle(150);
+      expect(existsSync(pathOf(`${id}.live.json`)), badName).toBe(false);
+    }
+  });
+
+  it("checks earlier saved lists on launch and replaces copies that don't pass", async () => {
+    const login = { username: "viewer-7f3k", password: "s3cret-Pass" };
+    const b64 = Buffer.from(`http://panel.example/${login.password}/1.ts`).toString("base64");
+    const panel = await panelFor(login);
+    const id = await added(await launch(), panel, login);
+    const liveFile = pathOf(`${id}.live.json`);
+    const titlesFile = pathOf(`${id}.titles.json`);
+
+    // Simulate a version 1 live list saved earlier whose logoUrl fails the shared check.
+    const liveEnvelope = JSON.parse(readFileSync(liveFile, "utf8"));
+    liveEnvelope.version = 1;
+    liveEnvelope.catalogue.channels[0].logoUrl = `https://img.example/logo.png?d=${b64}`;
+    writeFileSync(liveFile, JSON.stringify(liveEnvelope));
+
+    // And a version 1 titles list that passes the shared check: trusted after checking and upgraded to version 2.
+    const cleanTitles = JSON.parse(readFileSync(titlesFile, "utf8"));
+    cleanTitles.version = 1;
+    writeFileSync(titlesFile, JSON.stringify(cleanTitles));
+
+    const from = memory.requests.length;
+    const app = await launch();
+    await until(() => member(app, id).live.kind === "ready", "live replaced from provider");
+    await until(() => member(app, id).titles.kind === "ready", "titles from cache");
+    expect(member(app, id).live).toMatchObject({ from: "provider" });
+    expect(member(app, id).titles).toMatchObject({ from: "cache" });
+    expect(listsAskedSince(from)).toContain("get_live_streams");
+    expect(listsAskedSince(from)).not.toContain("get_vod_streams");
+    await until(
+      () => existsSync(liveFile) && !readFileSync(liveFile, "utf8").includes(b64),
+      "replaced live file on disk",
+    );
+    expect(JSON.parse(readFileSync(liveFile, "utf8")).version).toBe(2);
+    await until(
+      () => JSON.parse(readFileSync(titlesFile, "utf8")).version === 2,
+      "titles upgraded to version 2",
+    );
+
+    // Same for a version 1 titles list whose movie name carries the login in Base64.
+    const titlesEnvelope = JSON.parse(readFileSync(titlesFile, "utf8"));
+    titlesEnvelope.version = 1;
+    titlesEnvelope.catalogue.movies[0].name = `Film ${b64}`;
+    writeFileSync(titlesFile, JSON.stringify(titlesEnvelope));
+
+    const later = memory.requests.length;
+    const again = await launch();
+    await until(() => member(again, id).titles.kind === "ready", "titles replaced from provider");
+    expect(member(again, id).titles).toMatchObject({ from: "provider" });
+    expect(member(again, id).live).toMatchObject({ from: "cache" });
+    expect(listsAskedSince(later)).toContain("get_vod_streams");
+    await until(
+      () => existsSync(titlesFile) && !readFileSync(titlesFile, "utf8").includes(b64),
+      "replaced titles file on disk",
+    );
+  });
+
+  it("does not block launch on a v1 upgrade, nor resurrect an evicted v1 file or return after stands fails", async () => {
+    const login = { username: "viewer-7f3k", password: "s3cret-Pass" };
+    const panel = await panelFor(login);
+    const id = await added(await launch(), panel, login);
+    const liveFile = pathOf(`${id}.live.json`);
+    const v1 = JSON.parse(readFileSync(liveFile, "utf8"));
+    v1.version = 1;
+    writeFileSync(liveFile, JSON.stringify(v1));
+
+    // Hold the upgrade write: readList returns the verified list without waiting for the write.
+    let releaseUpgrade: (() => void) | undefined;
+    native.gate = (operation, path) =>
+      operation === "write" && path.endsWith(`${id}.live.json.next`)
+        ? new Promise<void>((go) => {
+            releaseUpgrade = go;
+          })
+        : undefined;
+
+    const app = await launch();
+    await until(() => member(app, id).live.kind === "ready", "live shown before upgrade finishes");
+    expect(member(app, id).live).toMatchObject({ from: "cache" });
+    await until(() => releaseUpgrade !== undefined, "upgrade write started");
+    // Simulate a concurrent eviction removing the file while the upgrade write is in flight.
+    rmSync(liveFile, { force: true });
+    native.gate = null;
+    releaseUpgrade?.();
+    await settle(150);
+    expect(existsSync(liveFile)).toBe(false);
+
+    // A newer writeList queued during a legacy readList is never overwritten by the upgrade.
+    const cache = await import("../src/catalogue-cache.ts");
+    const { currentSource } = await import("../src/sources.ts");
+    const source = currentSource(id);
+
+    if (!source) throw new Error("No signed-in source");
+    const oldFetchedAt = v1.fetchedAt as number;
+    writeFileSync(liveFile, JSON.stringify(v1));
+    const newerFetchedAt = oldFetchedAt + 60_000;
+    const reading = cache.readList(id, "live", source, null, () => true);
+
+    const writing = cache.writeList(
+      id,
+      { kind: "live", catalogue: v1.catalogue, fetchedAt: newerFetchedAt },
+      source,
+      null,
+      () => true,
+    );
+
+    await Promise.all([reading, writing]);
+    await settle(150);
+    expect(JSON.parse(readFileSync(liveFile, "utf8"))).toMatchObject({
+      version: 2,
+      fetchedAt: newerFetchedAt,
+    });
+
+    // If a newer writeList queues during the upgrade's move and later fails, the verified v2 copy stays.
+    writeFileSync(liveFile, JSON.stringify(v1));
+    let releaseMove: (() => void) | undefined;
+    let queuedFailingWrite: Promise<void> | undefined;
+
+    native.gate = (operation, path) => {
+      if (operation === "move" && path.endsWith(".live.json.next")) {
+        return new Promise<void>((resolve) => {
+          releaseMove = resolve;
+        });
+      }
+
+      if (operation === "write" && path.endsWith(".live.json.next") && queuedFailingWrite) {
+        return Promise.reject(new Error("disk full"));
+      }
+
+      return undefined;
+    };
+
+    const readAgain = await cache.readList(id, "live", source, null, () => true);
+    expect(readAgain).not.toBeNull();
+    await until(() => releaseMove !== undefined, "upgrade move started");
+    queuedFailingWrite = cache.writeList(
+      id,
+      { kind: "live", catalogue: v1.catalogue, fetchedAt: newerFetchedAt + 60_000 },
+      source,
+      null,
+      () => true,
+    );
+    releaseMove?.();
+    await queuedFailingWrite;
+    native.gate = null;
+    await settle(150);
+    expect(JSON.parse(readFileSync(liveFile, "utf8"))).toMatchObject({
+      version: 2,
+      fetchedAt: oldFetchedAt,
+    });
   });
 
   for (const [what, password] of [

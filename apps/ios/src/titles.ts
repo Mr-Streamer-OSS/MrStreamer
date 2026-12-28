@@ -1118,7 +1118,7 @@ async function detailsUnder(
   const stands = () => savable(id, source);
 
   if (title.tmdbId) await readKey();
-  const saved = await readTitle(id, title.kind, title.id, stands);
+  const saved = await readTitle(id, title.kind, title.id, source, stands);
 
   // Provider records belong to the source, not the presentation language. A retired
   // attempt must return before it can launch work or rejoin the current metadata map.

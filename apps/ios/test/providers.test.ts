@@ -140,7 +140,7 @@ beforeAll(async () => {
   [one, two] = await Promise.all([
     startFakeProvider({ username: "one", password: "one+Pw@1", channels: 40, titles: 20 }),
     startFakeProvider({
-      username: "two",
+      username: "acct-two",
       password: "two+Pw@2",
       channels: 40,
       titles: 20,
@@ -390,7 +390,7 @@ describe("the first launch since private beta 2", () => {
 });
 
 const ONE = { username: "one", password: "one+Pw@1" };
-const TWO = { username: "two", password: "two+Pw@2" };
+const TWO = { username: "acct-two", password: "two+Pw@2" };
 
 /** A launch with the first panel saved, then the second added; both lists loaded. */
 async function twoProviders() {
@@ -412,7 +412,7 @@ describe("adding a subscription", () => {
   it("checks the login before saving anything, and saves nothing when the provider refuses", async () => {
     const app = await launch();
     await expect(
-      app.add({ server: two.url, username: "two", password: "wrong" }),
+      app.add({ server: two.url, username: "acct-two", password: "wrong" }),
     ).rejects.toThrow();
     expect(memory.files.has(doc("subscriptions.json"))).toBe(true);
     expect(registry().subscriptions).toEqual([]);
@@ -650,7 +650,7 @@ describe("everything together", () => {
     watchChannel(app, b, first.id);
     await until(() => memory.played.length === 1, "the stream");
     expect(memory.played[0]).toContain(two.url);
-    expect(memory.played[0]).toContain(`/live/two/`);
+    expect(memory.played[0]).toContain(`/live/${TWO.username}/`);
     expect(playingNow(app)).toMatchObject({ id: `${b}:${first.id}`, subscriptionId: b });
   });
 
@@ -762,7 +762,7 @@ describe("everything together", () => {
       app.titleFile({ kind: "movie", subscriptionId, id }, new AbortController().signal);
 
     expect((await fileOf(a)).url).toMatch(new RegExp(`/movie/one/.+/${id}\\.mkv$`));
-    expect((await fileOf(b)).url).toMatch(new RegExp(`/movie/two/.+/${id}\\.mp4$`));
+    expect((await fileOf(b)).url).toMatch(new RegExp(`/movie/${TWO.username}/.+/${id}\\.mp4$`));
   });
 
   it("tells Movies and Series why no list loaded, and loads them on Try again", async () => {

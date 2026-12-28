@@ -437,8 +437,10 @@ Each responsibility has one owner, a plain module with a store the screens read:
   again, and stay when that fails. Reload, Try again and an add always ask. `account.ts` decides all
   of that; this module only keeps the files, one operation at a time per list. A copy holds the
   fields the app reads, with artwork addresses that could carry the login as none, and isn't written
-  when other text holds the password or a playlist link's uncertain value. Every row is checked on
-  reading. A list may take 64 MiB and 250,000 rows, every list together 256 MiB, the oldest movie
+  when other text holds a login secret (`login-safety.ts`, backed by
+  `packages/mobile/accounts/login-in-text.ts`). Every row is checked on reading; version 1 copies
+  saved by earlier versions also run the shared login check before use, upgrading to version 2 when
+  they pass or being discarded and replaced when they fail. A list may take 64 MiB and 250,000 rows, every list together 256 MiB, the oldest movie
   and series lists going first. A new password or a removal deletes a subscription's copies first,
   and no write of the earlier login is saved after that.
 - `src/startup.ts`: whether the app is still opening. A launch opens once every saved list has
@@ -486,8 +488,10 @@ Each responsibility has one owner, a plain module with a store the screens read:
   of a title sit under its subscription; TMDB's about of a title and of a season are shared, as its
   list metadata is. `titles.ts` decides when one shows; this module keeps the files, one operation
   at a time per subscription. A record holds the fields the app reads, artwork addresses that could
-  carry the login as none, and isn't written when other text holds the password or a playlist link's
-  uncertain value. A record may take 8 MiB, every record together 64 MiB and 2,048 records, counted
+  carry the login as none, and isn't written when other text holds a login secret (`login-safety.ts`,
+  backed by `packages/mobile/accounts/login-in-text.ts`). Saved provider title records and file facts
+  are checked again on reading, and copies that fail are discarded or rewritten without the failing
+  rows. A record may take 8 MiB, every record together 64 MiB and 2,048 records, counted
   in the UTF-8 bytes written with what writes under way have reserved, and a write left halfway that
   the disk won't delete counts too; the least recently written go first, up to 64 for one write,
   which isn't made when they don't make room. One older than 182 days isn't read. A new password or
@@ -504,7 +508,8 @@ Each responsibility has one owner, a plain module with a store the screens read:
   showing, else it shows the fallback. One unseen for 60 days goes, and one fetched over 30 days
   ago is fetched again while it shows. A failed fetch, or a file that won't draw, shows the
   monogram or the title's name, and is tried again after five minutes or a relaunch. Only an
-  address that gives away none of the logins signed in (`login-safety.ts`), while every login
+  address that gives away none of the logins signed in (`login-safety.ts`, backed by
+  `packages/mobile/accounts/login-in-text.ts`), while every login
   this process signed in still is, enters the index, which is checked again against each login
   signed in later. Any other picture is kept only for the session, in a folder the index never
   names and the next launch empties: an address carrying a login goes as soon as that login is
@@ -1246,8 +1251,7 @@ limits. Every guide connection uses a private non-default SQLite VFS. Sorting, j
 scratch files stay under the guide root and share before-growth disk/free-space checks with
 spools and manifest staging. Per-connection mmap, preallocation hints and WAL shared-memory
 writes are disabled. The free-space check reserves allocation rounding and 64 KiB metadata
-headroom for growth; zero-byte revocation metadata, overwrites, renames and deletion do not require that reserve. It cannot reserve space against unrelated filesystem writers. UTF-8 XML only; one bounded external XMLTV DOCTYPE is blanked before parsing, with no DTD resolution. Internal subsets and entity declarations are refused. Programme prose follows the
-saved lists' policy (`login-safety.ts` `holds`): it refuses a password anywhere in saved text,
+headroom for growth; zero-byte revocation metadata, overwrites, renames and deletion do not require that reserve. It cannot reserve space against unrelated filesystem writers. UTF-8 XML only; one bounded external XMLTV DOCTYPE is blanked before parsing, with no DTD resolution. Internal subsets and entity declarations are refused. Programme prose uses the native guide check: it refuses a password anywhere in saved text,
 including ordinary-word collisions, and a playlist link's uncertain query value standing whole,
 as written or decoded, while usernames within prose are allowed. The guide's redirects are checked
 against the same login and uncertain values. No guide artwork,

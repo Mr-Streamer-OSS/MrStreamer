@@ -5,6 +5,7 @@ import { readdirSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync }
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { basename, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { secretsOf, type LoginAuthority } from "@mrstreamer/mobile/accounts/login-in-text";
 import type { Source } from "../src/sources.ts";
 import { native } from "./native-files.ts";
 
@@ -161,13 +162,23 @@ async function launch() {
     /** What each picture shows: its file's address, the fallback's text, or "" while it loads. */
     shown,
     /** Signs a subscription in, or replaces its login, as account.ts does. */
-    signIn(
-      id: string,
-      revision: number,
-      login: readonly [string, string],
-      uncertain: readonly string[] = [],
-    ) {
-      sources.setSource(id, { revision, provider: {} as Source["provider"], login, uncertain });
+    signIn(id: string, revision: number, login: readonly [string, string]) {
+      const authority: LoginAuthority = { kind: "xtream", username: login[0], password: login[1] };
+      sources.setSource(id, {
+        revision,
+        provider: {} as Source["provider"],
+        login,
+        secrets: secretsOf(authority),
+      });
+    },
+    /** Signs a playlist subscription in by its link, as account.ts does. */
+    signInPlaylist(id: string, revision: number, link: string) {
+      sources.setSource(id, {
+        revision,
+        provider: {} as Source["provider"],
+        login: ["", link],
+        secrets: secretsOf({ kind: "m3u", link }),
+      });
     },
     signOut(id: string) {
       sources.dropSource(id);
@@ -517,7 +528,7 @@ describe("pictures whose address carries a login", () => {
 
   it("keep a playlist link's short uncertain value out of the index, however an address spells it", async () => {
     // Punctuation keeps this short canary out of random artwork filenames.
-    app.signIn("a", 1, ["", ""], ["k7!"]);
+    app.signInPlaylist("a", 1, "https://tv.example/list.m3u?sig=k7!");
 
     const carrying = [
       at("/logo/signed.png", "?sig=k7!"),
@@ -535,6 +546,114 @@ describe("pictures whose address carries a login", () => {
     expect(index).not.toMatch(/k7!|k7%21|%6B7(?:!|%21)/);
 
     for (const { path } of stored()) expect(path).not.toContain("k7!");
+  });
+
+  it("keep a playlist path token and a Base64 login out of the index, and drop earlier index rows holding them", async () => {
+    let current = app;
+    const token = "tok-7f3kQ9";
+    const b64Pass = Buffer.from(`http://tv.example/live/${PASS}/1.ts`).toString("base64");
+    const tokenUrl = at(`/${token}/logo.png`);
+    const b64Url = at("/logo/encoded.png", `?d=${b64Pass}`);
+    const publicUrl = at("/logo/public.png");
+
+    // Simulate an older app version having saved those rows in index.json before our stricter check.
+    current.logos([tokenUrl, b64Url, publicUrl]);
+    await settled(() => expect(current.shown().filter(isFile)).toHaveLength(3));
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(readFileSync(join(kept, "index.json"), "utf8")).toContain(token);
+    expect(readFileSync(join(kept, "index.json"), "utf8")).toContain(b64Pass);
+
+    // Relaunch with those logins signed in: old rows fail the check, their files go, index is rewritten.
+    current = await relaunch();
+    current.signIn("a", 1, [USER, PASS]);
+    current.signInPlaylist("b", 1, `https://tv.example/playlist/${token}/channels.m3u`);
+    current.logos([tokenUrl, b64Url, publicUrl]);
+    await settled(() => expect(current.shown().filter(isFile)).toHaveLength(3));
+    expect(current.shown()[0]?.startsWith(`file://${sessionFolder}/`)).toBe(true);
+    expect(current.shown()[1]?.startsWith(`file://${sessionFolder}/`)).toBe(true);
+    expect(current.shown()[2]?.startsWith(`file://${kept}/`)).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_500);
+    const index = readFileSync(join(kept, "index.json"), "utf8");
+    expect(index).toContain("/logo/public.png");
+    expect(index).not.toContain(token);
+    expect(index).not.toContain(b64Pass);
+    expect(pictureFiles(kept)).toHaveLength(1);
+  });
+
+  it("rewrites an older index holding uppercase HTTPS login rows or only invalid rows", async () => {
+    let current = app;
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(join(kept, "old1-abcd"), "old-pic");
+    const upperUrl = `HTTPS://127.0.0.1/logo.png?password=${encodeURIComponent(PASS)}`;
+    const now = Date.now();
+
+    writeFileSync(
+      join(kept, "index.json"),
+      JSON.stringify({ version: 1, entries: [[upperUrl, "old1-abcd", 7, now, now]] }),
+    );
+
+    current = await relaunch();
+    current.signIn("a", 1, [USER, PASS]);
+    current.logos([at("/logo/other.png")]);
+    await settled(() => expect(isFile(current.shown()[0])).toBe(true));
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(readFileSync(join(kept, "index.json"), "utf8")).not.toContain(PASS);
+    expect(exists(`file://${join(kept, "old1-abcd")}`)).toBe(false);
+
+    // An index whose every row fails isRow is still rewritten so old text does not linger.
+    writeFileSync(
+      join(kept, "index.json"),
+      JSON.stringify({ version: 1, entries: [[`ftp://tv.example/${PASS}`, "bad", 7, now, now]] }),
+    );
+    current = await relaunch();
+    current.signIn("a", 1, [USER, PASS]);
+    current.logos([null]);
+    current.logos([at("/logo/other.png")]);
+    await settled(() => expect(isFile(current.shown()[0])).toBe(true));
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(readFileSync(join(kept, "index.json"), "utf8")).not.toContain(PASS);
+
+    // When rewriting an unsafe index fails, the stale index is deleted rather than left with secrets.
+    writeFileSync(
+      join(kept, "index.json"),
+      JSON.stringify({ version: 1, entries: [[upperUrl, "old1-abcd", 7, now, now]] }),
+    );
+    native.gate = (operation, target) =>
+      operation === "write" && target.endsWith("index.json.next")
+        ? Promise.reject(new Error("disk full"))
+        : undefined;
+    current = await relaunch();
+    current.signIn("a", 1, [USER, PASS]);
+    current.logos([at("/logo/other.png")]);
+    await settled(() => expect(isFile(current.shown()[0])).toBe(true));
+    await vi.advanceTimersByTimeAsync(5_500);
+    native.gate = null;
+    expect(exists(`file://${join(kept, "index.json")}`)).toBe(false);
+
+    // Once a verified index has been written, a later ordinary write failure keeps that verified index.
+    const previousFile = current.shown()[0];
+    current.logos([at("/logo/clean-1.png")]);
+    await settled(() => {
+      expect(isFile(current.shown()[0])).toBe(true);
+      expect(current.shown()[0]).not.toBe(previousFile);
+    });
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(exists(`file://${join(kept, "index.json")}`)).toBe(true);
+    const verifiedBefore = readFileSync(join(kept, "index.json"), "utf8");
+    const cleanOneFile = current.shown()[0];
+    native.gate = (operation, target) =>
+      operation === "write" && target.endsWith("index.json.next")
+        ? Promise.reject(new Error("disk full"))
+        : undefined;
+    current.logos([at("/logo/clean-2.png")]);
+    await settled(() => {
+      expect(isFile(current.shown()[0])).toBe(true);
+      expect(current.shown()[0]).not.toBe(cleanOneFile);
+    });
+    await vi.advanceTimersByTimeAsync(5_500);
+    native.gate = null;
+    expect(exists(`file://${join(kept, "index.json")}`)).toBe(true);
+    expect(readFileSync(join(kept, "index.json"), "utf8")).toBe(verifiedBefore);
   });
 
   it("go as soon as their login is replaced, and aren't asked for again", async () => {

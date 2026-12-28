@@ -66,6 +66,7 @@ function signIn() {
   const source = {
     revision: ++revision,
     login: [],
+    secrets: { anywhere: [], words: [] },
     provider: { ...demo.demoProvider(), liveStream },
   };
 

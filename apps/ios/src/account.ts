@@ -22,6 +22,7 @@ import type {
   Provider,
 } from "@mrstreamer/core/provider";
 import { sha256Hex } from "@mrstreamer/core/sha256";
+import { NO_SECRETS, secretsOf } from "@mrstreamer/mobile/accounts/login-in-text";
 import { parseLogin, xtreamProvider, type ParsedLogin } from "@mrstreamer/core/xtream";
 import Constants from "expo-constants";
 import { dropLists, pruneLists, readList, writeList, type Saved } from "./catalogue-cache.ts";
@@ -623,7 +624,7 @@ async function recoverLogin(id: string, before: Source | undefined): Promise<voi
  * The read ends (`readingSaved`) once the list shows, or once there is none to show.
  */
 async function fromSaved(id: string, kind: Kind, source: Source): Promise<boolean> {
-  const saved = await readList(id, kind, mappingOf(source), () => savable(id, source));
+  const saved = await readList(id, kind, source, mappingOf(source), () => savable(id, source));
 
   try {
     const member = members().find((each) => each.entry.id === id);
@@ -788,6 +789,11 @@ function signIn(entry: SubscriptionEntry, secret: string, checked: AccountStatus
     provider: providerFor(accountOf(entry, secret)),
     login: loginFor(entry, secret),
     uncertain: entry.kind === "xtream" ? [] : playlistUncertain(secret),
+    secrets: secretsOf(
+      entry.kind === "xtream"
+        ? { kind: "xtream", username: entry.username, password: secret }
+        : { kind: "m3u", link: secret },
+    ),
   };
 
   secrets.set(source, secret);
@@ -806,7 +812,11 @@ const mappingOf = (source: Source) => mappings.get(source) ?? null;
 
 /** Every demo incarnation has its own Source, with no Keychain item or login values. */
 function signInDemo(checked: null | "again") {
-  signedSource(demoEntry, { revision: ++revisions, provider: demoProvider(), login: [] }, checked);
+  signedSource(
+    demoEntry,
+    { revision: ++revisions, provider: demoProvider(), login: [], secrets: NO_SECRETS },
+    checked,
+  );
 }
 
 function signedSource(

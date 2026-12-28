@@ -958,7 +958,7 @@ it.each(["replace", "drop", "replace-and-restore"] as const)(
       { userAgent: "MrStreamer fixture" },
     );
 
-    const original = { revision: 1, provider, login: [] };
+    const original = { revision: 1, provider, login: [], secrets: { anywhere: [], words: [] } };
     sources.setSource("sub", original);
     const lookup = deferred<Awaited<ReturnType<typeof source>>>();
 
@@ -971,7 +971,13 @@ it.each(["replace", "drop", "replace-and-restore"] as const)(
     await tick();
 
     if (change === "drop") sources.dropSource("sub");
-    else sources.setSource("sub", { revision: 2, provider, login: [] });
+    else
+      sources.setSource("sub", {
+        revision: 2,
+        provider,
+        login: [],
+        secrets: { anywhere: [], words: [] },
+      });
 
     if (change === "replace-and-restore") sources.setSource("sub", original);
     expect(owner.playbackState.get().phase.kind).toBe("idle");
@@ -1045,7 +1051,12 @@ it("an initially absent source can restore during reclaim before lookup binds it
   );
 
   await tick();
-  sources.setSource("sub", { revision: 1, provider, login: [] });
+  sources.setSource("sub", {
+    revision: 1,
+    provider,
+    login: [],
+    secrets: { anywhere: [], words: [] },
+  });
   expect(owner.playbackState.get()).toMatchObject({ watch: true, phase: { kind: "loading" } });
   expect(lookup).not.toHaveBeenCalled();
   reclaim.resolve();
@@ -1088,7 +1099,13 @@ it.each(["lookup", "format"] as const)(
     );
 
     await tick();
-    sources.setSource("sub", { revision: 1, provider, login, uncertain });
+    sources.setSource("sub", {
+      revision: 1,
+      provider,
+      login,
+      uncertain,
+      secrets: { anywhere: [], words: [] },
+    });
     reclaim.resolve();
     await playing;
     expect(owner.playbackState.get().phase.kind).toBe("failed");
@@ -1396,7 +1413,12 @@ it("a source replacement retires a manual audio request before its late acknowle
     { userAgent: "MrStreamer fixture" },
   );
 
-  sources.setSource("sub", { revision: 1, provider, login: [] });
+  sources.setSource("sub", {
+    revision: 1,
+    provider,
+    login: [],
+    secrets: { anywhere: [], words: [] },
+  });
   const identity = await start();
   const base = fileTracks(identity.attemptId);
 
@@ -1420,7 +1442,12 @@ it("a source replacement retires a manual audio request before its late acknowle
   port.selectObservedTrackAsync.mockImplementationOnce(async () => ack.promise);
   const choosing = row.choose();
   await tick();
-  sources.setSource("sub", { revision: 2, provider, login: [] });
+  sources.setSource("sub", {
+    revision: 2,
+    provider,
+    login: [],
+    secrets: { anywhere: [], words: [] },
+  });
   ack.resolve({ kind: "requested" });
   await choosing;
   port.emit("playbackObservation", {
