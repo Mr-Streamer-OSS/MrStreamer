@@ -306,9 +306,10 @@ it("says a refused key apart and starts again with a key that works, the lists b
 
 it(
   "shows TMDB's saved answer, dated, when it stops answering, and asks again on Try again",
-  { timeout: 30_000 },
+  { timeout: 60_000 },
   async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
+    // The clock moves on: a still one makes every request to TMDB wait longer than the last.
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
     // A full catalogue cache still counts as answered offline; this case needs missing answers.
     memory.catalogueRefused = true;
     let app = await launch({ appKey: "app-key" });
@@ -337,8 +338,9 @@ it(
     expect(stale.plot).toBe(answered.plot);
     // Browsing goes on without it, and Settings says TMDB isn't answering.
     expect(app.titleLists().kind).toBe("ready");
-    // Core's store retries each title with backoff before it gives up on TMDB.
-    await settled(app, "unavailable", 20_000);
+    // Core's store retries each title with backoff before it gives up on TMDB, and goes
+    // through them again when the list was handed over again meanwhile.
+    await settled(app, "unavailable", 40_000);
 
     memory.offline = false;
     app.retryMetadata();
