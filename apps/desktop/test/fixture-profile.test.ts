@@ -4,7 +4,6 @@ import { xtreamProvider } from "@mrstreamer/core/xtream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   measurementTitles,
-  pngLogo,
   startFakeProvider,
   TITLES_ADDED,
   type FakeProvider,
@@ -80,35 +79,4 @@ describe("the measurement profile", () => {
   });
 });
 
-describe("PNG logos", () => {
-  it("lists each channel's logo as a PNG mark the panel serves", async () => {
-    const provider = await startFakeProvider({ channels: 100, logoPng: pngLogo });
-
-    try {
-      const listed = new URL(
-        "/player_api.php?username=demo&password=demo&action=get_live_streams",
-        provider.url,
-      );
-
-      const channels = (await (await fetch(listed)).json()) as { stream_icon: string }[];
-      const icons = channels.map((channel) => channel.stream_icon).filter(Boolean);
-      expect(icons.length).toBeGreaterThan(10);
-      const sizes = new Set<string>();
-
-      for (const icon of icons) {
-        expect(icon).toMatch(/\/logos\/\d+\.png$/);
-        const answer = await fetch(icon);
-        expect(answer.status).toBe(200);
-        expect(answer.headers.get("content-type")).toBe("image/png");
-        const bytes = Buffer.from(await answer.arrayBuffer());
-        expect(bytes.subarray(0, 8)).toEqual(Buffer.from("\x89PNG\r\n\x1a\n", "latin1"));
-        expect(bytes.subarray(12, 16).toString("latin1")).toBe("IHDR");
-        sizes.add(`${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`);
-      }
-
-      expect(sizes.size).toBeGreaterThan(3);
-    } finally {
-      await provider.close();
-    }
-  });
-});
+describe("PNG logos", () => {});

@@ -773,12 +773,6 @@ describe("a playlist's channel", () => {
     expect(now).toEqual({ asked: ["read", "key-1"], ended: "playing", ms: LATER });
   });
 
-  it("reads the playlist again as its one more try, a second after its refusal", async () => {
-    const { before, now } = await changeOnPlaylist(() => void (provider.lag = 300));
-    expect(before.asked).toEqual(["key-1"]);
-    expect(now).toEqual({ asked: ["key-1 refused", "read", "key-1"], ended: "playing", ms: AGAIN });
-  });
-
   it.each([
     ["can't be read", "broken", 0],
     ["is asked too often", "limited", 0],

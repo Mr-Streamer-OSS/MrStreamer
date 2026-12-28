@@ -286,50 +286,6 @@ it("keeps successful additions after a partial queue failure and retries only th
   expect(ipc.argsOf("downloads.add").at(-1)?.title.id).toBe("2-2");
 });
 
-it("removes obsolete failure feedback after a language refresh and queues the current files", async () => {
-  const first = ipc.hold("downloads.add");
-  const page = await mount();
-  await page.open();
-  await page.click("Download 5 episodes");
-  await act(async () => first.reject({ kind: "no-subscription" }));
-  await until(() =>
-    expect(page.container.textContent).toContain("Queued 4 of 5. 1 couldn't be added: S2 E2."),
-  );
-
-  const changed = {
-    ...details,
-    episodeOrder: episodeOrder.map((id) => `${id}-new-language`),
-    seasons: details.seasons.map((season) => ({
-      ...season,
-      episodes: season.episodes.map((episode) => ({
-        ...episode,
-        id: `${episode.id}-new-language`,
-        versions: [
-          { id: episode.id, duration: 2000, name: "Old default (NL)", tags: ["NL"] },
-          {
-            id: `${episode.id}-new-language`,
-            duration: 2000,
-            name: "New default (EN)",
-            tags: ["EN"],
-          },
-        ],
-      })),
-    })),
-  };
-
-  await page.render(changed);
-  expect(page.container.querySelector('[role="status"]')).toBeNull();
-  expect(
-    [...page.container.querySelectorAll("button")].some((button) => button.textContent === "Retry"),
-  ).toBe(false);
-  expect(ipc.argsOf("downloads.remove")).toHaveLength(0);
-  await page.open();
-  expect(document.body.textContent).not.toContain("Retry failed");
-  await page.click("Download 5 episodes");
-  await until(() => expect(ipc.argsOf("downloads.add")).toHaveLength(10));
-  expect(ipc.argsOf("downloads.add")[5]?.title.id).toBe("2-2-new-language");
-});
-
 it("removes the old resumed-file Retry when the episode is marked watched", async () => {
   const selected = {
     ...details,

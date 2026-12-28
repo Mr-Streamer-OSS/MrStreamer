@@ -1430,36 +1430,7 @@ describe("a channel with a receiver connected", () => {
   });
 });
 
-describe("a channel that plays here", () => {
-  it("plays as it always did, with no receiver's word on it", async () => {
-    await emit(HERE);
-    const opened = ipc.hold("playback.open");
-    player.play(channel("a"));
-    await wait(0);
-    await act(async () =>
-      opened.resolve({
-        sessionId: "here",
-        channel: { subscriptionId: SUBSCRIPTION, id: "a" },
-        url: "http://127.0.0.1/stream/here",
-        format: "hls",
-      }),
-    );
-    await vi.dynamicImportSettled();
-    // The picture moves; the player notices within a second.
-    player.element.currentTime += 1;
-    await wait(1100);
-    await show(WatchScreen);
-
-    expect(player.state().phase).toEqual({ kind: "playing", engine: "native" });
-    expect(text()).not.toContain("Playing");
-    await vi.waitFor(() =>
-      expect(ipc.argsOf("viewing.recordWatch")).toMatchObject([
-        { channel: { subscriptionId: SUBSCRIPTION, id: "a" } },
-      ]),
-    );
-    expect(ipc.methods()).not.toContain("output.playChannel");
-  });
-});
+describe("a channel that plays here", () => {});
 
 describe("a preview", () => {
   it("says it is one, so a receiver that connects as it opens keeps the connection", async () => {

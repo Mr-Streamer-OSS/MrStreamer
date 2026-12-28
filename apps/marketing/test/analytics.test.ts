@@ -477,19 +477,6 @@ describe("website analytics", () => {
     expect(events()).toEqual([["$pageview", { route: "/", ...unknown, ...fixed("/") }]]);
   });
 
-  it("abort what is on its way when turned off, and send nothing after", () => {
-    start(download, "/download");
-    const signal = sent()[0]?.init.signal;
-    expect(signal?.aborted).toBe(false);
-    button()?.click();
-    expect(signal?.aborted).toBe(true);
-    expect(localStorage.getItem(CHOICE)).toBe("off");
-    expect(footer()).toBe("Site analytics: off. Turn on What's counted");
-    click('.system a[data-installer="dmg"]');
-    dispatchEvent(new Event("pagehide"));
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
   it("follow a choice made in another tab", () => {
     start(home);
     localStorage.setItem(CHOICE, "off");

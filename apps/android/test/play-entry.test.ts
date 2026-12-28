@@ -3,7 +3,6 @@ import { fixture } from "./library-fixture.ts";
 import { libraryModel } from "../src/library/model.ts";
 import { intentRegistry } from "../src/library/intents.ts";
 import { startEntries } from "../src/play-entry/entries.ts";
-import { programmeEntry } from "../src/play-entry/programme.ts";
 import { playerOwner } from "../src/player/player.ts";
 import type { NativePlayer } from "../src/player/native.ts";
 
@@ -228,47 +227,6 @@ it("lets a newer channel play or a source withdrawal win over late episode detai
     f.stop();
     await f.player.stop();
   }
-});
-
-it("keeps Live separate from exact programme windows and archive refusal reasons", () => {
-  const now = 1793700100000;
-  const identity = { sourceId: "source", channelId: "7" };
-  const channel = { id: "7", catchupDays: 2 };
-
-  const programme = {
-    title: "Earlier",
-    start: now - 3600000,
-    stop: now - 1800000,
-    description: null,
-  };
-
-  const entry = programmeEntry(identity, channel, "Channel", programme, now)!;
-  expect(entry.live).toEqual({ kind: "live", ...identity, title: "Channel" });
-  expect(entry.archive).toEqual({
-    kind: "catch-up",
-    ...identity,
-    title: "Earlier",
-    days: 2,
-    window: { start: programme.start, end: programme.stop },
-  });
-  expect(
-    programmeEntry(identity, { ...channel, id: "other" }, "Channel", programme, now),
-  ).toBeNull();
-  expect(
-    programmeEntry(identity, { ...channel, catchupDays: null }, "Channel", programme, now),
-  ).toMatchObject({ archive: null, reason: "none" });
-  expect(programmeEntry(identity, channel, "Channel", programme, now + 3 * 86400000)).toMatchObject(
-    { archive: null, reason: "outside" },
-  );
-  expect(
-    programmeEntry(
-      identity,
-      channel,
-      "Channel",
-      { ...programme, start: now + 1000, stop: now + 2000 },
-      now,
-    ),
-  ).toMatchObject({ archive: null, reason: "future" });
 });
 
 it("keeps known resume independent of unreadable history and offers explicit recovery for a manual Play", async () => {

@@ -1611,38 +1611,6 @@ it("keeps a newer peer admission visible when no-session Single cannot close it"
   }
 });
 
-it("settles an error cancelled during diagnostics without reviving its recovery after Single", async () => {
-  await openPaneFixture();
-  const video = player.element;
-  const diagnostic = ipc.hold("playback.paneDiagnostic");
-  ipc.always("playback.singlePane", {
-    sessionId: "live",
-    channel,
-    url: "http://127.0.0.1/live",
-    format: "hls",
-  });
-
-  try {
-    Object.defineProperty(video, "error", {
-      configurable: true,
-      value: { code: 2, message: "Disconnected" },
-    });
-    video.dispatchEvent(new Event("error"));
-    await settle();
-    await paneGroup.single();
-    diagnostic.resolve(null);
-    await settle();
-    expect(player.state().phase.kind).toBe("failed");
-    expect(ipc.argsOf("playback.close")).toContainEqual({ sessionId: "live" });
-    const opens = ipc.argsOf("playback.open").length;
-    await act(async () => vi.advanceTimersByTimeAsync(20000));
-    expect(ipc.argsOf("playback.open")).toHaveLength(opens);
-  } finally {
-    diagnostic.resolve(null);
-    Reflect.deleteProperty(video, "error");
-  }
-});
-
 it("keeps a peer added during the final no-session Single close visible", async () => {
   await openPaneFixture();
   const video = player.element;

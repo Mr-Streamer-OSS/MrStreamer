@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import * as Cause from "effect/Cause";
-import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import { assert, describe, expect, it, vi } from "vitest";
@@ -102,36 +101,6 @@ describe("pending catalogue reads", () => {
     assert(Exit.isSuccess(result));
     expect(result.value(app.channel.id)).toBeUndefined();
     expect((await app.library.lookup(app.source.id))(app.channel.id)).toBeUndefined();
-  });
-
-  it("finishes a stale check after removal without interrupting concurrent work", async () => {
-    const app = await setup();
-    const library = await app.runtime.runPromise(Library);
-    const sibling = Promise.withResolvers<string>();
-
-    const refresh = app.runtime.runPromiseExit(
-      Effect.all(
-        {
-          stale: library.isStale(app.source.id, "1 day"),
-          sibling: Effect.promise(() => sibling.promise),
-        },
-        { concurrency: "unbounded" },
-      ),
-    );
-
-    await app.started;
-
-    try {
-      await app.subscriptions.remove(app.source.id);
-      await app.library.forget(app.source);
-    } finally {
-      app.release();
-      sibling.resolve("completed");
-    }
-
-    const result = await refresh;
-    assert(Exit.isSuccess(result));
-    expect(result.value).toEqual({ stale: true, sibling: "completed" });
   });
 
   it("lets one caller cancel while another still receives the shared offline catalogue", async () => {

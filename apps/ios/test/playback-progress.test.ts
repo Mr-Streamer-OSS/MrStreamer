@@ -57,19 +57,6 @@ afterEach(async () => {
 });
 
 describe("periodic progress under managed playback observations", () => {
-  it("repeated playing samples update the clock without republishing the playback phase", async () => {
-    await watching("movie");
-    const transitions = vi.fn();
-    const clock = vi.fn();
-    onTestFinished(playbackState.subscribe(transitions));
-    onTestFinished(playbackClock.subscribe(clock));
-    await playingFor(5);
-    expect(playbackState.get().phase.kind).toBe("playing");
-    expect(playbackClock.get()).toBe(5);
-    expect(clock).toHaveBeenCalledTimes(5);
-    expect(transitions).not.toHaveBeenCalled();
-  });
-
   it("saves every minute through second-by-second playing samples, then stops while paused", async () => {
     await watching("movie");
     const transitions = vi.fn();

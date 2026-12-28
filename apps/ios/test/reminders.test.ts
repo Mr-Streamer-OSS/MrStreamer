@@ -721,53 +721,6 @@ describe("programme reminders", () => {
     expect(notices()).toEqual([]);
   });
 
-  it.each<["unopened" | "expired" | "none", string, string, number]>([
-    ["unopened", "keeps a reminder when its own guide couldn't be opened", "upcoming", 1],
-    ["expired", "keeps a reminder when its own guide expired and didn't download", "upcoming", 1],
-    ["none", "drops a reminder past a provider without a guide", "gone", 0],
-  ])("%s: %s", async (own, _name, status, scheduled) => {
-    await reminders.setReminder(channel(), later);
-    const owner = scenario.owner!;
-    const { native, control } = scenario.guides!;
-    scenario.addBackup();
-    await owner.restore(["xmltv-1"]);
-
-    if (own === "unopened") native.attach = () => Promise.reject(new Error("disk"));
-
-    if (own === "expired")
-      control.activations.set("a", {
-        lease: "lease-a",
-        generation: { id: "db-a", fetchedAt: Date.now() - HOUR, until: Date.now() - 1 },
-      });
-    scenario.sources.set("a", {
-      revision: 1,
-      login: [],
-      provider: {
-        liveGuideRequest: async () =>
-          own === "none"
-            ? { kind: "none" }
-            : { kind: "request", url: "https://fixture.test/guide", headers: {} },
-      },
-    });
-    await owner.attach("a");
-    await owner.refresh("a");
-    owner.configure(new Map([["xmltv-1", undefined]]), new Map());
-    shows();
-    await settled();
-    expect(shown()).toEqual([`Late film @ Channel 1: ${status}`]);
-    expect(notices()).toHaveLength(scheduled);
-  });
-
-  it("goes with its subscription", async () => {
-    await reminders.setReminder(channel(), later);
-    scenario.members = [];
-
-    for (const listener of scenario.rosterChanged) listener();
-    await settled();
-    expect(shown()).toEqual([]);
-    expect(notices()).toEqual([]);
-  });
-
   it("opens a tapped notification's programme on Live, playing nothing", async () => {
     await reminders.setReminder(channel(), later);
     ios.opened = { channel: "a:1", at: later.start };

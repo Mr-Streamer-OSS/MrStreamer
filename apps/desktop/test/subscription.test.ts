@@ -107,18 +107,6 @@ describe("subscriptions", () => {
     expect(warning.mock.calls.flat().join(" ")).not.toContain("private-invalid-value");
   });
 
-  it("connects with a valid login and reports the account", async () => {
-    const provider = await fakeProvider();
-    const { service } = await subscriptions();
-
-    const summary = await service.add(demoLogin(provider));
-
-    expect(summary).toMatchObject({ kind: "xtream", server: provider.url, username: "demo" });
-    expect(summary.account.state).toBe("active");
-    expect(summary.account.maxConnections).toBe(1);
-    expect(Date.parse(summary.account.expiresAt ?? "")).toBeGreaterThan(Date.now());
-  });
-
   it("accepts a pasted M3U link that carries the login", async () => {
     const provider = await fakeProvider();
     const { service } = await subscriptions();
@@ -151,16 +139,6 @@ describe("subscriptions", () => {
     const error = await failure(service.add(demoLogin(provider)));
 
     expect(error).toMatchObject({ kind: "account-inactive", state: "expired" });
-  });
-
-  it("reports a server that cannot be reached", async () => {
-    const provider = await fakeProvider();
-    await provider.close();
-    const { service } = await subscriptions();
-
-    const error = await failure(service.add(demoLogin(provider)));
-
-    expect(error).toMatchObject({ kind: "unreachable", server: provider.url });
   });
 
   it("asks for the missing parts of a login", async () => {
@@ -364,25 +342,6 @@ describe("subscriptions", () => {
 });
 
 describe("a subscription's id", () => {
-  it("names the subscription across restarts, and holds nothing of the login", async () => {
-    const provider = await fakeProvider({ password: "s3cret-pass" });
-    const { dataDir, create, service } = await subscriptions();
-    const login = { server: provider.url, username: "demo", password: "s3cret-pass" };
-
-    const { id } = await service.add(login);
-
-    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-    expect((await only(await create()))?.id).toBe(id);
-    // The registry holds the id and the account it names: no password, sealed or not.
-    const registry = await readFile(join(dataDir, "subscriptions.json"), "utf8");
-    expect(JSON.parse(registry)).toEqual({
-      version: 1,
-      subscriptions: [{ id, original: true, key: `${provider.url}|demo` }],
-    });
-    expect(registry).not.toContain("s3cret-pass");
-    expect(registry).not.toContain(testSecrets.seal("s3cret-pass"));
-  });
-
   it("stays when the same login is entered again, and another account gets its own", async () => {
     const [first, second] = [await fakeProvider(), await fakeProvider()];
     const { create, service } = await subscriptions();

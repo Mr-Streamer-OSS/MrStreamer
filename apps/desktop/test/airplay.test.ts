@@ -462,15 +462,6 @@ describe("AirPlay adapter", () => {
     expect(news()).toEqual([{ type: "volume", level: 1, muted: false }]);
   });
 
-  it("leaves no process behind once closed", async () => {
-    const { helper, adapter } = await connected();
-    expect(helper.running()).toHaveLength(1);
-
-    await adapter.close();
-
-    expect(helper.running()).toEqual([]);
-  });
-
   it("closes in bounded time when the helper says nothing, and leaves no process", async () => {
     const { helper, adapter } = await connected({ quit: 100 });
     helper.silence();

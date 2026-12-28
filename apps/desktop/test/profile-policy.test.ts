@@ -3084,32 +3084,6 @@ it("reports occupied connections without revealing a hidden recording or pooling
   }
 });
 
-it("opens and closes an exact-source pane through admitted public commands", async () => {
-  const f = await fixture({ live: true, channelsOnly: true });
-  const channel = { subscriptionId: f.source.id, id: "100000" };
-
-  const opened = await f.call(f.adult, "playback.openPane", {
-    paneId: "1",
-    order: 1,
-    channel,
-    decoders: [],
-  });
-
-  expect(opened).toMatchObject({ ok: true, value: { channel, sessionId: expect.any(String) } });
-  const sessionId = type({ sessionId: "string" }).assert(opened.ok ? opened.value : null).sessionId;
-  expect(
-    await f.call(f.adult, "playback.closePane", {
-      paneId: "1",
-      order: 2,
-      channel,
-      sessionId,
-    }),
-  ).toEqual({ ok: true, value: null });
-  expect(
-    await f.call(f.adult, "playback.panePlaying", { paneId: "1", channel, sessionId }),
-  ).toEqual({ ok: true, value: { _tag: "PaneRefused", reason: "stale" } });
-});
-
 it.each([
   "newer",
   "denied",

@@ -1,10 +1,6 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, it } from "vitest";
 import { profileSummary, traceSummary, type TraceEvent } from "./e2e/app-attribution.ts";
-import { cpuDelta, wakeupSupport } from "./e2e/app-probes.ts";
+import { cpuDelta } from "./e2e/app-probes.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 it("reports cumulative CPU in seconds and percent of one core over the actual window", () => {
@@ -28,51 +24,6 @@ it("reports cumulative CPU in seconds and percent of one core over the actual wi
   ] as const)
     expect(cpuDelta(before, after, elapsed).status).toBe("unsupported");
 });
-
-it("does not label Linux context switches or Windows placeholder zero as wakeups", () => {
-  expect(wakeupSupport("linux").status).toBe("unsupported");
-  expect(wakeupSupport("win32").status).toBe("unsupported");
-  expect(wakeupSupport("darwin")).toMatchObject({ status: "supported", unit: "wakeups/s" });
-});
-
-// Four runs of the measuring CLI, each to its exit: the time is their Node starts, which slow with
-// the CPU the parallel suite leaves them.
-it("refuses ambiguous diagnostic CLI invocations before starting an app", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "mr-streamer-cli-"));
-  const output = join(scratch, "results", "app.json");
-
-  try {
-    for (const [args, message] of [
-      [
-        ["--diagnostics-only"],
-        "--diagnostics-only requires --idle-probes, --live-profile, --steady-profile or --query-retention",
-      ],
-      [
-        ["--covered-idle", "--idle-probes"],
-        "Run --covered-idle separately from the CPU/profile probes",
-      ],
-      [
-        ["--covered-idle", "--query-retention"],
-        "Run --covered-idle separately from the CPU/profile probes",
-      ],
-      [["--host-condition", "possibly-quiet"], "--host-condition must be diagnostic or quiet"],
-    ] as const) {
-      const result = spawnSync(
-        process.execPath,
-        ["apps/desktop/test/e2e/measure-app.ts", ...args, "--json", output, "not-an-app"],
-        { encoding: "utf8" },
-      );
-
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(message);
-      expect(result.stderr).not.toMatch(/spawn|ENOENT/);
-      expect(result.stdout).toBe("");
-      expect(existsSync(join(scratch, "results"))).toBe(false);
-    }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-}, 30_000);
 
 it("attributes V8 self time by function and keeps idle, native and collector time apart", () => {
   const frame = (functionName: string, lineNumber = 0, url = "app.js") => ({

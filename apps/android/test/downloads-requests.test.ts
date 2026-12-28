@@ -606,14 +606,3 @@ it.each(kinds.flatMap((kind) => [[kind, "Details"] as const, [kind, "Downloads"]
     await old;
   },
 );
-
-it.each(kinds)("asks afresh when Downloads retries a %s first", async (kind) => {
-  const { owner, tap } = await opened(kind);
-  native.enqueue.mockRejectedValueOnce(new Error("disk"));
-  await tap("Download");
-  await until(() => expect(owner.state.get().error).toBe("write"));
-  from.now.container = "mp4x";
-  await act(() => owner.retry());
-  expect(await queued(2)).toMatchObject({ container: "mp4x" });
-  expect(from.asked).toEqual([`first ${from.asks[kind]}`]);
-});

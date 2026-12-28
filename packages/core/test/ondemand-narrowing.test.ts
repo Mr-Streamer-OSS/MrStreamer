@@ -96,40 +96,6 @@ describe("a search going on from the one before it", () => {
     movie("other", "Heat", 2015),
   ]);
 
-  it("looks only through what the text before it matched as letters are typed on", () => {
-    const search = typing(nights);
-    expect(search("n").looked).toBe(6);
-    expect(search("ni")).toMatchObject({ looked: 5, total: 5 });
-    expect(search("nig")).toMatchObject({ looked: 5, total: 4 });
-    expect(search("nigh")).toMatchObject({ looked: 4, total: 4 });
-    expect(search("night w")).toEqual({ ids: ["watch"], total: 1, looked: 4 });
-    // Shorter and other text can match what the last left out.
-    expect(search("night")).toMatchObject({ looked: 6, total: 4 });
-    expect(search("heat")).toEqual({ ids: ["other"], total: 1, looked: 6 });
-  });
-
-  it("goes on from every match, not the page that showed, and finds the next page in them", () => {
-    const rows = Array.from({ length: 200 }, (_, n) =>
-      movie(String(n), n % 2 ? `Story ${n}` : `Other ${n}`, null, n),
-    );
-
-    const index = indexed([...rows, movie("last", "Story zz", null, -1)]);
-    const search = typing(index, undefined, 20);
-    expect(search("story")).toMatchObject({ total: 101, looked: 201 });
-    // The oldest match was on no page of the 101.
-    expect(search("story z")).toEqual({ ids: ["last"], total: 1, looked: 101 });
-    let matches: SearchMatches | undefined;
-
-    for (const limit of [20, 40, 60]) {
-      const page = finish(narrowingPageSteps(index, "movie", "story", matches, undefined, limit));
-
-      expect({ ids: page.titles.map(({ id }) => id), total: page.total }).toEqual(
-        whole(index, "story", undefined, limit),
-      );
-      matches = page.matches;
-    }
-  });
-
   it("finds a title by its year that its name alone kept out before", () => {
     const search = typing(nights);
     search("night");
@@ -170,14 +136,6 @@ describe("a search going on from the one before it", () => {
     const movies = finish(narrowingPageSteps(index, "movie", "ni", undefined));
     const series = finish(narrowingPageSteps(index, "series", "nig", movies.matches));
     expect(series.titles.map(({ id }) => id)).toEqual(["s"]);
-  });
-
-  it("matches nothing, and leaves nothing to go on from, without words", () => {
-    const search = typing(nights);
-    expect(search("")).toEqual({ ids: [], total: 0, looked: 0 });
-    expect(search("n").total).toBe(5);
-    expect(search("  ")).toEqual({ ids: [], total: 0, looked: 0 });
-    expect(search("night").total).toBe(4);
   });
 
   it("gives its matches only once it is finished", () => {

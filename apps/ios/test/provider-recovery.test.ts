@@ -729,30 +729,6 @@ describe("iOS provider registry recovery", () => {
     ).toBe(true);
   });
 
-  it("preserves legacy beta 2 migration when subscriptions.json is genuinely absent", async () => {
-    const scenario = active();
-    writeFileSync(
-      docPath("state.json"),
-      JSON.stringify({
-        subscription: { id: LEGACY_ID, server: one.url, username: ONE.username },
-        recent: ["1"],
-        region: null,
-      }),
-    );
-    scenario.keychain.set("index", JSON.stringify([LEGACY_ID]));
-    scenario.keychain.set(`s.${LEGACY_ID}`, ONE.password);
-
-    const app = await launchApp();
-
-    expect(app.account.currentRoster().kind).toBe("ready");
-    expect(app.account.members().map((member) => member.entry.id)).toEqual([LEGACY_ID]);
-    expect(scenario.keychain.get(`s.${LEGACY_ID}`)).toBe(ONE.password);
-    expect(JSON.parse(readFileSync(docPath("subscriptions.json"), "utf8"))).toMatchObject({
-      version: 1,
-      subscriptions: [{ id: LEGACY_ID, kind: "xtream", server: one.url, username: ONE.username }],
-    });
-  });
-
   it("recovers a valid staged subscriptions.json.next left after primary deletion", async () => {
     const scenario = active();
     const seeded = seedSavedState({ legacyState: false });

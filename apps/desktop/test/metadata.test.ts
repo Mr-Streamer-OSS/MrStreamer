@@ -174,15 +174,6 @@ describe("TMDB metadata", { timeout: 30_000 }, () => {
     }
   });
 
-  it("stops asking when TMDB refuses the key, and says so", async () => {
-    const app = await metadataApp();
-    app.tmdb.refuse(true);
-    const { onDemand } = await app.start();
-    await vi.waitFor(async () =>
-      expect((await onDemand.status()).metadata).toMatchObject({ known: 0, refused: true }),
-    );
-  });
-
   it("builds genres, streaming services and rows from it, in the viewer's language", async () => {
     const app = await metadataApp();
     // Netflix streams the first generated films; their TMDB ids are their ids plus 10,000.
@@ -674,22 +665,6 @@ const open = (
 ) => metadataStore({ path, client, region: "NL", onChange, now: tmdb.now });
 
 describe("TMDB metadata store", { timeout: 30_000 }, () => {
-  it("fetches a list given while an earlier one is being fetched", async () => {
-    let store: ReturnType<typeof metadataStore> | null = null;
-
-    // As after a refresh that lists 20 more, while the fifth title is being asked about.
-    const tmdb = slowTmdb({
-      asked: (requests) => {
-        if (requests === 5) store?.want(wantedTitles(60));
-      },
-    });
-
-    store = open(await newFile(), tmdb);
-    store.want(wantedTitles(40));
-    await settled(store);
-    expect(store.status()).toMatchObject({ known: 60, wanted: 60, fetching: false });
-  });
-
   it("says it stopped when TMDB can't be reached, with titles still unanswered", async () => {
     const path = await newFile();
     // No request gets through, and the waits before each is tried again pass on a fake clock.

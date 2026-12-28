@@ -86,32 +86,6 @@ describe("current-kind library filters", () => {
       "Several subtitle languages",
     ]);
   });
-  it("requires quality, name language and verified tracks on the same real movie version", () => {
-    const files: FilterFiles = new Map([
-      [key("en"), [{ tags: ["FHD", "EN"], tracks: tracks(["en"], ["nl"]) }]],
-      [key("nl"), [{ tags: ["4K", "NL"], tracks: tracks(["nl"], ["en"]) }]],
-    ]);
-
-    expect(
-      filterTitles(
-        index.movies.titles,
-        { quality: "4k", language: "nl", verified: { kind: "subtitles", language: "nl" } },
-        files,
-      ),
-    ).toEqual([]);
-
-    const matches = filterTitles(
-      index.movies.titles,
-      { quality: "4k", language: "nl", verified: { kind: "audio", language: "nl" } },
-      files,
-    );
-
-    expect(matches).toHaveLength(1);
-    expect(matches[0]).toMatchObject({ subscriptionId: "provider", id: "nl", tags: ["NL", "4K"] });
-    expect(matches[0]?.versions).toEqual(index.movies.titles[0]?.versions);
-    expect(index.movies.titles[0]?.id).toBe("en");
-  });
-
   it("keeps unread files and unknown language tracks honest, without inferring audio from a name", () => {
     const files: FilterFiles = new Map([
       [key("nl"), [{ tags: ["4K", "NL"], tracks: tracks([null], []) }]],

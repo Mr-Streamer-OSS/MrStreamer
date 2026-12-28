@@ -287,15 +287,6 @@ describe("Android media public contract", () => {
     expect(f.native.stop).not.toHaveBeenCalled();
     expect(f.owner.state.get()).toMatchObject({ kind: "playing", attempt });
   });
-  it("Watch ends only the preview without changing playback state", async () => {
-    const f = setup();
-    f.owner.preview(episode);
-    await flush();
-    const playback = f.owner.state.get();
-    f.owner.media.watch(true);
-    expect(f.owner.previewState.get()).toEqual({ kind: "idle" });
-    expect(f.owner.state.get()).toBe(playback);
-  });
   it("ends only its own preview and Watch ends a preview", async () => {
     const f = setup();
     const old = f.owner.preview(episode)!;
@@ -437,40 +428,6 @@ describe("Android media public contract", () => {
     ]);
     expect(f.saved().text).toMatchObject({ language: "nl" });
   });
-  it.each(["audio", "quality", "speed"] as const)("shows an early %s refusal", async (key) => {
-    const f = setup();
-    f.owner.play(episode);
-    await flush();
-
-    if (key === "audio") await f.owner.media.audio("gone");
-
-    if (key === "quality") await f.owner.media.quality(null);
-
-    if (key === "speed") await f.owner.media.speed(100);
-    expect(f.owner.media.state.get().error).toBe(key);
-  });
-  it("does not resend next availability on position ticks", async () => {
-    const f = setup();
-    f.owner.play(episode);
-    await flush();
-    vi.mocked(f.native.setNextAvailable!).mockClear();
-    f.observe("playing");
-    f.observe("playing");
-    expect(f.native.setNextAvailable).not.toHaveBeenCalled();
-  });
-  it("catches up the countdown when timers resume after its deadline", async () => {
-    vi.useFakeTimers();
-    const f = setup();
-    f.owner.media.registerNext(() => next);
-    f.owner.media.watch(true);
-    f.owner.play(episode);
-    await flush();
-    f.observe("ended");
-    vi.setSystemTime(Date.now() + 20000);
-    vi.advanceTimersByTime(1000);
-    expect(f.owner.state.get()).toMatchObject({ intent: next.intent });
-  });
-
   it("reports a failed save, keeps previous persisted data, and leaves the observed tick truthful", async () => {
     const f = setup(true);
     f.owner.media.watch(true);

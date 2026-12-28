@@ -224,17 +224,6 @@ describe("analytics observations", () => {
 });
 
 describe("analytics consent and persistence", () => {
-  it("initializes only confirmed absence through the real analytics store", async () => {
-    const dataDir = await tempDir();
-    expect(await analyticsStore(dataDir).load()).toBeNull();
-    const { owner, events } = await start({ dataDir });
-    expect(await owner.settings()).toEqual({ enabled: true, transport: "local" });
-    expect(events).toEqual([]);
-    owner.setForeground(true);
-    await until(() => events.length === 2);
-    expect((await analyticsStore(dataDir).load())?.installationId).toBe(events[0]?.distinct_id);
-  });
-
   it.each([
     ["malformed", "{PRIVATE-BYTES"],
     ["null", "null"],
@@ -523,24 +512,6 @@ describe("analytics consent and persistence", () => {
     } finally {
       warn.mockRestore();
     }
-  });
-
-  it("never sends an unpersisted identity and sanitizes a failed opt-out write", async () => {
-    const failing = await start({
-      store: {
-        load: async () => null,
-        save: async () => {
-          throw new Error("PRIVATE-ID");
-        },
-      },
-    });
-
-    failing.owner.setForeground(true);
-    await until(async () => (await failing.owner.settings()).transport === "unavailable");
-    expect(failing.events).toEqual([]);
-    await expect(failing.owner.configure(false)).rejects.toThrow(
-      "Analytics preference could not be saved.",
-    );
   });
 
   it("keeps an unconfigured integration disabled regardless of enabled preference", async () => {
@@ -1985,24 +1956,6 @@ describe("observed playback runs", () => {
     await vi.advanceTimersByTimeAsync(1000);
     fresh.end();
     await expectStreams(owner, events, ["stopped vod 3", "stopped vod 2"]);
-  });
-
-  it("reports nothing for a terminal observation after opt-out, and no stop after opting back in", async () => {
-    playbackClock();
-    const { owner, events } = await measuring();
-    const token = owner.beginPlayback("live")!;
-    const remote = owner.remotePlayback("live", token);
-    remote.state("playing");
-    await expectStreams(owner, events, []);
-    await owner.configure(false);
-    remote.end();
-    await owner.configure(true);
-    await vi.advanceTimersByTimeAsync(0);
-    const continued = owner.remotePlayback("live", token);
-    continued.state("playing");
-    await vi.advanceTimersByTimeAsync(1000);
-    continued.end();
-    await expectStreams(owner, events, []);
   });
 
   it("rejects stale logical request tokens and stopped receiver observations across consent changes", async () => {

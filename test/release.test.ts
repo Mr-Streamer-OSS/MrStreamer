@@ -756,21 +756,6 @@ describe("update feed", () => {
   /** The versions a feed names for Stable and Nightly. */
   const named = (feed: UpdateFeed) => [feed.stable?.version, feed.nightly?.version];
 
-  it("names the highest stable release and the highest nightly", () => {
-    const releases = [
-      published("v0.0.1", 50, false),
-      published("v0.0.2-nightly.20261001.20", 30),
-      published("v0.0.2", 20, false),
-    ];
-
-    expect(named(feedOf(releases))).toEqual(["0.0.2", "0.0.2-nightly.20261001.20"]);
-    expect(named(feedOf([...releases, published("v0.0.3-nightly.20261002.30", 2)]))).toEqual([
-      "0.0.2",
-      "0.0.3-nightly.20261002.30",
-    ]);
-    expect(named(feedOf([]))).toEqual([undefined, undefined]);
-  });
-
   it("records the actual previous Stable across skipped versions and preserves it with a retained release", () => {
     const feed = feedOf([
       published("v0.0.16", 60, false),

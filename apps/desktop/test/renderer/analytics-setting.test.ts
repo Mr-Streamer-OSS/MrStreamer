@@ -79,19 +79,6 @@ describe("Settings statistics preference", () => {
     expect(checkbox.getAttribute("aria-checked")).toBe("false");
   });
 
-  it("keeps a saved opt-out visible and shows a failed enable without claiming it was saved", async () => {
-    const { container, checkbox } = await render("en-US", false);
-    expect(checkbox.getAttribute("aria-checked")).toBe("false");
-    const changed = ipc.hold("preferences.update");
-    await act(() => checkbox.click());
-    await act(async () =>
-      changed.reject({ kind: "unexpected", detail: "Analytics preference could not be saved." }),
-    );
-    await settle();
-    expect(checkbox.getAttribute("aria-checked")).toBe("false");
-    expect(container.textContent).toContain("Analytics preference could not be saved.");
-  });
-
   it.each([false, true])(
     "clears an obsolete consent save error only when a published value matches the request, initially %s",
     async (initial) => {

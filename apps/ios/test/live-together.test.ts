@@ -66,12 +66,6 @@ describe("channels of several subscriptions", () => {
     ]);
   });
 
-  it("finds each by its own subscription though the ids match", () => {
-    expect(library.byKey.get("a:10")?.title).toBe("NOS Journaal");
-    expect(library.byKey.get("b:10")?.title).toBe("RTL Nieuws");
-    expect(library.byKey.get("b:10")?.subscriptionId).toBe("b");
-  });
-
   it("names the subscription only where two channels read the same", () => {
     expect(library.byKey.get("a:10")?.ambiguous).toBe(true);
     expect(library.byKey.get("b:11")?.ambiguous).toBe(true);

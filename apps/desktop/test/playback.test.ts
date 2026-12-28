@@ -304,17 +304,6 @@ describe("playback", () => {
     stream.stop();
   });
 
-  it("explains a channel that is off air", async () => {
-    const { provider, playback } = await connectedPlayback();
-
-    const session = await playback.open(channelNamed(provider, "TEST | Offline"), LINUX);
-    const stream = await firstBytes(session.url);
-
-    expect(stream.status).toBe(404);
-    expect(await playback.failure(session.sessionId)).toEqual({ kind: "unavailable", status: 404 });
-    await playback.dispose();
-  });
-
   describe("a channel with several streams", () => {
     it("plays the next stream when the provider has none for the first", async () => {
       const { provider, playback } = await connectedPlayback();

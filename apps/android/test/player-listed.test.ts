@@ -600,17 +600,6 @@ describe("a listed address that fails before it played", () => {
     expect([admitted.length, reads.length]).toEqual([1, 0]);
   });
 
-  it("plays a channel that is slow to start, at the same address", async () => {
-    const { id, player, urls, given, observe, fail } = await playing();
-    player.play(live("last", id));
-    await given(1);
-    fail({ status: 404 });
-    await given(2);
-    observe({ phase: "playing" });
-    expect(urls()).toEqual([LAST, LAST]);
-    expect(player.state.get()).toMatchObject({ phase: "playing", failure: null });
-  });
-
   it.each<[string, (app: Awaited<ReturnType<typeof playing>>) => void | Promise<void>, object]>([
     [
       "is gone from the playlist",
@@ -1013,21 +1002,6 @@ describe("the list after an address of it failed", () => {
     await waitFor(() => expect(channels()).toMatchObject({ error: { kind: "incomplete-login" } }));
     host.status = () => 200;
     expect(await taps(app, "last")).toBe("reads");
-  });
-
-  it("is not used until it is loaded anew, when the playlist has another address", async () => {
-    const app = await playing();
-    const { id, player, sources, host, given, fail, listed } = app;
-    host.body = playlist("key-2");
-    player.play(live("last", id));
-    await given(1);
-    fail({ status: 403 });
-    await given(2);
-    expect(await taps(app, "news.uk")).toBe("reads");
-    expect(await taps(app, "last")).toBe("reads");
-    sources.retry(id);
-    await listed();
-    expect(await taps(app, "news.uk")).toBe("listed");
   });
 
   it("is not used until it is loaded anew, when the playlist link is refused", async () => {

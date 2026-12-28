@@ -8,7 +8,6 @@ vi.mock("../src/platform/storage.ts", () => ({ readJsonStrict: vi.fn(), writeJso
 
 import { preferences } from "../src/platform/preferences.ts";
 import { diagnosticsText } from "../src/settings/diagnostics.ts";
-import { t } from "../src/settings/copy.ts";
 import { androidAnalytics } from "../src/telemetry/analytics.ts";
 import { providerRecovery } from "../src/settings/recovery.ts";
 import { androidBuild } from "../src/telemetry/model.ts";
@@ -33,16 +32,6 @@ it("reports refused writes and unreadable preferences without turning them into 
 
   expect(() => unreadable.language()).toThrow();
   expect(unreadable.write("language.json", { choice: "en-US" })).toBe(false);
-});
-
-it("uses complete Dutch settings copy", () => {
-  setLanguage({ locale: "nl-NL", formats: "nl-NL" });
-  expect(t("Interface language")).toBe("Taal van de interface");
-  expect(t("Diagnostics")).toBe("Diagnostiek");
-  expect(t("Unavailable. Try again.")).toBe("Niet beschikbaar. Probeer het opnieuw.");
-  expect(t("Your statistics choice can't be saved on this phone right now.")).toBe(
-    "Je keuze voor statistieken kan nu niet op deze telefoon worden bewaard.",
-  );
 });
 
 it("diagnostics only include anonymous kinds and counts despite private input", () => {

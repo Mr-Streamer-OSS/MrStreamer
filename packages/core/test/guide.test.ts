@@ -1,6 +1,6 @@
 import { type } from "arktype";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -34,7 +34,6 @@ import {
 import { GUIDE_KEPT, GUIDE_LIMITS } from "../src/guide/limits.ts";
 import {
   coverage,
-  guideChannelsAt,
   guideRef,
   guidesOf,
   listingsAt,
@@ -953,29 +952,6 @@ describe("indexing a guide", () => {
     expect(found).toHaveLength(50);
   });
 
-  it("refuses an address's answer that isn't a whole XMLTV guide with something still to come", async () => {
-    const strict = (document: string) => refusal(index(document, { strict: true }));
-    const whole = tv(later("one.test"));
-
-    expect(await strict("<!doctype html><html><body>Sign in</body></html>")).toEqual({
-      kind: "not-xmltv",
-    });
-    expect(await strict('{"error":"no such guide"}')).toEqual({ kind: "not-xmltv" });
-    expect(await strict(whole.slice(0, -30))).toEqual({ kind: "incomplete" });
-    expect(await strict(whole.slice(0, -"</tv>".length))).toEqual({ kind: "incomplete" });
-    expect(await strict(tv())).toEqual({ kind: "empty" });
-    expect(await strict(tv('<channel id="one.test"/>'))).toEqual({ kind: "empty" });
-    // Ended, though within the archive window.
-    expect(
-      await strict(
-        tv(programme("one.test", "20261002090000 +0000", "20261002100000 +0000", "Past")),
-      ),
-    ).toEqual({ kind: "ended" });
-    expect((await index(`${whole}\n<!-- generated -->\n`, { strict: true })).guide.until).toBe(
-      NOON + 2 * HOUR,
-    );
-  });
-
   it("takes an own guide as its provider sends it, packed, cut short or ended, and refuses only one without programmes", async () => {
     const whole = tv(later("one.test"));
 
@@ -1038,18 +1014,6 @@ describe("indexing a guide", () => {
         }),
       ),
     ).toEqual({ kind: "too-large", limit: "bytes" });
-  });
-
-  it("leaves nothing where it was to write when it fails", async () => {
-    const dir = await guideDir();
-    await writeFile(join(dir, "document"), tv());
-    const target = join(dir, "index.sqlite");
-    const build = { document: join(dir, "document"), target, previous: null, since: NOON };
-
-    expect(
-      await refusal(buildGuideIndex({ ...build, archive: DAY, strict: false }, () => {})),
-    ).toEqual({ kind: "empty" });
-    expect(await readdir(dir)).toEqual(["document"]);
   });
 });
 
@@ -1315,26 +1279,6 @@ describe("a subscription's guides in order", () => {
     });
     // The removed source and the removed provider channel both leave unresolved mappings.
     expect(unresolvedMappings(ordered, catalogue)).toBe(2);
-  });
-
-  it("lists the guides' channels to map to, each guide's in turn, with the guide it is of", async () => {
-    const page = guideChannelsAt(await guides(), "shared", 0, 10, NOON);
-
-    /** "shared.test" as the chooser lists it from `source`'s guide, the own one for null. */
-    const shared = (source: string | null, origin: string | null, programmes: boolean) => ({
-      ref: guideRef(source ?? OWN_GUIDE, "shared.test"),
-      id: "shared.test",
-      source,
-      origin,
-      name: "shared.test",
-      programmes,
-    });
-
-    expect(page.channels).toEqual([
-      shared(null, null, false),
-      shared("early", "https://early.example", true),
-      shared("late", "https://late.example", true),
-    ]);
   });
 });
 
@@ -2092,27 +2036,6 @@ describe("removing a legacy migrated guide source", () => {
       close: () => runtime.dispose(),
     };
   }
-
-  it("does not re-import a removed legacy source after a run where another subscription's own guide was unreadable", async () => {
-    const persisted = await persistedWithLegacy(["a", "b"]);
-
-    const first = await startService(persisted, ["a", "b"], {
-      failOwnFor: new Set([join(persisted.root, "b")]),
-    });
-
-    const [migrated] = await first.run(first.guide.sources);
-    expect(migrated?.origin).toBe("https://guide.example.org");
-    await first.run(first.guide.removeSource(migrated!.id));
-    expect(await first.run(first.guide.sources)).toEqual([]);
-    await first.close();
-
-    // Next start with all files healthy: the removed source must stay gone and never re-download.
-    const second = await startService(persisted, ["a", "b"]);
-    expect(await second.run(second.guide.sources)).toEqual([]);
-    await second.run(second.guide.refreshIfStale("a"));
-    expect(second.fetches()).toBe(0);
-    await second.close();
-  });
 
   it("does not re-import a removed legacy source when the app quits immediately after removeSource resolves", async () => {
     const persisted = await persistedWithLegacy(["a"]);

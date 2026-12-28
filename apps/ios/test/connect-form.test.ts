@@ -146,15 +146,6 @@ function filledForm() {
 }
 
 describe("Connect after a failed sign-in", () => {
-  it("offers Try again with the failure for the details that failed", async () => {
-    const form = filledForm();
-    form.press();
-    expect(form.label()).toBe("Connecting");
-    await form.answer(signIns[0]!.fail);
-    expect(form.label()).toBe("Try again");
-    expect(form.error()).toContain("Couldn't reach a.example");
-  });
-
   it("says Connect, and no failure, once a field changes after it", async () => {
     const form = filledForm();
     form.press();

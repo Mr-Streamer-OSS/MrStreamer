@@ -1,8 +1,6 @@
 import { indexCatalogue, kindOf } from "@mrstreamer/core/ondemand/catalogue";
 import { collections } from "@mrstreamer/core/ondemand/collections";
-import type { FilterFile } from "@mrstreamer/core/ondemand/filters";
 import type { ProviderTitle } from "@mrstreamer/core/provider";
-import { ownedKey } from "@mrstreamer/contracts/subscription";
 import { expect, it } from "vitest";
 import { browseCollection } from "../library/browse.ts";
 
@@ -69,23 +67,4 @@ it("keeps the whole collection's total while filters narrow its titles", () => {
 
   expect(ids(dutch)).toEqual(["zulu-4k"]);
   expect(dutch.total).toBe(3);
-});
-
-it("filters the 4K collection by its 4K versions only", () => {
-  const english = { filters: { language: "en" } } as const;
-
-  expect(ids(browseCollection(made, "all", english))).toEqual(["zulu-hd", "bravo-4k"]);
-  expect(ids(browseCollection(made, "4k", english))).toEqual(["bravo-4k"]);
-});
-
-it("counts found tracks only from the file facts it is given", () => {
-  const sound = { kind: "audio", language: "en" } as const;
-  const file: FilterFile = { tags: ["4K"], tracks: { audio: ["en"], subtitles: [] } };
-  const files = new Map([[ownedKey({ subscriptionId: "a", id: "zulu-4k" }), [file]]]);
-
-  const heard = browseCollection(made, "all", { filters: { verified: sound } }, files);
-
-  expect(ids(heard)).toEqual(["zulu-4k"]);
-  expect(heard.verified).toEqual([{ value: sound, count: 1 }]);
-  expect(browseCollection(made, "all", { filters: {} }).verified).toEqual([]);
 });

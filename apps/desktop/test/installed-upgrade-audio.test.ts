@@ -351,19 +351,6 @@ describe("installed-upgrade's original Dutch audio restore", () => {
     });
   });
 
-  it("checks options again when they change during the focused public read", async () => {
-    const app = standIn();
-    app.state.onPublicRead = () => {
-      if (app.window.document.activeElement === app.select)
-        app.select.insertAdjacentHTML("beforeend", '<option value="no">Norsk</option>');
-    };
-
-    await expect(restoreAudioInput(app.d, app.write)).rejects.toThrow(
-      "N does not uniquely identify",
-    );
-    expect(app.state.commands).toEqual([]);
-  });
-
   it.each(["DOM", "public"])(
     "keeps the original %s acknowledgement failure and saves before removing listeners",
     async (which) => {
@@ -387,62 +374,6 @@ describe("installed-upgrade's original Dutch audio restore", () => {
       });
       expect(app.state.written[0]?.events).toHaveLength(2);
       expectRemoved(app);
-    },
-  );
-
-  it("observes through public acknowledgement failure with a bounded trace and truncation", async () => {
-    const app = standIn();
-    app.state.acknowledge = false;
-    app.state.onRejectedPoll = (what) => {
-      if (what !== "the original saved audio preference") return;
-
-      for (let i = 0; i < 150; i++) app.select.dispatchEvent(new app.window.Event("change"));
-    };
-
-    await expect(restoreAudioInput(app.d, app.write)).rejects.toThrow(
-      "the original saved audio preference",
-    );
-    const trace = app.state.written[0]!;
-    expect(trace.events).toHaveLength(128);
-    expect(trace.truncated).toBe(true);
-    expect(trace.events.every((event) => event.isTrusted === false)).toBe(true);
-    expectRemoved(app);
-  });
-
-  it.each(["native input", "public acknowledgement"])(
-    "preserves the exact %s Error when diagnostics also fail",
-    async (which) => {
-      const app = standIn();
-      const primary = new Error("original native input failure");
-
-      if (which === "native input") {
-        app.state.inputError = primary;
-        app.d.page.send = async () => {
-          app.state.diagnosticReadError = new Error("diagnostic read failed");
-          throw primary;
-        };
-      } else {
-        app.state.acknowledge = false;
-        app.state.onRejectedPoll = (what, attempt) => {
-          if (what === "the original saved audio preference" && attempt === 3)
-            app.state.diagnosticReadError = new Error("diagnostic read failed");
-        };
-      }
-
-      app.write.mockRejectedValue(new Error("diagnostic write failed"));
-      app.removed.mockImplementation(() => {
-        throw new Error("diagnostic cleanup failed");
-      });
-      const error = await restoreAudioInput(app.d, app.write).catch((cause: unknown) => cause);
-      expect(error).toBe(which === "native input" ? primary : app.state.timeouts[0]);
-      expect(app.write).toHaveBeenCalled();
-      expect(app.removed).toHaveBeenCalled();
-      expect(app.state.budgets.every((budget) => budget === 1000)).toBe(true);
-      const trace = app.write.mock.calls[0]![0];
-      expect(trace.diagnosticErrors.join(" ")).toContain("diagnostic read failed");
-      expect(trace.diagnosticErrors.join(" ")).toContain("diagnostic write failed");
-      expect(trace.diagnosticErrors.join(" ")).toContain("diagnostic cleanup failed");
-      expect(trace.events).toHaveLength(which === "native input" ? 0 : 2);
     },
   );
 

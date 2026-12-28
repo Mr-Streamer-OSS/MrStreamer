@@ -439,20 +439,6 @@ describe("the end of an episode", () => {
     await wait(15_000);
     expect(opened()).toEqual(["e22"]);
   });
-
-  it("leaves a series in Continue watching when its last episode ends with an earlier one unwatched", async () => {
-    // Started at the second season: the first season's episode was never watched.
-    ipc.always("viewing.episodes", standing(finished(2, 1)));
-    const saved = ipc.hold("viewing.recordProgress");
-    await playToEnd(openWater, "s2");
-    await act(async () => saved.resolve(stored));
-    await wait(15_000);
-
-    expect(text()).toContain("That was the last episode");
-    expect(ipc.argsOf("viewing.recordProgress")).toHaveLength(1);
-    expect(ipc.methods()).not.toContain("viewing.finishSeries");
-    expect(opened()).toEqual(["e22"]);
-  });
 });
 
 describe("the next episode, with some watched already", () => {

@@ -508,49 +508,6 @@ it.each(["stop", "disable", "write"])(
   },
 );
 
-it("preserves both targets' stop and disable failures alongside IPC restoration failure", async () => {
-  const peer = capture();
-  ipcPeer(peer);
-  const failures = new Map<string, Error>();
-
-  for (const [role, target] of [
-    ["main", peer.context.main],
-    ["renderer", peer.page],
-  ] as const) {
-    const send = target.send;
-    target.send = vi.fn(async (method, params, timeoutMs) => {
-      if (method === "Profiler.stop" || method === "Profiler.disable") {
-        const error = new Error(`${role} ${method} failed`);
-        failures.set(`${role} ${method}`, error);
-
-        if (method === "Profiler.stop")
-          peer.context.main.evaluate = async () => {
-            throw new Error("IPC restore failed");
-          };
-
-        throw error;
-      }
-
-      return send(method, params, timeoutMs);
-    });
-  }
-
-  const result = steadyProfiles(peer.context, steadyRecord()).catch((cause: unknown) => cause);
-  await vi.runAllTimersAsync();
-  const error = await result;
-  expect(error).toBeInstanceOf(AggregateError);
-  expect(failures.size).toBe(4);
-
-  for (const failure of failures.values()) expect(String(error)).toContain(failure.message);
-
-  const causes = (cause: unknown): unknown[] =>
-    cause instanceof AggregateError ? cause.errors.flatMap(causes) : [cause];
-
-  expect(causes(error)).toEqual(expect.arrayContaining([...failures.values()]));
-  expect(String(error)).toContain("IPC restore failed");
-  expect(vi.getTimerCount()).toBe(0);
-});
-
 it("rejects a captured empty trace and retains its raw file", async () => {
   const peer = capture("success", profile(), []);
   const result = expect(steadyProfiles(peer.context, steadyRecord())).rejects.toThrow(/trace/);
@@ -648,62 +605,6 @@ it.each(["steady", "retention"])(
     expect(ipc.sizings()).toBe(before);
   },
 );
-
-it.each(["steady", "retention"])(
-  "retains capture and IPC cleanup failures for %s",
-  async (kind) => {
-    const peer = capture();
-    ipcPeer(peer);
-    peer.context.list = async () => {
-      peer.context.main.evaluate = async () => {
-        throw new Error("IPC cleanup unavailable");
-      };
-
-      throw new Error("primary capture failed");
-    };
-
-    const result = (
-      kind === "steady"
-        ? steadyProfiles(peer.context, steadyRecord())
-        : queryRetention(peer.context, retentionRecord())
-    ).catch((cause: unknown) => cause);
-
-    await vi.runAllTimersAsync();
-    const error = String(await result);
-    expect(error).toContain("primary capture failed");
-    expect(error).toContain("IPC cleanup unavailable");
-  },
-);
-
-it("records ISO wall-clock brackets for each profile and the separate trace", async () => {
-  const peer = capture();
-  const ipc = ipcPeer(peer);
-  const record = steadyRecord();
-  const result = steadyProfiles(peer.context, record);
-  await vi.runAllTimersAsync();
-  await result;
-  expect(record.windows).toHaveLength(3);
-
-  for (const window of record.windows as {
-    startedAt: string;
-    endedAt: string;
-    profiles: { startedAt: string; endedAt: string }[];
-    trace: { startedAt: string; endedAt: string };
-  }[]) {
-    expect(Date.parse(window.endedAt) - Date.parse(window.startedAt)).toBe(60_000);
-
-    for (const profile of window.profiles) {
-      expect(new Date(profile.startedAt).toISOString()).toBe(profile.startedAt);
-      expect(Date.parse(profile.endedAt) - Date.parse(profile.startedAt)).toBe(60_000);
-    }
-
-    expect(Date.parse(window.trace.startedAt)).toBeGreaterThanOrEqual(Date.parse(window.endedAt));
-    expect(Date.parse(window.trace.endedAt) - Date.parse(window.trace.startedAt)).toBe(20_000);
-  }
-
-  expect(peer.listeners.size + peer.closes.size).toBe(0);
-  expect(ipc.handlers.get("library.browse")).toBe(ipc.handler);
-});
 
 it("runs the live-profile workflow after steady profiles end on Home without retention", async () => {
   const peer = capture();

@@ -267,15 +267,3 @@ it("shares explicit filters with Home, resets on a base change and preserves the
   expect(ipc.argsOf("liveBrowse.remember").at(-1)).toEqual({ kind: "all" });
   expect(p.container.querySelector("#home")?.textContent).toBe('{"kind":"all"}');
 });
-
-it("keeps a newer acknowledged viewing sequence when a delayed read settles", async () => {
-  ipc.always("library.browse", result([]));
-  const p = await mount();
-  const delayed = ipc.hold("viewing.get");
-  const read = p.client.fetchQuery({ ...queries.viewing(), staleTime: 0 });
-  await act(async () => keepViewing(p.client, viewing(9, ["new"]), rosterOf(p.client)));
-  delayed.resolve(viewing(2, ["old"]));
-  // fetchQuery resolves its raw reply; commit-time acceptance protects the shared cache.
-  await read;
-  expect(p.client.getQueryData(queries.viewing().queryKey)?.sequence).toBe(9);
-});

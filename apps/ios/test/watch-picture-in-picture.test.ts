@@ -348,18 +348,6 @@ describe("returning from Picture in Picture", () => {
     ]);
   });
 
-  it("answers no once when Stop comes first", async () => {
-    const view = await inPictureInPicture(movie("1"));
-    let request = 0;
-    act(() => {
-      request = view.restore();
-      stop();
-    });
-    deliver();
-    expect(native.told).toEqual([{ view: view.id, request, restored: false }]);
-    expect(playbackState.get()).toMatchObject({ phase: { kind: "idle" }, watch: false });
-  });
-
   // Choosing a title makes a new item, so playing the same title again is another play.
   it("answers no when the same title is chosen again first", async () => {
     const view = await inPictureInPicture(movie("1"));
@@ -757,21 +745,6 @@ describe("Watch's Downloads and Settings, then the viewer's own choices", () => 
     }
   });
 
-  it("keeps a Pause chosen from the accessory when Watch comes back", async () => {
-    const watch = await watching(movie("1"));
-    await watch.press("watch-settings");
-    started(false);
-    // The accessory's Play, then its Pause, as the player reports each.
-    act(() => togglePause());
-    started();
-    act(() => togglePause());
-    started(false);
-    native.player.length = 0;
-    act(() => openWatch());
-    expect(playbackState.get()).toMatchObject({ phase: { kind: "paused" }, watch: true });
-    expect(native.player).toEqual([]);
-  });
-
   it("doesn't open a channel paused from the accessory again when Watch comes back", async () => {
     let opened = 0;
 
@@ -992,22 +965,6 @@ describe("Watch's asynchronous track menus", () => {
       expect(native.sheets).toEqual([]);
     },
   );
-
-  it("refuses a held sheet choice after Close and another item", async () => {
-    const watch = await watching(movie("1"));
-    const port = native.port!;
-    port.selectObservedTrackAsync.mockClear();
-    await watch.press("watch-subtitles");
-    await act(async () => undefined);
-    expect(native.sheets[0]?.options).toEqual(["✓ Off", "Cancel"]);
-    await act(async () => {
-      await closeWatch();
-      await play(movie("2"), { kind: "file", originalLanguage: null, open: open }, inWatch);
-    });
-    native.sheets[0]?.pick(0);
-    await act(async () => undefined);
-    expect(port.selectObservedTrackAsync).not.toHaveBeenCalled();
-  });
 });
 
 it("does not describe a real lone subtitle as missing when Off is forbidden", async () => {

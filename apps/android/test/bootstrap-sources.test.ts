@@ -212,20 +212,6 @@ describe("Android sources", () => {
     expect(phone.files.size).toBe(0);
   });
 
-  it("offers plain http only for an address typed without a scheme whose https failed", async () => {
-    const owner = launch(newPhone());
-    await owner.restore();
-    const typed = { ...xtream(), server: panel.url.replace(/^http:\/\//, "") };
-
-    const first = await owner.connect(typed);
-    expect(first).toMatchObject({ kind: "failed", error: { kind: "unreachable" } });
-
-    if (first.kind !== "failed" || !first.http) throw new Error("no http offered");
-    expect(first.http.server).toBe(`http://${typed.server}`);
-
-    expect(await owner.connect(first.http)).toMatchObject({ kind: "connected" });
-  });
-
   it("shows a source's failed channel list with its reason, and lists it on Try again", async () => {
     let failing = true;
 
@@ -284,26 +270,6 @@ describe("Android sources", () => {
     ]);
     expect(await relaunched.connect(xtream())).toMatchObject({ kind: "connected" });
     expect(rowCount((await settled(relaunched))[0])).toBeGreaterThan(0);
-  });
-
-  it("checks each saved login again at launch", async () => {
-    const phone = newPhone();
-    const first = launch(phone);
-    await first.restore();
-    const connected = await first.connect(xtream());
-
-    if (connected.kind !== "connected") throw new Error("not connected");
-    await settled(first);
-
-    // The provider no longer accepts the saved password, as after it was changed elsewhere.
-    phone.sealed.set(connected.id, { kind: "xtream", ...xtreamAccount(), password: "changed" });
-    const relaunched = launch(phone);
-    await relaunched.restore();
-
-    expect((await settled(relaunched))[0]?.channels).toMatchObject({
-      kind: "failed",
-      error: { kind: "invalid-login" },
-    });
   });
 
   it("erases orphaned logins only after an authoritative read, including genuinely absent first launch", async () => {

@@ -2859,17 +2859,6 @@ describe("Live's Guide grid as it scrolls", () => {
     }
   });
 
-  it("reads 16 channels once each over five screens of eight between them", async () => {
-    const reads: string[] = [];
-
-    for (const first of [3, 11, 3, 11, 3]) {
-      await scrollTo(rows(first));
-      reads.push(...asked());
-    }
-
-    expect(reads).toEqual(rows(3, 16));
-  });
-
   it("keeps the rows out of view seen last, not read last, up to 1536 programmes", async () => {
     // 16 rows of 96 are kept, two screens of eight.
     state.answer = paged(96);

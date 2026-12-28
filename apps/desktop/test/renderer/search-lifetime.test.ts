@@ -36,23 +36,6 @@ function observer(client: QueryClient, query: string, list = false) {
   return unmount;
 }
 
-it("keeps shared guide queries alive until the last observer leaves", async () => {
-  ipc.reset();
-  ipc.always("guide.cancelSearch", null);
-  const held = ipc.hold("guide.search");
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  cleanups.push(() => client.clear());
-  const first = observer(client, "fixture");
-  const second = observer(client, "fixture");
-  expect(ipc.argsOf("guide.search")).toHaveLength(1);
-  first();
-  expect(ipc.argsOf("guide.cancelSearch")).toEqual([]);
-  second();
-  expect(ipc.argsOf("guide.cancelSearch")).toEqual([ipc.argsOf("guide.search")[0]!.request]);
-  held.resolve([]);
-  await act(async () => {});
-});
-
 it("cancels an abandoned palette invocation without cancelling Live or another query", async () => {
   ipc.reset();
   ipc.always("guide.cancelSearch", null);

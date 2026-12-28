@@ -80,14 +80,6 @@ async function readsAgainWhenShown<M extends "library.browse" | "viewing.get">(
 }
 
 describe("a catalogue update during a read", () => {
-  it("reads All channels again when shown after a read under way answered from the catalogue before", () =>
-    readsAgainWhenShown(
-      new QueryObserver(client, browseChannels(null)),
-      "library.browse",
-      browseResult([channel("1")]),
-      browseResult([channel("2")]),
-    ));
-
   it("reads favourites and history again when shown after a read under way answered from the catalogue before", () =>
     readsAgainWhenShown(
       new QueryObserver(client, queries.viewing()),

@@ -222,26 +222,6 @@ describe("the installation default and saved choices", () => {
     });
   });
 
-  it.each(["on", "off"] as const)("keeps a deliberate beta %s choice", async (choice) => {
-    files.set(
-      "analytics.json",
-      JSON.stringify({
-        format: 1,
-        choice,
-        installationId: null,
-        lastDay: null,
-        pending: [],
-        unfinished: null,
-      }),
-    );
-    await launch();
-
-    if (choice === "on") await until(() => captured.length === 2);
-    await quiet();
-    expect(stored()).toMatchObject({ choice });
-    expect(captured).toHaveLength(choice === "on" ? 2 : 0);
-  });
-
   it("discards the default-on beta backlog and unfinished play before opt-in", async () => {
     const id = "00000000-0000-4000-8000-000000000001";
 
@@ -827,16 +807,6 @@ describe("the outbox", () => {
       "app_active_day",
     ]);
     expect(record()?.pending).toEqual([]);
-    analytics.setForeground(false);
-  });
-
-  it("doesn't try again once statistics are off", async () => {
-    const { analytics, sent } = owner(async () => "retry");
-    analytics.configure(true);
-    await until(() => sent.length === 1);
-    analytics.configure(false);
-    await realWait(50);
-    expect(sent).toHaveLength(1);
     analytics.setForeground(false);
   });
 

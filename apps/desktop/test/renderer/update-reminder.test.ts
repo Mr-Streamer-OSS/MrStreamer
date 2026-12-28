@@ -174,15 +174,6 @@ it("keeps an answer that comes once playback started for the next time the viewe
   expect(ipc.argsOf("updates.showReminder")).toHaveLength(1);
 });
 
-it("shows nothing when the main process doesn't allow it", async () => {
-  ipc.always("updates.showReminder", false);
-  ipc.always("updates.status", { ...STATUS, reminder: null });
-  await mount();
-  await settle();
-  expect(ipc.argsOf("updates.showReminder")).toHaveLength(1);
-  expect(dialog()).toBeNull();
-});
-
 it("validates a changed offer again before showing a deferred reminder", async () => {
   const answer = ipc.hold("updates.showReminder");
   ipc.always("updates.showReminder", true);

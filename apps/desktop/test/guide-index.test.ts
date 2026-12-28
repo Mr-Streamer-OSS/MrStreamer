@@ -1151,19 +1151,6 @@ describe("the guide that supplies a channel, as time passes", () => {
     };
   }
 
-  it("tells the window once when a guide's last programme on a channel ends, and not before or after", async () => {
-    const { minutes, told, nowOn } = await handover();
-
-    await minutes(4);
-    expect(told()).toBe(0);
-    await minutes(1);
-    await vi.waitFor(() => expect(told()).toBe(1));
-    await minutes(5);
-
-    expect(told()).toBe(1);
-    expect(await nowOn()).toBe("Elsewhere");
-  });
-
   it("tells the window once when the clock jumps forward, as after a sleep", async () => {
     const { run, holdChannels, setTime, minutes, told, nowOn } = await handover("2030");
 

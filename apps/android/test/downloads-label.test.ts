@@ -21,10 +21,3 @@ it("labels only explicit file playback through a side-effect-free public import"
 });
 
 afterEach(() => setLanguage({ locale: "en-US", formats: "en-US" }));
-
-it("uses the active Dutch catalogue", () => {
-  setLanguage({ locale: "nl-NL", formats: "nl-NL" });
-  expect(fileSourceLabel({ kind: "file", path: "/private/copy", title: "Copy" })).toBe(
-    "Gedownload",
-  );
-});

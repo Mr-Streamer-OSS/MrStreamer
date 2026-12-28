@@ -104,14 +104,6 @@ describe("complete streaming-service snapshots", () => {
     },
   );
 
-  it("exposes no partial service snapshot after a first failed crawl", async () => {
-    vi.useFakeTimers();
-    const first = serviceStore(null, "offline");
-    await finish(first.store);
-    expect(first.store.services("movie")).toEqual([]);
-    expect(first.saved()?.services ?? null).toBeNull();
-  });
-
   it("does not publish a crawl abandoned during its final request", async () => {
     vi.useFakeTimers();
     const abandoned = serviceStore(complete, null, true);

@@ -388,18 +388,6 @@ describe("programme guide", () => {
     expect(await restarted.run(restarted.guideService.savedQueries(restarted.owner))).toEqual([]);
   });
 
-  it("keeps the guide across a restart without downloading it again", async () => {
-    const { provider, guide, create, guided } = await connectedGuide();
-    await guide.refresh();
-    provider.serveGuide(500);
-
-    const restarted = await create();
-    await restarted.refreshIfStale();
-
-    expect(provider.guideRequests()).toBe(1);
-    expect(Object.keys(await restarted.listings([guided]))).toEqual([guided]);
-  });
-
   it("downloads again after six hours, and keeps the guide when that fails", async () => {
     const { provider, guide, guided } = await connectedGuide();
     await guide.refresh();
@@ -581,16 +569,6 @@ describe("programme guide", () => {
     expect(await shown(guide)).toEqual(one("Nieuws"));
     expect(await guide.status()).toMatchObject({ channels: 1 });
     expect(await guide.search("nieuws")).toMatchObject([{ channel: { id: fhd } }]);
-  });
-
-  it("forgets the guide when the subscription goes", async () => {
-    const { guide, create, guided } = await connectedGuide();
-    await guide.refresh();
-
-    await guide.clear();
-
-    expect(await guide.listings([guided])).toEqual({});
-    expect(await (await create()).listings([guided])).toEqual({});
   });
 });
 

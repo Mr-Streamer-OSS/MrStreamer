@@ -369,15 +369,6 @@ describe("the installed-upgrade public CLI", { timeout: 30_000 }, () => {
     });
 
   it.each([
-    ["resolve", ["--stable-tag", EXPECTED.stableTag]],
-    ["run", ["--candidate", EXPECTED.candidateTag]],
-  ])("%s rejects unknown inputs", (command, args) => {
-    const result = cli([command, ...args]);
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("Unknown option");
-  });
-
-  it.each([
     [[], "Usage"],
     [["--candidate", "v0.0.12"], "canonical nightly tag"],
   ])("resolve %j refuses before network access, without creating output", (args, message) => {

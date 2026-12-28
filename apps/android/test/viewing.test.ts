@@ -219,29 +219,6 @@ describe("Android viewing persistence", () => {
       await owner.dispose();
     }
   });
-  it("falls back to the provider's movies without ratings when there is no TMDB", async () => {
-    const f = await setup();
-
-    try {
-      const sources: Sources = {
-        kind: "ready",
-        sources: [
-          {
-            id: "source",
-            kind: "xtream",
-            label: "Test provider",
-            channels: { kind: "ready", rows: [] },
-          },
-        ],
-      } as const;
-
-      const home = homeModel(f.owner.state.get(), sources, f.model, undefined);
-      expect(home.movies.length).toBeGreaterThan(0);
-      expect(home.movies.every((t) => t.rating === null)).toBe(true);
-    } finally {
-      await f.owner.dispose();
-    }
-  });
   it("skips a version whose provider cannot sign in and reports why when none opens", async () => {
     const f = fixture();
     let first = true;

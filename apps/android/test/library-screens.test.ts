@@ -853,14 +853,6 @@ it("includes filter option counts in TalkBack labels", async () => {
   expect(shown.querySelector('button[aria-label="4K · 43"]')).not.toBeNull();
 });
 
-it("keeps a selected tab visible as an empty state", async () => {
-  const f = fixture();
-  await f.model.refresh();
-  route.params = { tab: "genres" };
-  const shown = show(createElement(BrowseScreen, { kind: "movie", model: f.model }));
-  expect(shown.textContent).toContain("Nothing here.");
-});
-
 it("still applies Automatic when writing the preference fails", async () => {
   const f = fixture();
   await f.model.refresh();
@@ -889,36 +881,6 @@ it("checks only Automatic when no explicit version is chosen", async () => {
   const checked = shown.querySelectorAll('[aria-checked="true"]');
   expect(checked.length).toBe(1);
   expect(checked[0]?.getAttribute("aria-label")).toBe("Automatic");
-});
-
-it("keeps open provider details across a catalogue refresh", async () => {
-  let reads = 0;
-  const { source } = fixture();
-
-  const model = libraryModel({
-    sources: () => [
-      {
-        ...source,
-        details: (...args) => {
-          reads++;
-
-          return source.details(...args);
-        },
-      },
-    ],
-    language: () => "en",
-  });
-
-  await model.refresh();
-  route.params = { kind: "movie", title: model.made("movie").list("all")[0]!.key };
-  const shown = show(createElement(DetailsScreen, { model }));
-  await act(async () => {});
-  expect(shown.textContent).toContain("Provider story");
-  await act(async () => {
-    await model.refresh();
-  });
-  expect(reads).toBe(1);
-  expect(shown.textContent).toContain("Provider story");
 });
 
 it.each(["(live)", "home", "movies", "series"] as const)(

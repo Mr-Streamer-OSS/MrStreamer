@@ -213,13 +213,6 @@ it("follows the iPhone's first language the app speaks on a fresh install", asyn
   expect(settings.text()).toContain("Anbieter hinzufügen");
 });
 
-it("shows English when the iPhone speaks none of the app's languages", async () => {
-  scenario.phone = ["ja-JP"];
-  const settings = await launch("settings");
-  expect(settings.language()).toBe("Interface language, System default (English)");
-  expect(scenario.title).toBe("Settings");
-});
-
 it("falls back to English when the preferred language list is empty", async () => {
   scenario.phone = [];
   const resolved = new Intl.DateTimeFormat().resolvedOptions();

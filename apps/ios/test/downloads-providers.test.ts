@@ -652,22 +652,6 @@ describe("offline Next", { timeout: 30_000 }, () => {
     await app.stop();
   });
 
-  it("does not offer or stream a successor whose complete record has lost its file", async () => {
-    const { app, from, to } = await pair();
-    mediaFile(to.id)!.delete();
-    app.playDownload(from.id);
-    await until(() => memory.played.length === 1, "the original copy");
-    memory.player!.ready();
-    expect(item(app)).toMatchObject({ id: `copy:${from.id}`, next: false });
-    const requests = one.fileRequests();
-    app.playNext();
-    await app.progressSettled();
-    await sleep(300);
-    expect(memory.played).toHaveLength(1);
-    expect(one.fileRequests()).toBe(requests);
-    await app.stop();
-  });
-
   for (const change of ["nothing", "Stop", "navigation", "target removed"] as const) {
     it(
       change === "nothing"

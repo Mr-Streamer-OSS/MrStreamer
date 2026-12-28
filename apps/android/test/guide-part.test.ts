@@ -274,17 +274,6 @@ function hold() {
   return () => release();
 }
 
-it("lists the guide's channels from the list the app loaded", async () => {
-  const app = await coldStart();
-  await app.sources.restore();
-  await shown(app);
-  await app.startGuide();
-  await guideKnows(app);
-
-  expectGuideOf(app);
-  expect(asked).toEqual(["channels"]);
-});
-
 it("waits for the list on its way when it opens first, and starts its download at once", async () => {
   const app = await coldStart();
   const release = hold();

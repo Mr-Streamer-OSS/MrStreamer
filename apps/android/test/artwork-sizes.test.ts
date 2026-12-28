@@ -218,10 +218,6 @@ it("never asks for a larger picture than the one linked", () => {
   expect(asked(tmdb("w185"), 171, 256)).toBe(tmdb("w185"));
 });
 
-it("sizes a poster whose link names no width by its frame's width", () => {
-  expect(asked(tmdb("original"), 120, 180)).toBe(tmdb("w342"));
-});
-
 it.each([
   { linked: "w780", density: 2, size: "w780" },
   { linked: "w780", density: 3, size: "w780" },

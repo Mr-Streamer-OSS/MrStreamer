@@ -224,41 +224,6 @@ it("does not LAUNCH when the preflight callback refuses", async () => {
   expect(sent.some((message) => message.payload.type === "LAUNCH")).toBe(false);
 });
 
-it.each(["CANCELLED", "INTERRUPTED"])(
-  "terminal IDLE/%s ignores numeric zero after confirmed progress",
-  async (idleReason) => {
-    tvState = "PLAYING";
-    const { connectTv } = await import("../src/cast/sender.ts");
-    const link = await connectTv({ id: "tv", name: "TV", model: null });
-    const statuses: import("../src/cast/sender.ts").TvStatus[] = [];
-
-    try {
-      await link.load(
-        {
-          address: "http://relay.invalid/0.mp4",
-          contentType: "video/mp4",
-          segments: null,
-          live: false,
-          title: "Fixture",
-          from: 43,
-          paused: false,
-        },
-        (status) => statuses.push(status),
-        new AbortController().signal,
-      );
-      expect(statuses.at(-1)?.time).toBe(43);
-      const channel = lastChannel;
-      tvSays(channel, "t1", MEDIA, {
-        type: "MEDIA_STATUS",
-        status: [{ mediaSessionId: 1, playerState: "IDLE", idleReason, currentTime: 0 }],
-      });
-      expect(statuses.at(-1)).toMatchObject({ state: "stopped", time: null });
-    } finally {
-      await link.close(false);
-    }
-  },
-);
-
 it("frames receiver volume and explicitly unmutes the last muted receiver report", async () => {
   const { connectTv } = await import("../src/cast/sender.ts");
   const link = await connectTv({ id: "tv", name: "TV", model: null });

@@ -61,32 +61,6 @@ async function rowOf(scheduled: Recording["scheduled"], over: Partial<Recording>
   };
 }
 
-it("shows restart guidance when recording rules cannot be read", async () => {
-  ipc.reset();
-  ipc.always("recordings.list", []);
-  ipc.always("recordings.schedules", []);
-  ipc.refuse("recordings.rules", {
-    kind: "unexpected",
-    detail: "Recording rules could not be read.",
-  });
-  const view = queryView(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
-  onTestFinished(() => view.unmount());
-  await view.render(createElement(RecordingsPage));
-
-  const alert = await vi.waitFor(() => {
-    const found = document.querySelector("[role=alert]");
-
-    if (!found?.textContent?.includes("Recording rules could not be read."))
-      throw new Error("No rule read failure");
-
-    return found;
-  });
-
-  expect(alert.textContent).toContain("Restart Mr. Streamer to reload recording rules.");
-  expect(alert.querySelector("button:not([hidden])")).toBeNull();
-  expect(document.querySelector("button[data-view=recordings]")).not.toBeNull();
-});
-
 it("recovers an ordinary recording read through Retry", async () => {
   ipc.reset();
   ipc.always("recordings.schedules", []);

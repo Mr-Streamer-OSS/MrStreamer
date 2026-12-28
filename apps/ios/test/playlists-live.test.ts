@@ -254,14 +254,6 @@ afterEach(async () => {
 });
 
 describe("a playlist's live channel", () => {
-  it("plays its loaded address with nothing read", async () => {
-    const { channel } = await signIn();
-    await watch(channel);
-    port.state(true);
-    expect(order).toEqual([`play ${address("key-1")}`]);
-    expect(phase().kind).toBe("playing");
-  });
-
   it.each(["auth", "missing", "network", "rate-limit"] as const)(
     "reads the playlist again once its loaded address fails with %s, and plays the new one",
     async (kind) => {

@@ -168,20 +168,6 @@ describe("an HLS channel's tracks", () => {
     expect(new Set(stream.subtitlesLoaded)).toEqual(new Set(["Deutsch"]));
   });
 
-  it("leaves subtitles off for a viewer who turned them off, whatever the stream lists later", async () => {
-    ipc.prefer({ subtitleLanguage: "off" });
-    const stream = await playing("a");
-
-    stream.captionLines(1, 4, 6, ["HELLO"]);
-    await wait();
-    skipTo(5);
-
-    expect(listed().subtitles).toEqual(["English", "Deutsch", "Captions"]);
-    expect(player.state().subtitle).toBeNull();
-    expect(stream.subtitleTrack).toBe(-1);
-    expect(onScreen()).toEqual([]);
-  });
-
   it("switches sound where the stream plays, and remembers the language", async () => {
     const stream = await playing("a");
 

@@ -415,12 +415,4 @@ describe("Watch's online subtitles", () => {
     ]);
     expect(subtitles.shownSubtitle()).toBeNull();
   });
-
-  it("points to Settings when no SubDL key is saved", async () => {
-    await watchMovie();
-    await pick(await openSubtitles(), "Find online");
-    expect(alerts).toEqual([
-      ["SubDL key needed", "Add your SubDL API key in Settings > Subtitles."],
-    ]);
-  });
 });

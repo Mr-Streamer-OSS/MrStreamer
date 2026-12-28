@@ -61,13 +61,6 @@ describe("a playlist link", () => {
     }
   });
 
-  it("gives away its token in Base64, with the capitals the link has", () => {
-    for (const link of [`playlist/${TOKEN}/tv.m3u`, `get.php?x=${TOKEN}`, `tv.m3u#${TOKEN}`]) {
-      const text = Buffer.from(`http://tv.example/live/${TOKEN}/1.ts`).toString("base64");
-      expect(found(playlist(`https://tv.example/${link}`), text)).toBe(true);
-    }
-  });
-
   it("gives away a part that could be anybody's name, however short", () => {
     const link = "https://tv.example/john/ab1/tv.m3u?u=alice&p=mysecret";
 

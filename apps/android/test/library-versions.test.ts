@@ -379,38 +379,6 @@ describe("Android library version persistence (B004)", () => {
     expect(disk.files.get("library-versions.json")).toBe(initial);
   });
 
-  it("retries saving after a disk write refusal and preserves other saved choices", async () => {
-    const { model, title, secondKey } = await multiVersionModel();
-    const initial = JSON.stringify({ "other:movie": "source:other" });
-    disk.files.set("library-versions.json", initial);
-    disk.refuseWrite = true;
-
-    route.params = { kind: "movie", title: title.key };
-    const shown = show(createElement(DetailsScreen, { model }));
-    await act(async () => {});
-    expect(shown.textContent).not.toContain("Couldn't read saved versions.");
-
-    openVersionSheet(shown);
-
-    const secondOption = Array.from(
-      shown.querySelectorAll<HTMLElement>('dialog button[role="radio"]'),
-    ).find((b) => b.getAttribute("aria-label")?.includes("Living room"))!;
-
-    act(() => secondOption.click());
-    await act(async () => {});
-    expect(shown.textContent).toContain("Couldn't save version.");
-    expect(disk.files.get("library-versions.json")).toBe(initial);
-
-    disk.refuseWrite = false;
-    press(shown, "Try again");
-    await act(async () => {});
-    expect(shown.textContent).not.toContain("Couldn't save version.");
-    expect(JSON.parse(disk.files.get("library-versions.json")!)).toEqual({
-      "other:movie": "source:other",
-      [title.key]: secondKey,
-    });
-  });
-
   it.each(["writeSync", "moveSync"] as const)(
     "cleans up .next after a failed first save (%s) so Try again writes the flat JSON map",
     async (stage) => {

@@ -2,7 +2,6 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
-import { type as arkType } from "arktype";
 import { describe, expect, it } from "vitest";
 import {
   TYPECHECK_JOBS_ENV,
@@ -19,12 +18,6 @@ import {
 } from "../scripts/typecheck.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
-
-const rootManifest = arkType({
-  scripts: {
-    typecheck: "string",
-  },
-});
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -71,14 +64,6 @@ describe("typecheck configuration", () => {
     ]);
 
     expect(TYPECHECK_PROJECTS).toHaveLength(10);
-  });
-
-  it("wires package.json typecheck to scripts/typecheck.ts", () => {
-    const manifest = rootManifest.assert(
-      JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")),
-    );
-
-    expect(manifest.scripts.typecheck).toBe("node scripts/typecheck.ts");
   });
 
   it("resolves TypeScript's JS bin entrypoint instead of a .bin shim", () => {

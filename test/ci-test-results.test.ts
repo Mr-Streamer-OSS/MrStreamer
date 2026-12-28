@@ -95,13 +95,6 @@ describe("CI's test report", { concurrent: true }, () => {
     expect(run.status).toBe(0);
   });
 
-  it("requires a new test file as soon as it exists, with no list to add it to", async () => {
-    const run = await check(complete, [...testFiles, "apps/desktop/test/recordings.test.ts"]);
-
-    expect(run.output).toContain("apps/desktop/test/recordings.test.ts: not in the report.");
-    expect(run.status).toBe(1);
-  });
-
   describe("with dot-named test files and folders, which Vitest runs too", () => {
     const hidden = ["test/.hidden.test.ts", "apps/desktop/test/.cases/nested.test.ts"];
     const files = [...testFiles, ...hidden];

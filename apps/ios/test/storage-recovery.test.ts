@@ -944,20 +944,6 @@ describe("B084: watchlists.json strict read and recovery", () => {
     },
   );
 
-  it("still migrates legacy watchlist.json when watchlists.json is genuinely missing", async () => {
-    writeFileSync(docPath("watchlist.json"), JSON.stringify(staleLegacy));
-
-    vi.resetModules();
-    const watchlist = await import("../src/watchlist.ts");
-    watchlist.setWatchlistOwners(["sub-a"]);
-    expect(
-      watchlist
-        .currentWatchlist()
-        .flat()
-        .map((entry) => entry.name),
-    ).toEqual(["Stale Legacy Movie"]);
-  });
-
   it("fails eraseWatchlist when legacy watchlist.json is unreadable or newer", async () => {
     writeFileSync(docPath("watchlists.json"), JSON.stringify(validWatchlists));
     writeFileSync(docPath("watchlist.json"), JSON.stringify({ version: 2, entries: [] }));

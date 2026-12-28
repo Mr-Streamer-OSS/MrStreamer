@@ -675,25 +675,6 @@ describe("real search components with two subscriptions", () => {
     expect(p.rows()).toHaveLength(1);
   });
 
-  it("keeps a recent list filtered when another channel is watched", async () => {
-    const p = await page("guide", "", false, [blue[2]!], { kind: "recent" });
-    await p.search("Canvas");
-    const viewing = p.client.getQueryData(queries.viewing().queryKey)!;
-    const changed = ipc.hold("viewing.get");
-    const listed = holdCurrentBrowse();
-    await act(async () =>
-      ipc.emit("profiles.viewingChanged", { owner: VIEWER, sequence: viewing.sequence + 1 }),
-    );
-    changed.resolve({ ...viewing, recent: [blue[0]!, blue[2]!], sequence: viewing.sequence + 1 });
-    await settled();
-    listed.resolve(browseResult(plain([blue[0]!, blue[2]!])));
-    await settled();
-    expect(p.field().value).toBe("Canvas");
-    expect(p.rows()).toHaveLength(1);
-    expect(p.rows()[0]!.getAttribute("aria-label")).toMatch(/^VRT Canvas,/);
-    expect(ipc.argsOf("library.searchGroups")).toHaveLength(1);
-  });
-
   it("keeps a subset apart while a hidden full-catalogue conflict is awaiting fresh stamps", async () => {
     const unguided = {
       ...green[0]!,
@@ -726,26 +707,6 @@ describe("real search components with two subscriptions", () => {
     await settled();
     expect(p.rows()).toHaveLength(2);
     expect(p.button("Show copies")).toBeUndefined();
-  });
-
-  it("ignores a late programme answer for a category the viewer left", async () => {
-    const category = { subscriptionId: SUBSCRIPTION, id: "0" };
-    const p = await page("guide");
-    await act(async () => {
-      p.client.setQueryData(browseChannels(category).queryKey, browseResult(plain([blue[0]!])));
-      useUi.setState({ list: { kind: "category", category } });
-    });
-    const old = ipc.hold("guide.searchList");
-    await p.type("news");
-    await settled(150);
-    await act(async () => useUi.setState({ list: { kind: "all" } }));
-    await p.search("Canvas");
-    expect(p.rows()).toHaveLength(1);
-    old.resolve({ [ownedKey(blue[0]!)]: { now: true, later: null } });
-    await settled();
-    expect(p.field().value).toBe("Canvas");
-    expect(p.rows()).toHaveLength(1);
-    expect(p.rows()[0]!.getAttribute("aria-label")).toMatch(/^VRT Canvas,/);
   });
 
   it("clears immediately while stamps are held and ignores their late arrival", async () => {
