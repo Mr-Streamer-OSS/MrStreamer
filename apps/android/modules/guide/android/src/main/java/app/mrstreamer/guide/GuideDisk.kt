@@ -3,7 +3,6 @@ package app.mrstreamer.guide
 import android.os.StatFs
 import java.io.File
 import java.io.InputStream
-import java.io.PushbackInputStream
 import java.util.zip.GZIPInputStream
 
 class GuideDisk(val root: File) {
@@ -30,14 +29,13 @@ class GuideDisk(val root: File) {
       out.fd.sync()
     }
   }
+  /** Whether [file] is gzip shows in its first two bytes, whatever its server calls it. */
+  fun packed(file: File) = file.inputStream().use { it.read() == 31 && it.read() == 139 }
   fun unpack(source: File, target: File, job: GuideJob) {
     job.check()
-    source.inputStream().use { raw ->
-      val input = PushbackInputStream(raw, 2)
-      val a = input.read(); val b = input.read()
-      if (b >= 0) input.unread(b)
-      if (a >= 0) input.unread(a)
-      if (a == 31 && b == 139) {
+    val packed = packed(source)
+    source.inputStream().use { input ->
+      if (packed) {
         try { GZIPInputStream(input).use { copy(it, target, GuideBudget.PLAIN, job) } }
         catch (e: GuideFailure) { throw e }
         catch (_: Exception) { throw GuideFailure("gzip") }

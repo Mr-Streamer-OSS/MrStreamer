@@ -122,7 +122,8 @@ class GuideOwner(root: File) {
         val request = try {
           okhttp3.Request.Builder().url(address).apply {
             headers.forEach { (key, value) -> header(key, value) }
-            header("Accept-Encoding", "identity").header("Cache-Control", "no-store")
+            // Set by hand, OkHttp leaves the answer packed: BODY bounds the wire and unpack the rest.
+            header("Accept-Encoding", "gzip").header("Cache-Control", "no-store")
           }
         } catch (_: IllegalArgumentException) { throw GuideFailure("http") }
         val call = client.newCall(request.build()); job.connection = call
@@ -145,7 +146,9 @@ class GuideOwner(root: File) {
         catch (_: Exception) { job.check(); throw GuideFailure("network") }
         finally { call.cancel(); job.connection = null; client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown() }
         disk.unpack(spool, plain, job)
-        val end = GuideIndex(database, job, disk, true).use { it.ingest(plain, login, uncertain, now, from, until) }
+        // A server may pack a .xml.gz file once more to send it. Its own gzip is then still on.
+        val xml = if (disk.packed(plain)) spool.also { disk.unpack(plain, it, job) } else plain
+        val end = GuideIndex(database, job, disk, true).use { it.ingest(xml, login, uncertain, now, from, until) }
         synchronized(lock) {
           job(lease, id)
           val value = mapOf("id" to generation, "fetchedAt" to now, "until" to end)
