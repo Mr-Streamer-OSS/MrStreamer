@@ -221,7 +221,7 @@ const { HomeScreen } = await import("../src/home/home-screen.tsx");
 const { WatchlistScreen } = await import("../src/home/watchlist-screen.tsx");
 const { DetailsScreen } = await import("../src/library/screens.tsx");
 const { startViewing, viewing, viewingFailure } = await import("../src/home/index.ts");
-const { libraryIntents } = await import("../src/library/intents.ts");
+const { libraryIntents, libraryViewing } = await import("../src/library/intents.ts");
 
 const window = new Window();
 
@@ -1267,6 +1267,8 @@ it("plays and resumes the selected series version from its primary Details actio
     unregisterPlay = libraryIntents.register({ play });
   });
   unregister.push(unregisterPlay);
+  // Play says what starts, once it admits a tap: one it refuses leaves what is on as it was.
+  const named = vi.spyOn(libraryViewing.state.get()!, "play");
   await expect.poll(() => has(shown, "Play S1 E1")).toBe(true);
   expect(play).not.toHaveBeenCalled();
   await press(shown, "Play S1 E1");
@@ -1343,6 +1345,10 @@ it("plays and resumes the selected series version from its primary Details actio
     episodeId: "second",
     version: title.versions.find((v) => v.id !== version.id)!,
   });
+  const taps = play.mock.calls.length;
+  await press(shown, "Play");
+  expect(play).toHaveBeenCalledTimes(taps + 1);
+  expect(named).not.toHaveBeenCalled();
   act(() => unregisterPlay());
   expect(has(shown, "Play S2 E1")).toBe(false);
 });

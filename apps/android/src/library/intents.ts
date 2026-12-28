@@ -2,6 +2,7 @@ import { playSource, providerRequired } from "../preview/session.ts";
 import type { TitleVersion } from "@mrstreamer/contracts/ondemand";
 import type { PlayIntent } from "../player/intent.ts";
 import { store } from "../platform/store.ts";
+import type { DetailState } from "./model.ts";
 
 /** Provider ids stay opaque. A series action always names an episode as well as its version. */
 export type MediaIdentity = {
@@ -17,7 +18,12 @@ export interface DownloadIntent {
 }
 
 export interface IntentHandlers {
-  readonly play?: (intent: PlayIntent, media?: MediaIdentity) => void | Promise<void>;
+  /** `details` are the version's own, read by this same tap: Play then doesn't read them again. */
+  readonly play?: (
+    intent: PlayIntent,
+    media?: MediaIdentity,
+    details?: DetailState,
+  ) => void | Promise<void>;
   readonly download?: (intent: DownloadIntent) => void;
 }
 
@@ -135,6 +141,7 @@ export interface ViewingPresentationAdapter {
       }
     | undefined;
   notice(): ViewingNotice | null;
+  /** Names what is about to start. Only Play calls it, as it admits a tap, never the tap itself. */
   play(media: MediaIdentity, episode?: { season: number; number: number }): void;
 }
 

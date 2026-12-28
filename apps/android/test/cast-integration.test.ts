@@ -156,6 +156,7 @@ it.each(["title", "file"] as const)(
     const open = vi.fn();
 
     const cleanup = startEntries({
+      starts: () => {},
       intents,
       player: owner,
       library: () => {
@@ -235,6 +236,7 @@ it.each(["title", "file"] as const)(
     expect(await owner.cast.select({ id: "tv", name: "TV", model: null })).toBe(true);
 
     const cleanupPick = startEntries({
+      starts: () => {},
       intents,
       player: owner,
       library: () => {
