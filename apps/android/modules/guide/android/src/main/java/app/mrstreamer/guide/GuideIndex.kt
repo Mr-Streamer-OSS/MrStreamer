@@ -111,10 +111,13 @@ class GuideIndex(file: File, private val job: GuideJob, private val disk: GuideD
       override fun create(key: String): Boolean { val folded = fold(key); return needles.all { folded.contains(it) } }
     }
     // One cursor over the whole guide would read it from its first row again for each window it fills.
+    // SQLite drops a byte order mark that a bound text begins with, which would page back to rows already read.
+    // An x before the channel keeps it, and is cut off in bytes: substr of a text stops at a NUL.
+    val after = "(CAST(substr(CAST(? AS BLOB),2) AS TEXT),?)"
     var channel = ""; var start = Long.MIN_VALUE
     do {
       job.check()
-      val rows = db.rawQuery("SELECT channel,start,stop,title FROM programmes WHERE (channel,start)>(?,?) AND stop>? ORDER BY channel,start LIMIT $PAGE", arrayOf(channel, start.toString(), at.toString())).use { c ->
+      val rows = db.rawQuery("SELECT channel,start,stop,title FROM programmes WHERE (channel,start)>$after AND stop>? ORDER BY channel,start LIMIT $PAGE", arrayOf("x$channel", start.toString(), at.toString())).use { c ->
         while (c.moveToNext()) {
           job.check()
           channel = c.getString(0); start = c.getLong(1)

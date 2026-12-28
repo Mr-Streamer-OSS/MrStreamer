@@ -443,15 +443,34 @@ class GuideTest {
       }
     }
   }
-  @Test @Config(shadows = [TickingClock::class]) fun searchStopsAtTheRowItsJobIsCancelledOnInAnyPage() = fixture { root ->
+  @Test @Config(shadows = [TickingClock::class]) fun searchPagesPastChannelsThatSqlDoesNotKeepAsBound() = fixture { root ->
+    // SQLite drops a byte order mark that a bound text begins with, and ends a text at a NUL in some functions.
+    for (name in listOf("&#65279;&#65279;a", "\uFEFF\uFEFF\uFEFFa", "&#65279;&#65279;", "a&#0;b", "a&#0;", "&#0;a", "&#65534;ab", "&#55357;", "a&#56374;", "&#55357;a", "%_'\\")) {
+      val at = java.time.Instant.ofEpochMilli(noon); val time = java.time.format.DateTimeFormatter.ofPattern("uuuuMMddHHmmss Z").withZone(java.time.ZoneOffset.UTC)
+      fun programme(channel: String, minute: Int, title: String) = "<programme channel=\"$channel\" start='${time.format(at.plusSeconds(minute * 60L))}' stop='${time.format(at.plusSeconds(minute * 60L + 60))}'><title>$title</title></programme>"
+      // The last sorts after every other name, so a search has to page past them to reach it.
+      val last = "\uDBFF\uDFFD"
+      val file = File(root, "guide.xml").apply { writeText("<tv>" + (0..1099).joinToString("") { programme(name, it, "Film") } + programme(last, 5, "News") + "</tv>") }
+      val db = File(root, "guide.db"); db.delete()
+      GuideIndex(db, GuideJob("lease"), GuideDisk(root), true).use { it.ingest(file, emptyList(), emptyList(), noon, noon - 86400000, noon + 86400000) }
+      GuideIndex(db, GuideJob("lease"), GuideDisk(root)).use { index ->
+        val named = (index.current(noon)["ids"] as List<*>).map { it as String }
+        assertEquals(name, 2, named.size)
+        assertEquals(name, listOf("News"), titles(index.search(named, listOf("news"), noon, 20)))
+        assertEquals(name, (0..49).map { noon + it * 60000L }, (index.search(named, listOf("film"), noon, 50)["rows"] as List<*>).map { (it as Map<*, *>)["start"] })
+      }
+    }
+  }
+  @Test @Config(shadows = [TickingClock::class]) fun searchStopsAtTheCheckItsJobIsCancelledOnInAnyPage() = fixture { root ->
     val job = GuideJob("lease")
     paged(root, List(1300) { Triple(if (it < 900) "a" else "b", it, "Film") }, job) { index ->
-      for (row in listOf(1, 300, 512, 513, 514, 700, 1100)) {
+      // Each page and each row is one check, which looks at the clock.
+      for (check in listOf(1L, 300L, 512L, 513L, 514L, 700L, 1100L)) {
         TickingClock.now = 0; job.cancelled = false; job.deadline = Long.MAX_VALUE
-        TickingClock.looked = { if (it == row.toLong()) job.cancel() }
+        TickingClock.looked = { if (it == check) job.cancel() }
         try { refused("cancelled") { index.search(listOf("a"), listOf("news"), noon, 20) } } finally { TickingClock.looked = {} }
         // A cancelled job doesn't look at the clock, so none is read after it.
-        assertEquals(row.toLong(), TickingClock.now)
+        assertEquals(check, TickingClock.now)
       }
     }
   }
