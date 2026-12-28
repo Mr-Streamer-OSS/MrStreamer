@@ -1039,8 +1039,8 @@ two (`catch-up.ts`). Stream 7999, "TEST | Live sound and subtitles (EN/NL)", has
 subtitle renditions for Live tracks (`tracks.ts`). `/title-transfers` paces, breaks off or replaces
 title files for the download queue (`transfers.ts`), and `/live-link` paces live segments for
 Automatic quality runs (`live-link.ts`). `test/native-fixtures.test.ts` checks the media's
-provenance, catch-up, the tracks and title transfers in the suite, and needs ffmpeg and ffprobe;
-`/live-link` pacing has no test of its own.
+silence, tracks and provenance in the suite, and needs ffmpeg and ffprobe; catch-up answers,
+`/title-transfers` and `/live-link` pacing have no test of their own.
 
 In T3 sessions, agents open the simulator with `device_open` and launch, relaunch and drive the app, with
 taps, typing, screenshots and recordings, through the AgentDevice command it returns, never through
