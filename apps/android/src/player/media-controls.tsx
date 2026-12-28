@@ -20,7 +20,7 @@ import { DIM, PlayerDialog } from "./dialog.tsx";
 import { player } from "./instance.ts";
 import type { MediaState } from "./media.ts";
 import type { Track } from "./native.ts";
-import type { Playing } from "./player.ts";
+import type { Playback } from "./player.ts";
 import { SIDECAR_TRACK } from "../subtitles/model.ts";
 import {
   DownloadedRows,
@@ -53,7 +53,7 @@ export function MediaRow({
   media,
   onOpen,
 }: {
-  now: Playing;
+  now: Playback;
   media: MediaState;
   onOpen: (sheet: MediaSheet) => void;
 }) {
@@ -140,7 +140,7 @@ function TextControl({
 }
 
 /** Live's star for the channel that plays, as its row in Live has it. */
-export function Star({ intent }: { intent: Extract<Playing["intent"], { kind: "live" }> }) {
+export function Star({ intent }: { intent: Extract<Playback["intent"], { kind: "live" }> }) {
   const saved = useStore(lists.state);
 
   if (saved.kind !== "ready") return null;
@@ -242,7 +242,7 @@ export function MediaSheets({
   onClose,
 }: {
   open: MediaSheet | null;
-  now: Playing | null;
+  now: Playback | null;
   media: MediaState;
   onOpen: (sheet: MediaSheet) => void;
   onClose: () => void;
@@ -288,7 +288,7 @@ function Rows({
   onOpen,
 }: {
   open: Exclude<MediaSheet, SubtitleSheet>;
-  now: Playing;
+  now: Playback;
   media: MediaState;
   choose: (run: () => Promise<boolean>) => () => void;
   onOpen: (sheet: SubtitleSheet) => void;
@@ -485,7 +485,7 @@ function playable(tracks: readonly Track[], type: Track["type"]) {
 }
 
 /** The track of `type` the player reports playing, if it plays one this phone decodes. */
-function selected(now: Playing, type: Track["type"]) {
+function selected(now: Playback, type: Track["type"]) {
   return now.tracks.find((track) => track.type === type && track.selected && track.supported);
 }
 

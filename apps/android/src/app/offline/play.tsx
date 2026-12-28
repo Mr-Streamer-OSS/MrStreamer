@@ -7,7 +7,7 @@ import { Alert } from "react-native";
 import { currentLanguage, onLanguageChange } from "@mrstreamer/mobile/language";
 import { Dialog, RED, TextButton } from "../../live/chrome.tsx";
 import { player } from "../../player/instance.ts";
-import { useStore } from "../../platform/store.ts";
+import { usePlayback } from "../../player/playback.ts";
 import { colors } from "../../ui/theme.ts";
 import Watch from "../watch.tsx";
 
@@ -17,7 +17,7 @@ import Watch from "../watch.tsx";
  */
 export default function OfflinePlay() {
   useSyncExternalStore(onLanguageChange, currentLanguage);
-  const state = useStore(player.state);
+  const state = usePlayback();
 
   const local = state.kind === "playing" && state.intent.kind === "file";
   const shown = useRef(local);

@@ -24,6 +24,18 @@ removal and a new login, a damaged file, a full disk and an app killed during a 
 emulator, the file is `cache/channels/` in the app's data; start once online and let it save, then
 start again with the provider stopped.
 
+## While something plays
+
+The native player tells its position every second. Only the seek bar on Watch shows it, so nothing
+else renders for it: not Watch, the mini player, a saved copy's screen or Home, whose Stage may be
+previewing. The Stage's programme bar moves by a clock of its own, every 30 seconds.
+`usePlayback` (`apps/android/src/player/playback.ts`) gives a screen what plays without that
+position, and Watch's 10 s jumps read the position at the press.
+`apps/android/test/playback-tick.test.ts` counts renders over a minute of playing on the real player
+model, and covers dragging the seek bar and what still shows at once. On the emulator, play a movie,
+let the controls hide and wait past a minute, then tap and press **Forward 10 seconds**: it goes on
+from the time the seek bar shows.
+
 ## Find countries or categories
 
 **Find countries or categories**, in Live's shortcuts, opens with its field focused and lists every

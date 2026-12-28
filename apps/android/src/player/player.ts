@@ -33,20 +33,25 @@ export type PlaybackFailure =
 
 export type PlaybackPhase = "resolving" | Exclude<NativePhase, "stopped">;
 
-export interface Playing {
+/** What plays, without how far it is: this changes only when something about it does. */
+export interface Playback {
   readonly kind: "playing";
   readonly intent: PlayIntent;
   readonly attempt: string;
   readonly phase: PlaybackPhase;
-  readonly positionMs: number;
   readonly durationMs: number | null;
-  readonly bufferedMs: number;
   readonly live: boolean;
   readonly seekable: boolean;
   readonly speed: number;
   readonly failure: PlaybackFailure | null;
   /** The tracks the media declares, with whether this phone decodes each. */
   readonly tracks: readonly Track[];
+}
+
+/** What plays and how far it is, which the native player tells every second while it plays. */
+export interface Playing extends Playback {
+  readonly positionMs: number;
+  readonly bufferedMs: number;
 }
 
 export type PlayerState = { readonly kind: "idle" } | Playing;
@@ -244,14 +249,10 @@ export function playerOwner(
     }
 
     if (preview.kind === "previewing" && preview.attempt === observation.attempt) {
-      previewState.set(
-        observation.phase === "stopped"
-          ? { kind: "idle" }
-          : {
-              ...preview,
-              phase: observation.phase,
-            },
-      );
+      if (observation.phase === "stopped") previewState.set({ kind: "idle" });
+      // Its position is told every second too, and nothing shows that.
+      else if (observation.phase !== preview.phase)
+        previewState.set({ ...preview, phase: observation.phase });
 
       return;
     }

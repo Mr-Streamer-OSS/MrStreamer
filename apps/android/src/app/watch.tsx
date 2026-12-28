@@ -33,7 +33,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { describeFailure } from "../connect/failure.ts";
-import { useStore } from "../platform/store.ts";
+import { useSelected, useStore } from "../platform/store.ts";
 import { player } from "../player/instance.ts";
 import { intentKey, linkedIntent } from "../player/intent.ts";
 import { t as mediaT } from "../player/copy.ts";
@@ -41,7 +41,8 @@ import { MediaDialog, MediaRow, MediaSheets, type MediaSheet } from "../player/m
 import { playPause } from "../player/mini-player.tsx";
 import type { NativeFailure } from "../player/native.ts";
 import { onTv } from "../player/output.ts";
-import type { PlaybackFailure, Playing } from "../player/player.ts";
+import { usePlayback } from "../player/playback.ts";
+import type { Playback, PlaybackFailure } from "../player/player.ts";
 import { PlayerSurface } from "../player/surface.ts";
 import { SubtitleDialog } from "../subtitles/sheets.tsx";
 import {
@@ -128,7 +129,7 @@ export default function Watch({ offline = false }: { offline?: boolean }) {
     }
   }, [intent, focused, offline, play]);
 
-  const state = useStore(player.state);
+  const state = usePlayback();
   // Stopped from elsewhere (a notification, Remove): nothing is left to watch. Only the showing
   // Watch leaves, so a screen opened over it is never the one taken away.
   const media = useStore(player.media.state);
@@ -553,7 +554,7 @@ function Centre({ children }: { children: ReactNode }) {
 }
 
 /** Play or pause between the 10 s jumps, which show only where the media seeks. */
-function Transport({ now, onTouch }: { now: Playing; onTouch: () => void }) {
+function Transport({ now, onTouch }: { now: Playback; onTouch: () => void }) {
   const control = playPause(now);
 
   // Each press starts the wait to hide the controls again.
@@ -563,8 +564,12 @@ function Transport({ now, onTouch }: { now: Playing; onTouch: () => void }) {
   };
 
   const jump = (by: number) => {
-    const to = Math.max(0, now.positionMs + by);
-    void player.seek(now.durationMs === null ? to : Math.min(to, now.durationMs));
+    // From where it is at the press, which this doesn't follow while it shows.
+    const at = player.state.get();
+
+    if (at.kind === "idle") return;
+    const to = Math.max(0, at.positionMs + by);
+    void player.seek(at.durationMs === null ? to : Math.min(to, at.durationMs));
   };
 
   return (
@@ -610,7 +615,7 @@ function Progress({
   onTouch,
   onHold,
 }: {
-  now: Playing;
+  now: Playback;
   onTouch: () => void;
   onHold: (held: boolean) => void;
 }) {
@@ -645,7 +650,7 @@ function Progress({
         </View>
       ) : null}
       {duration === null ? null : (
-        <SeekBar now={now} durationMs={duration} onTouch={onTouch} onHold={onHold} />
+        <SeekBar durationMs={duration} onTouch={onTouch} onHold={onHold} />
       )}
     </View>
   );
@@ -654,18 +659,21 @@ function Progress({
 /**
  * Position, a bar to drag or tap to a position, and duration. TalkBack adjusts it by 10 s.
  * While a finger is down the bar and position follow it; the seek is sent when it lifts.
+ * Only this part of Watch follows the position, which changes every second.
  */
 function SeekBar({
-  now,
   durationMs,
   onTouch,
   onHold,
 }: {
-  now: Playing;
   durationMs: number;
   onTouch: () => void;
   onHold: (held: boolean) => void;
 }) {
+  const positionMs = useSelected(player.state, (now) =>
+    now.kind === "playing" ? now.positionMs : 0,
+  );
+
   const [width, setWidth] = useState(0);
   const [dragging, setDragging] = useState<number | null>(null);
   // Keyboard focus on the bar keeps the controls up as on any other control.
@@ -680,7 +688,7 @@ function SeekBar({
       ? Math.min(1, Math.max(0, (event.nativeEvent.pageX - origin.current) / width)) * durationMs
       : 0;
 
-  const position = dragging ?? Math.min(now.positionMs, durationMs);
+  const position = dragging ?? Math.min(positionMs, durationMs);
 
   const seek = (to: number) => {
     onTouch();
