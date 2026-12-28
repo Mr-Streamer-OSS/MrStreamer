@@ -79,6 +79,33 @@ export interface DetailState {
   readonly metadataFailed: boolean;
 }
 
+/** One read of a version's details from its provider. */
+interface DetailsRead {
+  readonly reader: object | undefined;
+  /** How often its source's lists had arrived when it began. */
+  readonly listings: number;
+  readonly at: number;
+  readonly value: Promise<ProviderDetails>;
+}
+
+/** How long details stand for the file they name, as on desktop. */
+const DETAILS_MS = 24 * 60 * 60_000;
+
+/** The type of each file of `title` that its provider's details name one for, by stream id. */
+function containersIn(
+  title: Title,
+  details: ProviderDetails | undefined,
+): ReadonlyMap<string, string> {
+  const files =
+    title.kind === "movie"
+      ? [{ id: title.id, container: details?.container }]
+      : (details?.episodes ?? []);
+
+  return new Map(
+    files.flatMap((file) => (file.container?.trim() ? [[file.id, file.container]] : [])),
+  );
+}
+
 /** One source's lists, and the login that read them. */
 interface Listed extends CatalogueSource {
   readonly reader: object | undefined;
@@ -197,10 +224,13 @@ export function libraryModel(options: {
 
   const providedReaders = new Map<string, object | undefined>();
 
-  const pending = new Map<
-    string,
-    { reader: object | undefined; value: Promise<ProviderDetails> }
-  >();
+  const pending = new Map<string, DetailsRead>();
+
+  /** The read `provided` is of, while no later one began: that one can fail, or be under way. */
+  const latest = new Map<string, DetailsRead>();
+
+  /** How often each source's lists arrived. New lists can give a file another type. */
+  const listings = new Map<string, number>();
 
   /** The lists the refresh under way reads, by the reader of the login that asks for them. */
   const reads = new Map<object, Promise<OnDemandCatalogue>>();
@@ -507,6 +537,7 @@ export function libraryModel(options: {
 
             if (reader) reads.set(reader, asked);
             const next = await asked;
+            listings.set(id, (listings.get(id) ?? 0) + 1);
 
             // Refreshes that follow each other can have lists newer than those that show.
             const before = [...shown.lists, ...kept.values()].flatMap((each) =>
@@ -642,14 +673,35 @@ export function libraryModel(options: {
       yield* movies.searchNamesSteps();
       yield* series.searchNamesSteps();
     },
+    /**
+     * What the provider, and TMDB unless `metadata` is false, say of a title's version. With
+     * `reuseFor`, a file's stream id, the provider isn't asked again while its last answer stands:
+     * one from this login, since its lists last arrived and within a day, that names that file's
+     * type.
+     */
     async details(
       title: Title,
       onUpdate?: (state: DetailState) => void,
-      detailOptions?: { readonly metadata?: boolean },
+      detailOptions?: { readonly metadata?: boolean; readonly reuseFor?: string | undefined },
     ): Promise<DetailState> {
       const language = options.language();
       const key = `${title.kind}:${title.subscriptionId}:${title.id}`;
       const source = options.sources().find((s) => s.id === title.subscriptionId);
+      const listing = listings.get(title.subscriptionId) ?? 0;
+
+      /** Whether a read is of the lists and login its source has now. */
+      const current = (read: DetailsRead | undefined): read is DetailsRead =>
+        read !== undefined && read.reader === source?.reader && read.listings === listing;
+
+      const reusable = (file: string) => {
+        const read = latest.get(key);
+
+        if (!current(read)) return false;
+        const age = now() - read.at;
+
+        // As on desktop, a read from later than now is due: the clock was set back since.
+        return age >= 0 && age < DETAILS_MS && containersIn(title, provided.get(key)).has(file);
+      };
 
       const stands = () =>
         options.sources().some((s) => s.id === title.subscriptionId && s.reader === source?.reader);
@@ -658,21 +710,37 @@ export function libraryModel(options: {
 
       try {
         if (!source) throw new Error("Source removed");
-        let read = pending.get(key);
+        const file = detailOptions?.reuseFor;
 
-        if (!read || read.reader !== source.reader) {
-          read = { reader: source.reader, value: source.details(title.kind, title.id) };
-          pending.set(key, read);
-        }
+        if (file === undefined || !reusable(file)) {
+          let read = pending.get(key);
 
-        try {
-          const value = await read.value;
+          if (!current(read)) {
+            read = {
+              reader: source.reader,
+              listings: listing,
+              at: now(),
+              value: source.details(title.kind, title.id),
+            };
 
-          if (!stands()) throw new Error("Source changed");
-          provided.set(key, value);
-          providedReaders.set(key, source.reader);
-        } finally {
-          if (pending.get(key) === read) pending.delete(key);
+            pending.set(key, read);
+            latest.delete(key);
+          }
+
+          try {
+            const value = await read.value;
+
+            if (!stands()) throw new Error("Source changed");
+
+            // One that began before the lists last arrived can answer after one that began since.
+            if ((latest.get(key) ?? read) === read) {
+              provided.set(key, value);
+              providedReaders.set(key, source.reader);
+              latest.set(key, read);
+            }
+          } finally {
+            if (pending.get(key) === read) pending.delete(key);
+          }
         }
       } catch {
         providerFailed = true;
@@ -701,15 +769,8 @@ export function libraryModel(options: {
           container: null,
         };
 
-        const files =
-          title.kind === "movie"
-            ? [{ id: title.id, container: details?.container }]
-            : (details?.episodes ?? []);
-
         return {
-          containers: new Map(
-            files.flatMap((file) => (file.container?.trim() ? [[file.id, file.container]] : [])),
-          ),
+          containers: containersIn(title, details),
           value:
             title.kind === "movie"
               ? movieDetails(title, facts, about)

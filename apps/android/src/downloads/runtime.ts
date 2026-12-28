@@ -211,7 +211,23 @@ function createRuntime() {
     },
   };
 
-  async function enqueue({ media }: DownloadIntent) {
+  /**
+   * A tap's download, which can go by the details Library just showed. Whatever runs it again is a
+   * Try again, on the title or in Downloads, and that asks the provider afresh.
+   */
+  function tapped(intent: DownloadIntent) {
+    let again = false;
+
+    return () => {
+      const reuse = !again;
+      again = true;
+
+      return enqueue(intent, reuse);
+    };
+  }
+
+  async function enqueue({ media }: DownloadIntent, reuse: boolean) {
+    const id = media.kind === "movie" ? media.titleId : media.episodeId;
     const title = library().title(media.kind === "movie" ? "movie" : "series", media.titleKey);
 
     if (!title) throw new Error("title");
@@ -223,7 +239,7 @@ function createRuntime() {
         id: media.titleId,
       },
       undefined,
-      { metadata: false },
+      { metadata: false, reuseFor: reuse ? id : undefined },
     );
 
     const episode =
@@ -235,7 +251,6 @@ function createRuntime() {
             )
         : undefined;
 
-    const id = media.kind === "movie" ? media.titleId : media.episodeId;
     const container = details.containers.get(id) ?? media.version.container;
 
     if (!container) throw new Error("container");
@@ -545,7 +560,7 @@ function createRuntime() {
       seriesOwner.set(self);
 
       const unregister = libraryIntents.register({
-        download: (intent) => tapAction(intent.media, () => enqueue(intent)),
+        download: (intent) => tapAction(intent.media, tapped(intent)),
       });
 
       const unregisterPresentation = libraryDownloads.register({
