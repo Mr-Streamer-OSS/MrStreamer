@@ -58,7 +58,11 @@ export function subtitleModel(options: {
   native: Pick<NativePlayer, "setSidecar" | "setText" | "unpackSubtitle" | "setSubtitleInset">;
   secrets: SecretStore;
   files: SubtitleFiles;
-  title: (intent: Parameters<PlayerOwner["play"]>[0]) => Promise<SubtitleTitle | null>;
+  /** `signal` is the play's own, also when asked again, and aborts once that play ends. */
+  title: (
+    intent: Parameters<PlayerOwner["play"]>[0],
+    signal: AbortSignal,
+  ) => Promise<SubtitleTitle | null>;
   languages: () => readonly string[];
 }) {
   const { player, native, secrets, files } = options;
@@ -79,6 +83,8 @@ export function subtitleModel(options: {
   const patch = (value: Partial<SubtitleState>) => state.set((old) => ({ ...old, ...value }));
   let attempt: string | undefined;
   let work = new AbortController();
+  /** Lasts as long as the attempt, unlike `work`, which each search and choice replaces. */
+  let play = new AbortController();
   let candidates: readonly Candidate[] = [];
   let search = 0;
   let unread = false;
@@ -211,6 +217,7 @@ export function subtitleModel(options: {
     if (now.kind !== "playing") {
       if (attempt) {
         cancel();
+        play.abort();
         attempt = undefined;
         patch({ title: null, saved: null, shown: false });
       }
@@ -232,6 +239,9 @@ export function subtitleModel(options: {
     }
 
     cancel();
+    play.abort();
+    play = new AbortController();
+    const { signal } = play;
     restorePending = false;
     retrySave = undefined;
     candidates = [];
@@ -243,7 +253,7 @@ export function subtitleModel(options: {
     restoring = undefined;
     resolveTitle = () =>
       options
-        .title(now.intent)
+        .title(now.intent, signal)
         .then(async (title) => {
           if (attempt !== forAttempt) return;
           patch({ title });

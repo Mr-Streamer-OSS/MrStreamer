@@ -8,6 +8,7 @@ import { tmdbIdOf } from "@mrstreamer/core/playlist/import";
 import { type } from "arktype";
 import { listedMovie, startedLibrary } from "../library/runtime.ts";
 import { sources } from "../bootstrap/sources.ts";
+import type { OnDemandReader } from "../connect/sources.ts";
 import { sealedLinks } from "../guide/secrets.ts";
 import type { PlayerOwner } from "../player/player.ts";
 import { nativePlayer } from "../player/native.ts";
@@ -74,14 +75,11 @@ export function subtitles(): SubtitleModel {
   return model;
 }
 
-/** Asks source `sourceId` for its lists again, for a movie the library doesn't have. */
-async function askedMovie(sourceId: string, id: string) {
-  const reader = sources.onDemand(sourceId);
-
-  if (!reader) throw new Error("read");
-
-  return (await reader.onDemandCatalogue()).movies.find((movie) => movie.id === id);
-}
+/**
+ * The login each play began under, by the play's signal. Try again asks no login saved since: its
+ * provider can list another movie under the same id.
+ */
+const logins = new WeakMap<AbortSignal, OnDemandReader | null>();
 
 export function startSubtitles(
   player: Pick<PlayerOwner, "state"> & { media: Pick<PlayerOwner["media"], "text"> },
@@ -139,7 +137,7 @@ export function startSubtitles(
         ]),
       ];
     },
-    async title(intent): Promise<SubtitleTitle | null> {
+    async title(intent, signal): Promise<SubtitleTitle | null> {
       if (intent.kind === "file") {
         const transfers = requireNativeModule<TransferPort>("Transfers");
         const snapshot: unknown = JSON.parse(await transfers.snapshot());
@@ -234,8 +232,18 @@ export function startSubtitles(
           : null;
       }
 
-      const listed = await listedMovie({ subscriptionId: intent.sourceId, id: intent.id });
-      const movie = listed ?? (await askedMovie(intent.sourceId, intent.id));
+      if (!logins.has(signal)) logins.set(signal, sources.onDemand(intent.sourceId));
+      const reader = logins.get(signal);
+
+      if (!reader) throw new Error("read");
+      const owned = { subscriptionId: intent.sourceId, id: intent.id };
+      const listed = await listedMovie(owned, reader, signal);
+
+      // Asking for a play that ended would stop what the next one, or the library, asks for.
+      if (signal.aborted) return null;
+
+      const movie =
+        listed ?? (await reader.onDemandCatalogue()).movies.find(({ id }) => id === intent.id);
 
       if (!movie) return null;
       const name = titleName(movie.name);

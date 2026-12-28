@@ -5,6 +5,7 @@ import { store } from "../platform/store.ts";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import { currentLanguage, onLanguageChange } from "@mrstreamer/core/i18n";
 import { sources } from "../bootstrap/sources.ts";
+import type { OnDemandReader } from "../connect/sources.ts";
 import { createAndroidMetadata } from "./metadata.ts";
 import { libraryModel, type MetadataPort, type LibrarySource } from "./model.ts";
 
@@ -204,23 +205,39 @@ export function library() {
 /** The library once something started it, for what reads from it but must not start its reads. */
 export const startedLibrary = () => model;
 
+/** What `read` answers, or null once it fails or `signal` aborts, whichever is first. */
+function whileWanted<T>(read: Promise<T>, signal: AbortSignal): Promise<T | null> {
+  return new Promise((resolve) => {
+    const end = (value: T | null) => {
+      signal.removeEventListener("abort", stop);
+      resolve(value);
+    };
+
+    const stop = () => end(null);
+    signal.addEventListener("abort", stop);
+    read.then(end, stop);
+  });
+}
+
 /**
- * Movie version `owned` as its provider lists it: in the lists that show, else in those a refresh
- * is reading now, which asking the provider ourselves would stop. Null when neither has it.
+ * Movie version `owned` as `reader`'s login lists it: in the lists that show, else in those a
+ * refresh is reading now, which asking the provider ourselves would stop. Null when neither has it,
+ * another login took over or `signal` aborted.
  */
-export async function listedMovie(owned: OwnedId) {
+export async function listedMovie(owned: OwnedId, reader: OnDemandReader, signal: AbortSignal) {
   let read: ReturnType<ReturnType<typeof libraryModel>["reading"]>;
 
   // Another refresh, or another library, can take over while this waits.
-  while (model) {
-    const shown = model.listing("movie", owned);
+  while (model && !signal.aborted) {
+    const shown = model.listing("movie", owned, reader);
 
     if (shown) return shown;
-    const next = model.reading(owned.subscriptionId);
+    const next = model.reading(reader);
 
     if (!next || next === read) return null;
     read = next;
-    const movie = (await read)?.movies.find(({ id }) => id === owned.id);
+    const lists = await whileWanted(read, signal);
+    const movie = lists?.movies.find(({ id }) => id === owned.id);
 
     if (movie) return movie;
   }

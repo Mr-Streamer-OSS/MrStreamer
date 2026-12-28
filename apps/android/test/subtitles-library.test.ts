@@ -142,8 +142,16 @@ async function launch(panels: Readonly<Record<string, readonly Movie[]>>) {
   };
 
   return {
+    /** Has another login take home's place. */
+    async signInAgain() {
+      const login = { server: "https://home.invalid", username: "v" };
+      const connected = await owner.connect({ ...login, password: "p" }, undefined, "home");
+      expect(connected.kind).toBe("connected");
+    },
     owner,
+    model,
     subtitles: model.state,
+    stop: () => state.set({ kind: "idle" }),
     /** Opens the library, which reads the lists. */
     library,
     /** Waits for the library to have read them all. */
@@ -186,12 +194,12 @@ async function answered() {
   for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-/** A movie list that comes when told to. */
+/** A movie list that comes, or fails without one, when told to. */
 function held() {
-  let give!: (list: readonly Movie[]) => void;
+  let give!: (list?: readonly Movie[]) => void;
 
   const answer = new Promise<Response>((resolve) => {
-    give = (list) => resolve(Response.json(list));
+    give = (list) => resolve(list ? Response.json(list) : new Response(null, { status: 503 }));
   });
 
   movies.push(() => answer);
@@ -200,6 +208,9 @@ function held() {
 }
 
 const FILM: Movie = { stream_id: "1", name: "Blow (2001) (NL)", tmdb: "4133" };
+
+/** What another provider lists under the same id. */
+const OTHER: Movie = { stream_id: "1", name: "Heat (1995)", tmdb: "949" };
 
 it("names a movie by the version that plays, asking for nothing however often it starts", async () => {
   // The viewer's English version comes first, and gives the one title they share its name. Core
@@ -234,7 +245,7 @@ it("names a movie by the version that plays, asking for nothing however often it
 it("keeps two providers' movies of one id apart, also while one of them is removed", async () => {
   const { owner, library, listed, start, subtitles } = await launch({
     home: [FILM],
-    other: [{ stream_id: "1", name: "Heat (1995)", tmdb: "949" }],
+    other: [OTHER],
   });
 
   await listed();
@@ -301,6 +312,115 @@ it("waits for the refresh or the library that takes over from the one it waited 
   // Each refresh stopped the one before it, and the movie stopped none.
   expect(stopped).toEqual(["home", "home"]);
   expect(asked).toHaveLength(12);
+});
+
+it("never names a playing movie by the lists of a login that replaced its own", async () => {
+  held();
+  const { library, model, signInAgain, start, subtitles } = await launch({ home: [OTHER] });
+  library();
+  await vi.waitFor(() => expect(asked).toHaveLength(4));
+  start("movie", "1");
+  await answered();
+  await signInAgain();
+  await vi.waitFor(() => expect(library().state.get().loading).toBe(false));
+  await answered();
+  expect(subtitles.get()).toMatchObject({ title: null, error: "read" });
+
+  // Try again is still about the movie that plays.
+  await model.retry();
+  expect(subtitles.get()).toMatchObject({ title: null, error: "read" });
+  // Only the library asked, once for each login.
+  expect(asked).toHaveLength(8);
+
+  start("movie", "1");
+  await vi.waitFor(() => expect(subtitles.get().title?.query).toMatchObject({ tmdbId: 949 }));
+});
+
+it("names a movie of a new login by its own lists, though the old ones came first", async () => {
+  const { library, listed, signInAgain, start, subtitles } = await launch({ home: [FILM] });
+  await listed();
+  const give = held();
+  await signInAgain();
+  await vi.waitFor(() => expect(asked).toHaveLength(4));
+  start("movie", "1");
+  await answered();
+  expect(subtitles.get()).toMatchObject({ title: null, error: null });
+
+  give([OTHER]);
+  await vi.waitFor(() => expect(subtitles.get().title?.query).toMatchObject({ tmdbId: 949 }));
+  await vi.waitFor(() => expect(library().state.get().loading).toBe(false));
+  expect(stopped).toEqual([]);
+  expect(asked).toHaveLength(4);
+});
+
+it("asks for nothing for a movie that stopped before the refresh it waited for failed", async () => {
+  const fail = held();
+  const { library, start, stop, subtitles } = await launch({ home: [FILM] });
+  library();
+  await vi.waitFor(() => expect(asked).toHaveLength(4));
+  start("movie", "1");
+  await answered();
+  stop();
+  fail();
+  await vi.waitFor(() => expect(library().state.get().loading).toBe(false));
+  await answered();
+  expect(subtitles.get()).toMatchObject({ title: null, error: null });
+  expect(asked).toHaveLength(4);
+});
+
+it("lets go of a refresh that never ends as soon as the movie does", async () => {
+  held();
+  const { library, owner } = await launch({ home: [FILM] });
+  library();
+  await vi.waitFor(() => expect(asked).toHaveLength(4));
+  const { listedMovie } = await import("../src/library/runtime.ts");
+  const play = new AbortController();
+  const owned = { subscriptionId: "home", id: "1" };
+  const found = listedMovie(owned, owner.onDemand("home")!, play.signal);
+  await answered();
+  play.abort();
+  expect(await found).toBeNull();
+  expect(library().state.get().loading).toBe(true);
+  expect(stopped).toEqual([]);
+});
+
+it("asks only for the movie that plays once the refresh two of them waited for failed", async () => {
+  const fail = held();
+
+  const { library, start, subtitles } = await launch({
+    home: [FILM, { ...OTHER, stream_id: "2" }],
+  });
+
+  library();
+  await vi.waitFor(() => expect(asked).toHaveLength(4));
+  start("movie", "1");
+  await answered();
+  const key = start("movie", "2");
+  await answered();
+  fail();
+  await vi.waitFor(() =>
+    expect(subtitles.get().title).toEqual({
+      key,
+      query: { kind: "movie", tmdbId: 949, year: 1995 },
+    }),
+  );
+  await answered();
+  expect(stopped).toEqual([]);
+  expect(asked).toHaveLength(8);
+});
+
+it("asks the provider itself when the refresh a movie waits for fails, whatever was chosen meanwhile", async () => {
+  const fail = held();
+  const { library, model, start, subtitles } = await launch({ home: [FILM] });
+  library();
+  await vi.waitFor(() => expect(asked).toHaveLength(4));
+  start("movie", "1");
+  await answered();
+  // Turning subtitles off ends a search underway, not the play.
+  await model.select(null);
+  fail();
+  await vi.waitFor(() => expect(subtitles.get().title?.query).toMatchObject({ tmdbId: 4133 }));
+  expect(asked).toHaveLength(8);
 });
 
 it("asks the provider itself once the library's own read has failed", async () => {
