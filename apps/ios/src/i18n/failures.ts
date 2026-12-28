@@ -23,6 +23,12 @@ export const t = fullCatalogue(
     "Your iPhone wouldn't save the password": "Your iPhone wouldn't save the password",
     "Try again. If it keeps failing, restart the iPhone.":
       "Try again. If it keeps failing, restart the iPhone.",
+    "Your provider refused this playlist link. Check it, or get a new one from your provider.":
+      "Your provider refused this playlist link. Check it, or get a new one from your provider.",
+    "This playlist is larger than 64 MB, more than iPhone reads.":
+      "This playlist is larger than 64 MB, more than iPhone reads.",
+    "This playlist has more than 100,000 entries, more than iPhone reads.":
+      "This playlist has more than 100,000 entries, more than iPhone reads.",
   },
   {
     "nl-NL": {
@@ -48,6 +54,12 @@ export const t = fullCatalogue(
       "Your iPhone wouldn't save the password": "Je iPhone wilde het wachtwoord niet bewaren",
       "Try again. If it keeps failing, restart the iPhone.":
         "Probeer het opnieuw. Blijft het mislukken, herstart dan de iPhone.",
+      "Your provider refused this playlist link. Check it, or get a new one from your provider.":
+        "Je provider heeft deze afspeellijstlink geweigerd. Controleer de link of vraag je provider om een nieuwe.",
+      "This playlist is larger than 64 MB, more than iPhone reads.":
+        "Deze afspeellijst is groter dan 64 MB, meer dan de iPhone kan lezen.",
+      "This playlist has more than 100,000 entries, more than iPhone reads.":
+        "Deze afspeellijst bevat meer dan 100.000 items, meer dan de iPhone kan lezen.",
     },
     "fr-FR": {
       "Couldn't reach {host}": "Impossible de joindre {host}",
@@ -73,6 +85,12 @@ export const t = fullCatalogue(
         "Votre iPhone n’a pas voulu enregistrer le mot de passe",
       "Try again. If it keeps failing, restart the iPhone.":
         "Réessayez. Si l’échec persiste, redémarrez l’iPhone.",
+      "Your provider refused this playlist link. Check it, or get a new one from your provider.":
+        "Votre fournisseur a refusé ce lien de playlist. Vérifiez-le ou demandez-lui-en un nouveau.",
+      "This playlist is larger than 64 MB, more than iPhone reads.":
+        "Cette playlist dépasse 64 Mo, plus que ce que l’iPhone peut lire.",
+      "This playlist has more than 100,000 entries, more than iPhone reads.":
+        "Cette playlist contient plus de 100 000 entrées, plus que ce que l’iPhone peut lire.",
     },
     "de-DE": {
       "Couldn't reach {host}": "{host} ist nicht erreichbar",
@@ -97,6 +115,12 @@ export const t = fullCatalogue(
       "Your iPhone wouldn't save the password": "Dein iPhone wollte das Passwort nicht speichern",
       "Try again. If it keeps failing, restart the iPhone.":
         "Versuch es erneut. Wenn es weiter fehlschlägt, starte das iPhone neu.",
+      "Your provider refused this playlist link. Check it, or get a new one from your provider.":
+        "Dein Anbieter hat diesen Playlist-Link abgelehnt. Prüfe ihn oder lass dir von deinem Anbieter einen neuen geben.",
+      "This playlist is larger than 64 MB, more than iPhone reads.":
+        "Diese Playlist ist größer als 64 MB, mehr als das iPhone lesen kann.",
+      "This playlist has more than 100,000 entries, more than iPhone reads.":
+        "Diese Playlist hat mehr als 100.000 Einträge, mehr als das iPhone lesen kann.",
     },
     "es-ES": {
       "Couldn't reach {host}": "No se puede conectar con {host}",
@@ -122,6 +146,12 @@ export const t = fullCatalogue(
       "Your iPhone wouldn't save the password": "Tu iPhone no quiso guardar la contraseña",
       "Try again. If it keeps failing, restart the iPhone.":
         "Vuelve a intentarlo. Si sigue fallando, reinicia el iPhone.",
+      "Your provider refused this playlist link. Check it, or get a new one from your provider.":
+        "Tu proveedor rechazó este enlace de lista. Compruébalo o pídele uno nuevo.",
+      "This playlist is larger than 64 MB, more than iPhone reads.":
+        "Esta lista supera los 64 MB, más de lo que el iPhone puede leer.",
+      "This playlist has more than 100,000 entries, more than iPhone reads.":
+        "Esta lista tiene más de 100.000 entradas, más de lo que el iPhone puede leer.",
     },
   },
 );

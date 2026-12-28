@@ -6,6 +6,7 @@ import { guideFixture } from "./native-guide.ts";
 import { kindOf } from "@mrstreamer/core/ondemand/catalogue";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Locale } from "@mrstreamer/contracts/language";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // M3U playlists as subscriptions: added by their link beside Xtream accounts, mapped group by
@@ -857,6 +858,210 @@ describe("a playlist's guide", () => {
   });
 });
 
+describe("what of an https link stays off http", () => {
+  /** The adapter over `link` on a host that names `guide` and sends `from` on to `to`. */
+  async function hostOf(link: string, guide: string, from = "", to = "") {
+    const { playlistProvider } = await import("../src/playlist.ts");
+    const asked: string[] = [];
+
+    const provider = playlistProvider(
+      { link },
+      {
+        userAgent: "test",
+        fetch: async (input) => {
+          const url = String(input);
+          asked.push(url);
+
+          return url === from
+            ? new Response(null, { status: 302, headers: { location: to } })
+            : new Response(`#EXTM3U x-tvg-url="${guide}"\n`);
+        },
+      },
+    );
+
+    return { provider, asked };
+  }
+
+  it.each([
+    ["with a broken percent escape", "p%40ss%zz", "p@ss%zz"],
+    ["encoded twice", "p%2540ss", "p%40ss"],
+    ["with a percent sign of its own", "100%25sure", "100%sure"],
+    ["ending in a bare percent sign", "p%40ss100%", "p@ss100%"],
+  ])("counts a password %s as the login, in its lists and guide", async (_, written, password) => {
+    const { playlistSecrets } = await import("../src/playlist.ts");
+    const link = `https://viewer:${written}@tv.example/list.m3u`;
+    const sent = encodeURIComponent(password);
+    const moved = `http://cdn.example/list.m3u?k=${sent}`;
+    expect(playlistSecrets(link)).toContain(password);
+    const { provider, asked } = await hostOf(link, "", link, moved);
+    await expect(provider.liveCatalogue()).rejects.toMatchObject({
+      error: { kind: "unreachable" },
+    });
+    expect(asked).toEqual([link]);
+    const named = await hostOf(link, `http://guide.example/guide.xml?k=${sent}`);
+    await expect(named.provider.liveGuideRequest!()).rejects.toMatchObject({
+      error: { kind: "unreachable" },
+    });
+  });
+
+  it.each([
+    ["with a login", `https://tv.example/get.php?token=${TOKEN}&type=m3u_plus&output=ts`],
+    ["with none", "https://tv.example/list.m3u?type=m3u_plus&output=ts"],
+  ])("asks an http guide that names the type and output of a link %s", async (_, link) => {
+    const guide = "http://guide.example/guide.xml?type=m3u_plus&output=ts";
+    const { provider, asked } = await hostOf(link, guide);
+    await expect(provider.liveGuideRequest!()).resolves.toMatchObject({ url: guide });
+    await expect(provider.liveGuide!()).resolves.toMatchObject({ kind: "document" });
+    expect(asked.at(-1)).toBe(guide);
+  });
+
+  it("asks no http guide that holds a long unknown value within a longer text", async () => {
+    const link = "https://tv.example/list.m3u?sig=0123456789abcdef";
+    const guide = "http://guide.example/x0123456789abcdefx.xml";
+    const { provider } = await hostOf(link, guide);
+    await expect(provider.liveGuideRequest!()).rejects.toMatchObject({
+      error: { kind: "unreachable" },
+    });
+
+    // Nor one its guide's address redirects to.
+    const start = "http://guide.example/start.xml";
+    const moving = await hostOf(link, start, start, guide);
+    await expect(moving.provider.liveGuide!()).rejects.toThrow();
+    expect(moving.asked).not.toContain(guide);
+  });
+
+  it("holds a short unknown value to a whole one, as before", async () => {
+    const link = "https://tv.example/list.m3u?sig=abc123";
+    const within = "http://guide.example/xabc123x.xml";
+    const { provider } = await hostOf(link, within);
+    await expect(provider.liveGuideRequest!()).resolves.toMatchObject({ url: within });
+    const whole = await hostOf(link, "http://guide.example/guide.xml?k=abc123");
+    await expect(whole.provider.liveGuideRequest!()).rejects.toMatchObject({
+      error: { kind: "unreachable" },
+    });
+  });
+});
+
+describe("why a playlist didn't load, in the interface language", () => {
+  const link = `https://tv.example/list.m3u?token=${TOKEN}`;
+
+  /** What a screen's headline and a message say of what `ask` gets from a host's `answer`. */
+  async function said(
+    answer: () => Response,
+    language: Locale,
+    ask: "liveCatalogue" | "authenticate" = "liveCatalogue",
+  ) {
+    const { playlistProvider } = await import("../src/playlist.ts");
+    const { appError, describeError, failureOf } = await import("../src/errors.ts");
+    const { setLanguage } = await import("@mrstreamer/core/i18n");
+    const provider = playlistProvider({ link }, { userAgent: "test", fetch: async () => answer() });
+    const error = appError(await provider[ask]().catch((cause: unknown) => cause));
+    setLanguage({ locale: language, formats: language });
+
+    try {
+      return { ...failureOf(error, link), message: describeError(error) };
+    } finally {
+      setLanguage({ locale: "en-US", formats: "en-US" });
+    }
+  }
+
+  const REFUSED = () => new Response(null, { status: 403 });
+  const PAGE = () => new Response("<!doctype html><p>Hi</p>");
+
+  const LARGE = () =>
+    new Response("#EXTM3U\n", { headers: { "content-length": String(65 * 1024 * 1024) } });
+
+  const LONG = () => new Response("#EXTM3U\n" + "#EXTINF:-1,A\nhttp://a/1\n".repeat(100_001));
+
+  it.each([
+    [
+      "en-US",
+      "Your provider refused this playlist link. Check it, or get a new one from your provider.",
+      "The address answered, but not with a playlist.",
+      "This playlist is larger than 64 MB, more than iPhone reads.",
+      "This playlist has more than 100,000 entries, more than iPhone reads.",
+    ],
+    [
+      "nl-NL",
+      "Je provider heeft deze afspeellijstlink geweigerd. Controleer de link of vraag je provider om een nieuwe.",
+      "Het adres antwoordde, maar niet met een afspeellijst.",
+      "Deze afspeellijst is groter dan 64 MB, meer dan de iPhone kan lezen.",
+      "Deze afspeellijst bevat meer dan 100.000 items, meer dan de iPhone kan lezen.",
+    ],
+    [
+      "fr-FR",
+      "Votre fournisseur a refusé ce lien de playlist. Vérifiez-le ou demandez-lui-en un nouveau.",
+      "L'adresse a répondu, mais pas avec une playlist.",
+      "Cette playlist dépasse 64 Mo, plus que ce que l’iPhone peut lire.",
+      "Cette playlist contient plus de 100\u00a0000 entrées, plus que ce que l’iPhone peut lire.",
+    ],
+    [
+      "de-DE",
+      "Dein Anbieter hat diesen Playlist-Link abgelehnt. Prüfe ihn oder lass dir von deinem Anbieter einen neuen geben.",
+      "Die Adresse hat geantwortet, aber nicht mit einer Playlist.",
+      "Diese Playlist ist größer als 64 MB, mehr als das iPhone lesen kann.",
+      "Diese Playlist hat mehr als 100.000 Einträge, mehr als das iPhone lesen kann.",
+    ],
+    [
+      "es-ES",
+      "Tu proveedor rechazó este enlace de lista. Compruébalo o pídele uno nuevo.",
+      "La dirección respondió, pero no con una lista.",
+      "Esta lista supera los 64 MB, más de lo que el iPhone puede leer.",
+      "Esta lista tiene más de 100.000 entradas, más de lo que el iPhone puede leer.",
+    ],
+  ] as const)("says it in %s", async (language, refused, page, large, long) => {
+    for (const [answer, reason] of [
+      [REFUSED, refused],
+      [PAGE, page],
+      [LARGE, large],
+      [LONG, long],
+    ] as const) {
+      expect(await said(answer, language)).toEqual({
+        headline: reason,
+        advice: null,
+        message: reason,
+      });
+    }
+  });
+
+  it.each([
+    ["en-US", "This address isn't a playlist. A server address needs a username and password."],
+    [
+      "nl-NL",
+      "Dit adres is geen afspeellijst. Een serveradres heeft een gebruikersnaam en wachtwoord nodig.",
+    ],
+    [
+      "fr-FR",
+      "Cette adresse n'est pas une playlist. Une adresse de serveur nécessite un nom d'utilisateur et un mot de passe.",
+    ],
+    [
+      "de-DE",
+      "Diese Adresse ist keine Playlist. Eine Serveradresse braucht Benutzername und Passwort.",
+    ],
+    [
+      "es-ES",
+      "Esta dirección no es una lista. Una dirección de servidor necesita usuario y contraseña.",
+    ],
+  ] as const)(
+    "says in %s that an address being added isn't a playlist",
+    async (language, reason) => {
+      expect(await said(PAGE, language, "authenticate")).toEqual({
+        headline: reason,
+        advice: null,
+        message: reason,
+      });
+    },
+  );
+
+  it("still says a host that didn't answer can't be reached", async () => {
+    const down = () => {
+      throw new TypeError("Network request failed");
+    };
+
+    expect(await said(down, "en-US")).toMatchObject({ headline: "Couldn't reach tv.example" });
+  });
+});
+
 describe("shared playlist reads", () => {
   const encoder = new TextEncoder();
   const link = `https://tv.example/list.m3u?token=${TOKEN}`;
@@ -999,6 +1204,64 @@ describe("shared playlist reads", () => {
     requests[2]!.send("#EXTM3U\n" + entries(["fresh"]));
     requests[2]!.end();
     expect((await next).channels.map((channel) => channel.name)).toEqual(["fresh"]);
+  });
+
+  /** The adapter over a host whose answers wait: each request takes the next one given. */
+  async function heldHost() {
+    const { playlistProvider } = await import("../src/playlist.ts");
+    const asked: ((response: Response) => void)[] = [];
+
+    const provider = playlistProvider(
+      { link },
+      { userAgent: "test", fetch: () => new Promise((answer) => asked.push(answer)) },
+    );
+
+    /** Starts `ask` and hands back its answer to give, once its request is out. */
+    async function start<T>(ask: () => Promise<T>) {
+      const before = asked.length;
+      const result = ask();
+      await vi.waitFor(() => expect(asked).toHaveLength(before + 1));
+
+      return { result, answer: asked[before]! };
+    }
+
+    async function refuse() {
+      const check = await start(() => provider.authenticate());
+      check.answer(new Response(null, { status: 403 }));
+      await expect(check.result).rejects.toMatchObject({ error: { kind: "incomplete-login" } });
+    }
+
+    return { provider, start, refuse };
+  }
+
+  it("says the link was refused when a read begun before that fails after it", async () => {
+    const { provider, start, refuse } = await heldHost();
+    const older = await start(() => provider.liveCatalogue());
+    await refuse();
+    older.answer(new Response(null, { status: 503 }));
+    await expect(older.result).rejects.toMatchObject({ error: { kind: "incomplete-login" } });
+  });
+
+  it("answers the newer read when one begun before a refusal fails after it", async () => {
+    const { provider, start, refuse } = await heldHost();
+    const older = await start(() => provider.liveCatalogue());
+    await refuse();
+    const newer = await start(() => provider.liveCatalogue());
+    newer.answer(new Response("#EXTM3U\n" + entries(["newer"])));
+    const channels = await newer.result;
+    older.answer(new Response(null, { status: 503 }));
+    await expect(older.result).resolves.toBe(channels);
+  });
+
+  it("says the link was refused before anything was read, until a read begun after it", async () => {
+    const { provider, start, refuse } = await heldHost();
+    expect(provider.currentLiveRefusal!()).toBeUndefined();
+    await refuse();
+    expect(provider.currentLiveRefusal!()).toMatchObject({ error: { kind: "incomplete-login" } });
+    const read = await start(() => provider.liveCatalogue());
+    read.answer(new Response("#EXTM3U\n" + entries(["only"])));
+    await read.result;
+    expect(provider.currentLiveRefusal!()).toBeUndefined();
   });
 
   it("cancels a header read mid-stream without reporting it as a non-playlist", async () => {

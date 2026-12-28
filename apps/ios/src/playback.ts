@@ -40,6 +40,7 @@ import {
   observedFileTracks,
   rematch,
   remembered,
+  type ListUse,
   type MediaPolicy,
   type ObservedFileTracks,
   type PlaybackFailure,
@@ -204,8 +205,11 @@ export type Saved = { readonly saved: true } | { readonly saved: false; readonly
 const lengthOf = (item: Playing, known: number | null): number =>
   item.past ? (item.past.stop - item.past.start) / 1000 : (known ?? 0);
 
-/** Opens what plays; aborted when the viewer moves on first. */
-type Open = (signal: AbortSignal) => Promise<Source>;
+/**
+ * Opens what plays; aborted when the viewer moves on first. `start` says how far this start used
+ * its playlist's loaded list, which the opener of a playlist's live channel moves on.
+ */
+type Open = (signal: AbortSignal, start: { list: ListUse }) => Promise<Source>;
 
 export interface LiveCandidate {
   readonly variantId: string;
@@ -437,7 +441,16 @@ interface Epoch {
   } | null;
   playingSince: number | null;
   playedMs: number;
+  /** How far this start used its playlist's loaded list. */
+  list: ListUse;
 }
+
+/**
+ * The live channel whose stream last failed on this phone as someone watched it, and its login's
+ * revision: its next such start reads its playlist again straight away, whatever the loaded list
+ * has for it, until it plays attended, here or on a TV.
+ */
+let lastFailed: { readonly id: string; readonly revision: number | undefined } | null = null;
 
 /** A native paused sample acknowledges intent; it never creates viewer intent. */
 let held: { readonly by: "viewer" | "away"; acknowledged: boolean } | null = null;
@@ -883,6 +896,14 @@ function playingTime(epoch: Epoch, playing: boolean) {
 
   if (epoch.playingSince !== null) epoch.playedMs += now - epoch.playingSince;
   epoch.playingSince = playing ? now : null;
+  playsAttended();
+}
+
+/** Forgets the live channel that failed last once it plays attended, not in Home's preview. */
+function playsAttended() {
+  if (!current?.item.live || current.epoch.playingSince === null || !attended()) return;
+
+  if (lastFailed?.id === current.item.id) lastFailed = null;
 }
 
 /** One policy decision per failure; an automatic step changes only the Resource. */
@@ -893,6 +914,9 @@ function fail(failure: PlaybackFailure): void {
   epoch.last = failure;
   playingTime(epoch, false);
   clearWatchdog(epoch);
+
+  if (choice.item.live && attended() && (failure.kind === "native" || failure.kind === "deadline"))
+    lastFailed = { id: choice.item.id, revision: epoch.signedIn?.revision };
 
   const step = nextStep(
     failure,
@@ -906,6 +930,7 @@ function fail(failure: PlaybackFailure): void {
         choice.item.live && choice.plan.kind === "live" && !choice.plan.explicit
           ? choice.plan.candidates.map((candidate) => candidate.quality ?? null)
           : null,
+      list: epoch.list,
     },
     {
       live: choice.plan.kind === "live",
@@ -919,6 +944,8 @@ function fail(failure: PlaybackFailure): void {
   release();
   owned.loaded = false;
   epoch.candidate = step.candidate;
+
+  if (step.kind === "candidate" && step.reread) epoch.list = "failed";
   state.set((s) => ({ ...s, phase: { kind: "loading", item: choice.item } }));
 
   if (current !== owned || epoch.terminal) return;
@@ -1017,6 +1044,7 @@ function endRecovery() {
 
 function attentionChanged() {
   if (!attended() || held !== null) endRecovery();
+  playsAttended();
   reconsiderWatchdog();
 }
 
@@ -1679,6 +1707,14 @@ async function start(choice: Choice, options: PlayOptions) {
   const signedIn =
     choice.item.subscriptionId === null ? undefined : currentSource(choice.item.subscriptionId);
 
+  // Home's preview, a recording and a TV play the loaded address, whatever failed before.
+  const rereads =
+    choice.item.live &&
+    !link &&
+    (options.watch || attended()) &&
+    lastFailed?.id === choice.item.id &&
+    lastFailed.revision === signedIn?.revision;
+
   const epoch: Epoch = {
     id: ++epochs,
     signedIn,
@@ -1693,6 +1729,7 @@ async function start(choice: Choice, options: PlayOptions) {
     watchdog: null,
     playingSince: null,
     playedMs: 0,
+    list: rereads ? "failed" : "unused",
   };
 
   const resource = makeResource(choice, epoch, false);
@@ -1867,7 +1904,7 @@ async function runAttempt(owned: NonNullable<typeof current>, resource: Resource
       epoch.sourceBound = true;
     }
 
-    const source = await open(controller.signal);
+    const source = await open(controller.signal, epoch);
     resource.admit = source.admit ?? null;
     owned.offset =
       item.past && source.start !== undefined

@@ -15,7 +15,12 @@ import { chosenVariant, streamsToPlay } from "@mrstreamer/core/catalogue/variant
 import { archiveVariants } from "@mrstreamer/core/catchup";
 import { adultIn } from "@mrstreamer/core/adult";
 import { mapPlaylistGroup, playlistGroupId, safeName } from "@mrstreamer/core/playlist/import";
-import type { LiveCatalogue, OnDemandCatalogue, Provider } from "@mrstreamer/core/provider";
+import type {
+  LiveCatalogue,
+  LiveStream,
+  OnDemandCatalogue,
+  Provider,
+} from "@mrstreamer/core/provider";
 import { sha256Hex } from "@mrstreamer/core/sha256";
 import { parseLogin, xtreamProvider, type ParsedLogin } from "@mrstreamer/core/xtream";
 import Constants from "expo-constants";
@@ -50,6 +55,7 @@ import {
   stop,
   type Plan,
 } from "./playback.ts";
+import type { ListUse } from "./media-policy.ts";
 import {
   channelPicks,
   forgetChannelPicks,
@@ -160,7 +166,7 @@ export type Loadable<A> =
       readonly from: "provider" | "cache";
       /** When the provider gave it, epoch milliseconds. */
       readonly fetchedAt: number;
-      /** Milliseconds the provider took; null for a saved copy. */
+      /** Milliseconds the provider took; null for a saved copy, and for one a start read. */
       readonly took: number | null;
     }
   | {
@@ -706,6 +712,18 @@ export function reloadChannels(id: string) {
       save(id, source, { kind: "live", catalogue, fetchedAt });
     },
   );
+}
+
+/** Shows and saves the channels a start just read from `source`, ending an older load of them. */
+function showChannels(id: string, source: Source, catalogue: LiveCatalogue) {
+  if (currentSource(id) !== source) return;
+  beginLoad(id, "live");
+  const fetchedAt = Date.now();
+  setMember(id, (member) => ({
+    ...member,
+    live: { kind: "ready", value: catalogue, from: "provider", fetchedAt, took: null },
+  }));
+  save(id, source, { kind: "live", catalogue, fetchedAt });
 }
 
 /** Reads a subscription's movie and series lists again. */
@@ -1712,26 +1730,92 @@ async function eraseHistory(id: string): Promise<void> {
 let chosen: string | null = null;
 
 /**
+ * A live channel's stream. A playlist's is its loaded list's while that address didn't fail; then
+ * the playlist is read again, at most once in a `start`, however many streams it goes through. The
+ * channels it then has show in place of those before, so a channel that is for adults by now is
+ * refused as any other. `next` are the streams the start would go on to after this one.
+ */
+async function liveStreamOf(
+  subscriptionId: string,
+  id: string,
+  next: readonly string[],
+  start: { list: ListUse },
+  signal: AbortSignal,
+): Promise<LiveStream> {
+  const source = sourceOf(subscriptionId);
+  const { provider } = source;
+
+  if (!provider.currentLiveStream) return provider.liveStream(id, signal);
+
+  if (start.list === "unused" || start.list === "listed") {
+    const listed = provider.currentLiveStream(id);
+
+    if (listed) {
+      start.list = "listed";
+
+      return listed;
+    }
+  }
+
+  if (start.list !== "read" && start.list !== "reread") {
+    start.list = start.list === "failed" ? "reread" : "read";
+
+    try {
+      showChannels(subscriptionId, source, await provider.liveCatalogue(signal));
+    } catch (cause) {
+      // With no address left to go on with, the start ends saying why the playlist can't be read.
+      if (!next.some((each) => provider.currentLiveStream?.(each))) start.list = "read";
+      throw cause;
+    }
+  }
+
+  const stream = provider.currentLiveStream(id);
+
+  // Refused since the start read it, or no longer listed.
+  if (!stream)
+    throw (
+      provider.currentLiveRefusal?.() ??
+      new AppFailure({ kind: "channel-not-found", channelId: id })
+    );
+
+  return stream;
+}
+
+/**
  * Core chooses up to three streams for Automatic, or only the explicit or accepted pick. With
  * `past`, the streams are the channel's whose catch-up keeps that window, each asked for its
  * recording; one that no longer keeps it when it opens, or a channel with none, fails with
  * `catch-up`, saying why, and never plays the channel live instead.
  */
 function livePlan(channel: Channel, asked?: string, past?: ArchiveWindow): Plan | null {
-  const permitted = () => {
+  const permittedIn = (list: LiveCatalogue | null | undefined) => {
     if (channel.adult) return false;
-    const member = members().find((each) => each.entry.id === channel.subscriptionId);
-    const latest = member && shownOf(member.live);
 
-    if (!latest) return true;
-    const adult = adultIn(latest.categories);
+    if (!list) return true;
+    const adult = adultIn(list.categories);
 
-    return !latest.channels.some(
+    return !list.channels.some(
       (row) => adult(row) && channel.variants.some((variant) => variant.id === row.id),
     );
   };
 
-  if (!permitted()) return null;
+  const shown = () => {
+    const member = members().find((each) => each.entry.id === channel.subscriptionId);
+
+    return member && shownOf(member.live);
+  };
+
+  // The list that shows and the one the addresses come from, which reading a playlist's movies
+  // and series can make newer.
+  const permitted = () =>
+    [
+      ...new Set([
+        shown(),
+        currentSource(channel.subscriptionId)?.provider.currentLiveCatalogue?.(),
+      ]),
+    ].every(permittedIn);
+
+  if (!permittedIn(shown())) return null;
   const picks = channelPicks(channel.subscriptionId);
   const { liveQuality } = getMediaPreferences();
   let kept: Channel = channel;
@@ -1758,10 +1842,10 @@ function livePlan(channel: Channel, asked?: string, past?: ArchiveWindow): Plan 
   const pick = asked ?? (accepted && kept.variants.includes(accepted) ? accepted.id : undefined);
 
   const [first, ...rest] = streamsToPlay(kept, { liveQuality, channelVariants: picks }, pick).map(
-    (variant) => ({
+    (variant, at, all) => ({
       variantId: variant.id,
       quality: variant.quality,
-      open: async (signal: AbortSignal) => {
+      open: async (signal: AbortSignal, start: { list: ListUse }) => {
         if (!permitted())
           throw new AppFailure({ kind: "channel-not-found", channelId: channel.id });
         const { provider } = sourceOf(channel.subscriptionId);
@@ -1771,7 +1855,16 @@ function livePlan(channel: Channel, asked?: string, past?: ArchiveWindow): Plan 
 
         const stream = past
           ? await provider.archiveStream(variant.id, past, signal)
-          : { ...(await provider.liveStream(variant.id, signal)), start: undefined };
+          : {
+              ...(await liveStreamOf(
+                channel.subscriptionId,
+                variant.id,
+                all.slice(at + 1).map(({ id }) => id),
+                start,
+                signal,
+              )),
+              start: undefined,
+            };
 
         if (!permitted())
           throw new AppFailure({ kind: "channel-not-found", channelId: channel.id });

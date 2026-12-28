@@ -344,11 +344,22 @@ export interface Recovery {
    * live; null for a stream the viewer chose or a recording from catch-up, which never changes.
    */
   readonly qualities: readonly (Quality | null)[] | null;
+  /** How far this start used its playlist's loaded list. */
+  readonly list?: ListUse;
 }
+
+/**
+ * How far one start of a live channel used its playlist's loaded list, whose addresses it tries
+ * first: none given yet, `listed` once it gave one, `failed` once that failed before it played, so
+ * the playlist is read again next, and `reread` once it was. `read` when the playlist was read for
+ * the channel without a listed address first. Any other provider leaves it `unused`.
+ */
+export type ListUse = "unused" | "listed" | "failed" | "read" | "reread";
 
 export type Step =
   | { readonly kind: "fail" }
-  | { readonly kind: "candidate"; readonly candidate: number }
+  /** With `reread`, the same candidate at the address its playlist has once read again. */
+  | { readonly kind: "candidate"; readonly candidate: number; readonly reread?: true }
   | {
       readonly kind: "reconnect";
       readonly candidate: number;
@@ -388,6 +399,13 @@ function classOf(failure: PlaybackFailure): FailureClass {
   }
 }
 
+/** How reading a playlist again ends without an address for the channel, its link still good. */
+const NO_ADDRESS: ReadonlySet<AppError["kind"]> = new Set([
+  "channel-not-found",
+  "unreachable",
+  "provider-error",
+]);
+
 /**
  * Automatic's candidate a step below `failed`'s quality: of those whose quality is known and
  * lower, the best, the provider's first among equals. Null when there is none.
@@ -415,6 +433,10 @@ function lower(qualities: readonly (Quality | null)[], failed: number): number |
  * didn't start: then the candidate a quality below it, when there is one among those Automatic
  * tries. A lower stream that fails before it plays, however, steps lower again, or with nothing
  * lower goes back to the one that played. Refusals and app failures stop at once.
+ *
+ * A playlist's loaded address that fails before it plays, refused too as an expired one is, is
+ * only a first try: the playlist is read again for it, once in a start, which adds one open. When
+ * that finds no address for it, the next candidate follows; a refused link stops at once.
  */
 export function nextStep(
   failure: PlaybackFailure,
@@ -429,7 +451,18 @@ export function nextStep(
   const failed: Step = { kind: "fail" };
 
   if (!context.live || !context.attended || context.held || !context.sourceStands) return failed;
-  const kind = classOf(failure);
+
+  if (
+    recovery.list === "listed" &&
+    recovery.playedOn === null &&
+    (failure.kind === "native" || failure.kind === "deadline")
+  )
+    return { kind: "candidate", candidate: recovery.candidate, reread: true };
+
+  const kind =
+    recovery.list === "reread" && failure.kind === "lookup" && NO_ADDRESS.has(failure.error.kind)
+      ? "missing"
+      : classOf(failure);
 
   if (kind === "refusal" || kind === "terminal") return failed;
 
