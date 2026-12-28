@@ -238,16 +238,24 @@ export function sourcesOwner(
   /** What the list saved of each login is named by (platform/credentials.ts). */
   const marks = new WeakMap<CatalogueReader, string>();
   const playlists = new WeakMap<CatalogueReader, LoadedPlaylist>();
-  /** The channels for adults of the last list each login's provider gave. */
+  /** The channels for adults of the last list each login's provider gave, the saved one included. */
   const adults = new WeakMap<CatalogueReader, ReadonlySet<string>>();
   /** By the very rows a source shows, so none outlives its list or answers for another. */
   const parts = new WeakMap<readonly ChannelRow[], Promise<Part | null>>();
+
   /**
-   * The rows of a saved list, which stay when the provider's turns out the same, each with how the
-   * guide's channels of it are worked out once asked for. That reads the list again: until the
-   * provider's is in, which needs the memory, only the rows are kept.
+   * The rows of a saved list, each with whether the provider's `list` is the same, so they stay, and
+   * how the guide's channels of it are worked out once asked for. Both read the very list the rows
+   * came from again: until the provider's is in, which needs the memory, only the rows are kept.
    */
-  const savedRows = new WeakMap<readonly ChannelRow[], () => Promise<Part | null>>();
+  const savedRows = new WeakMap<
+    readonly ChannelRow[],
+    {
+      readonly same: (list: Listed, wanted: () => boolean) => Promise<boolean>;
+      readonly part: () => Promise<Part | null>;
+    }
+  >();
+
   /** Whether the guide has asked for its channels, which it then waits for. */
   const guideOpen = store(false);
 
@@ -322,26 +330,35 @@ export function sourcesOwner(
 
     const waiting = () => readers.current(id) === reader && !rowsShown(id);
     let rows: ChannelRow[] = [];
+    let adult = new Set<string>();
 
     // Only its rows are made: a whole list takes several times their memory.
-    const whole = await platform.saved.read(
+    const number = await platform.saved.read(
       mark,
       (categories) => {
         const rowsIn = rowsOf(id, categories);
         rows = [];
+        adult = new Set();
 
-        return (piece) => void rows.push(...rowsIn(piece));
+        return (piece) => {
+          rows.push(...rowsIn(piece));
+
+          for (const each of piece.adult) adult.add(each);
+        };
       },
       waiting,
     );
 
     const now = channelsOf(id);
 
-    if (!whole || !waiting() || !now || now.kind === "ready") return;
+    if (number === null || !waiting() || !now || now.kind === "ready") return;
 
-    savedRows.set(rows, () =>
-      workOut(id, reader, rows, (wanted) => platform.saved.list(mark, wanted)),
-    );
+    savedRows.set(rows, {
+      same: (list, wanted) => platform.saved.same(mark, number, list, wanted),
+      part: () => workOut(id, reader, rows, (wanted) => platform.saved.list(mark, number, wanted)),
+    });
+    // Together with the rows, for what plays a channel without one.
+    adults.set(reader, adult);
     setChannels(id, { ...now, channels: rows });
   }
 
@@ -398,16 +415,9 @@ export function sourcesOwner(
         const shown = rowsShown(id);
 
         // A saved list that still holds: its rows and the guide's channels stay as they are.
-        const kept =
-          list &&
-          mark &&
-          shown &&
-          savedRows.has(shown) &&
-          (await platform.saved.same(mark, list, stands))
-            ? shown
-            : undefined;
+        const same = list && shown && (await savedRows.get(shown)?.same(list, stands));
 
-        return { playlist, mark, list, kept };
+        return { playlist, mark, list, kept: same ? shown : undefined };
       })
       .then(
         ({ playlist, mark, list, kept }) => {
@@ -576,7 +586,7 @@ export function sourcesOwner(
       guideOpen.set(true);
       const rows = shownRows(channels);
 
-      return rows && (parts.get(rows) ?? savedRows.get(rows)?.());
+      return rows && (parts.get(rows) ?? savedRows.get(rows)?.part());
     },
 
     async restore() {

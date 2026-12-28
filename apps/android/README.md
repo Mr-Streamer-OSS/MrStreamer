@@ -189,11 +189,11 @@ the android-emulator skill's cleanup procedure.
   Each list is named by the mark of the login it was listed with (Credentials, below), so none of an
   earlier login can show under a later one, also when the app is killed as it is replaced or the
   file can't be deleted. Logos, stream addresses and headers are never in it, and a list whose text
-  may hold any part of the login isn't saved: a username, a password, a value in a playlist link's
-  query other than a few known settings', or a part of its path that isn't one of the few public
-  words in `src/connect/login-in-text.ts`. It finds them in capitals, percent-encoded and, from six
-  bytes on, in Base64, but not in hex, as HTML entities, in full-width letters, backwards or split
-  over several texts. In doubt a list isn't saved: an account whose username is a common
+  may hold any part of the login isn't saved: a username, a password, or any part of a playlist
+  link's path, query or fragment but the few public words and settings in
+  `src/connect/login-in-text.ts`. It finds them in capitals, percent-encoded and, from six bytes on,
+  in Base64, but not percent-encoded within Base64, in hex, as HTML entities, in full-width letters,
+  backwards or split over several texts. In doubt a list isn't saved: an account whose username is a common
   word such as `News`, or part of one as `mark` is of `Denmark`, has none, nor does a playlist at
   `/categories/news.m3u` with a channel of that name.
   Every save writes a new file and deletes the others once it is whole. Android may empty the cache
@@ -201,8 +201,8 @@ the android-emulator skill's cleanup procedure.
   channels. A file, a folder or a login's mark that can't be read now deletes and replaces nothing.
   The log (`ReactNativeJS`) says when a list couldn't be read, saved or deleted.
   The player asks `sources` for a channel's address in one place, `src/player/listed.ts`, which
-  refuses one its provider's last list has for adults, however it was chosen: tapped, tried again,
-  on Home or recorded. Play on TV asks it too.
+  refuses one that list, saved or new, has for adults, however it was chosen: tapped, tried again,
+  on Home or recorded. Play on TV asks it too. One that plays as its list comes in plays on.
 - **Credentials.** `modules/credentials` seals each source's authority with an AES-GCM key the
   Android Keystore holds, one file per source id under `noBackupFilesDir/credentials`. Native
   code reads it without JS through `app.mrstreamer.credentials.Credentials.read(context, id)`,

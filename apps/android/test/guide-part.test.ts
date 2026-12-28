@@ -150,7 +150,7 @@ async function launch() {
       read: async (_mark, begin) => {
         if (kept) begin(kept.categories)(kept);
 
-        return kept !== null;
+        return kept && 1;
       },
       list: async () => (phone.read(), kept),
     },

@@ -8,8 +8,8 @@ import type { Authority } from "../platform/credentials.ts";
 // A secret is found in any capitals, whatever stands beside it, and as percent or form encoding
 // ("+" a space) spells it, up to `LAYERS` times over. One of six bytes or more is found in Base64
 // too, in either alphabet and anywhere in what was encoded. It isn't found in another spelling:
-// hexadecimal, HTML entities, full-width letters, backwards, or with something between its
-// characters.
+// percent encoded within Base64, hexadecimal, HTML entities, full-width letters, backwards, or with
+// something between its characters.
 //
 // The host isn't looked for, as sources.json and the screens name each source by it.
 
@@ -27,14 +27,18 @@ const PATHS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The query settings whose values may stand in the open, with those values. Any other value is a
- * secret, whatever its name and whatever word it is: "?u=live&p=iptv" is a login.
+ * The names a query may have in the open, each with the values that may stand there too. Any other
+ * value is a secret, whatever word it is, as "?u=live&p=iptv" is a login, and so is any other name:
+ * "?tok7f3k", "?tok7f3k=" and "?dG9rN2Yzaw==" are tokens.
  */
-const SETTINGS: ReadonlyMap<string, readonly string[]> = new Map([
+const SETTINGS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
   ["type", ["m3u", "m3u8", "m3u_plus"]],
   ["output", ["hls", "m3u8", "mpegts", "ts"]],
   ["format", ["hls", "m3u8", "mpegts", "ts"]],
   ["hd", ["0", "1"]],
+  ...["username", "user", "u", "password", "pass", "p", "token", "key"].map(
+    (name): [string, readonly string[]] => [name, []],
+  ),
 ]);
 
 /** How many layers of encoding are looked through. */
@@ -82,29 +86,42 @@ function readings(text: string): ReadonlySet<string> | null {
   return all;
 }
 
-/** What a link says of its viewer, beside the login `playlistSecrets` names, in its pieces. */
+/** What a link says of its viewer, beside the login `playlistSecrets` names. */
 function linkSecrets(link: string): readonly string[] {
   const { pathname, search, hash } = new URL(link);
 
-  const pieces = (part: string) =>
-    [...(readings(part) ?? [part])].flatMap((form) => form.split(/[^\p{L}\p{N}_-]+/u));
+  const secretsIn = (part: string, open: (word: string) => boolean = () => false) => {
+    const forms = [...(readings(part) ?? [part])];
+
+    const words = forms
+      .flatMap((form) => form.split(/[^\p{L}\p{N}_-]+/u))
+      .filter((word) => word && !open(word));
+
+    // Whole too, with and without a file's ending: Base64 shows no shorter words by themselves.
+    return words.length
+      ? [...forms, ...forms.map((form) => form.replace(/\.[^.]*$/, "")), ...words]
+      : [];
+  };
 
   return [
     ...pathname
       .split("/")
-      .flatMap(pieces)
-      .filter((piece) => !PATHS.has(plain(piece)) && !regionForCode(piece)),
+      .flatMap((part) =>
+        secretsIn(part, (word) => PATHS.has(plain(word)) || regionForCode(word) !== null),
+      ),
     ...search
       .slice(1)
       .split("&")
       .flatMap((part) => {
-        const at = part.indexOf("=");
-        const [name, value] = [plain(part.slice(0, at)), part.slice(at + 1)];
+        const [name = ""] = part.split("=");
+        const value = part.slice(name.length + 1);
+        const open = SETTINGS.get(plain(name));
 
-        // A name says nothing by itself, but a part without "=" is all there is.
-        return at >= 0 && SETTINGS.get(name)?.includes(plain(value)) ? [] : pieces(value);
+        if (!open) return [part, name, value].flatMap((each) => secretsIn(each));
+
+        return open.includes(plain(value)) ? [] : secretsIn(value);
       }),
-    ...pieces(hash.slice(1)),
+    ...secretsIn(hash.slice(1)),
   ];
 }
 
@@ -121,7 +138,7 @@ function inBase64(secret: string): readonly string[] {
       Math.floor(((before + bytes.length) * 8) / 6),
     );
 
-    return own.length < 8 ? [] : [own, own.replaceAll("+", "-").replaceAll("/", "_")];
+    return own.length < 7 ? [] : [own, own.replaceAll("+", "-").replaceAll("/", "_")];
   });
 }
 

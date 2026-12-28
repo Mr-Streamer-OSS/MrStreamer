@@ -37,15 +37,18 @@ export type Begin = (categories: Listed["categories"]) => (piece: Piece) => void
 
 export interface SavedChannels {
   /**
-   * Gives the list saved under `mark` to `begin`, over again for each file tried. Answers whether
-   * one checked out: false when none does or once `wanted` fails, and what was given counts for
-   * nothing then.
+   * Gives the list saved under `mark` to `begin`, over again for each file tried. Answers the
+   * number of the one that checked out: null when none does or once `wanted` fails, and what was
+   * given counts for nothing then.
    */
-  read(mark: string, begin: Begin, wanted: () => boolean): Promise<boolean>;
-  /** The list saved under `mark` whole, or null when none checks out or once `wanted` fails. */
-  list(mark: string, wanted: () => boolean): Promise<Listed | null>;
-  /** Whether `list` is what is saved under `mark`; no once `wanted` fails. */
-  same(mark: string, list: Listed, wanted: () => boolean): Promise<boolean>;
+  read(mark: string, begin: Begin, wanted: () => boolean): Promise<number | null>;
+  /** That list `number` whole, or null when it no longer checks out or once `wanted` fails. */
+  list(mark: string, number: number, wanted: () => boolean): Promise<Listed | null>;
+  /**
+   * Whether `list` is that list `number`, and it the last one saved: no when an older one was read
+   * as the last couldn't be, or once `wanted` fails.
+   */
+  same(mark: string, number: number, list: Listed, wanted: () => boolean): Promise<boolean>;
   /**
    * Saves `list` as that of `authority`, the login `mark` stands for, while `wanted` holds. A save
    * that fails says so in the log and leaves the list saved before.
@@ -283,7 +286,16 @@ export function savedChannels(): SavedChannels {
     return changing;
   };
 
-  async function read(mark: string, begin: Begin, wanted: () => boolean): Promise<boolean> {
+  /** Gives the list in `file` to `begin`. Answers whether it checked out; undefined if unread. */
+  async function check(file: File, begin: Begin, wanted: () => boolean) {
+    const text = await file.text().catch(unread);
+
+    if (text === undefined) return undefined;
+
+    return (await inTasks(readSteps(text, begin), wanted).catch(() => false)) === true;
+  }
+
+  async function read(mark: string, begin: Begin, wanted: () => boolean) {
     let numbers: readonly number[] = [];
 
     try {
@@ -294,13 +306,14 @@ export function savedChannels(): SavedChannels {
 
     for (const number of numbers) {
       const file = fileOf(mark, number);
-      const text = await file.text().catch(unread);
+      const whole = await check(file, begin, wanted);
+
+      if (whole) return number;
+
+      if (!wanted()) return null;
 
       // An older one may still be read.
-      if (text === undefined) continue;
-      const whole = await inTasks(readSteps(text, begin), wanted).catch(() => false);
-
-      if (whole || !wanted()) return whole === true;
+      if (whole === undefined) continue;
 
       // Cut short or damaged, which it stays: no later launch reads it again.
       try {
@@ -310,42 +323,38 @@ export function savedChannels(): SavedChannels {
       }
     }
 
-    return false;
+    return null;
   }
 
   return {
     read,
 
-    async list(mark, wanted) {
-      let list = {
-        categories: [] as Listed["categories"],
-        streams: [] as NormalizedStream[],
-        adult: new Set<string>(),
-      };
+    async list(mark, number, wanted) {
+      let categories: Listed["categories"] = [];
+      const streams: NormalizedStream[] = [];
+      const adult = new Set<string>();
 
-      const whole = await read(
-        mark,
-        (categories) => {
-          list = { categories, streams: [], adult: new Set() };
+      const whole = await check(
+        fileOf(mark, number),
+        (given) => {
+          categories = given;
 
-          return ({ streams, adult }) => {
-            list.streams.push(...streams);
+          return (piece) => {
+            streams.push(...piece.streams);
 
-            for (const id of adult) list.adult.add(id);
+            for (const id of piece.adult) adult.add(id);
           };
         },
         wanted,
       );
 
-      return whole ? list : null;
+      return whole ? { categories, streams, adult } : null;
     },
 
-    async same(mark, list, wanted) {
+    async same(mark, number, list, wanted) {
       try {
-        const [last] = saves(mark);
-
-        if (last === undefined) return false;
-        const file = fileOf(mark, last).open(FileMode.ReadOnly);
+        if (saves(mark)[0] !== number) return false;
+        const file = fileOf(mark, number).open(FileMode.ReadOnly);
 
         try {
           const { readsOn, ended } = comparer(file);

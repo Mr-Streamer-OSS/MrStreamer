@@ -26,6 +26,9 @@ describe("a playlist link", () => {
     ["a query value of any name", `https://tv.example/get.php?x=${TOKEN}`],
     ["a query part of its own", `https://tv.example/get.php?${TOKEN}`],
     ["one beside a setting", `https://tv.example/get.php?type=m3u&${TOKEN}`],
+    ["a query name without a value", `https://tv.example/get.php?${TOKEN}=&type=m3u`],
+    ["one with the end of Base64", `https://tv.example/get.php?${TOKEN}==`],
+    ["a query name with a value", `https://tv.example/get.php?${TOKEN}=1`],
     ["the fragment", `https://tv.example/list.m3u#${TOKEN}`],
     ["the user info", `https://${TOKEN}@tv.example/list.m3u`],
     ["a part beside others", `https://tv.example/get.php?auth=guest:${TOKEN};x`],
@@ -41,6 +44,15 @@ describe("a playlist link", () => {
 
     for (const text of ["HLS One", "TS", "m3u_plus"])
       expect([text, found(playlist(link), text)]).toEqual([text, true]);
+  });
+
+  it("gives away a token of short words in Base64", () => {
+    const token = "ab.c1.d2.e3";
+
+    for (const link of [`${token}/tv.m3u`, `${token}.m3u`, `get.php?x=${token}`, `tv?${token}=`]) {
+      const text = Buffer.from(`x:${token}`).toString("base64");
+      expect([link, found(playlist(`https://tv.example/${link}`), text)]).toEqual([link, true]);
+    }
   });
 
   it("gives away its token in Base64, with the capitals the link has", () => {
@@ -66,6 +78,7 @@ describe("a playlist link", () => {
     "https://iptv.example/api/playlist/live.m3u8?hd=1&format=hls",
     "https://iptv.example/get.php?type=m3u_plus&output=ts",
     "https://iptv.example/get.php?TYPE=M3U_PLUS&output=",
+    "https://iptv.example/get.php?token=&u=",
   ])("says nothing of anybody as %s", (link) => {
     expect(secretsOf(playlist(link))).toEqual({ anywhere: [], words: [] });
   });
@@ -74,15 +87,15 @@ describe("a playlist link", () => {
     "username=live&password=iptv",
     "user=live&pass=iptv",
     "u=live&p=iptv",
-    "x=live&type=iptv",
+    "key=live&type=iptv",
     "output=live&hd=iptv",
-  ])("gives away a login whatever words it is made of, and no setting's name, as ?%s", (query) => {
+  ])("gives away a login whatever words it is made of, and no usual name, as ?%s", (query) => {
     const link = `https://tv.example/get.php?${query}`;
 
     for (const text of ["Sport Live", "My IPTV"])
       expect([text, found(playlist(link), text)]).toEqual([text, true]);
 
-    // What a setting is called says nothing of whose it is.
+    // What a login's settings are usually called says nothing of whose it is.
     for (const text of ["U&Dave", "P | Pass", "NBA League Pass", "User Type X", "m3u_plus ts"])
       expect([text, found(playlist(link), text)]).toEqual([text, false]);
   });
@@ -140,6 +153,11 @@ describe("an account", () => {
     expect(found(account("viewer-7f3k"), "See http://tv.example/help or @tv")).toBe(false);
   });
 
+  it.each(["", "a", "ab"])("gives away six bytes in Base64 behind “%s”", (before) => {
+    const text = Buffer.from(`${before}s3cret:`).toString("base64");
+    expect(found(account("viewer-7f3k", "s3cret"), text)).toBe(true);
+  });
+
   it.each(["", "a", "ab", "http://tv.example/live/viewer/"])(
     "gives away a login in Base64 behind “%s”, in either alphabet",
     (before) => {
@@ -162,6 +180,7 @@ describe("an account", () => {
   // The limits login-in-text.ts names.
   it.each([
     ["Base64 of fewer than six bytes", Buffer.from("s3crt").toString("base64"), "s3crt"],
+    ["percent encoded within Base64", Buffer.from("x%2Ds3cret%2DPass").toString("base64")],
     ["hexadecimal", Buffer.from("s3cret-Pass").toString("hex")],
     ["HTML entities", "s3cret&#45;Pass"],
     ["full-width letters", "ｓ３cret-Pass"],

@@ -631,6 +631,34 @@ describe("a launch", () => {
       },
     );
 
+    it.each([
+      ["on its way", "loading", hold],
+      ["not coming", "failed", offline],
+    ] as const)(
+      "isn't played from its saved list with the provider's %s, by a link or a favourite",
+      async (_what, kind, stop) => {
+        const before = await used();
+        const [plain] = rows(before)!;
+        const marked = panel.catalogue.channels.find((channel) => channel.adult)!;
+        stop();
+        const app = launch();
+        await app.restore();
+        await expect.poll(() => rows(app)?.length).toBeGreaterThan(0);
+        await settled(app, kind);
+        const { sourceId } = plain!;
+        const channelId = plain!.key.slice(sourceId.length + 1);
+        const intent = playIntent({ sourceId, channelId }, app.state.get())!;
+        const { owner, given } = player(app);
+        owner.play({ ...intent, channelId: String(marked.streamId) } as PlayIntent);
+        await expect.poll(() => owner.state.get()).toMatchObject(refused);
+        expect(given).toEqual([]);
+
+        // Any other channel of it plays.
+        owner.play(intent);
+        await expect.poll(() => given).toHaveLength(1);
+      },
+    );
+
     it("isn't played when its list comes while its address is worked out", async () => {
       const app = await used();
       const { id: sourceId } = listed(app)[0]!;
@@ -827,7 +855,8 @@ describe("the saved file", () => {
     await looked(app);
     await settled(app, "failed");
 
-    return app.states.flatMap((state) => discover(state).rows);
+    // Each row once, whether the failure came before them or after.
+    return [...new Set(app.states.flatMap((state) => discover(state).rows))];
   }
 
   it.each([
@@ -1131,6 +1160,51 @@ describe("the saved file", () => {
     expect(new Map(files)).toEqual(kept);
   });
 
+  it("gives way to the provider's when an older one showed, though the last one is the same", async () => {
+    const before = await used();
+    const { id } = listed(before)[0]!;
+    const [mark] = marks.values();
+    const [older] = files.values();
+    const gone = rows(before)![0]!.key;
+    // Its provider lists one of them for adults since, which the last file knows.
+    panel.serveChannels((all) =>
+      all.map((each) => (`${id}:${each.streamId}` === gone ? { ...each, adult: true } : each)),
+    );
+    before.retry(id);
+    await saves(before, 2);
+    const shown = rows(before)!;
+    expect(shown.map((row) => row.key)).not.toContain(gone);
+    files.set(`/cache/channels/${mark}.1`, older!);
+
+    /** Starts the app as the last file can't be read for a moment. */
+    const fallenBack = async () => {
+      vi.spyOn(module.File.prototype, "text").mockRejectedValueOnce(new Error("EIO"));
+      const app = launch();
+      await app.restore();
+      await expect.poll(() => rows(app)).toEqual(expect.arrayContaining([...shown]));
+      expect(rows(app)!.map((row) => row.key)).toContain(gone);
+
+      return app;
+    };
+
+    // The guide has the channels of the rows, not those of the last file, which can be read by now.
+    offline();
+    const away = await fallenBack();
+    const part = await away.part(listed(away)[0]!.channels);
+    expect(part!.byId.has(gone.slice(id.length + 1))).toBe(true);
+
+    const release = hold();
+    const app = await fallenBack();
+    release();
+    await settled(app, "ready");
+    expect(rows(app)).toEqual(shown);
+    expect(app.adult(id, gone.slice(id.length + 1))).toBe(true);
+    await saves(app);
+    expect(saved()).toEqual([`${mark}.3`]);
+    expect(await launchedOffline()).toEqual(shown);
+    panel.serveChannels((all) => all);
+  });
+
   it("stays when its folder can't be read, which the log says", async () => {
     await used();
     const kept = new Map(files);
@@ -1262,7 +1336,7 @@ describe("saving and reading", () => {
     const streams = list.streams.map((each) => ({ ...each, logoUrl: null, catchupDays: null }));
 
     expect(list.adult.size).toBeGreaterThan(0);
-    expect(await lists.list("mark", () => true)).toEqual({ ...list, streams });
+    expect(await lists.list("mark", 1, () => true)).toEqual({ ...list, streams });
   });
 
   it("keeps no list with the login in a category's name", async () => {
@@ -1281,7 +1355,7 @@ describe("saving and reading", () => {
     await lists.save("mark", authority, { ...list, categories }, () => true);
     const inIt = list.streams.filter((each) => each.categoryIds.length).map((each) => each.id);
 
-    expect([...(await lists.list("mark", () => true))!.adult]).toEqual(inIt);
+    expect([...(await lists.list("mark", 1, () => true))!.adult]).toEqual(inIt);
   });
 
   it("tells a list from the saved one by any piece of it, without the file whole in memory", async () => {
@@ -1292,14 +1366,14 @@ describe("saving and reading", () => {
     const open = vi.spyOn(module.File.prototype, "open");
 
     const same = (streams: Listed["streams"]) =>
-      lists.same("mark", { ...list, streams }, () => true);
+      lists.same("mark", 1, { ...list, streams }, () => true);
 
     expect(await same(list.streams)).toBe(true);
     expect(await same(list.streams.slice(0, -1))).toBe(false);
     expect(await same([...list.streams, { ...list.streams[0]!, id: "more" }])).toBe(false);
-    expect(await lists.same("other", list, () => true)).toBe(false);
+    expect(await lists.same("other", 1, list, () => true)).toBe(false);
     const categories = list.categories.map((each) => ({ ...each, name: "UK | Nyws" }));
-    expect(await lists.same("mark", { ...list, categories }, () => true)).toBe(false);
+    expect(await lists.same("mark", 1, { ...list, categories }, () => true)).toBe(false);
 
     for (const at of [0, 999, 1000, 2344])
       expect(await same(list.streams.with(at, { ...list.streams[at]!, title: "é" }))).toBe(false);
@@ -1317,7 +1391,7 @@ describe("saving and reading", () => {
     await lists.save("mark", authority, long(5000), () => true);
     expect(tasks()).toBeGreaterThanOrEqual(50);
     const before = tasks();
-    expect((await lists.list("mark", () => true))?.streams).toHaveLength(5000);
+    expect((await lists.list("mark", 1, () => true))?.streams).toHaveLength(5000);
     expect(tasks() - before).toBeGreaterThanOrEqual(50);
   });
 
@@ -1329,9 +1403,15 @@ describe("saving and reading", () => {
     expect(saved()).toEqual([]);
     await lists.save("mark", authority, long(5000), () => true);
     asked = 0;
-    expect(await lists.list("mark", () => ++asked < 3)).toBeNull();
+    const begin = () => () => {};
+
+    // One it didn't read to its end is no damaged one: it stays.
+    expect(await lists.read("mark", begin, () => ++asked < 3)).toBeNull();
+    expect(await lists.read("mark", begin, () => true)).toBe(1);
     asked = 0;
-    expect(await lists.same("mark", long(5000), () => ++asked < 3)).toBe(false);
+    expect(await lists.list("mark", 1, () => ++asked < 3)).toBeNull();
+    asked = 0;
+    expect(await lists.same("mark", 1, long(5000), () => ++asked < 3)).toBe(false);
     expect(saved()).toEqual(["mark.1"]);
   });
 });
