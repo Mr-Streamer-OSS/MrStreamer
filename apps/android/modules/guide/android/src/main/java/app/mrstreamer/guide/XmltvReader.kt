@@ -4,60 +4,89 @@ import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.ByteArrayOutputStream
+import java.time.DateTimeException
 import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 
-private val SPACES = Regex("\\s+")
 private val TV = listOf("tv")
 private val TITLE = listOf("tv", "programme", "title")
 private val DESC = listOf("tv", "programme", "desc")
 
-fun guideTime(value: String?): Long? = try {
-  val text = value?.trim() ?: ""
-  val match = Regex("^([0-9]{8}(?:[0-9]{2}){0,3})(?:\\s*([+-][0-9]{2}:?[0-9]{2}|Z))?$").matchEntire(text)
-  if (match == null) null else {
-    val digits = match.groupValues[1].padEnd(14, '0')
-    val zone = match.groupValues[2].ifEmpty { "Z" }
-    val offset = if (zone == "Z") 0 else {
-      val parts = zone.replace(":", "")
-      val hours = parts.substring(1, 3).toInt(); val minutes = parts.substring(3, 5).toInt()
-      require(hours <= 23 && minutes < 60)
-      (hours * 60 + minutes) * 60 * if (parts[0] == '-') -1 else 1
-    }
-    LocalDateTime.parse(digits, DateTimeFormatter.ofPattern("uuuuMMddHHmmss").withResolverStyle(java.time.format.ResolverStyle.STRICT))
-      .toInstant(ZoneOffset.UTC).toEpochMilli() - offset * 1000L
+/** What a pattern's \s matches on Android. No pattern runs for each programme: on Android, a guide's
+ * patterns take longer than all the rest of reading it. */
+private fun isSpace(char: Char) = when (char) {
+  in '!'..'~' -> false
+  ' ', in '\t'..'\r', '\u0085', '\u00A0', '\u1680', in '\u2000'..'\u200A', '\u2028', '\u2029', '\u202F', '\u205F', '\u3000' -> true
+  else -> false
+}
+/** [text] trimmed, with each run of spaces in it as a plain one. */
+private fun spaced(text: CharSequence): String {
+  val value = text.trim()
+  return buildString(value.length) {
+    for (char in value) if (!isSpace(char)) append(char) else if (!endsWith(' ')) append(' ')
   }
-} catch (_: Exception) { null }
+}
 
+/** The number two digits write, or -1. */
+private fun two(text: String, at: Int): Int {
+  val tens = text[at] - '0'; val ones = text[at + 1] - '0'
+  return if (tens in 0..9 && ones in 0..9) tens * 10 + ones else -1
+}
+/** Seconds east of UTC in Z, +0100 or +01:00. */
+private fun zoneOffset(zone: String): Int? {
+  if (zone == "Z") return 0
+  val colon = if (zone.length == 6 && zone[3] == ':') 1 else 0
+  if (zone.length != 5 + colon || zone[0] !in "+-") return null
+  val hours = two(zone, 1); val minutes = two(zone, 3 + colon)
+  if (hours !in 0..23 || minutes !in 0..59) return null
+  return (hours * 60 + minutes) * 60 * if (zone[0] == '-') -1 else 1
+}
+/** The time a date of 8, 10, 12 or 14 digits says, in the zone after it or else in UTC. */
+fun guideTime(value: String?): Long? {
+  val text = value?.trim() ?: return null
+  var end = 0
+  while (end < text.length && text[end] in '0'..'9') end++
+  if (end !in 8..14 || end % 2 != 0) return null
+  val offset = if (end == text.length) 0 else zoneOffset(text.substring(end).trimStart(::isSpace)) ?: return null
+  fun part(at: Int) = if (at < end) two(text, at) else 0
+  return try {
+    LocalDateTime.of(part(0) * 100 + part(2), part(4), part(6), part(8), part(10), part(12))
+      .toEpochSecond(ZoneOffset.UTC).minus(offset) * 1000
+  } catch (_: DateTimeException) { null }
+}
+
+private fun opens(tag: ByteArray, text: String) = text.indices.all { tag[it].toInt() == text[it].code }
 /** Byte-level guard runs before XmlPullParser can allocate a token or resolve markup. */
 fun preflight(file: File, job: GuideJob): Pair<Long, Long>? {
   var declarationRange: Pair<Long, Long>? = null
   var token = 0; var text = 0; var depth = 0; var element = 0
   var inTag = false; var quote = 0; var total = 0L
   var rootSeen = false; var external = false
-  val tag = StringBuilder()
-  file.inputStream().buffered().use { input ->
+  // The tag being read, from its <. A comment or CDATA section ends at two of its closer and a >.
+  val tag = ByteArray(GuideBudget.TOKEN); var closer = 0
+  val block = ByteArray(65536); var size = 0; var at = 0
+  file.inputStream().use { input ->
     while (true) {
-      val b = input.read(); if (b < 0) break
+      if (at == size) { size = input.read(block); at = 0; if (size < 0) break }
+      val b = block[at++].toInt() and 255
       if (++total % 32768 == 0L) job.check()
       if (total > GuideBudget.PLAIN) throw GuideFailure("body")
       if (b == 0) throw GuideFailure("xml")
       if (depth >= 2 && ++element > GuideBudget.TOKEN) throw GuideFailure("element")
       if (!inTag) {
-        if (b == 60) { inTag = true; token = 1; tag.setLength(0); quote = 0; text = 0 }
+        if (b == 60) { inTag = true; token = 1; tag[0] = 60; closer = 0; quote = 0; text = 0 }
         else if (++text > GuideBudget.TOKEN) throw GuideFailure("element")
       } else {
         if (++token > GuideBudget.TOKEN) throw GuideFailure("element")
-        tag.append(b.toChar())
-        val comment = tag.startsWith("!--")
-        val cdata = tag.startsWith("![CDATA[")
-        if ((comment && tag.endsWith("-->")) || (cdata && tag.endsWith("]]>"))) { inTag = false; text = 0 }
-        else if (comment || cdata) continue
+        tag[token - 1] = b.toByte()
+        if (token == 4 && opens(tag, "<!--")) closer = 45
+        else if (token == 9 && opens(tag, "<![CDATA[")) closer = 93
+        if (closer != 0) { if (b == 62 && tag[token - 2].toInt() == closer && tag[token - 3].toInt() == closer) { inTag = false; text = 0 } }
         else if (quote != 0) { if (b == quote) quote = 0 }
         else if (b == 34 || b == 39) quote = b
         else if (b == 62) {
-          val s = tag.toString()
+          val markup = tag[1].toInt() == 33 || tag[1].toInt() == 63
+          val s = if (markup) String(tag, 1, token - 1, Charsets.ISO_8859_1) else ""
           if (s.startsWith("?xml") && Regex("encoding\\s*=\\s*['\"](?!utf-8['\"])", RegexOption.IGNORE_CASE).containsMatchIn(s)) throw GuideFailure("xml")
           if (s.startsWith("!")) {
             val literal = "(?:\"[^\"]+\"|'[^']+')"
@@ -66,10 +95,10 @@ fun preflight(file: File, job: GuideJob): Pair<Long, Long>? {
             external = true
             declarationRange = (total - token) to total
           }
-          if (!s.startsWith("?") && !s.startsWith("!")) {
+          if (!markup) {
             rootSeen = true
-            if (s.startsWith("/")) depth--
-            else if (!s.endsWith("/>")) { depth++; if (depth == 2) element = token }
+            if (tag[1].toInt() == 47) depth--
+            else if (tag[token - 2].toInt() != 47) { depth++; if (depth == 2) element = token }
             if (depth > GuideBudget.DEPTH) throw GuideFailure("depth")
             if (depth < 0) throw GuideFailure("xml")
           }
@@ -85,6 +114,8 @@ fun preflight(file: File, job: GuideJob): Pair<Long, Long>? {
 
 private fun whole(value: String) = Regex("(?<![\\p{L}\\p{N}._~\\-])${Regex.escape(value)}(?![\\p{L}\\p{N}._~\\-])")
 private fun unescaped(text: String): String {
+  // Only half a surrogate pair changes in a text without escapes.
+  if (text.none { it == '%' || it.isSurrogate() }) return text
   val bytes = text.toByteArray(); val out = ByteArrayOutputStream(); var at = 0
   while (at < bytes.size) {
     val high = if (at + 2 < bytes.size) bytes[at + 1].toInt().toChar().digitToIntOrNull(16) else null
@@ -175,9 +206,8 @@ fun readXml(file: File, job: GuideJob, login: List<String>, uncertain: List<Stri
           }
           XmlPullParser.TEXT, XmlPullParser.CDSECT -> text.append(parser.text)
           XmlPullParser.END_TAG -> {
-            val value = text.toString().trim().replace(SPACES, " ")
-            if (stack == TITLE && title == null) title = clipped(value, 300)
-            if (stack == DESC && description == null) description = clipped(value, 2000)
+            if (title == null && stack == TITLE) title = clipped(spaced(text), 300)
+            if (description == null && stack == DESC) description = clipped(spaced(text), 2000)
             val s = start; val t = title
             if (parser.name == "programme" && channel.isNotEmpty() && channel.toByteArray().size <= 512 && s != null && !t.isNullOrEmpty() && (stop == null || stop!! - s >= 60000)) {
               if (listOf(channel, t, description ?: "").any { secret(it, passwords, patterns) }) throw GuideFailure("xml")

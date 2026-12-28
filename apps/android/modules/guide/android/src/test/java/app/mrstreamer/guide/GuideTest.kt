@@ -112,6 +112,73 @@ class GuideTest {
     val expected = guideTime("20261103000000 +0000")
     for (value in listOf("20261103", "2026110300", "202611030000", "20261103000000", "202611030100+0100", "202611030100 +01:00", "202611030000Z")) assertEquals(value, expected, guideTime(value))
     for (value in listOf("20260230", "202611032400", "202611030000 +1260", "202611030")) assertNull(value, guideTime(value))
+    for ((value, time) in mapOf(
+      "20261103" to "2026-11-03T00:00:00Z", "2026110309" to "2026-11-03T09:00:00Z", "20261103235959 -0530" to "2026-11-04T05:29:59Z",
+      "20261103120000\u00A0 \t+0100" to "2026-11-03T11:00:00Z", "20261103120000\u2028\u0085Z" to "2026-11-03T12:00:00Z", "\u00A0\n20261103120000 -23:59\u3000" to "2026-11-04T11:59:00Z",
+      "20240229" to "2024-02-29T00:00:00Z", "20000229" to "2000-02-29T00:00:00Z", "19691231235959" to "1969-12-31T23:59:59Z", "19040301" to "1904-03-01T00:00:00Z",
+      "00000229" to "0000-02-29T00:00:00Z", "99991231235959 -0100" to "+10000-01-01T00:59:59Z",
+    )) assertEquals(value, java.time.Instant.parse(time).toEpochMilli(), guideTime(value))
+    for (value in listOf(
+      null, "", "2026", "2026110", "20261103120", "202611031200000", "20261103 0100", "20261103 +01", "20261103 +01000", "20261103 +0:100", "20261103 +01::00", "20261103 01:00", "20261103 z", "20261103 UTC", "20261103 ZZ",
+      "20261103 +2400", "20261103 +0060", "20261103 +1/00", "20261103 +011/", "20261103120060", "20261103126000", "20261303", "20260003", "20261100", "20261131", "20230229", "19000229", "-20261103", "2026-11-03",
+      "٢٠٢٦١١٠٣", "2026110３", "20261103 +01０0", "20261103\u200B+0100", "20261103\u001C+0100", "20261103\u0085",
+    )) assertNull(value, guideTime(value))
+  }
+  /** The titles and descriptions read from [body], or the failure's code. */
+  private fun read(root: File, body: String, login: List<String> = emptyList(), uncertain: List<String> = emptyList()): Any {
+    val rows = mutableListOf<Pair<String, String?>>()
+    val file = File(root, "guide.xml").apply { writeText(body) }
+    return try { readXml(file, GuideJob("lease"), login, uncertain) { _, _, _, title, description -> rows.add(title to description) }; rows } catch (e: GuideFailure) { e.code }
+  }
+  private fun programme(title: String, inner: String = "", channel: String = "news") = "<programme channel='$channel' start='20261103120000'><title>$title</title>$inner</programme>"
+  @Test fun titlesAndDescriptionsKeepTheirWordsWithPlainSpaces() = fixture { root ->
+    for ((written, shown) in mapOf(
+      " a \t\r\n b " to "a b", "a\u00A0\u2028\u3000b" to "a b", "a&#160;&#32;&#x2029;b" to "a b", "&#133;a&#133;" to " a ", "a<![CDATA[  b ]]> <!-- c -->\n<![CDATA[ <c>]]>" to "a b <c>",
+      "a\u200Bb" to "a\u200Bb", "é 界\n😀" to "é 界 😀",
+    )) assertEquals(written, listOf(shown to shown), read(root, "<tv>${programme(written, "<title>other</title><desc>$written</desc><desc>other</desc><category> c </category>")}</tv>"))
+    val long = "😀".repeat(2001)
+    assertEquals(listOf("😀".repeat(300) to "😀".repeat(2000)), read(root, "<tv>${programme(long, "<desc>$long</desc>")}</tv>"))
+    assertEquals(listOf("News" to ""), read(root, "<tv>${programme("News", "<desc> \n </desc><desc>other</desc>")}${programme(" ", "<title>other</title>")}</tv>"))
+  }
+  @Test fun loginsAreFoundHoweverTheGuideWritesThem() = fixture { root ->
+    val login = listOf("viewer", "se cret/é?1")
+    for (hidden in listOf(
+      "xse cret/é?1x", "se  cret/&#233;?1", "se+cret/é?1", "se%20cret%2Fé?1", "se%20cret%2f%C3%A9%3f1", "%73e%20cret/%c3%A9?1", "%2573e%2520cret/é?1", "se%252Bcret/é?1", "%25252573e cret/é?1", "s&#101; cret&#x2F;é?1", "se&#x25;20cret/é?1",
+      "se cr<!-- c -->et/é<![CDATA[?1]]>", "se cret/é&#xD800;1",
+    )) {
+      assertEquals(hidden, "xml", read(root, "<tv>${programme(hidden)}</tv>", login))
+      assertEquals(hidden, "xml", read(root, "<tv>${programme("News", "<desc>$hidden</desc>")}</tv>", login))
+      // A channel is one attribute, and keeps its spaces.
+      if ("<" !in hidden && "  " !in hidden) assertEquals(hidden, "xml", read(root, "<tv>${programme("News", channel = hidden)}</tv>", login))
+      assertEquals(hidden, "xml", read(root, "<tv>${programme("News", "<desc>${hidden.trim('x')}</desc>")}</tv>", uncertain = login.drop(1)))
+    }
+    for (shown in listOf("se cret", "SE CRET/É?1", "viewer 100% + 1", "se%2 0cret/é?1")) assertEquals(shown, listOf(shown to null), read(root, "<tv>${programme(shown)}</tv>", login))
+    assertEquals(listOf("xse cret/é?1x" to null), read(root, "<tv>${programme("xse cret/é?1x")}</tv>", uncertain = login.drop(1)))
+  }
+  @Test fun aGuideReadsTheSameWhereverABlockOfItEnds() = fixture { root ->
+    /** [text] behind a comment, its byte [cut] the first after 64 KB, with [before] bytes ahead of it all. */
+    fun cut(before: Int, text: String, cut: Int, after: String) = "<!--" + "x".repeat(65536 - 7 - before - cut) + "-->" + text + after
+    val head = programme("%").substringBefore("%"); val tail = "</title></programme></tv>"
+    for ((text, title) in mapOf("<!-- a>b -->" to "", "<![CDATA[<b> ]] ]]>" to "<b> ]]", "界😀" to "界😀", "&#x1F600;" to "😀", "<b a='/>'>c</b>" to "", "<b/>" to ""))
+      for (at in 0..text.toByteArray().size) {
+        val found = read(root, "<tv>" + cut(4, head + text, head.length + at, tail))
+        assertEquals("$text at $at", if (title == "") emptyList<Any>() else listOf(title to null), found)
+      }
+    for (at in 0..31) {
+      assertEquals(listOf("News" to null), read(root, cut(0, "<!DOCTYPE tv SYSTEM 'xmltv.dtd'>", at, "<tv>${programme("News")}</tv>")))
+      assertEquals("xml", read(root, cut(0, "<!DOCTYPE tv [<!ENTITY a 'boom'>]>", at, "<tv>${programme("&a;")}</tv>")))
+    }
+  }
+  @Test fun readingStopsWithItsJob() = fixture { root ->
+    // Asked every 32 KB, the job stops the reading before the byte after them that is refused.
+    val file = File(root, "guide.xml").apply { writeText("<!--" + "x".repeat(33000) + "\u0000") }
+    refused("xml") { preflight(file, GuideJob("lease")) }
+    refused("cancelled") { preflight(file, GuideJob("lease").apply { cancel() }) }
+    refused("time") { preflight(file, GuideJob("lease").apply { deadline = 0 }) }
+    file.writeText("<tv>${programme("News").repeat(3)}</tv>")
+    val job = GuideJob("lease"); var rows = 0
+    refused("cancelled") { readXml(file, job, emptyList(), emptyList()) { _, _, _, _, _ -> rows++; job.cancel() } }
+    assertEquals(1, rows)
   }
   @Test fun utf8IdsAndWholeSecrets() = fixture { root ->
     val file = File(root, "guide.xml")
