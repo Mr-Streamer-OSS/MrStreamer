@@ -104,7 +104,11 @@ export async function startCapture(
     readonly userAgent: string;
     readonly until: number;
     readonly signal: AbortSignal;
-    readonly changed: () => void;
+    /**
+     * Told each piece once it is on disk, with its place in the file, before the next is asked
+     * for: a source tried after one that failed writes from where that began. Must not throw.
+     */
+    readonly wrote: (bytes: Uint8Array, at: number) => void;
     readonly room: () => boolean;
     readonly append?: boolean;
     readonly captures?: Sharing;
@@ -153,12 +157,12 @@ export async function startCapture(
         });
 
       if (bytesWritten === 0) throw new DiskFailure("Nothing could be written.");
-      offset += bytesWritten;
+      const at = written;
       written += bytesWritten;
+      wroteAt = Date.now();
+      options.wrote(chunk.subarray(offset, offset + bytesWritten), at);
+      offset += bytesWritten;
     }
-
-    wroteAt = Date.now();
-    options.changed();
   };
 
   /** Cuts the file back to `before`: one that can't be would keep what a failed source wrote. */
