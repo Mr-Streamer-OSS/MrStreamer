@@ -190,6 +190,14 @@ export interface TitleFile {
   readonly revision: number;
   /** The cached provider row this exact file was resolved from. */
   readonly listingKey: string;
+  /**
+   * An episode's pictures as its details show them, of what finding its file read and TMDB's kept
+   * season: running it asks and awaits nothing. One that TMDB may have another of is null.
+   */
+  readonly artwork?: Effect.Effect<{
+    readonly poster: string | null;
+    readonly wide: string | null;
+  }>;
 }
 
 export class OnDemand extends Context.Service<
@@ -1395,6 +1403,8 @@ function make(deps: OnDemandDeps) {
           raw,
           source,
           evidence: downloaded,
+          /** Whether TMDB is still asked about the title. */
+          asking: metadata.flight !== undefined,
           about: Effect.gen(function* () {
             if (metadata.flight)
               yield* joinFlight(metadata.flight, source, Effect.succeed(undefined));
@@ -1733,8 +1743,19 @@ function make(deps: OnDemandDeps) {
         ? Effect.map(episodeObserver, (observe) => episodes.map(observe))
         : Effect.succeed(episodes);
 
+    /** What a read of only kept answers fails with, where TMDB would be asked or awaited. */
+    const notKept = Effect.fail(
+      new Failed({ error: { kind: "unexpected", detail: "TMDB's season isn't kept." } }),
+    );
+
     /** Season metadata shares a service-owned request and can be read without a TMDB key. */
-    const seasonIn = (source: Source, tmdbId: string, number: number, asked: string) =>
+    const seasonIn = (
+      source: Source,
+      tmdbId: string,
+      number: number,
+      asked: string,
+      keptOnly: boolean,
+    ) =>
       Effect.gen(function* () {
         const key = JSON.stringify([tmdbId, number, asked]);
         const storage = { kind: "season", id: tmdbId, number, language: asked } as const;
@@ -1763,6 +1784,8 @@ function make(deps: OnDemandDeps) {
           !personalKey
         )
           return usable;
+
+        if (keptOnly) return yield* notKept;
         const client = tmdb({ key: personalKey, ...defined({ api: deps.tmdbApi || undefined }) });
 
         const fiber = yield* shared(
@@ -1803,6 +1826,57 @@ function make(deps: OnDemandDeps) {
         const answer = yield* joinFlight(fiber, source, Effect.succeed(undefined));
 
         return answer === undefined ? usable : answer;
+      });
+
+    /**
+     * The episodes of a series' season, with TMDB's details. With `keptOnly` nothing is asked or
+     * awaited: it fails where TMDB would be.
+     */
+    const episodesIn = (
+      { shown, about, asking, source }: Effect.Success<ReturnType<typeof detailsOf>>,
+      number: number,
+      keptOnly = false,
+    ) =>
+      Effect.gen(function* () {
+        const season =
+          shown.kind === "series"
+            ? shown.seasons.find((each) => each.number === number)
+            : undefined;
+
+        if (!season) {
+          return yield* new Failed({ error: { kind: "title-not-found", titleId: shown.title.id } });
+        }
+
+        const { tmdbId, originalLanguage } = shown.title;
+        const answers: (readonly EpisodeAbout[])[] = [];
+
+        if (tmdbId) {
+          // Names fall back as titles' do: the viewer's language, English, the series' own,
+          // which TMDB says as the details open if the lists don't know it yet. Each is asked
+          // for only while an episode TMDB lists still has no name.
+          const madeIn = originalLanguage
+            ? Effect.succeed(originalLanguage)
+            : keptOnly && asking
+              ? notKept
+              : Effect.map(about, (said) => said?.language ?? null);
+
+          const asked = new Set<string>();
+
+          for (const next of [language, Effect.succeed("en"), madeIn]) {
+            const wanted = yield* next;
+
+            if (!wanted || asked.has(wanted)) continue;
+            asked.add(wanted);
+            const answer = yield* seasonIn(source, tmdbId, number, wanted, keptOnly);
+
+            if (!answer) break;
+            answers.push(answer);
+
+            if (named(season, answers)) break;
+          }
+        }
+
+        return seasonEpisodes(season, answers);
       });
 
     return {
@@ -2055,47 +2129,12 @@ function make(deps: OnDemandDeps) {
 
       season: (series: OwnedId, number: number) =>
         Effect.gen(function* () {
-          const { shown, about, source } = yield* detailsOf("series", series);
+          const found = yield* detailsOf("series", series);
+          const episodes = yield* episodesIn(found, number);
 
-          const season =
-            shown.kind === "series"
-              ? shown.seasons.find((each) => each.number === number)
-              : undefined;
+          if (!(yield* stands(found.source))) return yield* switched;
 
-          if (!season) {
-            return yield* new Failed({ error: { kind: "title-not-found", titleId: series.id } });
-          }
-
-          const { tmdbId, originalLanguage } = shown.title;
-          const answers: (readonly EpisodeAbout[])[] = [];
-
-          if (tmdbId) {
-            // Names fall back as titles' do: the viewer's language, English, the series' own,
-            // which TMDB says as the details open if the lists don't know it yet. Each is asked
-            // for only while an episode TMDB lists still has no name.
-            const madeIn = originalLanguage
-              ? Effect.succeed(originalLanguage)
-              : Effect.map(about, (said) => said?.language ?? null);
-
-            const asked = new Set<string>();
-
-            for (const next of [language, Effect.succeed("en"), madeIn]) {
-              const wanted = yield* next;
-
-              if (!wanted || asked.has(wanted)) continue;
-              asked.add(wanted);
-              const answer = yield* seasonIn(source, tmdbId, number, wanted);
-
-              if (!answer) break;
-              answers.push(answer);
-
-              if (named(season, answers)) break;
-            }
-          }
-
-          if (!(yield* stands(source))) return yield* switched;
-
-          return yield* observedEpisodes(seasonEpisodes(season, answers));
+          return yield* observedEpisodes(episodes);
         }),
 
       titles: (kind: TitleKind, versions: readonly OwnedId[], alone = false) =>
@@ -2238,10 +2277,20 @@ function make(deps: OnDemandDeps) {
 
           if (!current) return yield* overtaken;
 
+          const { shown, asking } = series;
+
           return {
             ...file,
             revision: source.revision,
             listingKey: listedFileKey("episode", episode),
+            artwork: episodesIn(series, title.season, true).pipe(
+              Effect.map((episodes) => episodes.find((each) => each.id === title.id)),
+              Effect.orElseSucceed(() => undefined),
+              Effect.map((listed) => ({
+                poster: asking ? null : shown.title.posterUrl,
+                wide: listed ? (listed.stillUrl ?? (asking ? null : shown.backdropUrl)) : null,
+              })),
+            ),
           };
         }),
 
