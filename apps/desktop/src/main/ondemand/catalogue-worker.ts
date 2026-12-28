@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { workerData, parentPort } from "node:worker_threads";
 import { type } from "arktype";
+import { Agent, setGlobalDispatcher } from "undici";
 import { appError, AppFailure } from "@mrstreamer/contracts/errors";
 import {
   byIds,
@@ -82,6 +83,19 @@ import { lazy } from "@mrstreamer/contracts/lazy";
 import { defined } from "@mrstreamer/core/defined";
 
 const setup = workerData as WorkerSetup;
+
+/**
+ * How much of an answer a server may send over HTTP/2 before it hears that some arrived: enough to
+ * keep a line of 500 Mbit/s busy at a round trip of 80 ms. undici's own 256 KB makes long lists
+ * from a far server take several times longer.
+ */
+const HTTP2_WINDOW = 10 * 1024 * 1024;
+
+// Twice that for all answers together, so one that fills its window leaves room for the others.
+// undici reads the window of one answer here, and not from `settings`, where its types have it.
+const h2Options = { initialWindowSize: HTTP2_WINDOW, connectionWindowSize: 2 * HTTP2_WINDOW };
+
+setGlobalDispatcher(new Agent({ h2Options }));
 
 /** Counts arrivals of metadata that lists show, so collections built before them are built again. */
 let metadataVersion = 0;
