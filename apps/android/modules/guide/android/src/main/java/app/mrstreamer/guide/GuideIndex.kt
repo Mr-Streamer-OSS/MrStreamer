@@ -46,38 +46,21 @@ class GuideIndex(file: File, private val job: GuideJob, private val disk: GuideD
       }
     }
     job.check(); disk.check(GuideBudget.DATABASE * 2)
-    db.execSQL("CREATE TABLE programmes(channel TEXT,start INTEGER,stop INTEGER,title TEXT,description TEXT,PRIMARY KEY(channel,start)) WITHOUT ROWID")
-    var last = Long.MIN_VALUE
-    var count = 0
-    transaction {
-      db.compileStatement("INSERT INTO programmes VALUES(?,?,?,?,?)").use { stmt ->
-        db.rawQuery("SELECT channel,start,stop,title,description FROM raw ORDER BY channel,start", null).use { cursor ->
-          var previous: Array<Any?>? = null
-          fun save(nextChannel: String?, nextStart: Long?) {
-            val row = previous ?: return
-            val channel = row[0] as String; val start = row[1] as Long
-            val next = if (nextChannel == channel) nextStart else null
-            val stop = (row[2] as Long?)?.let { if (next == null) it else minOf(it, next) } ?: next ?: return
-            if (stop - start < 60000 || stop <= from || start >= until) return
-            job.check(); stmt.clearBindings(); stmt.bindString(1, channel); stmt.bindLong(2, start); stmt.bindLong(3, stop)
-            stmt.bindString(4, row[3] as String); (row[4] as String?)?.let { stmt.bindString(5, it) }
-            try { stmt.executeInsert() }
-            catch (_: android.database.sqlite.SQLiteFullException) { throw GuideFailure("body") }
-            catch (_: android.database.sqlite.SQLiteException) { throw GuideFailure("disk") }
-            last = maxOf(last, stop); count++
-          }
-          while (cursor.moveToNext()) {
-            job.check()
-            save(cursor.getString(0), cursor.getLong(1))
-            previous = arrayOf(cursor.getString(0), cursor.getLong(1), if (cursor.isNull(2)) null else cursor.getLong(2), cursor.getString(3), cursor.getString(4))
-          }
-          save(null, null)
-        }
+    // Stops are set in the table the rows came in: a second one would count against the same ceiling.
+    // A missing stop is the next start, an overlap ends there. Rows that are dropped anyway get none:
+    // with one, a row can need another page, and many together would pass the ceiling.
+    val next = "(SELECT min(start) FROM raw AS later WHERE later.channel=raw.channel AND later.start>raw.start)"
+    try {
+      transaction {
+        db.execSQL("UPDATE raw SET stop=CASE WHEN $next>? AND $next-start>=60000 THEN $next END WHERE start<? AND (stop IS NULL OR stop>$next)", arrayOf(from, until))
+        job.check()
+        db.execSQL("DELETE FROM raw WHERE stop IS NULL OR stop-start<60000 OR stop<=? OR start>=?", arrayOf(from, until))
       }
-    }
-    if (count == 0) throw GuideFailure("empty")
+    } catch (_: android.database.sqlite.SQLiteFullException) { throw GuideFailure("body") }
+    job.check()
+    val last = db.rawQuery("SELECT max(stop) FROM raw", null).use { it.moveToFirst(); if (it.isNull(0)) throw GuideFailure("empty"); it.getLong(0) }
     if (last <= now) throw GuideFailure("ended")
-    db.execSQL("DROP TABLE raw")
+    db.execSQL("ALTER TABLE raw RENAME TO programmes")
     db.rawQuery("PRAGMA quick_check", null).use { if (!it.moveToFirst() || it.getString(0) != "ok") throw GuideFailure("disk") }
     disk.check()
     return last

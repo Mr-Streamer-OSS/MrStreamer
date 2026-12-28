@@ -79,6 +79,29 @@ import SQLite3
       let finalSigma = try index.search(ids: ["greek"], words: ["ς"], at: now, limit: 20)["rows"] as! [[String: Any]]
       try require(sigma.isEmpty && finalSigma.count == 1, "search-final-sigma")
     }
+    // The database limit is for the guide's rows once, though they are written and then compacted.
+    do {
+      let large = root.appendingPathComponent("large", isDirectory: true)
+      try fm.createDirectory(at: large, withIntermediateDirectories: true)
+      defer { try? fm.removeItem(at: large) }
+      let disk = try GuideDisk(root: large), job = GuideJob("large", "fixture")
+      let from = now - 86400000
+      // Then 20,000 programmes over before the kept days: three fill a page, but with stops only two would.
+      for (over, kept, length) in [(0, 10000, 2000), (20000, 1000, 1332)] {
+        let file = large.appendingPathComponent("guide.sqlite"), text = String(repeating: "x", count: length)
+        try? fm.removeItem(at: file)
+        let candidate = try GuideIndex(file, job: job, disk: disk, create: true)
+        for n in 0..<over { try candidate.insert("c001", from - Double(over - n) * 60000, nil, "News", text) }
+        for n in 0..<kept { try candidate.insert("c001", now + Double(n) * 60000, nil, "News", text) }
+        _ = try candidate.finish(now: now, from: from, until: now + 7 * 86400000)
+        let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        try require(bytes > kept * length && bytes < GuideBudget.database, "large-guide-size-" + String(over))
+        let index = try GuideIndex(file, job: job, disk: disk, create: false)
+        let rows = try index.query(ids: ["c001"], at: 0, mode: "listing", from: 0, until: 0, after: -1)["rows"] as! [[String: Any]]
+        // The last programme over before the kept days has the first kept one for its stop.
+        try require(rows.count == 2 && rows[0]["start"] as? Double == (over == 0 ? now : from - 60000) && rows[0]["stop"] as? Double == (over == 0 ? now + 60000 : now), "large-guide-rows-" + String(over))
+      }
+    }
     let pageActivation = try owner.attach("pages-provider", 1)
     let pageLease = pageActivation["lease"] as! String
     owner.begin(pageLease, "pages")

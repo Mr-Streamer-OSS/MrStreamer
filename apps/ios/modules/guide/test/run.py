@@ -17,10 +17,10 @@ for n in range(130):
     page_rows.append(f'<programme channel="pages" start="{start:%Y%m%d%H%M%S} +0000" stop="{stop:%Y%m%d%H%M%S} +0000"><title>Slot {n}</title><desc>Details {n}</desc></programme>')
 pages = ('<tv>' + ''.join(page_rows) + '</tv>').encode()
 resource_rows = []
+# Without stops, so that setting them has to write.
 for n in range(4096):
     start = datetime(2026, 10, 24, 12, tzinfo=timezone.utc) + timedelta(minutes=n)
-    stop = start + timedelta(minutes=1)
-    resource_rows.append(f'<programme channel="resources" start="{start:%Y%m%d%H%M%S} +0000" stop="{stop:%Y%m%d%H%M%S} +0000"><title>Slot {n}</title><desc>{n:08d}' + 'x' * 1800 + '</desc></programme>')
+    resource_rows.append(f'<programme channel="resources" start="{start:%Y%m%d%H%M%S} +0000"><title>Slot {n}</title><desc>{n:08d}' + 'x' * 1800 + '</desc></programme>')
 resources = ('<tv>' + ''.join(resource_rows) + '</tv>').encode()
 packed = gzip.compress(xml)
 bad = bytearray(packed); bad[-8] ^= 1

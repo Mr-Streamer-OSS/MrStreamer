@@ -411,16 +411,58 @@ class GuideTest {
     assertEquals("changed", read.get(5, java.util.concurrent.TimeUnit.SECONDS)["kind"])
     assertFalse(root.walkTopDown().any { it.name == "$first.db" })
   }
-  @Test fun secondPassDatabaseCeilingIsBodyNotDisk() = fixture { root ->
-    val file = File(root, "guide.xml")
-    val at = guideTime("20261103120000 +0000")!!
-    file.writeText("<tv>" + (1..100).joinToString("") { n -> xml.removePrefix("<tv>").removeSuffix("</tv>").replace("BBCOne.uk", "channel$n").replace("</title>", "</title><desc>${"x".repeat(2000)}</desc>") } + "</tv>")
-    // Raw rows fit; copying those rows into the serving table exceeds this database ceiling.
-    refused("body") {
-      GuideIndex(File(root, "small.db"), GuideJob("lease"), GuideDisk(root), true, 150 * 4096L).use {
-        it.ingest(file, emptyList(), emptyList(), at, at - 86400000, at + 86400000)
-      }
+  @Test fun stopsAreSetFromTheNextStartWithinTheWindow() = fixture { root ->
+    val at = guideTime("20261103120000 +0000")!!; val minute = 60000L; val disk = GuideDisk(root)
+    val time = java.time.format.DateTimeFormatter.ofPattern("uuuuMMddHHmmss Z").withZone(java.time.ZoneOffset.UTC)
+    fun programme(channel: String, start: Int, stop: Int?, title: String) = "<programme channel='$channel' start='${time.format(java.time.Instant.ofEpochMilli(at + start * minute))}'" +
+      (stop?.let { " stop='${time.format(java.time.Instant.ofEpochMilli(at + it * minute))}'" } ?: "") + "><title>$title</title></programme>"
+    val file = File(root, "guide.xml").apply {
+      writeText("<tv>" + listOf(
+        programme("a", 60, null, "no stop"), programme("a", 0, 90, "overlaps the next"), programme("a", 90, 100, "ends in a gap"),
+        programme("a", 120, 180, "first of two"), programme("a", 120, 150, "second of two"), programme("a", 180, null, "last without a stop"),
+        programme("b", 0, 30, "other channel"), programme("b", -90, -60, "over before the window"), programme("b", -90 + 60, 10, "began before it"), programme("b", 300, 330, "after it"),
+      ).joinToString("") + "</tv>")
+    }
+    val db = File(root, "guide.db")
+    assertEquals(at + 180 * minute, GuideIndex(db, GuideJob("lease"), disk, true).use { it.ingest(file, emptyList(), emptyList(), at, at - 60 * minute, at + 300 * minute) })
+    GuideIndex(db, GuideJob("lease"), disk).use { index ->
+      fun day(channel: String) = (index.query(listOf(channel), at, "day", at - 600 * minute, at + 600 * minute, 0)["rows"] as List<*>)
+        .map { row -> (row as Map<*, *>).let { Triple(((it["start"] as Long) - at) / minute, ((it["stop"] as Long) - at) / minute, it["title"]) } }
+      assertEquals(listOf(Triple(0L, 60L, "overlaps the next"), Triple(60L, 90L, "no stop"), Triple(90L, 100L, "ends in a gap"), Triple(120L, 180L, "first of two")), day("a"))
+      assertEquals(listOf(Triple(-30L, 0L, "began before it"), Triple(0L, 30L, "other channel")), day("b"))
     }
   }
-
+  @Test fun aGuideNeedsRoomForItsRowsOnceAndIsRefusedAsTooLargeBelowThat() = fixture { root ->
+    val at = guideTime("20261103120000 +0000")!!
+    val time = java.time.format.DateTimeFormatter.ofPattern("uuuuMMddHHmmss Z").withZone(java.time.ZoneOffset.UTC)
+    // Setting the stops these leave out makes every row larger.
+    val file = File(root, "guide.xml").apply {
+      writeText("<tv>" + (0..400).joinToString("") { n -> "<programme channel='news' start='${time.format(java.time.Instant.ofEpochMilli(at + n * 60000L))}'><title>News $n</title><desc>${"x".repeat(300)}</desc></programme>" } + "</tv>")
+    }
+    val database = File(root, "small.db"); var pages = 20L; var refused = 0
+    while (true) {
+      try {
+        GuideIndex(database, GuideJob("lease"), GuideDisk(root), true, pages * 4096).use { it.ingest(file, emptyList(), emptyList(), at, at - 86400000, at + 86400000) }
+        break
+      } catch (e: GuideFailure) { assertEquals("$pages pages", "body", e.code); refused++; pages++; database.delete() }
+    }
+    assertTrue(refused > 0)
+    // 400 rows of about 320 bytes are 32 pages of text. Twice that would be a second copy.
+    assertTrue("$pages pages", pages < 60)
+    GuideIndex(database, GuideJob("lease"), GuideDisk(root)).use { assertEquals(128, (it.query(listOf("news"), at, "day", at, at + 86400000, -1)["rows"] as List<*>).size) }
+  }
+  @Test fun programmesOverBeforeTheKeptDaysNeedNoRoomForAStop() = fixture { root ->
+    val at = guideTime("20261103120000 +0000")!!; val from = at - 86400000
+    val time = java.time.format.DateTimeFormatter.ofPattern("uuuuMMddHHmmss Z").withZone(java.time.ZoneOffset.UTC)
+    fun programme(start: Long, title: String) = "<programme channel='c001' start='${time.format(java.time.Instant.ofEpochMilli(start))}'><title>$title</title><desc>${"x".repeat(978)}</desc></programme>"
+    // Four such rows fill a page. With a stop, each would spill to a page of its own.
+    val file = File(root, "guide.xml").apply { writeText("<tv>" + (600 downTo 1).joinToString("") { programme(from - it * 60000L, "Over") } + (0..2).joinToString("") { programme(at + it * 60000L, "Kept") } + "</tv>") }
+    val database = File(root, "small.db")
+    GuideIndex(database, GuideJob("lease"), GuideDisk(root), true, 200 * 4096L).use { it.ingest(file, emptyList(), emptyList(), at, from, at + 86400000) }
+    GuideIndex(database, GuideJob("lease"), GuideDisk(root)).use { index ->
+      // The last one over has the first kept one for its stop, so it stays. The last kept one has no stop at all.
+      val rows = (index.query(listOf("c001"), at, "day", from - 3600000, at + 3600000, 0)["rows"] as List<*>).map { row -> (row as Map<*, *>).let { listOf(((it["start"] as Long) - at) / 60000, ((it["stop"] as Long) - at) / 60000, it["title"]) } }
+      assertEquals(listOf(listOf(-1441L, 0L, "Over"), listOf(0L, 1L, "Kept"), listOf(1L, 2L, "Kept")), rows)
+    }
+  }
 }
