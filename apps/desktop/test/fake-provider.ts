@@ -1632,6 +1632,8 @@ const LOGO_SIZES = [
 /**
  * A channel's raster mark, for `logoPng`: a cross in a colour of its own on white, in one of six
  * natural sizes, as a PNG.
+ *
+ * @public The iOS fixture server, which knip doesn't cover, serves these.
  */
 export function pngLogo(channel: FakeChannel): Buffer {
   const [width, height] = LOGO_SIZES[channel.streamId % LOGO_SIZES.length] ?? [80, 80];
