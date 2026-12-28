@@ -118,6 +118,9 @@ export interface RecordingAccess {
 /** More access points than a day of one-second groups of pictures is refused, not truncated. */
 const ACCESS_LIMIT = 1 << 17;
 
+/** Different program tables, each kept whole, before a recording's points are refused too. */
+const TABLE_LIMIT = 1 << 12;
+
 /** An access unit that has not shown its first slice within this much is not an access point. */
 const ACCESS_UNIT_BYTES = 64 * 1024;
 
@@ -126,16 +129,20 @@ const SCAN_CHUNK_BYTES = 256 * 1024;
 
 const EMPTY_BUFFER = Buffer.alloc(0);
 
-/** wait atomically observes a newer revision or subscribes, and must honor cancellation. */
+/**
+ * wait atomically observes a newer revision or subscribes, and must honor cancellation. A source of
+ * an index that is pushed to calls `taken` in the step it takes the bytes it answers with, so the
+ * index gives out what it knew then.
+ */
 export interface RecordingFile {
-  read(signal?: AbortSignal): Promise<RecordingExtent>;
+  read(signal?: AbortSignal, taken?: () => void): Promise<RecordingExtent>;
   wait(afterRevision: number, signal: AbortSignal): Promise<RecordingExtent>;
 }
 
-/** A recording's index, which can also be brought up to date a piece at a time, ahead of its readers. */
+/** A recording's index, which can also be given what is written to the file, so it needn't read it. */
 export interface RecordingIndex extends RecordingFile {
-  /** Scans at most `bytes` more of the file, while `going`. Settles once its descriptor is closed. */
-  advance(bytes: number, going: () => boolean): Promise<void>;
+  /** Takes in the file's bytes just after those it has. Keeps none of `bytes`. */
+  push(bytes: Uint8Array): void;
 }
 
 /**
@@ -186,14 +193,27 @@ async function statPinned(path: string, extent: RecordingExtent, signal?: AbortS
   assertPinned(found, extent);
 }
 
-/** Pins incarnation and rejects regressing extent/revision or disappearance for every consumer. */
-export function recordingFile(path: string, source: RecordingFile): RecordingFile {
+/** Which file it is, wherever it is: a path can name another later. */
+export type FileIdentity = Pick<RecordingExtent, "device" | "inode">;
+
+/**
+ * Pins incarnation and rejects regressing extent/revision or disappearance for every consumer: that
+ * of `written`, the file its index was given the bytes of, else the first it reads. While `written`
+ * can't tell, every read is rejected.
+ */
+export function recordingFile(
+  path: string,
+  source: RecordingFile,
+  written?: () => FileIdentity | null,
+): RecordingFile {
   let previous: RecordingExtent | undefined;
 
   const verify = async (extent: RecordingExtent) => {
     const found = await stat(path, { bigint: true }).catch(() => {
       throw new Error("Recording file cannot be read.");
     });
+
+    const pinned = previous ?? written?.();
 
     if (
       !found.isFile() ||
@@ -202,10 +222,10 @@ export function recordingFile(path: string, source: RecordingFile): RecordingFil
       !Number.isSafeInteger(extent.bytes) ||
       extent.bytes < 0 ||
       found.size < extent.bytes ||
+      pinned === null ||
+      (pinned && (pinned.device !== extent.device || pinned.inode !== extent.inode)) ||
       (previous &&
-        (previous.device !== extent.device ||
-          previous.inode !== extent.inode ||
-          extent.bytes < previous.bytes ||
+        (extent.bytes < previous.bytes ||
           extent.revision < previous.revision ||
           (previous.final && !extent.final) ||
           (extent.bytes !== previous.bytes && extent.revision === previous.revision)))
@@ -220,10 +240,10 @@ export function recordingFile(path: string, source: RecordingFile): RecordingFil
 
   const queued = serialQueue();
 
-  const read = (signal?: AbortSignal) =>
+  const read = (signal?: AbortSignal, taken?: () => void) =>
     queued(async () => {
       signal?.throwIfAborted();
-      const extent = await source.read(signal);
+      const extent = await source.read(signal, taken);
       signal?.throwIfAborted();
 
       return verify(extent);
@@ -373,10 +393,12 @@ type PendingUnit = RecordingAccess & { data: Buffer; length: number; walked: num
 
 /**
  * Adds the media facts of `source`'s bytes: one bounded scan of existing bytes, then only appended
- * bytes. No provider or ffprobe reads. `source` should be a verified `recordingFile`.
+ * bytes, and none it was given (`push`). No provider or ffprobe reads. `source` should be a
+ * verified `recordingFile`. With `from`, it takes the file up there, after a gap: it knows the
+ * program from then on, and no media time.
  */
-export function indexRecording(path: string, source: RecordingFile): RecordingIndex {
-  let position = 0;
+export function indexRecording(path: string, source: RecordingFile, from = 0): RecordingIndex {
+  let position = from;
   let carry = EMPTY_BUFFER;
   const tableInspector = createTableInspector();
   let awaitingPmt = false;
@@ -384,7 +406,7 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
   let first: number | undefined;
   let last: number | undefined;
   let maximum = 0;
-  let uncertain = false;
+  let uncertain = from > 0;
   let continuity: number | undefined;
   /** The PAT that reset the inspector, ready once its program table has been read. */
   let tables: { readonly from: number; ready: boolean } | null = null;
@@ -430,36 +452,215 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
     unit = null;
   };
 
-  const resultFor = (extent: RecordingExtent): RecordingExtent => {
-    // Each extent keeps the points of its own read.
+  /** The media facts of the bytes it has, which stay as they are when more come in. */
+  const factsNow = () => {
     if (published.length !== access.length) published = access.slice();
 
     if (publishedTables.length !== history.length) publishedTables = history.slice();
 
     return {
-      ...extent,
+      position,
+      layout,
       // Only the observed presentation span is known, not the final frame's end or a seek map.
-      duration: !extent.final && !uncertain && maximum > 0 ? maximum / 90_000 : null,
-      ...(!uncertain &&
+      media: !uncertain &&
         first !== undefined &&
         maximum > 0 && {
+          duration: maximum / 90_000,
           presentation: { from: first / 90_000, to: (first + maximum) / 90_000 },
           ...(!refused && published.length > 0 && { access: published, tables: publishedTables }),
-        }),
-      ...(layout && { layout }),
+        },
     };
   };
 
-  /** Scans `extent` from where the last scan ended, at most `most` bytes of it, while `going`. */
-  const scan = async (
-    extent: RecordingExtent,
-    signal?: AbortSignal,
-    most = Infinity,
-    going = () => true,
-  ) => {
-    signal?.throwIfAborted();
+  /**
+   * Takes in the packets of `buffer`, the file's bytes from `base` on, and answers how much of it
+   * that was: what is left, less than a packet, goes before the bytes that come next.
+   */
+  const take = (buffer: Uint8Array, base: number): number => {
+    let offset = 0;
 
-    if ((extent.mediaRevision ?? 0) > 0) uncertain = true;
+    while (offset + 188 <= buffer.length) {
+      if (buffer[offset] !== 0x47) {
+        uncertain = true;
+        offset++;
+        continue;
+      }
+
+      const at = base + offset;
+      const packetOffset = offset;
+      offset += 188;
+      const b1 = buffer[packetOffset + 1]!;
+      const b2 = buffer[packetOffset + 2]!;
+      const pid = ((b1 & 31) << 8) | b2;
+      const start = (b1 & 64) !== 0;
+
+      // A transport-error PAT cannot establish the program whose clock we report.
+      if (pid === 0 && (b1 & 0x80) !== 0) {
+        uncertain = true;
+        continue;
+      }
+
+      // A fresh table can change tracks after capture resumes. Reuse the existing parser.
+      if (pid === 0 && start) {
+        tableInspector.reset();
+        awaitingPmt = true;
+        tables = { from: at, ready: false };
+      }
+
+      // Indexing needs the declared codec family, not field/bit-depth refinement.
+      const inspected = awaitingPmt ? tableInspector.pushPacket(buffer, packetOffset) : null;
+
+      if (inspected) {
+        awaitingPmt = false;
+
+        // A new table can carry the program on, as when a provider adds a sound track. Its
+        // clock is another stream when it moves to another PID, so the facts stop there.
+        if (
+          layout &&
+          layout.signature !== inspected.signature &&
+          clockOf(layout) !== clockOf(inspected)
+        )
+          uncertain = true;
+
+        if (layout?.signature !== inspected.signature) {
+          const seen = known.get(inspected.signature);
+
+          // Tables that keep changing are refused like a flood of access points.
+          if (history.length >= ACCESS_LIMIT || (!seen && known.size >= TABLE_LIMIT))
+            refused = true;
+          else {
+            known.set(inspected.signature, seen ?? inspected);
+            history.push({ from: tables?.from ?? at, layout: seen ?? inspected });
+          }
+        }
+
+        layout = inspected;
+
+        // The fresh inspector has read this PAT and its program table, both before here.
+        if (tables) tables.ready = true;
+      }
+
+      const video = layout?.layout.video;
+      const selected = layout && clockOf(layout);
+
+      if (pid !== selected) continue;
+      const b3 = buffer[packetOffset + 3]!;
+      const adaptation = (b3 >> 4) & 3;
+
+      if (b1 & 0x80 || adaptation === 0) uncertain = true;
+
+      if (adaptation >= 2 && buffer[packetOffset + 4]! > 0 && buffer[packetOffset + 5]! & 0x80)
+        uncertain = true;
+
+      if (adaptation === 2 || adaptation === 0) continue;
+      const counter = b3 & 15;
+
+      if (continuity !== undefined && counter !== ((continuity + 1) & 15)) uncertain = true;
+      continuity = counter;
+      const payload = adaptation === 3 ? 5 + buffer[packetOffset + 4]! : 4;
+
+      if (payload >= 188) continue;
+
+      if (!start) {
+        if (unit) examine(buffer.subarray(packetOffset + payload, packetOffset + 188));
+        continue;
+      }
+
+      // The previous picture's PES ended undecided: it is not an access point.
+      unit = null;
+      // Its tables are this picture's only if no other picture starts between.
+      const before = tables?.ready ? tables.from : null;
+      tables = null;
+
+      if (payload + 14 > 188) continue;
+      const pesOffset = packetOffset + payload;
+      const pesLen = 188 - payload;
+
+      if (
+        buffer[pesOffset] !== 0 ||
+        buffer[pesOffset + 1] !== 0 ||
+        buffer[pesOffset + 2] !== 1 ||
+        !(buffer[pesOffset + 7]! & 0x80) ||
+        buffer[pesOffset + 8]! < 5
+      )
+        continue;
+
+      if (
+        !(buffer[pesOffset + 9]! & 1) ||
+        !(buffer[pesOffset + 11]! & 1) ||
+        !(buffer[pesOffset + 13]! & 1)
+      ) {
+        uncertain = true;
+        continue;
+      }
+
+      const pts = readPts(buffer, pesOffset + 9);
+
+      if (first === undefined) first = pts;
+
+      // Unwrap the 33-bit clock; small backwards steps are normal video reordering.
+      const delta =
+        last === undefined
+          ? 0
+          : ((((pts - last + 2 ** 32) % 2 ** 33) + 2 ** 33) % 2 ** 33) - 2 ** 32;
+
+      if (delta < -180_000 || delta > 900_000) uncertain = true;
+      const unwrapped: number = last === undefined ? pts : last + delta;
+      last = unwrapped;
+      maximum = Math.max(maximum, unwrapped - first);
+
+      // How ffmpeg places a wrapped clock is not established; points stop there.
+      if (unwrapped !== pts) refused = true;
+
+      if (
+        before === null ||
+        !layout ||
+        refused ||
+        !video ||
+        !H264_CODECS.has(video.codec) ||
+        pid !== video.pid
+      )
+        continue;
+      const flags = buffer[pesOffset + 7]! >> 6;
+
+      // A decoding time other than the picture's own would need reordering facts we lack.
+      if (
+        flags === 3 &&
+        (buffer[pesOffset + 8]! < 10 ||
+          payload + 19 > 188 ||
+          !(buffer[pesOffset + 14]! & buffer[pesOffset + 16]! & buffer[pesOffset + 18]! & 1) ||
+          readPts(buffer, pesOffset + 14) !== pts)
+      )
+        continue;
+
+      const tableLayout = known.get(layout.signature) ?? layout;
+      const pes = buffer.subarray(pesOffset, packetOffset + 188);
+      const scanState = { walked: 9 + buffer[pesOffset + 8]!, sets: 0 };
+      const verdict = accessUnit(pes, pesLen, scanState);
+
+      if (verdict === true) {
+        recordAccess(before, pts, tableLayout);
+      } else if (verdict === undefined && pesLen <= ACCESS_UNIT_BYTES) {
+        const data = Buffer.allocUnsafe(Math.max(512, pesLen));
+        data.set(pes, 0);
+        unit = {
+          from: before,
+          pts,
+          layout: tableLayout,
+          data,
+          length: pesLen,
+          walked: scanState.walked,
+          sets: scanState.sets,
+        };
+      }
+    }
+
+    return offset;
+  };
+
+  /** Scans `extent` from the bytes it has on. */
+  const scan = async (extent: RecordingExtent, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
 
     if (position >= extent.bytes) {
       await statPinned(path, extent, signal);
@@ -467,217 +668,30 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
       return;
     }
 
-    const end = Math.min(extent.bytes, position + most);
     const file = await open(path, "r");
 
     try {
       assertPinned(await file.stat({ bigint: true }), extent);
 
-      const chunkSize = Math.min(SCAN_CHUNK_BYTES, end - position);
+      const chunkSize = Math.min(SCAN_CHUNK_BYTES, extent.bytes - position);
       const buffer = Buffer.allocUnsafe(188 + chunkSize);
       let carryLen = carry.length;
 
       if (carryLen > 0) carry.copy(buffer, 0, 0, carryLen);
 
       try {
-        while (position < end && going()) {
+        while (position < extent.bytes) {
           signal?.throwIfAborted();
-          const toRead = Math.min(chunkSize, end - position);
+          const toRead = Math.min(chunkSize, extent.bytes - position);
           const { bytesRead } = await file.read(buffer, carryLen, toRead, position);
           signal?.throwIfAborted();
 
           if (!bytesRead) throw new Error("Recording file was truncated.");
           const dataLen = carryLen + bytesRead;
-          // The file offset of buffer[0].
-          const base = position - carryLen;
-          let offset = 0;
+          const taken = take(buffer.subarray(0, dataLen), position - carryLen);
+          carryLen = dataLen - taken;
 
-          while (offset + 188 <= dataLen) {
-            if (buffer[offset] !== 0x47) {
-              uncertain = true;
-              offset++;
-              continue;
-            }
-
-            const at = base + offset;
-            const packetOffset = offset;
-            offset += 188;
-            const b1 = buffer[packetOffset + 1]!;
-            const b2 = buffer[packetOffset + 2]!;
-            const pid = ((b1 & 31) << 8) | b2;
-            const start = (b1 & 64) !== 0;
-
-            // A transport-error PAT cannot establish the program whose clock we report.
-            if (pid === 0 && (b1 & 0x80) !== 0) {
-              uncertain = true;
-              continue;
-            }
-
-            // A fresh table can change tracks after capture resumes. Reuse the existing parser.
-            if (pid === 0 && start) {
-              tableInspector.reset();
-              awaitingPmt = true;
-              tables = { from: at, ready: false };
-            }
-
-            // Indexing needs the declared codec family, not field/bit-depth refinement.
-            const inspected = awaitingPmt ? tableInspector.pushPacket(buffer, packetOffset) : null;
-
-            if (inspected) {
-              awaitingPmt = false;
-
-              // A new table can carry the program on, as when a provider adds a sound track. Its
-              // clock is another stream when it moves to another PID, so the facts stop there.
-              if (
-                layout &&
-                layout.signature !== inspected.signature &&
-                clockOf(layout) !== clockOf(inspected)
-              )
-                uncertain = true;
-
-              if (layout?.signature !== inspected.signature) {
-                // A table that keeps changing is refused like a flood of access points.
-                if (history.length >= ACCESS_LIMIT) refused = true;
-                else {
-                  const first = known.get(inspected.signature) ?? inspected;
-                  known.set(inspected.signature, first);
-                  history.push({ from: tables?.from ?? at, layout: first });
-                }
-              }
-
-              layout = inspected;
-
-              // The fresh inspector has read this PAT and its program table, both before here.
-              if (tables) tables.ready = true;
-            }
-
-            const video = layout?.layout.video;
-            const selected = layout && clockOf(layout);
-
-            if (pid !== selected) continue;
-            const b3 = buffer[packetOffset + 3]!;
-            const adaptation = (b3 >> 4) & 3;
-
-            if (b1 & 0x80 || adaptation === 0) uncertain = true;
-
-            if (
-              adaptation >= 2 &&
-              buffer[packetOffset + 4]! > 0 &&
-              buffer[packetOffset + 5]! & 0x80
-            )
-              uncertain = true;
-
-            if (adaptation === 2 || adaptation === 0) continue;
-            const counter = b3 & 15;
-
-            if (continuity !== undefined && counter !== ((continuity + 1) & 15)) uncertain = true;
-            continuity = counter;
-            const payload = adaptation === 3 ? 5 + buffer[packetOffset + 4]! : 4;
-
-            if (payload >= 188) continue;
-
-            if (!start) {
-              if (unit) examine(buffer.subarray(packetOffset + payload, packetOffset + 188));
-              continue;
-            }
-
-            // The previous picture's PES ended undecided: it is not an access point.
-            unit = null;
-            // Its tables are this picture's only if no other picture starts between.
-            const before = tables?.ready ? tables.from : null;
-            tables = null;
-
-            if (payload + 14 > 188) continue;
-            const pesOffset = packetOffset + payload;
-            const pesLen = 188 - payload;
-
-            if (
-              buffer[pesOffset] !== 0 ||
-              buffer[pesOffset + 1] !== 0 ||
-              buffer[pesOffset + 2] !== 1 ||
-              !(buffer[pesOffset + 7]! & 0x80) ||
-              buffer[pesOffset + 8]! < 5
-            )
-              continue;
-
-            if (
-              !(buffer[pesOffset + 9]! & 1) ||
-              !(buffer[pesOffset + 11]! & 1) ||
-              !(buffer[pesOffset + 13]! & 1)
-            ) {
-              uncertain = true;
-              continue;
-            }
-
-            const pts = readPts(buffer, pesOffset + 9);
-
-            if (first === undefined) first = pts;
-
-            // Unwrap the 33-bit clock; small backwards steps are normal video reordering.
-            const delta =
-              last === undefined
-                ? 0
-                : ((((pts - last + 2 ** 32) % 2 ** 33) + 2 ** 33) % 2 ** 33) - 2 ** 32;
-
-            if (delta < -180_000 || delta > 900_000) uncertain = true;
-            const unwrapped: number = last === undefined ? pts : last + delta;
-            last = unwrapped;
-            maximum = Math.max(maximum, unwrapped - first);
-
-            // How ffmpeg places a wrapped clock is not established; points stop there.
-            if (unwrapped !== pts) refused = true;
-
-            if (
-              before === null ||
-              !layout ||
-              refused ||
-              !video ||
-              !H264_CODECS.has(video.codec) ||
-              pid !== video.pid
-            )
-              continue;
-            const flags = buffer[pesOffset + 7]! >> 6;
-
-            // A decoding time other than the picture's own would need reordering facts we lack.
-            if (
-              flags === 3 &&
-              (buffer[pesOffset + 8]! < 10 ||
-                payload + 19 > 188 ||
-                !(
-                  buffer[pesOffset + 14]! &
-                  buffer[pesOffset + 16]! &
-                  buffer[pesOffset + 18]! &
-                  1
-                ) ||
-                readPts(buffer, pesOffset + 14) !== pts)
-            )
-              continue;
-
-            const tableLayout = known.get(layout.signature) ?? layout;
-            const pes = buffer.subarray(pesOffset, packetOffset + 188);
-            const scanState = { walked: 9 + buffer[pesOffset + 8]!, sets: 0 };
-            const verdict = accessUnit(pes, pesLen, scanState);
-
-            if (verdict === true) {
-              recordAccess(before, pts, tableLayout);
-            } else if (verdict === undefined && pesLen <= ACCESS_UNIT_BYTES) {
-              const data = Buffer.allocUnsafe(Math.max(512, pesLen));
-              data.set(pes, 0);
-              unit = {
-                from: before,
-                pts,
-                layout: tableLayout,
-                data,
-                length: pesLen,
-                walked: scanState.walked,
-                sets: scanState.sets,
-              };
-            }
-          }
-
-          carryLen = dataLen - offset;
-
-          if (carryLen > 0 && offset > 0) buffer.copy(buffer, 0, offset, dataLen);
+          if (carryLen > 0 && taken > 0) buffer.copy(buffer, 0, taken, dataLen);
           position += bytesRead;
         }
       } finally {
@@ -693,10 +707,26 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
   const indexed = (signal?: AbortSignal) =>
     queued(async () => {
       signal?.throwIfAborted();
-      const extent = await source.read(signal);
-      await scan(extent, signal);
+      let then: ReturnType<typeof factsNow> | undefined;
 
-      return resultFor(extent);
+      const extent = await source.read(signal, () => {
+        then = factsNow();
+      });
+
+      const interrupted = (extent.mediaRevision ?? 0) > 0;
+
+      if (interrupted) uncertain = true;
+      await scan(extent, signal);
+      // More may have been pushed since the source took its bytes.
+      const { layout, media } = then?.position === extent.bytes ? then : factsNow();
+      const { duration = null, ...points } = (!interrupted && media) || {};
+
+      return {
+        ...extent,
+        duration: extent.final ? null : duration,
+        ...points,
+        ...(layout && { layout }),
+      };
     }, signal);
 
   return {
@@ -706,8 +736,13 @@ export function indexRecording(path: string, source: RecordingFile): RecordingIn
 
       return indexed(signal);
     },
-    advance: (bytes, going) =>
-      queued(async () => scan(await source.read(), undefined, bytes, going)),
+    push: (bytes) => {
+      const data = carry.length > 0 ? Buffer.concat([carry, bytes]) : bytes;
+      const taken = take(data, position - carry.length);
+      // A copy: `bytes` is its owner's again after this.
+      carry = Buffer.from(data.subarray(taken));
+      position += bytes.length;
+    },
   };
 }
 
