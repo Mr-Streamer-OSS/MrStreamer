@@ -1,6 +1,7 @@
 // Rewrites a live stream's program table on its way to the player. The player plays the first
 // sound track the table lists, so a chosen one moves to the front; everything else passes as it
 // came. A table too long for one packet, which channels rarely send, is left alone.
+import { concatBytes } from "@mrstreamer/core/bytes";
 
 const PACKET = 188;
 const SYNC = 0x47;
@@ -14,7 +15,7 @@ export function createAudioChoice(programPid: number, audioPid: number) {
 
   return {
     push(chunk: Uint8Array): Uint8Array {
-      const data = carry.length ? concat(carry, chunk) : chunk;
+      const data = carry.length ? concatBytes([carry, chunk]) : chunk;
       const end = data.length - (data.length % PACKET);
       carry = data.subarray(end).slice();
       const out = data.slice(0, end);
@@ -89,12 +90,4 @@ export function crc32(bytes: Uint8Array): number {
   }
 
   return crc >>> 0;
-}
-
-function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
-  const joined = new Uint8Array(a.length + b.length);
-  joined.set(a);
-  joined.set(b, a.length);
-
-  return joined;
 }

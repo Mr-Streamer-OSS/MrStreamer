@@ -36,6 +36,7 @@
 // records from, so asking for one leaves any other it read. The last owner leaving aborts what is
 // under way, and `leave` waits for every request of each share its owner left to end.
 import { clearMedia, PLAYLIST_BYTES, variantsOf, type Variant } from "./hls-ts-input.ts";
+import { readerStream } from "./reader-stream.ts";
 
 /** Complete segments kept for a reader still to come, the newest, and the most they may take. */
 const KEPT_SEGMENTS = 4;
@@ -240,61 +241,29 @@ function start(
 /** A reader's copy of `answer`, from its start; `release` once it stopped reading. */
 function serve(answer: Answer, head: Head, signal: AbortSignal, release: () => void): Response {
   let at = 0;
-  let left = false;
-  let stream: ReadableStreamDefaultController<Uint8Array> | null = null;
 
-  const leave = () => {
-    if (left) return;
-    left = true;
-    signal.removeEventListener("abort", aborted);
-    release();
-  };
+  const { body, leave } = readerStream(signal, release, async (controller, reader) => {
+    for (;;) {
+      if (reader.left()) return;
+      const part = answer.parts[at];
 
-  const aborted = () => {
-    leave();
+      if (part) {
+        at++;
 
-    try {
-      stream?.error(signal.reason);
-    } catch {
-      // Already closed.
+        return controller.enqueue(part);
+      }
+
+      if (answer.done) {
+        reader.leave();
+
+        return answer.failure ? controller.error(answer.failure) : controller.close();
+      }
+
+      const arrived = answer.arrived.promise;
+      answer.wanted.resolve();
+      await arrived;
     }
-  };
-
-  signal.addEventListener("abort", aborted, { once: true });
-
-  const body = new ReadableStream<Uint8Array>(
-    {
-      start: (controller) => {
-        stream = controller;
-
-        if (signal.aborted) aborted();
-      },
-      pull: async (controller) => {
-        for (;;) {
-          if (left) return;
-          const part = answer.parts[at];
-
-          if (part) {
-            at++;
-
-            return controller.enqueue(part);
-          }
-
-          if (answer.done) {
-            leave();
-
-            return answer.failure ? controller.error(answer.failure) : controller.close();
-          }
-
-          const arrived = answer.arrived.promise;
-          answer.wanted.resolve();
-          await arrived;
-        }
-      },
-      cancel: leave,
-    },
-    { highWaterMark: 0 },
-  );
+  });
 
   const empty = [101, 103, 204, 205, 304].includes(head.status);
 

@@ -1,3 +1,4 @@
+import { concatBytes } from "@mrstreamer/core/bytes";
 import type { HlsTsEpoch } from "./hls-ts-input.ts";
 import { pause } from "./signals.ts";
 
@@ -68,7 +69,7 @@ function pacing(leadS: number, signal: AbortSignal, endS: number, now: () => num
 
   async function* read(chunks: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
     for await (const chunk of chunks) {
-      const data = carry.length ? join(carry, chunk) : chunk;
+      const data = carry.length ? concatBytes([carry, chunk]) : chunk;
       let offset = 0;
 
       while (offset + PACKET <= data.length) {
@@ -151,12 +152,4 @@ function pcrOf(data: Uint8Array, offset: number): number | null {
     (data[offset + 9]! << 1) +
     (data[offset + 10]! >> 7)
   );
-}
-
-function join(a: Uint8Array, b: Uint8Array): Uint8Array {
-  const joined = new Uint8Array(a.length + b.length);
-  joined.set(a);
-  joined.set(b, a.length);
-
-  return joined;
 }

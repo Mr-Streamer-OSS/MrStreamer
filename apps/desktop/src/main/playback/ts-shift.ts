@@ -3,6 +3,7 @@
 // ~95,443 s on streams starting near 0, such as converted streams with -muxdelay 0). Audio PES and
 // PCR are left untouched; mpegts.js rebases its timeline against the earliest track so shifted
 // video and subtitle/teletext/caption private data stay locked together while audio plays earlier.
+import { concatBytes } from "@mrstreamer/core/bytes";
 import { readPts } from "@mrstreamer/core/subtitles/transport";
 import { CAPTION_PID } from "./caption-stream.ts";
 
@@ -45,7 +46,7 @@ export function createTimestampShift(advanceMs: number, initial?: InitialShiftPi
     push(chunk: Uint8Array): Uint8Array {
       if (ticks === 0 || chunk.length === 0) return chunk;
 
-      const data = carry.length > 0 ? concat(carry, chunk) : chunk;
+      const data = carry.length > 0 ? concatBytes([carry, chunk]) : chunk;
       let start = 0;
 
       while (start < data.length) {
@@ -225,12 +226,4 @@ function isPrivateSubtitle(buf: Uint8Array, start: number, end: number): boolean
   }
 
   return false;
-}
-
-function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
-  const joined = new Uint8Array(a.length + b.length);
-  joined.set(a);
-  joined.set(b, a.length);
-
-  return joined;
 }

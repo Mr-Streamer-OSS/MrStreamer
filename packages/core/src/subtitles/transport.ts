@@ -1,5 +1,6 @@
 // Reads PES packets out of an MPEG-TS stream, for the streams subtitles travel in: the ones ffmpeg
 // writes beside a title's picture, and the picture of a live channel for its captions.
+import { concatBytes } from "../bytes.ts";
 
 const PACKET = 188;
 const SYNC = 0x47;
@@ -24,7 +25,8 @@ export function pesReader() {
     open.delete(pid);
 
     if (!parts) return null;
-    const pes = concat(parts);
+    // Always our own bytes: a part cut from a Buffer is a view of the chunk it came in.
+    const pes = parts.length === 1 ? new Uint8Array(parts[0]!) : concatBytes(parts);
 
     if (pes.length < 9 || pes[0] !== 0 || pes[1] !== 0 || pes[2] !== 1) return null;
     const headerEnd = 9 + pes[8]!;
@@ -37,7 +39,7 @@ export function pesReader() {
 
   return {
     push(chunk: Uint8Array): PesPacket[] {
-      const data = carry.length ? concat([carry, chunk]) : chunk;
+      const data = carry.length ? concatBytes([carry, chunk]) : chunk;
       const out: PesPacket[] = [];
       let offset = 0;
 
@@ -95,16 +97,4 @@ export function readPts(bytes: Uint8Array, at: number): number {
     (bytes[at + 3]! << 7) +
     (bytes[at + 4]! >> 1)
   );
-}
-
-function concat(parts: readonly Uint8Array[]): Uint8Array {
-  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let at = 0;
-
-  for (const part of parts) {
-    joined.set(part, at);
-    at += part.length;
-  }
-
-  return joined;
 }

@@ -442,6 +442,28 @@ function make(deps: OutputDeps) {
         publish(was.admission);
       });
 
+    /** The receiver let go of the connection there is now: what played ends, and `next` shows. */
+    function letGo(next: OutputState): void {
+      const was = connected;
+      const ended = playing;
+      const admission = connectionAdmission;
+
+      later(
+        one(
+          Effect.gen(function* () {
+            // Another receiver took its place before this got its turn: the news is old.
+            if (connected !== was || playing !== ended || !admission.current()) return;
+            yield* drop(true);
+
+            if (connected !== was || playing !== null || !admission.current()) return;
+            connected = null;
+            output = next;
+            publish(admission);
+          }),
+        ),
+      );
+    }
+
     /** The receiver's own news of what it plays. */
     function hear(adapter: ReceiverAdapter, event: AdapterEvent): void {
       if (event.type !== "receivers" && event.type !== "routes" && !connectionAdmission.current())
@@ -473,55 +495,21 @@ function make(deps: OutputDeps) {
           if (connected?.adapter !== adapter || playing?.generation !== event.generation) return;
 
           return later(mediaFailed(event.failure, false));
-        case "released": {
-          const was = connected;
-          const ended = playing;
-          const admission = connectionAdmission;
-
-          if (was?.adapter !== adapter) return;
+        case "released":
+          if (connected?.adapter !== adapter) return;
 
           // Let go of from the receiver's side: back to this computer, nothing failed.
-          return later(
-            one(
-              Effect.gen(function* () {
-                // Another receiver took its place before this got its turn: the news is old.
-                if (connected !== was || playing !== ended || !admission.current()) return;
-                yield* drop(true);
-
-                if (connected !== was || playing !== null || !admission.current()) return;
-                connected = null;
-                output = { kind: "local" };
-                publish(admission);
-              }),
-            ),
-          );
-        }
+          return letGo({ kind: "local" });
 
         case "lost": {
-          const was = connected;
-          const ended = playing;
-          const admission = connectionAdmission;
-
-          if (was?.adapter !== adapter || output.kind !== "receiver") return;
+          if (connected?.adapter !== adapter || output.kind !== "receiver") return;
           const { receiver } = output;
           playing?.measurement?.failure(
             appFailure({ kind: "output", failure: event.failure }),
             appDiagnostic({ kind: "output", failure: event.failure }),
           );
 
-          return later(
-            one(
-              Effect.gen(function* () {
-                if (connected !== was || playing !== ended || !admission.current()) return;
-                yield* drop(true);
-
-                if (connected !== was || playing !== null || !admission.current()) return;
-                connected = null;
-                output = { kind: "lost", receiver, failure: event.failure };
-                publish(admission);
-              }),
-            ),
-          );
+          return letGo({ kind: "lost", receiver, failure: event.failure });
         }
       }
     }
