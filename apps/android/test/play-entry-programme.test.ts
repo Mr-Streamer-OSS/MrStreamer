@@ -47,7 +47,8 @@ it("shows Live during archive loading and failure, retries archives, and retains
   vi.stubGlobal("fetch", fetcher);
   const reader = {};
   const descriptor = Object.getOwnPropertyDescriptor(sources, "onDemand");
-  Object.assign(sources, { onDemand: () => reader });
+  // The provider's own list never came, so whether it keeps an archive is unknown.
+  Object.assign(sources, { onDemand: () => reader, catchupDays: () => undefined });
   const before = sources.state.get();
 
   const source = {
@@ -148,6 +149,7 @@ it("shows Live during archive loading and failure, retries archives, and retains
     await screen.close();
     stop();
     sources.state.set(before);
+    Reflect.deleteProperty(sources, "catchupDays");
 
     if (descriptor) Object.defineProperty(sources, "onDemand", descriptor);
     else Reflect.deleteProperty(sources, "onDemand");

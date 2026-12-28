@@ -206,8 +206,13 @@ export interface PlaylistSources {
   adult(id: string, channelId: string): boolean;
 }
 
-/** What the guide asks of the sources, and no screen does. */
+/** What the guide asks of the sources, and no other screen does. */
 export interface GuideSources {
+  /**
+   * How many days of catch-up the provider keeps of `channelId`, or null for none. Undefined while
+   * that is unknown: until the provider's own list is in, as a saved one doesn't say.
+   */
+  catchupDays(id: string, channelId: string): number | null | undefined;
   /**
    * The guide's channels of the rows `channels` shows, worked out once no source's list is on its
    * way any more, or from the first time anything asks here, and those of a saved list only then:
@@ -240,6 +245,8 @@ export function sourcesOwner(
   const playlists = new WeakMap<CatalogueReader, LoadedPlaylist>();
   /** The channels for adults of the last list each login's provider gave, the saved one included. */
   const adults = new WeakMap<CatalogueReader, ReadonlySet<string>>();
+  /** The days of the channels with catch-up in the last list each login's provider gave itself. */
+  const catchup = new WeakMap<CatalogueReader, ReadonlyMap<string, number>>();
   /** By the very rows a source shows, so none outlives its list or answers for another. */
   const parts = new WeakMap<readonly ChannelRow[], Promise<Part | null>>();
 
@@ -428,6 +435,11 @@ export function sourcesOwner(
           if (playlist && authority?.kind === "m3u")
             playlists.set(reader, { link: authority.link, streams: playlist.streams });
           adults.set(reader, list.adult);
+          const days = new Map<string, number>();
+
+          for (const { id: channelId, catchupDays } of list.streams)
+            if (catchupDays) days.set(channelId, catchupDays);
+          catchup.set(reader, days);
           const rows = kept ?? rowsOf(id, list.categories)(list);
 
           // Those of a saved list that stays may be worked out already.
@@ -580,6 +592,13 @@ export function sourcesOwner(
       const reader = readers.current(id);
 
       return !!reader && !!adults.get(reader)?.has(channelId);
+    },
+
+    catchupDays(id, channelId) {
+      const reader = readers.current(id);
+      const days = reader && catchup.get(reader);
+
+      return days && (days.get(channelId) ?? null);
     },
 
     part(channels) {

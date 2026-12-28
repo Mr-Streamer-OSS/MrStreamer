@@ -83,7 +83,10 @@ function listedSource(state: ReturnType<typeof sources.state.get>, identity: Cha
   return { source, key, listed };
 }
 
-/** Live uses the listed channel immediately; archive support is a separate, cached read. */
+/**
+ * Live uses the listed channel immediately. Archive support comes with the provider's list the app
+ * loaded; only while that isn't in, or didn't come, is it a separate, cached read.
+ */
 export function ProgrammeActions({
   identity,
   programme,
@@ -101,6 +104,10 @@ export function ProgrammeActions({
   const stacked = useLargeText();
   const [retry, setRetry] = useState(0);
   const { key, listed } = listedSource(state, identity);
+  // Whether the archive could hold it: not before it starts, nor with times that make no sense.
+  const aired = programme.start < Math.min(programme.stop, Date.now());
+  const days = listed ? sources.catchupDays(identity.sourceId, identity.channelId) : undefined;
+  const lookUp = listed && aired && days === undefined;
 
   const [answer, setAnswer] = useState<{
     key: ArchiveAuthority;
@@ -111,7 +118,7 @@ export function ProgrammeActions({
   }>();
 
   useEffect(() => {
-    if (!key || !listed) return;
+    if (!key || !lookUp) return;
     let active = true;
     void archiveCatalogue(key, identity.sourceId).then(
       (catalogue) => {
@@ -142,12 +149,17 @@ export function ProgrammeActions({
     return () => {
       active = false;
     };
-  }, [key, identity.sourceId, identity.channelId, listed, retry]);
+  }, [key, identity.sourceId, identity.channelId, lookUp, retry]);
 
   if (!play) return null;
 
+  const looked =
+    lookUp && answer?.key === key && answer?.channelId === identity.channelId ? answer : undefined;
+
   const ready =
-    answer?.key === key && answer?.channelId === identity.channelId ? answer : undefined;
+    days === undefined
+      ? looked
+      : { channel: { id: identity.channelId, catchupDays: days }, failed: false, login: false };
 
   const entryNow = () =>
     programmeEntry(
