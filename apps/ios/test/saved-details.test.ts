@@ -3,7 +3,9 @@ import { JsonValue } from "../../../packages/contracts/src/json-value.ts";
 import type { Json } from "@mrstreamer/contracts/json";
 import { keychain } from "./keychain.ts";
 import type { SeriesDetails, Title, TitleDetails } from "@mrstreamer/contracts/ondemand";
+import { ownedId } from "@mrstreamer/contracts/subscription";
 import { kindOf } from "@mrstreamer/core/ondemand/catalogue";
+import type { EpisodeRef } from "@mrstreamer/core/viewing/service";
 import {
   existsSync,
   mkdirSync,
@@ -15,7 +17,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 /** A parsed JSON object whose fields stay as stored. */
 const JsonRecord = arkType({ "[string]": JsonValue });
@@ -59,20 +71,28 @@ const memory = vi.hoisted(() => ({
   /** Hold about responses individually across source replacement and language A-B-A. */
   holdAboutResponses: false,
   heldAboutResponses: [] as Array<() => void>,
+  /** TMDB says it doesn't know the titles whose details it is asked for. */
+  unknownAbout: false,
+  /** Each address the player was given, in order. */
+  played: [] as string[],
 }));
 
 vi.mock("expo-file-system", () => import("./native-files.ts"));
 
 vi.mock("expo-constants", () => ({ default: { expoConfig: { version: "0.1.0" } } }));
 
-vi.mock("expo-video", () => ({
-  createVideoPlayer: () => ({
-    addListener: () => undefined,
-    replaceAsync: async () => undefined,
-    play: () => undefined,
-    pause: () => undefined,
-  }),
-}));
+vi.mock("expo-video", async () => {
+  const { nativePlayer } = await import("./native-player.ts");
+
+  return {
+    createVideoPlayer: () =>
+      nativePlayer(({ uri }) => {
+        memory.played.push(uri);
+      }),
+  };
+});
+
+vi.mock("expo-router", () => ({ router: { push: () => undefined, navigate: () => undefined } }));
 
 vi.mock("expo-secure-store", () => ({
   ...keychain(() => memory.keychain),
@@ -115,6 +135,10 @@ vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
         url.pathname.includes("/season/"));
 
     const response = await passThrough(input, init);
+
+    if (memory.unknownAbout && url.searchParams.get("append_to_response") === "credits") {
+      return Response.json({ status_code: 34 }, { status: 404 });
+    }
 
     if (memory.holdAboutResponses && url.searchParams.get("append_to_response") === "credits") {
       await new Promise<void>((go) => memory.heldAboutResponses.push(go));
@@ -179,7 +203,7 @@ interface FakeProvider {
 interface FakeTitles {
   readonly series: readonly {
     readonly id: number;
-    readonly seasons: readonly (readonly { readonly container: string }[])[];
+    readonly seasons: readonly (readonly { readonly id: number; readonly container: string }[])[];
   }[];
 }
 
@@ -346,6 +370,8 @@ beforeEach(() => {
   memory.translated.length = 0;
   memory.holdTranslated = false;
   memory.holdAboutResponses = false;
+  memory.unknownAbout = false;
+  memory.played.length = 0;
   native.sync = null;
   memory.keychain.clear();
   memory.holdSecrets = false;
@@ -950,6 +976,244 @@ describe("details while they are asked again", () => {
 
     tmdb.failSeasons(null);
     expect(await reading).toEqual(told);
+  });
+});
+
+describe("a series' episodes while TMDB doesn't answer", () => {
+  /** Resume, a mark by hand and an open series' relisting, in the app launched last. */
+  async function viewer() {
+    const viewing = await import("../src/viewing.ts");
+    const { resume } = await import("../src/resume.ts");
+    const { stop } = await import("../src/playback.ts");
+    onTestFinished(() => void stop());
+
+    return {
+      mark: (episode: EpisodeRef) => viewing.markEpisode(episode, true),
+      relist: (series: Title) => viewing.relist(ownedId(series), series),
+      /** The episode the only marked series goes on with in Continue watching; null for none. */
+      goesOn: () => viewing.currentViewing()?.marked[0]?.next?.episode ?? null,
+      resume: (series: Title) =>
+        resume({
+          key: series.key,
+          title: series,
+          version: ownedId(series),
+          progress: null,
+          line: "",
+          done: null,
+          artworkUrl: null,
+        }),
+    };
+  }
+
+  /** The player was given `episode`'s file. */
+  const plays = ({ id }: EpisodeRef) =>
+    until(() => memory.played.some((uri) => uri.includes(`/${id}.`)), `episode ${id} to play`);
+
+  /** `series`' last season as the panel lists it, and its episodes. */
+  function lastSeason(series: Title): readonly EpisodeRef[] {
+    const seasons = panel.titles.series.find((each) => String(each.id) === series.id)?.seasons;
+
+    return (seasons?.at(-1) ?? []).map(({ id }, at) => ({
+      kind: "episode",
+      subscriptionId: series.subscriptionId,
+      id: String(id),
+      seriesId: series.id,
+      season: seasons!.length,
+      episode: at + 1,
+    }));
+  }
+
+  const DAY_LATER = 25 * 60 * 60 * 1000;
+
+  /** A panel's details with one more file after those of `last`'s season, listed as `file`. */
+  const alsoLists =
+    (last: EpisodeRef, file: Record<string, Json>) => (body: Record<string, Json | undefined>) => {
+      const seasons = arkType({ "[string]": JsonRecord.array() }).assert(body["episodes"]);
+      const listed = seasons[last.season] ?? [];
+
+      return {
+        ...body,
+        episodes: { ...seasons, [last.season]: [...listed, { ...listed.at(-1), ...file }] },
+      };
+    };
+
+  /**
+   * An app launched a day after another saved a series' episodes and marked its last one watched.
+   * The provider lists `another` after it since, and its answers are held; TMDB, never asked about
+   * the series, doesn't answer.
+   */
+  async function dayOldEpisodes() {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    const before = await launch();
+    const id = await added(before);
+    const listed = await first(before, "series");
+    const last = lastSeason(listed).at(-1);
+
+    if (!last) throw new Error("No episode");
+    await opened(before, listed);
+    await (await viewer()).mark(last);
+
+    vi.setSystemTime(start + DAY_LATER);
+    const app = await launch({ withTmdb: true });
+    const series = await first(app, "series");
+    const another = { ...last, id: "990001", episode: last.episode + 1 };
+    memory.details = alsoLists(last, { id: another.id, episode_num: another.episode });
+    memory.holdDetails = true;
+    tmdb.holdAbout(true);
+
+    return { app, id, series, another, ...(await viewer()) };
+  }
+
+  /** Lets the provider's held answers, and every later one, through. */
+  function answerDetails() {
+    memory.holdDetails = false;
+
+    for (const go of memory.heldDetails.splice(0)) go();
+  }
+
+  it.each([
+    ["was never asked about it", async () => (await withSeries()).app],
+    [
+      "answered in another title language",
+      async () => {
+        const app = await launch({ withTmdb: true });
+        app.updateMediaPreferences("titleLanguage", "en");
+        await added(app);
+        await opened(app, await first(app, "series"));
+        app.updateMediaPreferences("titleLanguage", "nl");
+        await until(() => app.titlesWorkedOut(), "the lists in Dutch");
+
+        return app;
+      },
+    ],
+    [
+      "didn't know it a day ago",
+      async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        const start = Date.now();
+        memory.unknownAbout = true;
+        const app = await launch({ withTmdb: true });
+        await added(app);
+        const { about } = await opened(app, await first(app, "series"));
+        expect(about).toEqual({ kind: "missing" });
+        memory.unknownAbout = false;
+        vi.setSystemTime(start + DAY_LATER);
+
+        return launch({ withTmdb: true });
+      },
+    ],
+  ])(
+    "are marked, relisted and resumed without asking a TMDB that %s; details still ask",
+    async (_when, launched) => {
+      const app = await launched();
+      const series = await first(app, "series");
+      const { mark, relist, resume, goesOn } = await viewer();
+      const [watched, next] = lastSeason(series);
+
+      if (!watched || !next) throw new Error("No two episodes");
+      const abouts = tmdb.aboutRequests();
+      tmdb.holdAbout(true);
+      const marked = mark(watched);
+      const relisted = relist(series);
+      expect(await marked).toMatchObject({ season: watched.season, episode: watched.episode });
+      await relisted;
+      expect(goesOn()).toBe(next.episode);
+      resume(series);
+      await plays(next);
+      expect(tmdb.aboutRequests()).toBe(abouts);
+
+      tmdb.holdAbout(false);
+      expect((await app.detailsOf(series)).about).toEqual({ kind: "tmdb" });
+      expect(tmdb.aboutRequests()).toBe(abouts + 1);
+    },
+  );
+
+  it("wait for the provider's list before they are relisted or resumed, not the day-old saved one", async () => {
+    const { series, another, relist, resume, goesOn } = await dayOldEpisodes();
+    expect(goesOn()).not.toBe(another.episode);
+    let relisted = false;
+    const relisting = relist(series).then(() => (relisted = true));
+    resume(series);
+    await until(() => memory.heldDetails.length === 1, "the provider's list to be asked");
+    await settle();
+    expect(relisted).toBe(false);
+    expect(memory.played).toEqual([]);
+
+    answerDetails();
+    await relisting;
+    expect(goesOn()).toBe(another.episode);
+    await plays(another);
+  });
+
+  it("are marked by the provider's list, one it added since the saved list too", async () => {
+    const { another, mark } = await dayOldEpisodes();
+    const marked = mark(another);
+    await until(() => memory.heldDetails.length === 1, "the provider's list to be asked");
+    await settle();
+    answerDetails();
+    expect(await marked).toMatchObject({ episode: another.episode, watched: true });
+  });
+
+  it("are read again under a password saved meanwhile", async () => {
+    memory.aliases = [[NEW, ONE.password]];
+    const { app, id, series, another, relist, goesOn } = await dayOldEpisodes();
+    const newLists = memory.details;
+    memory.details = null;
+    const relisting = relist(series);
+    await until(() => memory.heldDetails.length === 1, "the old login's request");
+    await app.update(id, { password: NEW });
+    await until(
+      () => app.members()[0]?.titles.kind === "ready" && app.members()[0]?.account !== null,
+      "the new login's lists",
+    );
+    // The old login's answer lists nothing new.
+    const old = memory.heldDetails.splice(0);
+
+    for (const go of old) go();
+    await until(() => memory.heldDetails.length === 1, "the new login's request");
+    expect(goesOn()).not.toBe(another.episode);
+    memory.details = newLists;
+    answerDetails();
+    await relisting;
+    expect(goesOn()).toBe(another.episode);
+  });
+
+  it("resume in the title language chosen meanwhile, which picks each episode's file", async () => {
+    const app = await launch({ withTmdb: true });
+    app.updateMediaPreferences("titleLanguage", "en");
+    await added(app);
+    const series = await first(app, "series");
+    const { resume } = await viewer();
+    const [episode] = lastSeason(series);
+
+    if (!episode) throw new Error("No episode");
+    const german = { ...episode, id: "990002" };
+
+    memory.details = alsoLists(episode, {
+      id: german.id,
+      episode_num: episode.episode,
+      title: "Part 1 (GER)",
+    });
+    memory.holdDetails = true;
+    tmdb.holdAbout(true);
+    resume(series);
+    await until(() => memory.heldDetails.length === 1, "the provider's list to be asked");
+    app.updateMediaPreferences("titleLanguage", "de");
+    await until(() => app.titlesWorkedOut(), "the lists in German");
+    answerDetails();
+    await plays(german);
+    expect(memory.played).toHaveLength(1);
+  });
+
+  it("are relisted without asking TMDB again once it refused details", async () => {
+    const { app, series } = await withSeries();
+    const { relist } = await viewer();
+    tmdb.refuse(true);
+    expect((await app.detailsOf(series)).about).toMatchObject({ kind: "refused" });
+    const abouts = tmdb.aboutRequests();
+    await relist(series);
+    expect(tmdb.aboutRequests()).toBe(abouts);
   });
 });
 

@@ -222,6 +222,11 @@ export interface GuideSources {
    * null when others took their place first, undefined while none show or when it failed.
    */
   part(channels: Channels): Promise<Part | null> | undefined;
+  /**
+   * How often the viewer has asked for `id` since launch, by signing in or loading its channels
+   * again. `state` alone doesn't say: a launch's own load goes through the same steps.
+   */
+  asked(id: string): number;
 }
 
 export function sourcesOwner(
@@ -268,6 +273,10 @@ export function sourcesOwner(
 
   /** Whether the guide has asked for its channels, which it then waits for. */
   const guideOpen = store(false);
+
+  /** How often the viewer signed in to each source or loaded its channels again. */
+  const asks = new Map<string, number>();
+  const asked = (id: string) => asks.get(id) ?? 0;
 
   function readerOf(authority: Authority): CatalogueReader & Partial<OnDemandReader> {
     const options = { userAgent: platform.userAgent, fetch: platform.fetch };
@@ -612,6 +621,8 @@ export function sourcesOwner(
       return rows && (parts.get(rows) ?? savedRows.get(rows)?.part());
     },
 
+    asked,
+
     async restore() {
       if (state.get().kind === "ready") return;
 
@@ -727,6 +738,7 @@ export function sourcesOwner(
 
       dropSaved(saved.id);
       readers.set(saved.id, reader);
+      asks.set(saved.id, asked(saved.id) + 1);
       state.set({
         kind: "ready",
         sources: [...others, { ...saved, channels: { kind: "loading" } }],
@@ -736,7 +748,10 @@ export function sourcesOwner(
       return { kind: "connected", id: saved.id };
     },
 
-    retry: (id) => load(id),
+    retry(id) {
+      asks.set(id, asked(id) + 1);
+      load(id);
+    },
 
     async remove(id) {
       const current = state.get();

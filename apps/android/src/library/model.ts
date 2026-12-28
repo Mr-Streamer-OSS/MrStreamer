@@ -581,15 +581,21 @@ export function libraryModel(options: {
         ] as const
       ).flatMap(([tab, shown]) => (shown ? [tab] : []));
     },
-    /** Exact episode identity from details already opened by Library, with its source still present. */
-    playbackEpisode(sourceId: string, id: string, container: string) {
+    /**
+     * Exact episode identity from details already opened by Library, with its source still present.
+     * Several opened versions can list the same file: only the one with id `playing` answers when
+     * that is given, so another never takes its place.
+     */
+    playbackEpisode(sourceId: string, id: string, container: string, playing?: string) {
       const source = options.sources().find((source) => source.id === sourceId);
 
       if (!source) return null;
 
       for (const title of kindOf(catalogue(), "series").titles) {
         for (const version of title.versions.filter(
-          (version) => version.subscriptionId === sourceId,
+          (version) =>
+            version.subscriptionId === sourceId &&
+            (playing === undefined || version.id === playing),
         )) {
           const key = `series:${sourceId}:${version.id}`;
 
@@ -599,7 +605,7 @@ export function libraryModel(options: {
             .get(key)
             ?.episodes.find((episode) => episode.id === id && episode.container === container);
 
-          if (episode) return { title, episode };
+          if (episode) return { title, version, episode };
         }
       }
 

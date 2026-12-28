@@ -37,6 +37,18 @@ import { describe, expect, it, vi } from "vitest";
 import { defined } from "@mrstreamer/core/defined";
 import { finish } from "@mrstreamer/core/steps";
 
+/** Typed by Node's own lib, which the app's tsconfig leaves out: imported by name. */
+const FAKE_TMDB = "../../desktop/test/fake-tmdb.ts";
+
+const { startFakeTmdb } = (await import(FAKE_TMDB)) as {
+  startFakeTmdb(): Promise<{
+    readonly url: string;
+    aboutRequests(): number;
+    holdAbout(hold: boolean): void;
+    close(): Promise<void>;
+  }>;
+};
+
 // Downloads' catalogue exclusions, subtitles, pictures and transfers, the background queue and its
 // receipts. The app, its fake providers and the native models come from downloads-harness.ts.
 
@@ -669,6 +681,52 @@ describe("downloads", { timeout: 30_000 }, () => {
       if (film) await app?.removeDownload(film.id).catch(() => undefined);
       app?.stop();
       pictures.mockRestore();
+    }
+  });
+
+  it("keeps a copy's poster and length as TMDB has them, once it answered for the title", async () => {
+    await install();
+    const tmdb = await startFakeTmdb();
+    vi.stubEnv("EXPO_PUBLIC_TMDB_KEY", "test-key");
+    vi.stubEnv("EXPO_PUBLIC_TMDB_API", tmdb.url);
+    const online = globalThis.fetch;
+
+    const pictures = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+
+      return url.hostname === "image.tmdb.org"
+        ? Promise.resolve(new Response(`picture ${url.pathname}`))
+        : online(input, init);
+    });
+
+    let app: App | null = null;
+    let film: { readonly id: string } | null = null;
+
+    try {
+      const started = await launch();
+      app = started;
+      const { a } = await withProviders(started);
+      tmdb.holdAbout(true);
+      const adding = started.addDownload(movieRef(a));
+      await until(() => tmdb.aboutRequests() === 1, "TMDB to be asked");
+      tmdb.holdAbout(false);
+      const copy = await adding;
+      film = copy;
+      const item = () => started.downloadList().items.find((each) => each.id === copy.id);
+      await until(
+        () => isComplete(started, copy.id) && item()?.posterUrl != null,
+        "the copy's poster",
+      );
+      const poster = new DiskFile(native.root, "documents", "downloads", copy.id, "poster");
+      // The fake lists a movie's TMDB id as 10,000 more than its id.
+      expect(poster.textSync()).toBe(`picture /t/p/w780/poster-${movie().id + 10_000}.jpg`);
+      expect(item()?.duration).toBe(101 * 60);
+    } finally {
+      if (film) await app?.removeDownload(film.id).catch(() => undefined);
+      app?.stop();
+      pictures.mockRestore();
+      vi.unstubAllEnvs();
+      await tmdb.close();
     }
   });
 

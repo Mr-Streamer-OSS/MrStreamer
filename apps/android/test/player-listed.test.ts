@@ -865,6 +865,7 @@ describe("a listed address that fails before it played", () => {
     const open = vi.fn();
 
     const stop = startEntries({
+      starts: () => {},
       intents,
       player,
       library: () => model,
