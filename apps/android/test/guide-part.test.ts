@@ -354,10 +354,8 @@ it("keeps each subscription's channels its own, a playlist's too", async () => {
 
   expectGuideOf(app, 0);
   expectGuideOf(app, 1);
-  // Of the playlist: its check at launch, its list, and the guide's address in its first line.
-  await expect
-    .poll(() => asked.toSorted())
-    .toEqual(["channels", "playlist", "playlist", "playlist"]);
+  // Of the playlist: its list, checked as it is read, and the guide's address in its first line.
+  await expect.poll(() => asked.toSorted()).toEqual(["channels", "playlist", "playlist"]);
 });
 
 it("leaves out a channel with a stream for adults", async () => {
@@ -944,8 +942,8 @@ it("goes on with the guide a provider newly has when the channels are read again
 it("takes an answer of no guide that comes after the viewer asked again, and asks no more", async () => {
   const app = await openLoading(link());
   playlist.nameGuide(false);
-  // The app's own check of the playlist, and its list.
-  await expect.poll(() => asked.length).toBe(2);
+  // The app's single read of the playlist at launch.
+  await expect.poll(() => asked.length).toBe(1);
   let release = () => {};
 
   playlistAnswers = new Promise((resolve) => {
@@ -954,7 +952,7 @@ it("takes an answer of no guide that comes after the viewer asked again, and ask
 
   await app.startGuide();
   await app.followed();
-  await expect.poll(() => asked.length).toBe(3);
+  await expect.poll(() => asked.length).toBe(2);
   playlistAnswers = Promise.resolve();
   app.sources.retry(app.id);
   await app.followed();
@@ -963,8 +961,8 @@ it("takes an answer of no guide that comes after the viewer asked again, and ask
   await expect.poll(app.status).toMatchObject({ activity: "idle", availability: "none" });
   await app.showProviders();
   expect(app.status()).toMatchObject({ activity: "idle", availability: "none" });
-  // Those, the guide's once, and the app's two again.
-  expect(asked.length).toBe(5);
+  // Launch's single read, the guide's once, and Retry's single read.
+  expect(asked.length).toBe(3);
 });
 
 it("asks again on Reload channels for the guide a provider said it has none of", async () => {

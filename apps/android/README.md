@@ -289,7 +289,10 @@ the android-emulator skill's cleanup procedure.
   keeps saved logins and bytes intact for Retry.
 - **Playlist links.** `src/connect/playlist.ts` and `src/player/resolve.ts` read M3U links under
   the limits they share with the iOS app, 64 MB and 100,000 entries
-  (`@mrstreamer/mobile/accounts/playlist`).
+  (`@mrstreamer/mobile/accounts/playlist`). A launch and Retry ask for a saved link once, as some
+  providers refuse a second request right after another: the first line of that one answer checks
+  the link, within 15 seconds and 64 KiB and before the size limit counts, and the whole of it has
+  90 seconds. A new sign-in checks the first line with a request of its own before it saves the link.
 - **Temporary copies.** `src/platform/storage.ts` and `store.ts` follow the iOS app's. The card "Share mobile account
   and catalogue behavior without changing iOS outcomes" owns their one shared replacement.
 
