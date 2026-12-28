@@ -81,16 +81,20 @@ final class GuideIndex {
   }
   func finish(now: Double, from: Double, until: Double) throws -> Double {
     sqlite3_finalize(insertStatement); insertStatement = nil
-    // Sort inside SQLite. First duplicate start wins. Missing stops use next start; overlaps end there.
-    try execute("COMMIT; CREATE TABLE programmes(channel TEXT NOT NULL,start REAL NOT NULL,stop REAL NOT NULL,title TEXT NOT NULL,description TEXT,PRIMARY KEY(channel,start));")
+    try execute("COMMIT; BEGIN IMMEDIATE;")
     connection.phase = "normalize"
-    let statement = try prepare("INSERT INTO programmes SELECT channel,start,finish,title,description FROM (SELECT *, CASE WHEN stop IS NULL THEN next WHEN next IS NULL THEN stop ELSE min(stop,next) END finish FROM (SELECT *,lead(start) OVER(PARTITION BY channel ORDER BY start) next FROM raw)) WHERE finish-start>=60000 AND finish>? AND start<?")
+    // First duplicate start wins. Missing stops use next start; overlaps end there. Stops are set in
+    // the table the rows came in: a second one would count against the same database limit.
+    let next = "(SELECT min(start) FROM raw AS later WHERE later.channel=raw.channel AND later.start>raw.start)"
+    try execute("UPDATE raw SET stop=\(next) WHERE stop IS NULL OR stop>\(next);")
+    let statement = try prepare("DELETE FROM raw WHERE stop IS NULL OR stop-start<60000 OR stop<=? OR start>=?")
     sqlite3_bind_double(statement, 1, from); sqlite3_bind_double(statement, 2, until)
-    let inserted = sqlite3_step(statement)
+    let deleted = sqlite3_step(statement)
     sqlite3_finalize(statement)
-    if inserted != SQLITE_DONE { try job.check(); throw GuideFailure("disk") }
+    if deleted != SQLITE_DONE { try job.check(); throw GuideFailure("disk") }
+    try execute("COMMIT;")
     let last: Double = try {
-      let summary = try prepare("SELECT count(*),count(DISTINCT channel),max(stop) FROM programmes")
+      let summary = try prepare("SELECT count(*),count(DISTINCT channel),max(stop) FROM raw")
       defer { sqlite3_finalize(summary) }
       if sqlite3_step(summary) != SQLITE_ROW { throw GuideFailure("disk") }
       if sqlite3_column_int(summary, 0) == 0 { throw GuideFailure(count == 0 ? "empty" : "ended") }
@@ -99,7 +103,7 @@ final class GuideIndex {
       if last <= now { throw GuideFailure("ended") }
       return last
     }()
-    try execute("DROP TABLE raw;")
+    try execute("ALTER TABLE raw RENAME TO programmes;")
     connection.phase = "finalize"
     // VACUUM INTO materializes compaction in an owned file instead of relying on the
     // plain VACUUM transient pager's spill policy. Only an unpublished candidate is replaced.

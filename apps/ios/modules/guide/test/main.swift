@@ -79,6 +79,21 @@ import SQLite3
       let finalSigma = try index.search(ids: ["greek"], words: ["ς"], at: now, limit: 20)["rows"] as! [[String: Any]]
       try require(sigma.isEmpty && finalSigma.count == 1, "search-final-sigma")
     }
+    // The database limit is for the guide's rows once, though they are written and then compacted.
+    do {
+      let large = root.appendingPathComponent("large", isDirectory: true)
+      try fm.createDirectory(at: large, withIntermediateDirectories: true)
+      defer { try? fm.removeItem(at: large) }
+      let disk = try GuideDisk(root: large), job = GuideJob("large", "fixture")
+      let file = large.appendingPathComponent("guide.sqlite"), text = String(repeating: "x", count: 2000)
+      let candidate = try GuideIndex(file, job: job, disk: disk, create: true)
+      for n in 0..<10000 { try candidate.insert("large", now + Double(n) * 60000, nil, "Slot", text) }
+      _ = try candidate.finish(now: now, from: now - 86400000, until: now + 7 * 86400000)
+      let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+      try require(bytes > GuideBudget.database / 2 && bytes < GuideBudget.database, "large-guide-size")
+      let rows = try GuideIndex(file, job: job, disk: disk, create: false).query(ids: ["large"], at: now, mode: "listing", from: 0, until: 0, after: -1)["rows"] as! [[String: Any]]
+      try require(rows.count == 2 && rows[0]["stop"] as? Double == now + 60000, "large-guide-rows")
+    }
     let pageActivation = try owner.attach("pages-provider", 1)
     let pageLease = pageActivation["lease"] as! String
     owner.begin(pageLease, "pages")
