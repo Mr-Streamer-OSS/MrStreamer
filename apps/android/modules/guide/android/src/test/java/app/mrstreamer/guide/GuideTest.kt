@@ -152,8 +152,8 @@ class GuideTest {
       if ("<" !in hidden && "  " !in hidden) assertEquals(hidden, "xml", read(root, "<tv>${programme("News", channel = hidden)}</tv>", login))
       assertEquals(hidden, "xml", read(root, "<tv>${programme("News", "<desc>${hidden.trim('x')}</desc>")}</tv>", uncertain = login.drop(1)))
     }
-    for (shown in listOf("se cret", "SE CRET/É?1", "viewer 100% + 1", "se%2 0cret/é?1")) assertNotEquals(shown, "xml", read(root, "<tv>${programme(shown)}</tv>", login))
-    assertNotEquals("xml", read(root, "<tv>${programme("xse cret/é?1x")}</tv>", uncertain = login.drop(1)))
+    for (shown in listOf("se cret", "SE CRET/É?1", "viewer 100% + 1", "se%2 0cret/é?1")) assertEquals(shown, listOf(shown to null), read(root, "<tv>${programme(shown)}</tv>", login))
+    assertEquals(listOf("xse cret/é?1x" to null), read(root, "<tv>${programme("xse cret/é?1x")}</tv>", uncertain = login.drop(1)))
   }
   @Test fun aGuideReadsTheSameWhereverABlockOfItEnds() = fixture { root ->
     /** [text] behind a comment, its byte [cut] the first after 64 KB, with [before] bytes ahead of it all. */
