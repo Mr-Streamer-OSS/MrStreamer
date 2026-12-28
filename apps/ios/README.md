@@ -363,8 +363,10 @@ Watch's TV button plays what plays on a Cast TV on the same Wi-Fi, through an op
 Google SDK, account or registration. `modules/cast` browses `_googlecast._tcp` only while the
 chooser is open, so Cast never makes iOS ask for Local Network before then; a provider on the
 local network may already have made it ask. Denying it keeps this iPhone and AirPlay. It opens TLS to the TV's port 8009 and serves media. `src/cast.ts`
-speaks the protocol (Default Media Receiver `CC1AD845`, LOAD, PLAY, PAUSE, SEEK, SET_VOLUME, STOP,
-CLOSE and the heartbeat), and `src/cast-media.ts` decides what a TV is given.
+owns discovery and the relay, and `src/cast-media.ts` the way each kind of source goes to a TV. With Android it
+shares `packages/mobile/cast/`: `session.ts` and `protocol.ts` speak the protocol (Default Media
+Receiver `CC1AD845`, LOAD, PLAY, PAUSE, SEEK, SET_VOLUME, STOP, CLOSE and the heartbeat), and
+`playlist.ts` decides what a TV is given of an HLS stream.
 
 - **One reader, on the phone.** A TV is a route of the one player (`playback.ts`): the same lease
   and readers, with the relay as the stream's reader in AVPlayer's place. This iPhone, AirPlay,
@@ -397,8 +399,8 @@ CLOSE and the heartbeat), and `src/cast-media.ts` decides what a TV is given.
 - **Trust.** The TV isn't authenticated, as on the desktop: whatever answers the browse as a TV
   gets a TV's address and title, nothing more.
 
-`test/cast.test.ts` and `test/cast-media.test.ts` check the sender against a fake TV and the relay's
-rewriting on Linux. The module builds and links for the iOS 27 simulator, where Watch shows the
+`test/cast.test.ts`, `test/cast-media.test.ts` and the `cast-*` tests in `packages/mobile/test/`
+check the sender against a fake TV and the relay's rewriting on Linux. The module builds and links for the iOS 27 simulator, where Watch shows the
 TV button and the chooser; nothing has played on a real TV or iPhone. Local Network on a
 physical iPhone, discovery of a real TV, TLS to a real receiver, the relay reached from a TV,
 playback, background timing and energy all still need a device.

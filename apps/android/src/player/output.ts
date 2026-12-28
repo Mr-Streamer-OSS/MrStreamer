@@ -332,6 +332,7 @@ export function playerOutput(
             live: request.mode === "live",
             title: request.title ?? "",
             from: last.positionMs / 1000,
+            paused: false,
           },
           (update) => {
             if (!active()) return;

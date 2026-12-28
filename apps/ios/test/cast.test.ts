@@ -382,6 +382,10 @@ describe("Play on TV", () => {
     expect(sent.find((each) => each.payload["type"] === "PAUSE")?.payload).toMatchObject({
       mediaSessionId: 1,
     });
+    expect(loads()[0]?.payload).toMatchObject({
+      autoplay: true,
+      media: { metadata: { title: "Estuary", subtitle: "2026" } },
+    });
     expect(sent.find((each) => each.payload["type"] === "SET_VOLUME")?.payload).toMatchObject({
       volume: { level: 0.7 },
     });
@@ -497,6 +501,32 @@ describe("Play on TV", () => {
       },
     });
     expect(loads()[0]?.payload).not.toHaveProperty("currentTime");
+  });
+
+  it("serves an initialization in its segments' own file as one route with them", async () => {
+    await playOnTv(tv);
+    const media = "http://provider.example/live/1.mp4";
+    playlists.set(
+      "http://provider.example/live/1.m3u8",
+      '#EXTM3U\n#EXT-X-MAP:URI="1.mp4",BYTERANGE="800@0"\n#EXTINF:6,\n#EXT-X-BYTERANGE:900@800\n1.mp4\n',
+    );
+    void play(
+      { ...title("c1"), live: true },
+      {
+        kind: "live",
+        explicit: false,
+        candidates: [
+          {
+            variantId: "v",
+            open: async () => ({ url: "http://provider.example/live/1.m3u8", container: "m3u8" }),
+          },
+        ],
+      },
+      { watch: true, login: [] },
+    );
+    await vi.waitFor(() => expect(loads()).toHaveLength(1));
+    expect(loads()[0]?.payload).toMatchObject({ media: { hlsSegmentFormat: "fmp4" } });
+    expect([...routes.values()].filter((url) => url === media)).toHaveLength(1);
   });
 
   it("says when the phone isn't on Wi-Fi", async () => {
