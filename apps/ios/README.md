@@ -1196,7 +1196,10 @@ text, VoiceOver reading each grid cell and Live rows' Play and star actions, rot
 during ingestion on the
 exact Expo/Hermes native candidate. These native checks remain UNRUN by this source unit.
 
-Initial native refusals are 32 MiB delivered callback bytes, 64 MiB inflated XML, 64 KiB raw
+A guide is asked for with `Accept-Encoding: gzip`. URLSession unpacks an answer labelled gzip before
+it delivers it, so there only the Content-Length bounds the wire. Initial native refusals are a
+32 MiB Content-Length, 32 MiB delivered callback bytes of an unlabelled answer, 64 MiB unpacked XML
+(by URLSession or from a `.gz` file), 64 KiB raw
 tokens/channel/programme elements, depth 32, 250,000 input programme rows, 10,000 kept programme
 channel IDs, 32 MiB per database, 256 MiB total guide disk and a 256 MiB free-space floor.
 These are conservative budgets to measure on devices, not phone-safety or exact compressed-wire

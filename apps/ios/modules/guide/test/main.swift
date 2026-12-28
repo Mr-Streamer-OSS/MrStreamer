@@ -154,6 +154,7 @@ import SQLite3
     owner.finish("cancel-download")
     try controls(owner, lease, db, root, base, now)
     try xmlHeaders(owner, lease, base, now)
+    try downloads(owner, lease, root, base, now)
     let beforeResources = try Data(contentsOf: manifest)
     for scenario in ["normalize-total", "normalize-free", "finalize-total", "normalize-cancel", "finalize-cancel"] {
       var growths = 0

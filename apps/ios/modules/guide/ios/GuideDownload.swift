@@ -1,6 +1,7 @@
 import Foundation
 
-/** URLSession callback bytes are bounded. They may already be HTTP-decoded, not wire bytes. */
+/** URLSession unpacks an answer labelled gzip itself. Its callback bytes are then unpacked ones,
+    bounded as such, and only its headers say how many are on the wire. */
 final class GuideDownload: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
   private let job: GuideJob
   private let file: URL
@@ -8,6 +9,7 @@ final class GuideDownload: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
   private let done = DispatchSemaphore(value: 0)
   private var handle: FileHandle?
   private var count: Int64 = 0
+  private var limit = GuideBudget.body
   private var failure: String?
   private var redirect: String?
   private var status = 0
@@ -28,7 +30,7 @@ final class GuideDownload: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
     var request = URLRequest(url: url)
     request.httpMethod = "GET"
     for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    request.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     let task = session.dataTask(with: request); job.setTask(task); task.resume()
     while done.wait(timeout: .now() + 0.05) == .timedOut {
@@ -53,16 +55,21 @@ final class GuideDownload: NSObject, URLSessionDataDelegate, URLSessionTaskDeleg
     completionHandler(nil)
   }
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-    status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    let http = response as? HTTPURLResponse
+    status = http?.statusCode ?? 0
     if redirect != nil || !(200...299).contains(status) { completionHandler(.cancel); return }
-    if response.expectedContentLength > GuideBudget.body { failure = "body"; completionHandler(.cancel); return }
+    // Read from the header: expectedContentLength is unknown for an answer URLSession unpacks.
+    let wire = Int64(http?.value(forHTTPHeaderField: "Content-Length") ?? "") ?? 0
+    if wire > GuideBudget.body { failure = "body"; completionHandler(.cancel); return }
+    let encoding = http?.value(forHTTPHeaderField: "Content-Encoding")?.lowercased()
+    if encoding == "gzip" || encoding == "x-gzip" { limit = GuideBudget.plain }
     completionHandler(.allow)
   }
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     do {
       try job.check()
       count += Int64(data.count)
-      if count > GuideBudget.body { throw GuideFailure("body") }
+      if count > limit { throw GuideFailure("body") }
       // No async work queue that retains callback Data without backpressure.
       for offset in stride(from: 0, to: data.count, by: 65536) {
         guard let handle = handle else { throw GuideFailure("disk") }
