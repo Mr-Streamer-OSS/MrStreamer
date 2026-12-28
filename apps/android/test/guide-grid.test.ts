@@ -28,6 +28,65 @@ it("reads at most 24 visible channels and two pages, and opens the channel Sched
   }
 });
 
+it("reads its rows only in the foreground, keeping those shown", async () => {
+  const now = Date.now();
+  ui.schedule.mockClear().mockResolvedValue({
+    programmes: [{ start: now - 600_000, stop: now + 600_000, title: "News", detail: "d" }],
+    cursor: null,
+  });
+  ui.setAwake(false);
+  const screen = await mount(h(GuideGrid));
+
+  try {
+    expect(ui.schedule).not.toHaveBeenCalled();
+    await act(async () => ui.setAwake(true));
+    expect(ui.schedule).toHaveBeenCalled();
+    expect(screen.container.textContent).toContain("News");
+    const reads = ui.schedule.mock.calls.length;
+    await act(async () => ui.setAwake(false));
+    expect(ui.schedule).toHaveBeenCalledTimes(reads);
+    expect(screen.container.textContent).toContain("News");
+  } finally {
+    ui.setAwake(true);
+    await screen.close();
+  }
+});
+
+it.each(["first page", "second page", "failure"] as const)(
+  "shows nothing of a row's %s that comes in the background before a render follows it",
+  async (settle) => {
+    const page = { programmes: [], cursor: "second" };
+    const held = Promise.withResolvers<{ programmes: []; cursor: string | null }>();
+    ui.schedule
+      .mockReset()
+      .mockImplementation((_key, _day, cursor) =>
+        settle === "second page" && !cursor ? Promise.resolve(page) : held.promise,
+      );
+    const screen = await mount(h(GuideGrid));
+
+    try {
+      const reads = ui.schedule.mock.calls.length;
+      expect(reads).toBeGreaterThan(0);
+      const before = screen.container.textContent;
+      await act(async () => {
+        // What a read finds before React hears of it.
+        ui.awake = false;
+
+        if (settle === "failure") held.reject(new Error("disk"));
+        else held.resolve({ programmes: [], cursor: "second" });
+
+        for (let n = 0; n < 10; n++) await Promise.resolve();
+      });
+      await act(async () => ui.setAwake(false));
+      expect(screen.container.textContent).toBe(before);
+      expect(ui.schedule).toHaveBeenCalledTimes(reads);
+    } finally {
+      ui.setAwake(true);
+      await screen.close();
+    }
+  },
+);
+
 it("keeps the local time window when changing day across DST, and Now resets it", async () => {
   setLanguage({ locale: "en-US", formats: "nl-NL" });
   vi.stubEnv("TZ", "Europe/Brussels");

@@ -18,6 +18,7 @@ const scenario = vi.hoisted(() => ({
   params: {} as Record<string, string>,
   opened: [] as Href[],
   width: 412,
+  awake: true,
   guideRevision: 0,
 }));
 
@@ -127,11 +128,14 @@ vi.mock("../src/player/instance.ts", async () => {
 vi.mock("../src/player/surface.ts", () => ({ PlayerSurface: () => null }));
 
 vi.mock("../src/guide/hooks.ts", () => ({
+  useAwake: () => scenario.awake,
   useGuideStart: () => {},
   useListingRevision: () => scenario.guideRevision,
 }));
 
-vi.mock("../src/guide/guide.ts", () => ({ guide: { listings: async () => new Map() } }));
+vi.mock("../src/guide/guide.ts", () => ({
+  guide: { awake: { get: () => scenario.awake }, listings: async () => new Map() },
+}));
 
 vi.mock("../src/navigation/screen.tsx", async () => {
   const { createElement: h } = await import("react");
@@ -785,6 +789,58 @@ it("clears a refused episode notice when the same action is repeated successfull
     .toBe("Mark unwatched");
   expect(viewingFailure.get()).toBe(null);
   expect(shown.textContent).not.toContain("Nothing changed");
+});
+
+it("reads what is on now only in the foreground, keeping what Home shows", async () => {
+  const { guide } = await import("../src/guide/guide.ts");
+  const now = { title: "On before", start: 0, stop: Date.now() + 3600_000, description: null };
+
+  const read = vi
+    .spyOn(guide, "listings")
+    .mockResolvedValue(new Map([["source:1", { now, next: null }]]));
+
+  try {
+    const shown = show(createElement(HomeScreen));
+    await expect.poll(() => shown.textContent).toContain("On before");
+    const reads = read.mock.calls.length;
+    scenario.awake = false;
+    scenario.guideRevision++;
+    act(() => root?.render(createElement(HomeScreen)));
+    expect(read).toHaveBeenCalledTimes(reads);
+    expect(shown.textContent).toContain("On before");
+    scenario.awake = true;
+    act(() => root?.render(createElement(HomeScreen)));
+    await expect.poll(() => read.mock.calls.length).toBeGreaterThan(reads);
+  } finally {
+    scenario.awake = true;
+    read.mockRestore();
+  }
+});
+
+it("keeps what Home shows on now when its read settles in the background before a render", async () => {
+  const { guide } = await import("../src/guide/guide.ts");
+  const now = { title: "On before", start: 0, stop: Date.now() + 3600_000, description: null };
+
+  const read = vi
+    .spyOn(guide, "listings")
+    .mockResolvedValue(new Map([["source:1", { now, next: null }]]));
+
+  try {
+    const shown = show(createElement(HomeScreen));
+    await expect.poll(() => shown.textContent).toContain("On before");
+    const held = Promise.withResolvers<Awaited<ReturnType<typeof guide.listings>>>();
+    read.mockReturnValue(held.promise);
+    scenario.guideRevision++;
+    act(() => root?.render(createElement(HomeScreen)));
+    await act(async () => {
+      scenario.awake = false;
+      held.resolve(new Map([["source:1", { now: null, next: null }]]));
+    });
+    expect(shown.textContent).toContain("On before");
+  } finally {
+    scenario.awake = true;
+    read.mockRestore();
+  }
 });
 
 it("drops an ended programme when the next listings refresh fails", async () => {

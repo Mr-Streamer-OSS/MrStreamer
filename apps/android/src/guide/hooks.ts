@@ -10,7 +10,8 @@ import type { MapInput } from "./present.ts";
 import { startGuide } from "./runtime.ts";
 
 // How the guide screens read the guide service: they start it, follow its listing revision and
-// withdrawals, and keep what they showed while a read again is under way or fails.
+// withdrawals, read only in the foreground, and keep what they showed while a read again is under
+// way or fails.
 
 /** Starts the guide's runtime once, from whichever guide screen opens first. */
 export function useGuideStart() {
@@ -27,6 +28,13 @@ export function useGuideStart() {
 /** Changes as guide contents, catalogues or mappings change what a read answers. */
 export const useListingRevision = () =>
   useSyncExternalStore(guide.listingRevision.subscribe, guide.listingRevision.get);
+
+/**
+ * Whether the app is in the foreground. The background overtakes a read, which then answers with
+ * nothing, so a screen that reads the guide stops its reads there and reads again on return. A
+ * read can settle before a render says so, so each looks at `guide.awake` again before it shows.
+ */
+export const useAwake = () => useSyncExternalStore(guide.awake.subscribe, guide.awake.get);
 
 /** What Map channels and a channel's mapping read, rendering again as any of it changes. */
 export function useMapInput(): MapInput {
@@ -70,6 +78,7 @@ interface Read {
  * keeps the rows shown and says so with `failed`.
  */
 export function useSchedule(key: string, day: Day) {
+  const awake = useAwake();
   const revision = useListingRevision();
 
   const withdrawn = useSyncExternalStore(guide.withdrawals.subscribe, () =>
@@ -87,6 +96,7 @@ export function useSchedule(key: string, day: Day) {
 
   const load = useCallback(
     async (more: boolean) => {
+      if (!guide.awake.get()) return;
       const before = shown.current?.id === id ? shown.current : null;
 
       if (more && !before?.cursor) return;
@@ -108,7 +118,7 @@ export function useSchedule(key: string, day: Day) {
             signal: controller.signal,
           });
 
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted || !guide.awake.get()) return;
           answering = page.guide;
           programmes.push(...page.programmes);
           pages++;
@@ -130,7 +140,7 @@ export function useSchedule(key: string, day: Day) {
             ...defined({ guide: answering }),
           });
       } catch {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted && guide.awake.get())
           setRead({
             id,
             programmes: before?.programmes ?? [],
@@ -150,10 +160,11 @@ export function useSchedule(key: string, day: Day) {
   );
 
   useEffect(() => {
+    if (!awake) return;
     void load(false);
 
     return () => work.current?.abort();
-  }, [load, revision, withdrawn]);
+  }, [load, revision, withdrawn, awake]);
   const current = read?.id === id ? read : null;
 
   return {
@@ -174,6 +185,7 @@ export function useSchedule(key: string, day: Day) {
  * has nothing then. `failed` where nothing is known: a guide couldn't be read, or none lists it.
  */
 export function useProgramme(key: string, start: number, detail?: string) {
+  const awake = useAwake();
   const revision = useListingRevision();
   const [attempt, retry] = useState(0);
   const id = `${key} ${start} ${detail ?? ""}`;
@@ -183,17 +195,20 @@ export function useProgramme(key: string, start: number, detail?: string) {
   );
 
   useEffect(() => {
+    if (!awake) return;
     const controller = new AbortController();
     const signal = controller.signal;
     void (async () => {
       const byToken = detail ? await guide.programme(detail, { signal }) : null;
       const value = byToken ?? (await guide.programmeAt(key, start, { signal }));
 
+      if (signal.aborted || !guide.awake.get()) return;
+
       if (value === undefined) throw new Error("unavailable");
 
-      if (!signal.aborted) setRead({ id, value, failed: false });
+      setRead({ id, value, failed: false });
     })().catch(() => {
-      if (!signal.aborted)
+      if (!signal.aborted && guide.awake.get())
         setRead((before) => ({
           id,
           value: before?.id === id ? before.value : null,
@@ -202,7 +217,7 @@ export function useProgramme(key: string, start: number, detail?: string) {
     });
 
     return () => controller.abort();
-  }, [id, key, start, detail, revision, attempt]);
+  }, [id, key, start, detail, revision, attempt, awake]);
   const current = read?.id === id ? read : null;
 
   return {

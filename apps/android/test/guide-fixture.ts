@@ -37,7 +37,8 @@ export function guideFixture() {
       }));
     },
     async attach(id) {
-      revoked.delete(id);
+      // As native refuses a withdrawn guide until it is erased (GuideOwner.kt).
+      if (revoked.has(id)) throw new Error("disk");
 
       const activation = {
         lease: `l${++next}`,

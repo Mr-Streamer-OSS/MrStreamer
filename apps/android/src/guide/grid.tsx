@@ -38,7 +38,7 @@ import { useStore } from "../platform/store.ts";
 import { useLocale } from "../platform/locale.ts";
 import { guides } from "./guide-sources.ts";
 import { localDay, type DayPage, type ScheduleItem } from "./guide.ts";
-import { useGuideStart, useListingRevision } from "./hooks.ts";
+import { useAwake, useGuideStart, useListingRevision } from "./hooks.ts";
 import { dayLabel, initials, programmeRange } from "./present.ts";
 import { param, programmeHref, scheduleHref, type ChannelIdentity } from "./routes.ts";
 import { catalogueFailures, retryGuideChannels, guide, useGuideStatus } from "./runtime.ts";
@@ -124,6 +124,7 @@ const searchHref = (destination: DestinationRoute) =>
 
 /** Reads only a visible row, with no more than two owner pages for its local day. */
 function useGridRow(key: string, from: number, active: boolean) {
+  const awake = useAwake();
   const revision = useListingRevision();
 
   const withdrawn = useSyncExternalStore(guide.withdrawals.subscribe, () =>
@@ -134,13 +135,13 @@ function useGridRow(key: string, from: number, active: boolean) {
   const [read, setRead] = useState<{ id: string; page: DayPage; failed: boolean } | null>(null);
   const id = `${key} ${from}`;
   useEffect(() => {
-    if (!active) return;
+    if (!active || !awake) return;
     const controller = new AbortController();
     void (async () => {
       const day = localDay(from);
       const first = await guide.schedule(key, day, undefined, { signal: controller.signal });
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !guide.awake.get()) return;
 
       let second: DayPage | null = null;
       let failed = false;
@@ -158,7 +159,7 @@ function useGridRow(key: string, from: number, active: boolean) {
         }
       }
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !guide.awake.get()) return;
 
       const page = second
         ? { ...second, programmes: [...first.programmes, ...second.programmes] }
@@ -174,7 +175,7 @@ function useGridRow(key: string, from: number, active: boolean) {
           : { id, page, failed },
       );
     })().catch(() => {
-      if (!controller.signal.aborted)
+      if (!controller.signal.aborted && guide.awake.get())
         setRead((before) => ({
           id,
           page: before?.id === id ? before.page : { programmes: [], cursor: null },
@@ -183,7 +184,7 @@ function useGridRow(key: string, from: number, active: boolean) {
     });
 
     return () => controller.abort();
-  }, [key, from, id, active, revision, withdrawn, attempt]);
+  }, [key, from, id, active, awake, revision, withdrawn, attempt]);
 
   return { read: read?.id === id ? read : null, retry: () => retry((n) => n + 1) };
 }

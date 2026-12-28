@@ -6,6 +6,9 @@ const ui = vi.hoisted(() => ({
   scroll: (_offset: number) => {},
   scrollToOffset: vi.fn(),
   focused: true,
+  /** What the guide says; `setAwake` tells React too. */
+  awake: true,
+  setAwake: (_awake: boolean) => {},
   accessibilityFocus: vi.fn(),
   params: {
     query: "news",
@@ -260,12 +263,22 @@ vi.mock("../src/bootstrap/sources.ts", async () => {
 
 vi.mock("../src/guide/guide-sources.ts", () => ({ guides: { useLinks: () => ui.links } }));
 
-vi.mock("../src/guide/hooks.ts", () => ({
-  useGuideStart() {},
-  useListingRevision: () => 0,
-  useProgramme: () => ({ pending: false, value: null, failed: false }),
-  useSchedule: () => ui.scheduleView,
-}));
+vi.mock("../src/guide/hooks.ts", async () => {
+  const { store, useStore } = await import("../src/platform/store.ts");
+  const awake = store(true);
+  ui.setAwake = (value) => {
+    ui.awake = value;
+    awake.set(value);
+  };
+
+  return {
+    useGuideStart() {},
+    useAwake: () => useStore(awake),
+    useListingRevision: () => 0,
+    useProgramme: () => ({ pending: false, value: null, failed: false }),
+    useSchedule: () => ui.scheduleView,
+  };
+});
 
 vi.mock("../src/guide/runtime.ts", async () => {
   const { store } = await import("../src/platform/store.ts");
@@ -287,6 +300,7 @@ vi.mock("../src/guide/runtime.ts", async () => {
           ],
         ]),
       channel: (key: string) => ({ key, title: `Channel ${key.split(":").at(-1)}` }),
+      awake: { get: () => ui.awake },
       withdrawals: { subscribe: () => () => {} },
       withdrawn: () => 0,
       status: () => ui.status,

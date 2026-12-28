@@ -1391,6 +1391,58 @@ describe("Live on iPad and Duo windows", () => {
   });
 });
 
+describe("a source whose id has a colon", () => {
+  it("takes its listings, grid row and day away once its login changes", async () => {
+    const { useGuideGrid, useGuideListings, useGuideSchedule, localDay } =
+      await import("../src/guide-ui.tsx");
+
+    const provider = xtreamProvider(
+      { server: "https://fixture.test", username: "fixture", password: "canary" },
+      { userAgent: "fixture" },
+    );
+
+    const id = "xtream:abc";
+    const key = `${id}:1`;
+    await install(id);
+
+    if (state.catalogue.kind !== "ready") throw new Error("Catalogue missing");
+    const catalogue = state.catalogue.library;
+    const day = localDay(at);
+
+    function Reads() {
+      const listings = useGuideListings([key], catalogue);
+      const grid = useGuideGrid([key], day, catalogue);
+      const schedule = useGuideSchedule(key, day, catalogue);
+
+      return React.createElement(
+        "p",
+        null,
+        `Listing: ${listings.value?.get(key)?.now?.title ?? "none"}. `,
+        `Row: ${grid.rows.get(key)?.programmes[0]?.title ?? "none"}. `,
+        `Day: ${schedule.page?.programmes[0]?.title ?? "none"}.`,
+      );
+    }
+
+    try {
+      await React.act(async () => {
+        setSource(id, { revision: 1, provider, login: [] });
+        await owner().attach(id);
+      });
+      await draw(React.createElement(Reads));
+      await settle();
+      const shown = current.title;
+      expect(container.textContent).toBe(`Listing: ${shown}. Row: ${shown}. Day: ${shown}.`);
+      const gate = holdQueries(async () => answer([]));
+      await React.act(async () => setSource(id, { revision: 2, provider, login: [] }));
+      expect(container.textContent).toBe("Listing: none. Row: none. Day: none.");
+      await gate.release();
+    } finally {
+      dropSource(id);
+      await owner().forget(id);
+    }
+  });
+});
+
 describe("Live's Guide grid", () => {
   it("keeps a visible row when a different row's render is suspended", async () => {
     const { useGuideGrid, localDay } = await import("../src/guide-ui.tsx");
@@ -2034,6 +2086,54 @@ describe("Live's Guide grid", () => {
     expect(container.textContent).toContain(current.title);
     expect(container.textContent).toContain(next.title);
     expect(container.textContent).not.toContain("Couldn't update schedule");
+  });
+
+  it("says nothing of the provider's own guide beside programmes an added guide answers", async () => {
+    // The provider's guide couldn't be opened; the added one lists its channel.
+    fixture().control.activations.set("xmltv-1", {
+      lease: "added",
+      generation: { id: "db-x", fetchedAt: Date.now(), until: Date.now() + 7 * 86400_000 },
+    });
+    const restore = fixture().native.restore;
+    fixture().native.restore = async (ids, kept) =>
+      (await restore(ids, kept)).map((each) =>
+        each.subscriptionId === "a" ? { subscriptionId: "a", error: "unavailable" } : each,
+      );
+
+    try {
+      await owner().restore(["a", "xmltv-1"]);
+      owner().configure(new Map([["xmltv-1", undefined]]), new Map());
+      state.params = { channel: "a:1" };
+      await draw(React.createElement(ScheduleScreen, { origin: "live" }));
+      await settle();
+      expect(container.textContent).toContain(current.title);
+      expect(container.textContent).not.toContain("Guide unavailable");
+      expect(container.textContent).not.toContain("Guide may be out of date");
+      await click(`programme-${current.start}`);
+      state.params = (state.did.at(-1) as { params: typeof state.params }).params;
+      await draw(React.createElement(ProgrammeScreen, { origin: "live" }));
+      await settle();
+      expect(container.textContent).toContain(current.description);
+      expect(container.textContent).not.toContain("Guide unavailable");
+      state.visible = 1;
+      await draw(React.createElement(LiveHome));
+      await settle();
+      await click("Guide");
+      expect(container.textContent).toContain(current.title);
+      expect(container.textContent).not.toContain("Guide unavailable");
+
+      // Six hours on, the guide that answers is the one that is out of date.
+      vi.setSystemTime(at + 7 * 3600_000);
+      state.answer = async () => answer([{ ...current, stop: at + 8 * 3600_000 }]);
+      state.params = { channel: "a:1" };
+      await draw(React.createElement(ScheduleScreen, { origin: "live" }));
+      await tick();
+      expect(container.textContent).toContain("Guide may be out of date");
+    } finally {
+      fixture().native.restore = restore;
+      owner().configure(new Map(), new Map());
+      await owner().forget("xmltv-1");
+    }
   });
 
   it("shows Guide unavailable on a Guide grid row whose first-page read fails, then recovers on the next minute", async () => {

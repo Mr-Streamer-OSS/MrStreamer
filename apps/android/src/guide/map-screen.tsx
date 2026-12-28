@@ -20,7 +20,7 @@ import { useStore } from "../platform/store.ts";
 import { BESIDE, colors, LARGE_TEXT_SCALE } from "../ui/theme.ts";
 import { useLocale } from "../platform/locale.ts";
 import { guides, type GuideRefusal } from "./guide-sources.ts";
-import { useGuideStart, useListingRevision, useMapInput } from "./hooks.ts";
+import { useAwake, useGuideStart, useListingRevision, useMapInput } from "./hooks.ts";
 import { describe, initials, labelOf, mapSections, refusalText, type Mappable } from "./present.ts";
 import { channelKey, channelMapHref, param } from "./routes.ts";
 import { guide } from "./runtime.ts";
@@ -284,7 +284,9 @@ export function ChannelMapScreen() {
 /** What guide answered a Guide id for the channel, and its now and next; null for none. */
 interface Preview {
   readonly id: string;
-  readonly read: { readonly guide: string; readonly listing: Listing } | "failed" | null;
+  /** The last answer, kept where reading it again `failed`. */
+  readonly read: { readonly guide: string; readonly listing: Listing } | null;
+  readonly failed: boolean;
 }
 
 /**
@@ -305,6 +307,7 @@ function ChannelMap({
   const input = useMapInput();
   const links = guides.useLinks();
   const revision = useListingRevision();
+  const awake = useAwake();
   const insets = useSafeAreaInsets();
   const stacked = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
   const saved = input.mappings.get(channelKey) ?? null;
@@ -313,20 +316,32 @@ function ChannelMap({
   const inset = pane ? 24 : 16;
   const [id, setId] = useState(saved ?? "");
   const [answered, setAnswered] = useState<Preview | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [refusal, setRefusal] = useState<GuideRefusal | null>(null);
   const field = useFieldFocus();
   const wanted = id.trim();
   // The last answer stays while the same id is read again, and shows only for that id.
   const preview = answered?.id === wanted ? answered : null;
   useEffect(() => {
-    if (!wanted) return;
+    if (!wanted || !awake) return;
     const controller = new AbortController();
-    guide.preview(channelKey, wanted, { signal: controller.signal }).then((read) => {
-      if (!controller.signal.aborted) setAnswered({ id: wanted, read });
-    });
+    guide.preview(channelKey, wanted, { signal: controller.signal }).then(
+      (read) => {
+        if (!controller.signal.aborted && guide.awake.get())
+          setAnswered({ id: wanted, read, failed: false });
+      },
+      () => {
+        if (!controller.signal.aborted && guide.awake.get())
+          setAnswered((before) => ({
+            id: wanted,
+            read: before?.id === wanted ? before.read : null,
+            failed: true,
+          }));
+      },
+    );
 
     return () => controller.abort();
-  }, [channelKey, wanted, revision]);
+  }, [channelKey, wanted, revision, awake, attempt]);
   // The keyboard's Done and Save can both land before the first change answers.
   const pending = useRef(false);
 
@@ -410,9 +425,7 @@ function ChannelMap({
           accessibilityLiveRegion="polite"
           style={{ gap: 8, paddingTop: 16, paddingBottom: 8, paddingHorizontal: inset }}
         >
-          {read === "failed" ? (
-            <Text style={text.secondary}>{t("Couldn't load programme")}</Text>
-          ) : read ? (
+          {read ? (
             <>
               <Text style={text.secondary}>{source(read.guide)}</Text>
               {(["now", "next"] as const).map((at) => {
@@ -460,11 +473,25 @@ function ChannelMap({
                 </Text>
               )}
             </>
-          ) : (
+          ) : preview.failed ? null : (
             <Text style={{ color: colors.text, fontSize: 15, lineHeight: 20 }}>
               {t("No guide has programmes for this id now")}
             </Text>
           )}
+          {preview.failed ? (
+            <Text style={[text.secondary, { color: guideColors.failure }]}>
+              {t("The guide couldn't be read")}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+      {preview?.failed ? (
+        <View style={{ flexDirection: "row", paddingHorizontal: inset }}>
+          <Button
+            label={sharedT("Try again")}
+            icon="refresh"
+            onPress={() => setAttempt((count) => count + 1)}
+          />
         </View>
       ) : null}
       {refusal ? (

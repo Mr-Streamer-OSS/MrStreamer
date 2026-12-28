@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { sources } from "../bootstrap/sources.ts";
 import type { ChannelRow } from "../connect/sources.ts";
 import { guide } from "../guide/guide.ts";
-import { useGuideStart, useListingRevision } from "../guide/hooks.ts";
+import { useAwake, useGuideStart, useListingRevision } from "../guide/hooks.ts";
 import type { MetadataLookupState } from "../library/model.ts";
 import { useLibraryModel } from "../library/runtime.ts";
 import { lists } from "../live/runtime.ts";
@@ -102,6 +102,7 @@ const noLookupState = (): MetadataLookupState => "idle";
 export function useOnNow(rows: readonly ChannelRow[]) {
   useGuideStart();
   const revision = useListingRevision();
+  const awake = useAwake();
 
   // Home's model hands over fresh rows on every render; the channels they name decide the read.
   const names = rows
@@ -113,6 +114,7 @@ export function useOnNow(rows: readonly ChannelRow[]) {
   const [read, setRead] = useState<Awaited<ReturnType<typeof guide.listings>>>(new Map());
 
   useEffect(() => {
+    if (!awake) return;
     const controller = new AbortController();
     void guide
       .listings(
@@ -120,12 +122,12 @@ export function useOnNow(rows: readonly ChannelRow[]) {
         { signal: controller.signal },
       )
       .then((found) => {
-        if (!controller.signal.aborted) setRead(found);
+        if (!controller.signal.aborted && guide.awake.get()) setRead(found);
       })
       .catch(() => undefined);
 
     return () => controller.abort();
-  }, [wanted, revision]);
+  }, [wanted, revision, awake]);
 
   return wanted.map((row) => {
     const programme = read.get(row.key)?.now;

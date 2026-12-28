@@ -114,6 +114,42 @@ describe("guide public owner", () => {
     expect(owner.status("a").availability).toBe("available");
     expect((await owner.listings(["b:2"])).get("b:2")).toEqual({ now: null, next: null });
   });
+  it("reads channels of a source whose id has a colon", async () => {
+    const { owner, control } = setup();
+    control.activations.set("xtream:abc", {
+      lease: "colon",
+      generation: { id: "db-c", fetchedAt: at, until: at + 86400_000 },
+    });
+    await owner.restore(["xtream:abc"]);
+    owner.setPart(part("xtream:abc"));
+    control.query = async () => ({
+      kind: "ok",
+      value: { guideId: "trusted.tv", rows: [programme], more: false },
+    });
+    expect((await owner.listings(["xtream:abc:2"])).get("xtream:abc:2")?.now).toEqual(programme);
+    expect(owner.guideIdsOf("xtream:abc:1")).toEqual(["trusted.tv", "trusted TV"]);
+    expect(owner.guideIdsOf("xtream:other:1")).toEqual([]);
+  });
+  it.each([[["xtream", "xtream:abc"]], [["xtream:abc", "xtream"]]])(
+    "tells sources apart whose ids begin alike, read in the order %j",
+    async (order) => {
+      const { owner } = setup();
+
+      for (const subscriptionId of order) {
+        const read = part(subscriptionId);
+        owner.setPart({
+          ...read,
+          // The shorter's own "abc:1" reads as the longer's channel 1, which wins.
+          byId: new Map([...read.byId, ["abc:1", read.channels[0]!]]),
+          guideIds: new Map([["1", [`${subscriptionId}.tv`]]]),
+        });
+      }
+
+      for (const subscriptionId of order)
+        expect(owner.guideIdsOf(`${subscriptionId}:1`)).toEqual([`${subscriptionId}.tv`]);
+      expect(owner.guideIdsOf("xtream:abc:9")).toEqual([]);
+    },
+  );
   it("drops late queries after catalogue changes and after removal, with immediate revocation", async () => {
     const { owner, control } = setup();
     await owner.restore(["a"]);
@@ -413,11 +449,14 @@ describe("guide public owner", () => {
       const stop = owner.subscribe(() => {});
 
       try {
-        // Minute ticks and foreground within the 15-minute backoff do not spin attach.
-        await vi.advanceTimersByTimeAsync(14 * 60_000);
+        // Minute ticks within the 15-minute backoff do not spin attach; returning tries at once.
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(attaches).toBe(1);
         owner.foreground();
         await vi.advanceTimersByTimeAsync(0);
-        expect(attaches).toBe(1);
+        expect(attaches).toBe(2);
+        await vi.advanceTimersByTimeAsync(14 * 60_000);
+        expect(attaches).toBe(2);
 
         // Once readable and backoff elapses, tick() retries attach and recovers the intact guide.
         unreadable = false;
@@ -427,7 +466,7 @@ describe("guide public owner", () => {
           value: { guideId: "trusted.tv", rows: [ongoing], more: false },
         });
         await vi.advanceTimersByTimeAsync(60_000);
-        expect(attaches).toBe(2);
+        expect(attaches).toBe(3);
         expect(owner.status("a")).toMatchObject({
           availability: "available",
           activity: "idle",
@@ -442,17 +481,16 @@ describe("guide public owner", () => {
       unreadable = true;
       sources.set("a", { ...source, revision: 2 });
       await owner.attach("a");
-      expect(attaches).toBe(3);
+      expect(attaches).toBe(4);
       expect(owner.status("a")).toMatchObject({
         availability: "unknown",
         activity: "idle",
         error: "unavailable",
       });
-      await vi.advanceTimersByTimeAsync(15 * 60_000);
       unreadable = false;
       owner.foreground();
       await vi.advanceTimersByTimeAsync(0);
-      expect(attaches).toBe(4);
+      expect(attaches).toBe(5);
       expect(owner.status("a")).toMatchObject({
         availability: "available",
         activity: "idle",
@@ -875,7 +913,7 @@ describe("guide control and publication lifecycle", () => {
     const begin = native.begin;
     native.begin = (lease, job) => lease !== "offline" && begin(lease, job);
     const result = await owner.listings(["a:1", "b:1"]);
-    expect(result.get("a:1")).toEqual({ now: null, next: null });
+    expect(result.has("a:1")).toBe(false);
     expect(result.get("b:1")?.now).toEqual(programme);
     await expect(owner.schedule("a:1", day)).rejects.toMatchObject({ problem: "busy" });
     await expect(owner.programme(detail)).rejects.toMatchObject({ problem: "busy" });
@@ -1533,7 +1571,7 @@ describe("guide results after final asynchronous cleanup", () => {
       await reached.promise;
       await vi.advanceTimersByTimeAsync(2001);
       held.resolve();
-      expect((await pending).get("a:1")?.now).toBeNull();
+      expect((await pending).has("a:1")).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -1772,6 +1810,35 @@ describe("programme search", () => {
     expect((await pending).unsearched).toBe(false);
   });
 
+  it.each(["stays away", "returns"] as const)(
+    "finds nothing, not a part, once the background overtakes it between guides and the app %s",
+    async (then) => {
+      const { owner, native, held } = await searching();
+      held.get("a")!.set("news.tv", [show("News", at)]);
+      held.get("xmltv-1")!.set("sport.tv", [show("Sport news", at)]);
+      expect((await owner.search("news", keys)).found).toHaveLength(2);
+      const reached = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const answered = native.search;
+      let asked = 0;
+      native.search = async (...args) => {
+        if (++asked === 1) return answered(...args);
+        reached.resolve();
+        await release.promise;
+
+        return { kind: "cancelled" };
+      };
+
+      const pending = owner.search("news", keys);
+      await reached.promise;
+      owner.background();
+
+      if (then === "returns") owner.foreground();
+      release.resolve();
+      expect(await pending).toEqual({ found: [], unsearched: false });
+    },
+  );
+
   it("finds a guide id two channels share once, on the first listed, ties in their order", async () => {
     const { owner, held } = await searching();
     held.get("a")!.set("news.tv", [show("News", at)]);
@@ -1973,6 +2040,157 @@ describe("native guide read failures", () => {
     await expect(owner.programmeAt("a:1", backup.start)).rejects.toMatchObject({
       problem: "disk",
     });
+  });
+
+  it.each(["disk error", "rejection", "rejected cleanup"] as const)(
+    "leaves a channel out of a batch on a %s, and answers the rest",
+    async (failure) => {
+      const { owner, native, control } = setup();
+      control.activations.set("b", {
+        lease: "other",
+        generation: { id: "db-b", fetchedAt: at, until: at + 86400_000 },
+      });
+      await owner.restore(["a", "b"]);
+      owner.setPart(part());
+      owner.setPart(part("b"));
+      const failing = new Set<string>();
+      native.query = async (lease, _generation, job) => {
+        if (lease !== "other" && failure === "disk error") return { kind: "failed", error: "disk" };
+
+        if (lease !== "other" && failure === "rejection") throw new Error("private native path");
+
+        if (lease !== "other") failing.add(job);
+
+        return { kind: "ok", value: { guideId: "trusted.tv", rows: [programme], more: false } };
+      };
+
+      native.cancel = async (job) => {
+        if (failing.has(job)) throw new Error("private native path");
+      };
+
+      const listings = await owner.listings(["a:1", "b:1"]);
+      expect(listings.get("b:1")?.now).toEqual(programme);
+      // Its answer stands where only tidying up after it failed.
+      expect(listings.has("a:1")).toBe(failure === "rejected cleanup");
+    },
+  );
+
+  it("names the guide that answered a day or a programme, and follows its status", async () => {
+    const { owner, native, control } = setup();
+    control.activations.set("xmltv-1", {
+      lease: "lease-x",
+      generation: { id: "db-x", fetchedAt: at, until: at + 86400_000 },
+    });
+    await owner.restore(["a", "xmltv-1"]);
+    owner.setPart(part());
+    owner.configure(new Map([["xmltv-1", undefined]]), new Map());
+    let answering = "offline";
+    native.query = async (lease) => ({
+      kind: "ok",
+      value:
+        lease === answering
+          ? { guideId: "trusted.tv", rows: [programme], more: false }
+          : { guideId: null, rows: [], more: false },
+    });
+    expect((await owner.schedule("a:1", day)).guide).toBe("a");
+    owner.setPart(part());
+    answering = "lease-x";
+    const page = await owner.schedule("a:1", day);
+    expect(page.guide).toBe("xmltv-1");
+    const { detail } = page.programmes[0]!;
+    expect(owner.programmeStatus("a:1", programme.start, detail)).toBe(owner.status("xmltv-1"));
+    // Opened by its start, as from a reminder, it has no detail token of its own.
+    owner.setPart(part());
+    expect(owner.programmeStatus("a:1", programme.start, detail)).toBeNull();
+    await owner.programmeAt("a:1", programme.start);
+    expect(owner.programmeStatus("a:1", programme.start)).toBe(owner.status("xmltv-1"));
+  });
+
+  it("follows the provider's guide again once it answers a programme an added guide did", async () => {
+    const { owner, native, control } = setup();
+    control.activations.set("xmltv-1", {
+      lease: "lease-x",
+      generation: { id: "db-x", fetchedAt: at, until: at + 86400_000 },
+    });
+    await owner.restore(["a", "xmltv-1"]);
+    owner.setPart(part());
+    owner.configure(new Map([["xmltv-1", undefined]]), new Map());
+    let unread = true;
+    native.query = async (lease) =>
+      lease === "offline" && unread
+        ? { kind: "failed", error: "disk" }
+        : { kind: "ok", value: { guideId: "trusted.tv", rows: [programme], more: false } };
+    expect((await owner.schedule("a:1", day)).guide).toBe("xmltv-1");
+    expect(owner.programmeStatus("a:1", programme.start)).toBe(owner.status("xmltv-1"));
+    unread = false;
+    expect(await owner.programmeAt("a:1", programme.start)).toEqual(programme);
+    expect(owner.programmeStatus("a:1", programme.start)).toBe(owner.status("a"));
+  });
+
+  it.each(["fails", "is aborted"] as const)(
+    "keeps following the provider's guide when reading an added guide's older programme %s",
+    async (how) => {
+      const { owner, native, control } = setup();
+      control.activations.set("xmltv-1", {
+        lease: "lease-x",
+        generation: { id: "db-x", fetchedAt: at, until: at + 86400_000 },
+      });
+      await owner.restore(["a", "xmltv-1"]);
+      owner.setPart(part());
+      owner.configure(new Map([["xmltv-1", undefined]]), new Map());
+      native.query = async (lease) =>
+        lease === "offline"
+          ? { kind: "failed", error: "disk" }
+          : { kind: "ok", value: { guideId: "trusted.tv", rows: [programme], more: false } };
+      const { detail } = (await owner.schedule("a:1", day)).programmes[0]!;
+
+      const answer: typeof native.query = async () => ({
+        kind: "ok",
+        value: { guideId: "trusted.tv", rows: [programme], more: false },
+      });
+
+      native.query = answer;
+      await owner.programmeAt("a:1", programme.start);
+      const abort = new AbortController();
+      native.query = async () => {
+        if (how === "is aborted") abort.abort();
+
+        return { kind: "failed", error: "disk" };
+      };
+
+      const read = owner.programme(detail, { signal: abort.signal });
+
+      if (how === "fails") await expect(read).rejects.toMatchObject({ problem: "disk" });
+      else expect(await read).toBeNull();
+      expect(owner.programmeStatus("a:1", programme.start)).toBe(owner.status("a"));
+
+      native.query = answer;
+      expect(await owner.programme(detail)).toEqual(programme);
+      expect(owner.programmeStatus("a:1", programme.start)).toBe(owner.status("xmltv-1"));
+    },
+  );
+
+  it("keeps a programme's detail token when it is read by its start, as a day holds many", async () => {
+    const { owner, native } = setup();
+    await owner.restore(["a"]);
+    owner.setPart({
+      ...part(),
+      guideIds: new Map([["1", ["trusted.tv", "trusted TV"]]]),
+    });
+
+    const many = Array.from({ length: 8191 }, (_, n) => ({ ...programme, start: at + n }));
+    let rows = [programme];
+    native.query = async () => ({
+      kind: "ok",
+      value: { guideId: "trusted.tv", rows, more: false },
+    });
+    const { detail } = (await owner.schedule("a:1", day)).programmes[0]!;
+    await owner.programmeAt("a:1", programme.start);
+    // One token short of the 8192 the owner keeps, were the programme held twice.
+    rows = many;
+    await owner.schedule("a:1", day);
+    rows = [programme];
+    expect(await owner.programme(detail)).toEqual(programme);
   });
 
   it("throws for the programme at a start once a guide fails, whatever a later guide lists", async () => {

@@ -889,13 +889,13 @@ function GuideGrid({
   const read = useGuideGrid(visible, day, library);
   const step = 30 * MINUTE;
 
-  const messages = [
-    ...new Set(
-      visible
-        .map((key) => guideMessage(read.snapshot.get(library.byKey.get(key)?.subscriptionId ?? "")))
-        .filter((message) => message !== null),
-    ),
-  ];
+  /** What to say of the guide that answered a channel's day, else of its provider's own. */
+  const messageOf = (key: string) =>
+    guideMessage(
+      read.snapshot.get(read.rows.get(key)?.guide ?? library.byKey.get(key)?.subscriptionId ?? ""),
+    );
+
+  const messages = [...new Set(visible.map(messageOf).filter((message) => message !== null))];
 
   const onProgramme = useCallback(
     (channel: string, programme: ScheduleItem) => {
@@ -995,7 +995,7 @@ function GuideGrid({
       }
       renderItem={({ item }) => {
         const row = read.rows.get(item.key);
-        const said = guideMessage(read.snapshot.get(item.subscriptionId));
+        const said = messageOf(item.key);
         const reason = said === "Guide may be out of date" ? null : said && t(said);
         const shown = row?.programmes.some((each) => each.stop > from && each.start < until);
 

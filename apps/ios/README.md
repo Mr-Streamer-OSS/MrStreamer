@@ -1204,8 +1204,11 @@ There is no UI polling clock, guide cache, provider request or XML parser. The o
 foreground minute notifications update progress and Today after midnight. Stale last-good data
 stays marked; cold, missing, discarded and failed reads finish with honest empty/unavailable
 copy. Provider settings is the recovery entry. There is no pull-to-refresh or promised queued
-retry: a pending attach suppresses refresh, and a failed attach retries on foreground or minute
-ticks after backoff, or through manual refresh and account sign-in. The Expo bridge and native UI geometry, VoiceOver, Dynamic Type, rotation and physical
+retry: a pending attach suppresses refresh, and a failed attach retries at once on foreground, every
+15 minutes, or through manual refresh and account sign-in. A channel whose listing can't be read is
+left out of its batch and keeps the one shown before. Out of date and Guide unavailable follow the
+guide that answered a day, grid row or programme (`DayPage.guide`, `programmeStatus`), or the
+provider's own where none did. The Expo bridge and native UI geometry, VoiceOver, Dynamic Type, rotation and physical
 phone performance still need the exact-app verification below; source tests do not establish them.
 
 Focused source verification is `pnpm exec vitest run apps/ios/test/guide-screen.test.ts`.

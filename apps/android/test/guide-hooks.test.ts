@@ -22,6 +22,25 @@ const service = vi.hoisted(() => ({
   start: vi.fn(async () => {}),
 }));
 
+const awake = await vi.hoisted(async () => {
+  const { store } = await import("../src/platform/store.ts");
+  const told = store(true);
+  let value = true;
+
+  return {
+    get: () => value,
+    subscribe: told.subscribe,
+    /** Changes `get` alone, as a read finds it before React hears of it. */
+    setUntold(next: boolean) {
+      value = next;
+    },
+    set(next: boolean) {
+      value = next;
+      told.set(next);
+    },
+  };
+});
+
 vi.mock("../src/bootstrap/sources.ts", () => ({ sources: {} }));
 
 vi.mock("../src/guide/runtime.ts", () => ({ startGuide: service.start }));
@@ -31,6 +50,7 @@ vi.mock("../src/guide/guide-sources.ts", () => ({ guides: {} }));
 vi.mock("../src/guide/guide.ts", () => ({
   guide: {
     ...service,
+    awake,
     listingRevision: { subscribe: () => () => {}, get: () => 0 },
     withdrawals: { subscribe: () => () => {} },
     withdrawn: () => 0,
@@ -189,5 +209,109 @@ it("defers guide startup while its screen previews and resumes on exit", async (
   } finally {
     await act(async () => root.unmount());
     exitPreview();
+  }
+});
+
+it.each(["answer", "fail"] as const)(
+  "shows nothing of reads that %s in the background before a render follows it",
+  async (settle) => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const day = { from: 1, until: 2 };
+    const page = Promise.withResolvers<{ programmes: []; cursor: null }>();
+    const programme = Promise.withResolvers<null>();
+    service.schedule.mockReset().mockReturnValueOnce(page.promise);
+    service.programmeAt.mockReset().mockReturnValueOnce(programme.promise);
+    let retry = () => {};
+
+    function Screen() {
+      const schedule = useSchedule("source:1", day);
+      const read = useProgramme("source:1", 1);
+      retry = schedule.retry;
+
+      return createElement(
+        "p",
+        null,
+        schedule.loading ? "Loading" : schedule.failed ? "Failed" : "Empty",
+        read.pending ? " Loading" : read.failed ? " Failed" : " Absent",
+      );
+    }
+
+    try {
+      await act(async () => root.render(createElement(Screen)));
+      await act(async () => {
+        awake.setUntold(false);
+
+        if (settle === "answer") {
+          page.resolve({ programmes: [], cursor: null });
+          programme.resolve(null);
+        } else {
+          page.reject(new Error("disk"));
+          programme.reject(new Error("disk"));
+        }
+
+        for (let n = 0; n < 10; n++) await Promise.resolve();
+        retry();
+      });
+      await act(async () => awake.set(false));
+      expect(container.textContent).toBe("Loading Loading");
+      expect(service.schedule).toHaveBeenCalledTimes(1);
+    } finally {
+      awake.set(true);
+      await act(async () => root.unmount());
+    }
+  },
+);
+
+it("stops reading in the background and shows no empty day or failure for the read it overtook", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const day = { from: 1, until: 2 };
+  let overtake!: (page: { programmes: { title: string }[]; cursor: null }) => void;
+  let lose!: (value: undefined) => void;
+  service.schedule.mockReset().mockReturnValueOnce(
+    new Promise((resolve) => {
+      overtake = resolve;
+    }),
+  );
+  service.programmeAt.mockReset().mockReturnValueOnce(
+    new Promise((resolve) => {
+      lose = resolve;
+    }),
+  );
+
+  function Screen() {
+    const schedule = useSchedule("source:1", day);
+    const programme = useProgramme("source:1", 1);
+
+    return createElement(
+      "p",
+      null,
+      schedule.loading ? "Loading" : `Day: ${schedule.programmes.map((p) => p.title).join()}`,
+      programme.failed ? " Failed" : programme.pending ? " Loading" : ` ${programme.value?.title}`,
+    );
+  }
+
+  try {
+    await act(async () => root.render(createElement(Screen)));
+    await act(async () => awake.set(false));
+    // What guide.ts answers for a read the background overtook.
+    await act(async () => {
+      overtake({ programmes: [], cursor: null });
+      lose(undefined);
+    });
+    expect(container.textContent).toBe("Loading Loading");
+    expect(service.schedule).toHaveBeenCalledTimes(1);
+    service.schedule.mockResolvedValue({ programmes: [{ title: "News" }], cursor: null });
+    service.programmeAt.mockResolvedValue({ title: "News" });
+    await act(async () => awake.set(true));
+    expect(container.textContent).toBe("Day: News News");
+    // Rows shown stay through the background, unread until the return.
+    await act(async () => awake.set(false));
+    expect(container.textContent).toBe("Day: News News");
+    expect(service.schedule).toHaveBeenCalledTimes(2);
+  } finally {
+    awake.set(true);
+    await act(async () => root.unmount());
   }
 });
