@@ -1261,6 +1261,129 @@ describe("playback", () => {
   });
 });
 
+describe("details of a series this run has the provider's answer for", () => {
+  /** The saved copies of `series` read from here on, by path. */
+  function savedReads(series: Title): string[] {
+    const reads: string[] = [];
+
+    native.gate = (operation, path) => {
+      if (operation === "text" && path.endsWith(`/series.${series.id}.json`)) reads.push(path);
+
+      return undefined;
+    };
+
+    return reads;
+  }
+
+  /** Rewrites `series`' saved copy to tell `plot`, so what it shows can be told apart. */
+  function saveAs(series: Title, plot: string) {
+    const path = providerRecords().find((each) => each.endsWith(`/series.${series.id}.json`));
+
+    if (!path) throw new Error("Nothing saved");
+    const record = JSON.parse(textOf(path));
+    record.value.plot = plot;
+    writeFileSync(join(folder, path), JSON.stringify(record));
+  }
+
+  it("leave the saved copy unread, except to show it at once", async () => {
+    const app = await launch();
+    await added(app);
+    const series = await first(app, "series");
+    memory.details = (body) => plotOf(body, "This run's story.");
+    await opened(app, series);
+    saveAs(series, "Saved story.");
+    const reads = savedReads(series);
+    const from = memory.requests.length;
+    expect((await app.detailsOf(series)).plot).toBe("This run's story.");
+    expect((await app.detailsOf(series)).plot).toBe("This run's story.");
+    expect(reads).toHaveLength(0);
+
+    const shown: (string | null)[] = [];
+    const details = await app.detailsOf(series, (each) => shown.push(each.plot));
+    expect(details.plot).toBe("This run's story.");
+    expect(shown).toEqual(["Saved story.", "This run's story."]);
+    expect(reads).toHaveLength(1);
+    expect(detailsAskedSince(from)).toBe(0);
+  });
+
+  it("fall back to the saved copy when an answer still on its way fails", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    const before = await launch();
+    await added(before);
+    memory.details = (body) => plotOf(body, "Saved story.");
+    const saved = seriesOf(await opened(before, await first(before, "series")));
+    const episode = saved.seasons[0]!.episodes[0]!;
+
+    vi.setSystemTime(start + 25 * 60 * 60 * 1000);
+    const app = await launch();
+    const series = await first(app, "series");
+    const from = memory.requests.length;
+    memory.holdDetails = true;
+    panel.failDetails(503);
+
+    const file = app.titleFile(
+      {
+        kind: "episode",
+        subscriptionId: series.subscriptionId,
+        id: episode.id,
+        seriesId: series.id,
+        season: episode.season,
+        episode: episode.number,
+      },
+      AbortSignal.timeout(5_000),
+    );
+
+    const refused = expect(file).rejects.toBeDefined();
+    await until(() => memory.heldDetails.length === 1, "the provider to be asked");
+    const reading = app.detailsOf(series);
+    // Handled now: a rejection before the assertion below is still told by it.
+    reading.catch(() => undefined);
+    await settle();
+    memory.holdDetails = false;
+
+    for (const go of memory.heldDetails.splice(0)) go();
+    await refused;
+    expect((await reading).plot).toBe("Saved story.");
+    expect(detailsAskedSince(from)).toBe(1);
+  });
+
+  it("are asked again under a new password", async () => {
+    memory.aliases = [[NEW, ONE.password]];
+    const app = await launch();
+    const id = await added(app);
+    memory.details = (body) => plotOf(body, "Old login's story.");
+    await opened(app, await first(app, "series"));
+    await app.update(id, { password: NEW });
+    await until(
+      () => app.members()[0]?.titles.kind === "ready" && app.members()[0]?.account !== null,
+      "the new login's lists",
+    );
+    memory.details = (body) => plotOf(body, "New login's story.");
+    const from = memory.requests.length;
+    const series = await first(app, "series");
+    expect((await app.detailsOf(series)).plot).toBe("New login's story.");
+    expect((await app.detailsOf(series)).plot).toBe("New login's story.");
+    expect(detailsAskedSince(from)).toBe(1);
+  });
+
+  it("ask only TMDB again in a new title language", async () => {
+    const app = await launch({ withTmdb: true });
+    app.updateMediaPreferences("titleLanguage", "en");
+    await added(app);
+    const series = await first(app, "series");
+    await opened(app, series);
+    app.updateMediaPreferences("titleLanguage", "nl");
+    await until(() => app.titlesWorkedOut(), "the lists in Dutch");
+    const from = memory.requests.length;
+    const abouts = tmdb.aboutRequests();
+    expect((await app.detailsOf(series)).about).toEqual({ kind: "tmdb" });
+    expect(tmdb.aboutRequests()).toBe(abouts + 1);
+    expect(memory.translated.at(-1)).toMatchObject({ language: "nl" });
+    expect(detailsAskedSince(from)).toBe(0);
+  });
+});
+
 describe("a login replaced or removed", () => {
   beforeEach(() => {
     memory.aliases = [[NEW, ONE.password]];
