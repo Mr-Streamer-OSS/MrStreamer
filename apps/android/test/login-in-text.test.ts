@@ -110,6 +110,27 @@ describe("a playlist link", () => {
     for (const text of ["U&Dave", "P | Pass", "NBA League Pass", "User Type X", "m3u_plus ts"])
       expect([text, found(playlist(link), text)]).toEqual([text, false]);
   });
+
+  it.each(["：", "、", "·", "–", "。", "😀", ":", "."])(
+    "gives away each half of a link's part with “%s” in the middle",
+    (between) => {
+      const part = encodeURIComponent(`viewer7f3k${between}s3cretPass`);
+
+      for (const link of [
+        `${part}/tv.m3u`,
+        `get.php?auth=${part}`,
+        `get.php?${part}`,
+        `tv#${part}`,
+      ])
+        for (const half of ["viewer7f3k", "s3cretPass"])
+          for (const text of [`BBC ${half}`, Buffer.from(`${half}/`).toString("base64")])
+            expect([link, text, found(playlist(`https://tv.example/${link}`), text)]).toEqual([
+              link,
+              text,
+              true,
+            ]);
+    },
+  );
 });
 
 describe("an account", () => {

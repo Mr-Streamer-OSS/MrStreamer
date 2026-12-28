@@ -108,8 +108,12 @@ function linkSecrets(link: string): readonly string[] {
     return [
       // Whole, with and without a file's ending: Base64 shows no shorter words by themselves.
       ...forms.flatMap((form) => [form, form.replace(/\.[^.]*$/, "")]),
-      // And what stands between ASCII's punctuation, but "_" and "-".
-      ...forms.flatMap((form) => form.split(/[^\w\u0080-\uffff-]+/)),
+      // And what stands between punctuation but "_" and "-": ASCII's, as emoji may be a login, and
+      // every script's.
+      ...forms.flatMap((form) => [
+        ...form.split(/[^\w\u0080-\uffff-]+/),
+        ...form.split(/[^\p{L}\p{N}_-]+/u),
+      ]),
     ];
   };
 
