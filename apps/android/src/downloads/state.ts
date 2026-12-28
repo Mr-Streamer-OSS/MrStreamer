@@ -36,6 +36,22 @@ export const Snapshot = type({
 
 export type DownloadRow = typeof Row.infer;
 
+/** Works `make` out once for each list of rows, however many views ask about the same one. */
+export function perRows<T extends object>(make: (rows: readonly DownloadRow[]) => T) {
+  const made = new WeakMap<readonly DownloadRow[], T>();
+
+  return (rows: readonly DownloadRow[]): T => {
+    let known = made.get(rows);
+
+    if (!known) {
+      known = make(rows);
+      made.set(rows, known);
+    }
+
+    return known;
+  };
+}
+
 export type Action = "pause" | "resume" | "retry" | "cancel" | "remove" | "up" | "down";
 
 export interface TransferPort {
@@ -63,8 +79,12 @@ export type DownloadState = {
   readonly error: "read" | "write" | null;
 };
 
-/** Native state is authoritative. A failed read retains the last observed rows and stays retryable. */
-export function downloadState(port: TransferPort) {
+/**
+ * Native state is authoritative. A failed read retains the last observed rows and stays retryable.
+ * `onRead` hears of each read that succeeds, also one that changed nothing, before its rows show.
+ * Reads and changes take turns, so every change before it has settled.
+ */
+export function downloadState(port: TransferPort, onRead: () => void = () => {}) {
   const state = store<DownloadState>({
     rows: [],
     free: 0,
@@ -78,6 +98,9 @@ export function downloadState(port: TransferPort) {
   let writeFailed = false;
   let failedKey: string | (() => Promise<void>) | undefined;
   let restored = false;
+  /** How often native changed outside `change`, and how many of those the published rows include. */
+  let changes = 0;
+  let included = 0;
 
   function publish(next: DownloadState) {
     if (JSON.stringify(state.get()) !== JSON.stringify(next)) state.set(next);
@@ -91,6 +114,9 @@ export function downloadState(port: TransferPort) {
   }
 
   async function read(restore: boolean) {
+    // A change during the read can be missing from its answer.
+    const before = changes;
+
     try {
       const parsed = Snapshot(
         JSON.parse(await (restore && !restored ? port.restore() : port.snapshot())),
@@ -99,6 +125,8 @@ export function downloadState(port: TransferPort) {
       if (parsed instanceof type.errors) throw new Error("snapshot");
 
       if (restore) restored = true;
+      included = before;
+      onRead();
       publish({
         ...parsed,
         notifications: parsed.notifications ?? false,
@@ -142,5 +170,9 @@ export function downloadState(port: TransferPort) {
     retry: () => (failedAction ? failedAction() : run(() => read(true))),
     refresh: (restore = false) => run(() => read(restore)),
     change,
+    /** Says native may have changed outside `change`, once its answer is in. */
+    changed: () => void changes++,
+    /** Whether such a change is still to be read, as after a refresh that failed. */
+    stale: () => included < changes,
   };
 }

@@ -155,3 +155,40 @@ it("restores process authority once and uses snapshots for later read retries", 
   expect(restore).toHaveBeenCalledOnce();
   expect(snapshot).toHaveBeenCalledTimes(2);
 });
+
+it("is behind a change of native's until a read that began after it succeeds", async () => {
+  const answers: PromiseWithResolvers<string>[] = [];
+
+  const model = downloadState(
+    port(() => {
+      const answer = Promise.withResolvers<string>();
+      answers.push(answer);
+
+      return answer.promise;
+    }),
+  );
+
+  const saved = JSON.stringify({ rows: [], free: 1 });
+
+  const refresh = async (settle: (answer: PromiseWithResolvers<string>) => void) => {
+    const count = answers.length;
+    const read = model.refresh();
+    await vi.waitFor(() => expect(answers).toHaveLength(count + 1));
+    settle(answers.at(-1)!);
+    await read;
+  };
+
+  expect(model.stale()).toBe(false);
+  model.changed();
+  expect(model.stale()).toBe(true);
+  await refresh((answer) => {
+    // Native changes again while this read is under way, so its answer can miss that.
+    model.changed();
+    answer.resolve(saved);
+  });
+  expect(model.stale()).toBe(true);
+  await refresh((answer) => answer.reject(new Error("read")));
+  expect(model.stale()).toBe(true);
+  await refresh((answer) => answer.resolve(saved));
+  expect(model.stale()).toBe(false);
+});

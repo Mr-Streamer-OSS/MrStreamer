@@ -1,6 +1,15 @@
 import { providerRequired } from "../preview/session.ts";
 import { useIsFocused, useSegments } from "expo-router";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Pressable, Text, View } from "react-native";
 import type { SeriesDetails, TitleVersion } from "@mrstreamer/contracts/ondemand";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
@@ -15,6 +24,7 @@ import { colors } from "../ui/theme.ts";
 import { t } from "./copy.ts";
 import { Body, BODY, ReplaceDialog } from "./replace-dialog.tsx";
 import {
+  heldCount,
   seriesBusy,
   seriesFiles,
   seriesOwner,
@@ -293,29 +303,32 @@ function BulkRow({
 
   const run = useStore(controller.state);
   const busy = useStore(seriesBusy);
-  const rows = useStore(owner.state).rows;
   // The version shown now, which a run started here must still show for each admission.
   scope.shownVersion = ownedKey(version);
 
   const label = season === undefined ? details.title.title : seasonLabel(season);
-  let files: SeriesFile[];
 
-  try {
-    files = seriesFiles(
-      details,
-      version,
-      containers,
-      sourceLabel,
-      season === undefined ? { kind: "series" } : { kind: "season", season },
-    );
-  } catch {
-    // An episode without a container can't be named exactly, so there is no plan to offer.
-    return null;
-  }
+  const files = useMemo(() => {
+    try {
+      return seriesFiles(
+        details,
+        version,
+        containers,
+        sourceLabel,
+        season === undefined ? { kind: "series" } : { kind: "season", season },
+      );
+    } catch {
+      // An episode without a container can't be named exactly, so there is no plan to offer.
+      return null;
+    }
+  }, [details, version, containers, sourceLabel, season]);
 
-  const held = files.filter((file) =>
-    rows.some((row) => row.key === file.key && row.state !== "failed"),
-  ).length;
+  // Subscribes to the count alone, so a copy's progress draws nothing here.
+  const held = useSyncExternalStore(owner.state.subscribe, () =>
+    files ? heldCount(files, owner.state.get().rows) : 0,
+  );
+
+  if (!files) return null;
 
   const currentTarget: BulkTarget = {
     controller,

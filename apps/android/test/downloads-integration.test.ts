@@ -225,6 +225,68 @@ it("keeps missing source and container failures tap-local and retries the origin
   expect(mocks.enqueue).toHaveBeenCalledOnce();
 });
 
+it("changes a library row's token with what it shows, not with bytes, free space or other rows", async () => {
+  const copy: DownloadRow = {
+    id: "copy",
+    key: JSON.stringify(["source", "movie", "movie", "avi"]),
+    sourceId: "source",
+    sourceLabel: "Saved source",
+    title: "Saved title",
+    kind: "movie",
+    mediaId: "movie",
+    container: "avi",
+    state: "running",
+    bytes: 30,
+    total: 100,
+    reason: "",
+  };
+
+  mocks.rows = [copy];
+  const { owner, presentation } = await start();
+  const adapter = presentation.state.get()!;
+  const drawn = vi.fn();
+  const unsubscribe = adapter.subscribe(drawn);
+
+  const token = async (rows: DownloadRow[], free = 1) => {
+    mocks.snapshot.mockResolvedValueOnce(JSON.stringify({ rows, free }));
+    drawn.mockClear();
+    await owner.refresh();
+    expect(drawn).toHaveBeenCalled();
+
+    return adapter.snapshot(movie);
+  };
+
+  const first = adapter.snapshot(movie);
+  expect(await token([{ ...copy, bytes: 49 }])).toBe(first);
+  expect(await token([{ ...copy, bytes: 49 }], 2)).toBe(first);
+  expect(await token([{ ...copy, id: "other", mediaId: "other" }, copy])).toBe(first);
+
+  const changed = [
+    await token([{ ...copy, bytes: 50 }]),
+    await token([{ ...copy, id: "replacement" }]),
+    await token([{ ...copy, state: "paused" }]),
+    await token([{ ...copy, state: "failed", reason: "disk" }]),
+    await token([{ ...copy, state: "failed", reason: "missing" }]),
+    await token([{ ...copy, state: "complete", bytes: 100 }]),
+    await token([]),
+  ];
+
+  // Each failed tap offers its own Try again, so a second one is drawn too.
+  mocks.enqueue.mockRejectedValue(new Error("write"));
+
+  for (const tries of [1, 2]) {
+    (await import("../src/library/intents.ts")).libraryIntents.state
+      .get()
+      .download?.({ action: "download", media: movie });
+    await vi.waitFor(() => expect(mocks.enqueue).toHaveBeenCalledTimes(tries));
+    await vi.waitFor(() => expect(changed).not.toContain(adapter.snapshot(movie)));
+    changed.push(adapter.snapshot(movie));
+  }
+
+  expect(new Set([first, ...changed]).size).toBe(1 + changed.length);
+  unsubscribe();
+});
+
 it("polls visible and queued work only while active and tears down the last lease", async () => {
   vi.useFakeTimers();
   const { owner } = await start();

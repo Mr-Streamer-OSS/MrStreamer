@@ -6,14 +6,18 @@ import { requireNativeModule } from "expo";
 import { Alert, AppState, PermissionsAndroid, Platform } from "react-native";
 import { sources } from "../bootstrap/sources.ts";
 import { library } from "../library/runtime.ts";
-import { libraryDownload, libraryDownloadRow } from "./library-presentation.ts";
+import {
+  libraryDownload,
+  libraryDownloadRow,
+  libraryDownloadToken,
+} from "./library-presentation.ts";
 import { libraryDownloads, libraryIntents, type DownloadIntent } from "../library/intents.ts";
 import { player } from "../player/instance.ts";
 import { store } from "../platform/store.ts";
 import { refusalText, t } from "./copy.ts";
 import { offlineNext } from "./offline-next.ts";
 import { askReplace, type ReplacePrompt } from "./replace.ts";
-import { seriesDownloads, seriesOwner } from "./series.ts";
+import { seriesBusy, seriesDownloads, seriesOwner } from "./series.ts";
 import {
   downloadState,
   Snapshot,
@@ -26,23 +30,25 @@ let owner: ReturnType<typeof createRuntime> | undefined;
 
 function createRuntime() {
   const native = requireNativeModule<BulkTransferPort>("Transfers");
-  const model = downloadState(native);
+  /** Copies native was told to cancel or remove, until a read says whether it did. */
+  const leaving = new Set<string>();
+  const model = downloadState(native, () => leaving.clear());
 
-  type TapError = {
-    readonly media: DownloadIntent["media"];
-    readonly retry: () => void;
-  };
-
-  type RowError = {
-    readonly state: DownloadRow["state"];
-    readonly reason: string;
+  /** A library row's failed change. Its serial tells it from the one before, already on screen. */
+  type Failure = {
+    readonly serial: number;
     readonly kind: "read" | "write";
     readonly retry: () => void;
   };
 
+  type TapError = Failure & { readonly media: DownloadIntent["media"] };
+
+  type RowError = Failure & Pick<DownloadRow, "state" | "reason">;
+
   let askedNotifications = false;
   const tapErrors = new Map<string, TapError>();
   const rowErrors = new Map<string, RowError>();
+  let failures = 0;
   const identity = (media: DownloadIntent["media"]) => JSON.stringify(media);
   const presentation = store(0);
   const prompt = store<ReplacePrompt | null>(null);
@@ -62,6 +68,17 @@ function createRuntime() {
       if (libraryDownloadRow(rows, error.media)) tapErrors.delete(key);
     }
   });
+
+  /** What a library row offers to try again: its copy's failed change, or without a copy its tap's. */
+  function failureOf(
+    media: DownloadIntent["media"],
+    row: DownloadRow | undefined,
+  ): Failure | undefined {
+    if (!row) return tapErrors.get(identity(media));
+    const error = rowErrors.get(row.id);
+
+    return error?.state === row.state && error.reason === row.reason ? error : undefined;
+  }
 
   function alertRefusal(reason: "playing" | "closing" | null) {
     if (!reason) return;
@@ -94,6 +111,8 @@ function createRuntime() {
         tapErrors.delete(identity(media));
       } catch {
         tapErrors.set(identity(media), {
+          serial: ++failures,
+          kind: "write",
           media,
           retry: () => tapAction(media, operation),
         });
@@ -113,39 +132,64 @@ function createRuntime() {
     await syncPlayer();
   }
 
-  const artworkQueue = new Set<string>();
+  /** Files native added since the ledger was last read, whose rows then name their posters. */
+  const admitted = new Set<string>();
   let cachingArtwork = false;
 
   /** Optional posters never delay a durable result; one worker bounds network concurrency. */
-  function cacheAdmission(key: string) {
-    if (artworkQueue.size < 64) artworkQueue.add(key);
+  async function cacheArtwork() {
+    if (leases === 0 || cachingArtwork || admitted.size === 0 || model.stale()) return;
 
-    if (cachingArtwork) return;
+    const posters = model.state
+      .get()
+      .rows.flatMap(({ id, key, poster }) =>
+        poster && admitted.has(key) ? [{ id, key, poster }] : [],
+      );
+
+    admitted.clear();
     cachingArtwork = true;
-    void (async () => {
-      try {
-        for (const next of artworkQueue) {
-          try {
-            const parsed = Snapshot(JSON.parse(await native.snapshot()));
+    // A series' episodes share one address, which can take 20 seconds to fail.
+    const failed = new Set<string>();
+    let saved = false;
 
-            if (!(parsed instanceof type.errors)) {
-              const row = parsed.rows.find((row) => row.key === next);
-
-              if (row?.poster) {
-                await native.cacheArtwork(row.id, row.poster);
-                await model.refresh();
-              }
-            }
-          } catch {
-            /* Artwork is optional. */
-          } finally {
-            artworkQueue.delete(next);
-          }
-        }
-      } finally {
-        cachingArtwork = false;
+    for (const { id, key, poster } of posters) {
+      // Nothing uses Downloads any more, so the rest wait until something does.
+      if (leases === 0) {
+        admitted.add(key);
+        continue;
       }
-    })();
+
+      // The copy can be gone by now, and a replaced one kept its picture.
+      const wanted = model.state.get().rows.some((row) => row.id === id && !row.artwork);
+
+      if (!wanted || failed.has(poster)) continue;
+
+      try {
+        await native.cacheArtwork(id, poster);
+        saved = true;
+      } catch {
+        // Artwork is optional. Native refuses it too once its copy was removed, which the rows may
+        // not show yet, and that says nothing about the address.
+        if (!leaving.has(id) && model.state.get().rows.some((row) => row.id === id))
+          failed.add(poster);
+      }
+    }
+
+    cachingArtwork = false;
+
+    if (saved) model.changed();
+
+    if (leases > 0 && (saved || admitted.size > 0)) await refresh();
+  }
+
+  // Every read counts, also one another screen or a retry asked for.
+  model.state.subscribe(() => void cacheArtwork());
+
+  /** Reads the ledger, then saves the posters of what was added since. */
+  async function refresh(restore = false) {
+    await model.refresh(restore);
+    // The state stays the same when an earlier read already had what was added.
+    void cacheArtwork();
   }
 
   const admissionPort = {
@@ -153,11 +197,17 @@ function createRuntime() {
     endReview: (token: string) => native.endReview(token),
     async admit(token: string, key: string, expected: string) {
       await prepareAdmission();
-      const outcome = await native.admit(token, key, expected);
 
-      if (outcome === "added" || outcome === "replaced") cacheAdmission(key);
+      try {
+        const outcome = await native.admit(token, key, expected);
 
-      return outcome;
+        if (outcome === "added" || outcome === "replaced") admitted.add(key);
+
+        return outcome;
+      } finally {
+        // Also after a failure, which can follow a change native had already saved.
+        model.changed();
+      }
     },
   };
 
@@ -235,7 +285,6 @@ function createRuntime() {
     }
   }
 
-  const refresh = () => void model.refresh();
   const held = new Set<string>();
   let authority = Promise.resolve();
   const unconfirmed = new Set<string>();
@@ -373,14 +422,19 @@ function createRuntime() {
 
                 return;
               }
+
+              leaving.add(row.id);
             }
 
             await native.command(row.id, action);
             rowEpoch.set(row.id, (rowEpoch.get(row.id) ?? 0) + 1);
             rowErrors.delete(row.id);
           } catch (cause) {
+            leaving.delete(row.id);
+
             if (recordDetailsError) {
               rowErrors.set(row.id, {
+                serial: ++failures,
                 state: row.state,
                 reason: row.reason,
                 kind: "write",
@@ -429,6 +483,7 @@ function createRuntime() {
 
       if (current?.state === "complete") {
         rowErrors.set(row.id, {
+          serial: ++failures,
           state: current.state,
           reason: current.reason,
           kind: model.state.get().error === "read" ? "read" : "write",
@@ -468,7 +523,7 @@ function createRuntime() {
       return seriesDownloads(
         admissionPort,
         async (row) => (await fileInUse(row.id)) === null,
-        () => model.refresh(),
+        refresh,
       );
     },
     start(screen = false) {
@@ -494,7 +549,12 @@ function createRuntime() {
       });
 
       const unregisterPresentation = libraryDownloads.register({
-        snapshot: () => `${JSON.stringify(model.state.get())}:${presentation.get()}`,
+        snapshot: (media) => {
+          const row = libraryDownloadRow(model.state.get().rows, media);
+          const failure = failureOf(media, row)?.serial ?? "";
+
+          return `${failure}:${row ? libraryDownloadToken(row) : ""}`;
+        },
         subscribe: (listener) => {
           const first = model.state.subscribe(listener);
           const second = presentation.subscribe(listener);
@@ -506,52 +566,36 @@ function createRuntime() {
         },
         read: (media) => {
           const rows = model.state.get().rows;
-          const matched = libraryDownloadRow(rows, media);
+          const failure = failureOf(media, libraryDownloadRow(rows, media));
 
-          if (matched) {
-            const error = rowErrors.get(matched.id);
+          if (failure)
+            return {
+              text: t(
+                failure.kind === "read" ? "Couldn't read downloads." : "Couldn't save that change.",
+              ),
+              label: t("Try again"),
+              icon: "retry",
+              quarters: 0,
+              activate: failure.retry,
+            };
 
-            if (error && error.state === matched.state && error.reason === matched.reason)
-              return {
-                text: t(
-                  error.kind === "read" ? "Couldn't read downloads." : "Couldn't save that change.",
-                ),
-                label: t("Try again"),
-                icon: "retry",
-                progress: 0,
-                activate: error.retry,
-              };
-
-            return libraryDownload(rows, media, (row, action) => {
-              if (action === "open") {
-                void openCopy(row);
-              } else if (action === "replace") {
-                if (providerRequired("download", row.sourceId)) return;
-                askReplace(downloads(), row);
-              } else {
-                void runCommand(row, action, true).then(alertRefusal);
-              }
-            });
-          }
-
-          const error = tapErrors.get(identity(media));
-
-          if (!error) return undefined;
-
-          return {
-            text: t("Couldn't save that change."),
-            label: t("Try again"),
-            icon: "retry",
-            progress: 0,
-            activate: error.retry,
-          };
+          return libraryDownload(rows, media, (row, action) => {
+            if (action === "open") {
+              void openCopy(row);
+            } else if (action === "replace") {
+              if (providerRequired("download", row.sourceId)) return;
+              askReplace(downloads(), row);
+            } else {
+              void runCommand(row, action, true).then(alertRefusal);
+            }
+          });
         },
       });
 
       const unsubscribe = player.state.subscribe(() => void syncPlayer().catch(() => {}));
 
       const app = AppState.addEventListener("change", (state) => {
-        if (state === "active") refresh();
+        if (state === "active") void refresh();
       });
 
       const timer = setInterval(() => {
@@ -559,14 +603,16 @@ function createRuntime() {
 
         if (
           AppState.currentState === "active" &&
+          // What a bulk download added is on none of these rows until a read of it succeeds.
           (visible > 0 ||
+            seriesBusy.get() ||
+            model.stale() ||
             model.state.get().rows.some((row) => row.state === "queued" || row.state === "running"))
         )
-          refresh();
+          void refresh();
       }, 1500);
 
-      void model
-        .refresh(!restored)
+      void refresh(!restored)
         .then(async () => {
           if (!restored) {
             held.clear();
@@ -596,8 +642,20 @@ function createRuntime() {
     async replace(row: DownloadRow) {
       if (providerRequired("download", row.sourceId)) return "provider-required";
 
+      // Native saves the series order it is sent, which a bulk download can have changed since
+      // `row` was read. `row` still says what the viewer agreed to replace.
+      const current = await durableRow(row.id);
+
+      if (current === "unreadable") throw new Error("read");
+
+      if (!current) {
+        await refresh();
+
+        return "skipped";
+      }
+
       const review: unknown = JSON.parse(
-        await native.review(JSON.stringify([{ ...row, artwork: undefined }])),
+        await native.review(JSON.stringify([{ ...current, artwork: undefined }])),
       );
 
       const parsed = type({ token: "string" })(review);
@@ -623,7 +681,7 @@ function createRuntime() {
         return outcome;
       } finally {
         await native.endReview(parsed.token);
-        await model.refresh();
+        await refresh();
       }
     },
     async playCopy(row: DownloadRow) {

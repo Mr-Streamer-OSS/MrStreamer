@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { libraryDownload } from "../src/downloads/library-presentation.ts";
+import { libraryDownload, libraryDownloadRow } from "../src/downloads/library-presentation.ts";
 import {
   isCopy,
   rowFacts,
@@ -154,6 +154,84 @@ it("presents only the exact episode file and dispatches its state action", () =>
     shown?.activate();
     expect(act).toHaveBeenLastCalledWith(saved, action);
   }
+});
+
+it("goes through a ledger once, however many episodes ask for their row", () => {
+  let read = 0;
+
+  const saved = Array.from({ length: 500 }, (_, at) => {
+    const id = String(at);
+
+    return Object.defineProperty(row(id, { kind: "episode" }), "mediaId", {
+      get() {
+        read++;
+
+        return id;
+      },
+    });
+  });
+
+  const media = (episodeId: string) => ({
+    sourceId: "kade",
+    titleKey: "series",
+    titleId: "series",
+    kind: "episode" as const,
+    episodeId,
+    version: { subscriptionId: "kade", id: "series", tags: [] },
+  });
+
+  for (let at = 400; at < 500; at++)
+    expect(libraryDownloadRow(saved, media(String(at)))).toBe(saved[at]);
+  expect(libraryDownloadRow(saved, media("absent"))).toBeUndefined();
+  expect(read).toBe(saved.length);
+
+  // The next ledger is another list, so nothing of the last one is answered from it.
+  expect(libraryDownloadRow(saved.slice(0, 450), media("449"))).toBe(saved[449]);
+  expect(libraryDownloadRow(saved.slice(0, 450), media("450"))).toBeUndefined();
+});
+
+it("tells a movie, another provider's file and each container apart, and takes the first of any", () => {
+  const saved = [
+    row("movie", { mediaId: "7" }),
+    row("elsewhere", { mediaId: "7", kind: "episode", sourceId: "other" }),
+    row("mkv", { mediaId: "7", kind: "episode" }),
+    row("mp4", { mediaId: "7", kind: "episode", container: "mp4" }),
+    row("later", { mediaId: "7", kind: "episode", container: "mp4" }),
+  ];
+
+  const found = (container: string | null) =>
+    libraryDownloadRow(saved, {
+      sourceId: "kade",
+      titleKey: "series",
+      titleId: "series",
+      kind: "episode",
+      episodeId: "7",
+      version: { subscriptionId: "kade", id: "series", tags: [], container },
+    })?.id;
+
+  expect(found("mp4")).toBe("mp4");
+  expect(found("mkv")).toBe("mkv");
+  expect(found("avi")).toBeUndefined();
+  expect(found(null)).toBe("mkv");
+});
+
+it("tells providers apart whose ids hold a colon", () => {
+  const saved = [
+    row("shorter", { sourceId: "a", mediaId: "b:7" }),
+    row("longer", { sourceId: "a:b", mediaId: "7" }),
+  ];
+
+  const found = (sourceId: string, titleId: string) =>
+    libraryDownloadRow(saved, {
+      sourceId,
+      titleKey: "movie",
+      titleId,
+      kind: "movie",
+      version: { subscriptionId: sourceId, id: titleId, tags: [] },
+    })?.id;
+
+  expect(found("a:b", "7")).toBe("longer");
+  expect(found("a", "b:7")).toBe("shorter");
 });
 
 it("keeps the successor presentation adapter when an older registration cleans up", () => {
