@@ -9377,30 +9377,37 @@ describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () 
     expect(rest).toEqual({ duration: null });
   });
 
-  it("keeps no more of a stream whose program table never stops changing", async () => {
-    const path = join(await tempDir(), "tables.ts");
+  it.each([
+    ["two program tables that take turns", 2, 5000, 5001],
+    ["4,000 different ones", 4000, 4000, 4001],
+    ["too many different ones", 5000, 5000, undefined],
+  ] as const)(
+    "knows where playback can start in a stream of %s",
+    async (_what, kinds, times, tables) => {
+      const path = join(await tempDir(), "tables.ts");
 
-    const packets = Array.from({ length: half / 188 }, (_, at) =>
-      bytes.subarray(at * 188, (at + 1) * 188),
-    );
+      const packets = Array.from({ length: half / 188 }, (_, at) =>
+        bytes.subarray(at * 188, (at + 1) * 188),
+      );
 
-    const pidOf = (packet: Buffer) => ((packet[1]! & 31) << 8) | packet[2]!;
-    const pat = packets.find((packet) => pidOf(packet) === 0)!;
-    const pmt = packets.find((packet) => pidOf(packet) === 4096)!;
-    const other = Buffer.from(pmt);
-    other.write("fra", pmt.indexOf("eng"), "latin1");
+      const pidOf = (packet: Buffer) => ((packet[1]! & 31) << 8) | packet[2]!;
+      const pat = packets.find((packet) => pidOf(packet) === 0)!;
+      const pmt = packets.find((packet) => pidOf(packet) === 4096)!;
 
-    const changing = (times: number) =>
-      Buffer.concat([
+      // The table with its first sound track in another language, "aaa" on.
+      const table = (kind: number) => {
+        const other = Buffer.from(pmt);
+        const letters = [kind / 676, kind / 26, kind].map((each) => 97 + (Math.floor(each) % 26));
+        other.set(letters, pmt.indexOf("eng"));
+
+        return other;
+      };
+
+      const whole = Buffer.concat([
         bytes.subarray(0, half),
-        ...Array.from({ length: times }, (_, at) => Buffer.concat([pat, at % 2 ? pmt : other])),
+        ...Array.from({ length: times }, (_, at) => Buffer.concat([pat, table(at % kinds)])),
       ]);
 
-    for (const [times, tables] of [
-      [4000, 4001],
-      [5000, undefined],
-    ] as const) {
-      const whole = changing(times);
       await writeFile(path, whole);
       const index = indexRecording(path, await wholeFile(path));
       give(index, whole, 65_536);
@@ -9409,8 +9416,8 @@ describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () 
       expect(facts.access === undefined).toBe(tables === undefined);
       // It still plays, from its beginning.
       expect(facts.layout).toBeDefined();
-    }
-  });
+    },
+  );
 
   it("knows the points of a whole recording from its pieces", async () => {
     const path = join(await tempDir(), "points.ts");
@@ -9477,25 +9484,36 @@ describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () 
     await recordings.stop(id);
   });
 
+  /** Has the next index made call `given` with each piece's number before it takes it. */
+  async function watchingPieces(given: (piece: number) => void) {
+    const actual = await vi.importActual<typeof import("../src/main/playback/file-source.ts")>(
+      "../src/main/playback/file-source.ts",
+    );
+
+    let pieces = 0;
+
+    vi.mocked(indexRecording).mockImplementationOnce((...args) => {
+      const index = actual.indexRecording(...args);
+
+      return {
+        ...index,
+        push: (part) => {
+          given(pieces++);
+          index.push(part);
+        },
+      };
+    });
+  }
+
   it.each([0, 1])(
     "captures on when its index can't take piece %i, and opens by reading the file",
     async (piece) => {
-      const actual = await vi.importActual<typeof import("../src/main/playback/file-source.ts")>(
-        "../src/main/playback/file-source.ts",
-      );
-
       let given = 0;
 
-      vi.mocked(indexRecording).mockImplementationOnce((path, source, from) => {
-        const index = actual.indexRecording(path, source, from);
+      await watchingPieces((each) => {
+        given++;
 
-        return {
-          ...index,
-          push: (part) => {
-            if (given++ === piece) throw new Error("It can't take this.");
-            index.push(part);
-          },
-        };
+        if (each === piece) throw new Error("It can't take this.");
       });
 
       const { recordings, id, holds, more, file, reads } = await capturing([
@@ -9619,19 +9637,125 @@ describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () 
   });
 
   // Windows doesn't let a file go that is being written.
-  it.skipIf(process.platform === "win32")(
-    "opens a file replaced while it records, though its index knew the one before",
-    async () => {
-      const { recordings, id, file, reads } = await capturing([bytes]);
-      await recordings.copy(id);
-      await writeFile(file.path + ".new", bytes);
+  it.skipIf(process.platform === "win32").each([
+    ["before its first open", false],
+    ["once it was opened", true],
+  ] as const)(
+    "describes another file of its size that took its place %s as it is",
+    async (_when, before) => {
+      // One sound track where the recording has two.
+      const other = fixture("h264-aac.mpegts").subarray(0, 200 * 188);
+      const { recordings, id, file, reads } = await capturing([bytes.subarray(0, other.length)]);
+
+      if (before) await recordings.copy(id);
+      await writeFile(file.path + ".new", other);
       await rename(file.path + ".new", file.path);
-      const opened = (await recordings.copy(id))!.recording!;
-      expect(reads.bytes).toBe(bytes.length);
-      expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path));
+      const facts = mediaOf(await (await recordings.copy(id))!.recording!.read());
+      expect(reads).toMatchObject({ bytes: other.length, open: 0 });
+      expect(facts).toEqual(await readWhole(file.path));
+      expect(facts.layout?.layout.audio).toHaveLength(1);
       await recordings.stop(id);
     },
   );
+
+  /** Has an index's next look at the file at `path` wait, as on a slow drive, or fail with `error`. */
+  function nextLook(path: string, error?: Error) {
+    const looking = fs.stat;
+    const { promise: asked, resolve: arrived } = Promise.withResolvers<void>();
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    let waiting = true;
+
+    const looks = vi.spyOn(fs, "stat").mockImplementation(async (at, options) => {
+      const found = await looking(at, options);
+
+      // Only an index asks for its exact inode.
+      if (at !== path || !options?.bigint || !waiting) return found;
+      waiting = false;
+      arrived();
+
+      if (error) throw error;
+      await released;
+
+      return found;
+    });
+
+    onTestFinished(() => {
+      release();
+      looks.mockRestore();
+    });
+
+    return { asked, release };
+  }
+
+  it("gives out no more than the bytes it says it has, while more are written", async () => {
+    const { recordings, id, holds, more, file } = await capturing([bytes.subarray(0, half)]);
+    const source = (await recordings.copy(id))!.recording!;
+    const before = await source.read();
+    const { asked, release } = nextLook(file.path);
+    const reading = source.read();
+    await asked;
+    more(bytes.subarray(half));
+    await holds(bytes.length);
+    release();
+    const during = await reading;
+    expect(during).toEqual(before);
+    expect(during.bytes).toBe(half);
+    const part = join(await tempDir(), "part.ts");
+    await writeFile(part, bytes.subarray(0, half));
+    expect(mediaOf(during)).toEqual(await readWhole(part));
+    const after = await source.read();
+    expect(after.revision).toBeGreaterThan(during.revision);
+    expect(mediaOf(after)).toEqual(await readWhole(file.path));
+    expect(after.access!.length).toBeGreaterThan(during.access!.length);
+    await recordings.stop(id);
+  });
+
+  it("gives nothing more to an index it let go of, and who plays from that reads on", async () => {
+    let given = 0;
+
+    await watchingPieces(() => {
+      given++;
+    });
+
+    const { recordings, id, holds, more, file, reads } = await capturing([bytes.subarray(0, half)]);
+    const playing = (await recordings.copy(id))!.recording!;
+    const taken = given;
+    expect(taken).toBeGreaterThan(0);
+    nextLook(file.path, new Error("EIO: i/o error, stat"));
+    // It fails once: opened again, the file is read anew.
+    const opened = (await recordings.copy(id))!.recording!;
+    expect(opened).not.toBe(playing);
+    expect(reads.bytes).toBe(half);
+    more(bytes.subarray(half));
+    await holds(bytes.length);
+    expect(given).toBe(taken);
+    const whole = await readWhole(file.path);
+    expect(mediaOf(await playing.read())).toEqual(whole);
+    expect(mediaOf(await opened.read())).toEqual(whole);
+    await recordings.stop(id);
+  });
+
+  it("claims no times for a recording that went on after a gap the clock then lost", async () => {
+    const { recordings, id, row, holds, file } = await capturing([bytes, bytes]);
+    await recordings.suspend();
+    // The clock goes back during the gap, which ends before it began and isn't kept in the end.
+    const now = Date.now;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() - 60_000);
+    onTestFinished(() => clock.mockRestore());
+    await recordings.check();
+    await holds(2 * bytes.length);
+    expect((await row()).gaps).toHaveLength(1);
+    const { asked, release } = nextLook(file.path);
+    const opening = recordings.copy(id);
+    await asked;
+    // Its first open waits as it stops, so it never sees the gap.
+    await recordings.stop(id);
+    release();
+    const extent = await (await opening)!.recording!.read();
+    expect(extent).toMatchObject({ final: true, bytes: 2 * bytes.length, gaps: [] });
+    expect(mediaOf(extent)).toEqual(await readWhole(file.path));
+    expect(extent.access).toBeUndefined();
+  });
 
   it.each(["stops", "is deleted"] as const)(
     "reads nothing twice for a first open that waits as its paused recording %s",

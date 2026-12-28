@@ -118,7 +118,7 @@ export interface RecordingAccess {
 /** More access points than a day of one-second groups of pictures is refused, not truncated. */
 const ACCESS_LIMIT = 1 << 17;
 
-/** Changes of program table before they are refused too, each kept whole: one every 20 s for a day. */
+/** Different program tables, each kept whole, before a recording's points are refused too. */
 const TABLE_LIMIT = 1 << 12;
 
 /** An access unit that has not shown its first slice within this much is not an access point. */
@@ -129,9 +129,13 @@ const SCAN_CHUNK_BYTES = 256 * 1024;
 
 const EMPTY_BUFFER = Buffer.alloc(0);
 
-/** wait atomically observes a newer revision or subscribes, and must honor cancellation. */
+/**
+ * wait atomically observes a newer revision or subscribes, and must honor cancellation. A source of
+ * an index that is pushed to calls `taken` in the step it takes the bytes it answers with, so the
+ * index gives out what it knew then.
+ */
 export interface RecordingFile {
-  read(signal?: AbortSignal): Promise<RecordingExtent>;
+  read(signal?: AbortSignal, taken?: () => void): Promise<RecordingExtent>;
   wait(afterRevision: number, signal: AbortSignal): Promise<RecordingExtent>;
 }
 
@@ -189,11 +193,23 @@ async function statPinned(path: string, extent: RecordingExtent, signal?: AbortS
   assertPinned(found, extent);
 }
 
-/** Pins incarnation and rejects regressing extent/revision or disappearance for every consumer. */
-export function recordingFile(path: string, source: RecordingFile): RecordingFile {
+/** Which file it is, wherever it is: a path can name another later. */
+export type FileIdentity = Pick<RecordingExtent, "device" | "inode">;
+
+/**
+ * Pins incarnation and rejects regressing extent/revision or disappearance for every consumer: that
+ * of `written`, the file its index was given the bytes of, else the first it reads.
+ */
+export function recordingFile(
+  path: string,
+  source: RecordingFile,
+  written?: FileIdentity,
+): RecordingFile {
   let previous: RecordingExtent | undefined;
 
   const verify = async (extent: RecordingExtent) => {
+    const pinned = previous ?? written;
+
     const found = await stat(path, { bigint: true }).catch(() => {
       throw new Error("Recording file cannot be read.");
     });
@@ -205,10 +221,9 @@ export function recordingFile(path: string, source: RecordingFile): RecordingFil
       !Number.isSafeInteger(extent.bytes) ||
       extent.bytes < 0 ||
       found.size < extent.bytes ||
+      (pinned && (pinned.device !== extent.device || pinned.inode !== extent.inode)) ||
       (previous &&
-        (previous.device !== extent.device ||
-          previous.inode !== extent.inode ||
-          extent.bytes < previous.bytes ||
+        (extent.bytes < previous.bytes ||
           extent.revision < previous.revision ||
           (previous.final && !extent.final) ||
           (extent.bytes !== previous.bytes && extent.revision === previous.revision)))
@@ -223,10 +238,10 @@ export function recordingFile(path: string, source: RecordingFile): RecordingFil
 
   const queued = serialQueue();
 
-  const read = (signal?: AbortSignal) =>
+  const read = (signal?: AbortSignal, taken?: () => void) =>
     queued(async () => {
       signal?.throwIfAborted();
-      const extent = await source.read(signal);
+      const extent = await source.read(signal, taken);
       signal?.throwIfAborted();
 
       return verify(extent);
@@ -376,9 +391,9 @@ type PendingUnit = RecordingAccess & { data: Buffer; length: number; walked: num
 
 /**
  * Adds the media facts of `source`'s bytes: one bounded scan of existing bytes, then only appended
- * bytes, and none it was given (`push`), whose facts can run ahead of the extent they come with.
- * No provider or ffprobe reads. `source` should be a verified `recordingFile`. With `from`, it
- * takes the file up there, after a gap: it knows the program from then on, and no media time.
+ * bytes, and none it was given (`push`). No provider or ffprobe reads. `source` should be a
+ * verified `recordingFile`. With `from`, it takes the file up there, after a gap: it knows the
+ * program from then on, and no media time.
  */
 export function indexRecording(path: string, source: RecordingFile, from = 0): RecordingIndex {
   let position = from;
@@ -435,23 +450,23 @@ export function indexRecording(path: string, source: RecordingFile, from = 0): R
     unit = null;
   };
 
-  const resultFor = (extent: RecordingExtent): RecordingExtent => {
-    // Each extent keeps the points of its own read.
+  /** The media facts of the bytes it has, which stay as they are when more come in. */
+  const factsNow = () => {
     if (published.length !== access.length) published = access.slice();
 
     if (publishedTables.length !== history.length) publishedTables = history.slice();
 
     return {
-      ...extent,
+      position,
+      layout,
       // Only the observed presentation span is known, not the final frame's end or a seek map.
-      duration: !extent.final && !uncertain && maximum > 0 ? maximum / 90_000 : null,
-      ...(!uncertain &&
+      media: !uncertain &&
         first !== undefined &&
         maximum > 0 && {
+          duration: maximum / 90_000,
           presentation: { from: first / 90_000, to: (first + maximum) / 90_000 },
           ...(!refused && published.length > 0 && { access: published, tables: publishedTables }),
-        }),
-      ...(layout && { layout }),
+        },
     };
   };
 
@@ -506,12 +521,14 @@ export function indexRecording(path: string, source: RecordingFile, from = 0): R
           uncertain = true;
 
         if (layout?.signature !== inspected.signature) {
-          // A table that keeps changing is refused like a flood of access points.
-          if (history.length >= TABLE_LIMIT) refused = true;
+          const seen = known.get(inspected.signature);
+
+          // Tables that keep changing are refused like a flood of access points.
+          if (history.length >= ACCESS_LIMIT || (!seen && known.size >= TABLE_LIMIT))
+            refused = true;
           else {
-            const first = known.get(inspected.signature) ?? inspected;
-            known.set(inspected.signature, first);
-            history.push({ from: tables?.from ?? at, layout: first });
+            known.set(inspected.signature, seen ?? inspected);
+            history.push({ from: tables?.from ?? at, layout: seen ?? inspected });
           }
         }
 
@@ -643,8 +660,6 @@ export function indexRecording(path: string, source: RecordingFile, from = 0): R
   const scan = async (extent: RecordingExtent, signal?: AbortSignal) => {
     signal?.throwIfAborted();
 
-    if ((extent.mediaRevision ?? 0) > 0) uncertain = true;
-
     if (position >= extent.bytes) {
       await statPinned(path, extent, signal);
 
@@ -690,10 +705,26 @@ export function indexRecording(path: string, source: RecordingFile, from = 0): R
   const indexed = (signal?: AbortSignal) =>
     queued(async () => {
       signal?.throwIfAborted();
-      const extent = await source.read(signal);
-      await scan(extent, signal);
+      let then: ReturnType<typeof factsNow> | undefined;
 
-      return resultFor(extent);
+      const extent = await source.read(signal, () => {
+        then = factsNow();
+      });
+
+      const interrupted = (extent.mediaRevision ?? 0) > 0;
+
+      if (interrupted) uncertain = true;
+      await scan(extent, signal);
+      // More may have been pushed since the source took its bytes.
+      const { layout, media } = then?.position === extent.bytes ? then : factsNow();
+      const { duration = null, ...points } = (!interrupted && media) || {};
+
+      return {
+        ...extent,
+        duration: extent.final ? null : duration,
+        ...points,
+        ...(layout && { layout }),
+      };
     }, signal);
 
   return {

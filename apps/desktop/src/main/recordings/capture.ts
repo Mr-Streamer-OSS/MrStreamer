@@ -18,6 +18,7 @@ import { t } from "@mrstreamer/core/i18n";
 import { createInspector } from "../playback/inspect.ts";
 import { HlsInputFailure, openHlsTsInput } from "../playback/hls-ts-input.ts";
 import { classify } from "../services/playback.ts";
+import type { FileIdentity } from "../playback/file-source.ts";
 import { FellBehind, type LiveCaptures } from "../playback/live-capture.ts";
 
 /** How long the provider may send nothing before a recording counts its stream as broken. */
@@ -105,10 +106,11 @@ export async function startCapture(
     readonly until: number;
     readonly signal: AbortSignal;
     /**
-     * Told each piece once it is on disk, with its place in the file, before the next is asked
-     * for: a source tried after one that failed writes from where that began. Must not throw.
+     * Told each piece once it is on disk, with its place in `file`, before the next is asked for: a
+     * source tried after one that failed writes from where that began. `file` is null when the
+     * system doesn't say which it is. Must not throw.
      */
-    readonly wrote: (bytes: Uint8Array, at: number) => void;
+    readonly wrote: (bytes: Uint8Array, at: number, file: FileIdentity | null) => void;
     readonly room: () => boolean;
     readonly append?: boolean;
     readonly captures?: Sharing;
@@ -129,15 +131,14 @@ export async function startCapture(
   });
 
   // Where an append begins, and where a failed one cuts back to: unknown, nothing is written.
-  const before = options.append
-    ? await file.stat().then(
-        ({ size }) => size,
-        async (cause: unknown) => {
-          await file.close().catch(() => {});
-          throw diskFailure(cause);
-        },
-      )
-    : 0;
+  const found = await file.stat({ bigint: true }).catch(async (cause: unknown) => {
+    if (!options.append) return null;
+    await file.close().catch(() => {});
+    throw diskFailure(cause);
+  });
+
+  const before = options.append && found ? Number(found.size) : 0;
+  const identity = found && { device: found.dev.toString(), inode: found.ino.toString() };
 
   // The stop time also ends a start that takes that long.
   const deadline = AbortSignal.timeout(Math.max(0, options.until - Date.now()));
@@ -160,7 +161,7 @@ export async function startCapture(
       const at = written;
       written += bytesWritten;
       wroteAt = Date.now();
-      options.wrote(chunk.subarray(offset, offset + bytesWritten), at);
+      options.wrote(chunk.subarray(offset, offset + bytesWritten), at, identity);
       offset += bytesWritten;
     }
   };
