@@ -1,6 +1,12 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { AppFailure } from "@mrstreamer/contracts/errors";
-import { PLAYLIST_BYTES, PLAYLIST_ENTRIES, playlistLink, readText } from "../accounts/playlist.ts";
+import {
+  HEADER_BYTES,
+  PLAYLIST_BYTES,
+  PLAYLIST_ENTRIES,
+  playlistLink,
+  readText,
+} from "../accounts/playlist.ts";
 
 // Reading a playlist link as both mobile apps do. Each app's own suite proves its reader or
 // provider on it; these hold what both rely on.
@@ -228,6 +234,69 @@ describe("reading a playlist", () => {
     await expect(
       link.entries({ body: body([...pieces, encode(entry("Last"))]).stream, size: null }),
     ).rejects.toMatchObject(failure("unexpected", "too many"));
+  });
+
+  describe("that checks the link too", () => {
+    /** Reads `pieces` checking their first line, with what was let go of and how often it passed. */
+    function checking(pieces: Iterable<Uint8Array>, size: number | null = null) {
+      const { stream, cancelled } = body(pieces);
+      const passed = vi.fn();
+      const failure = () => new AppFailure({ kind: "incomplete-login", detail: "sign in again" });
+      const entries = link.entries({ body: stream, size }, undefined, { passed, failure });
+
+      return { entries, passed, cancelled };
+    }
+
+    const signInAgain = failure("incomplete-login", "sign in again");
+
+    it("says once that the first line is in, then gives every entry", async () => {
+      const { entries, passed } = checking(
+        ["#EXT", "M3U\n", entry("One"), entry("Two")].map(encode),
+      );
+
+      expect((await entries).map((each) => each.name)).toEqual(["One", "Two"]);
+      expect(passed).toHaveBeenCalledOnce();
+    });
+
+    it.each<[string, readonly string[]]>([
+      ["another first line", ["<html>\n", entry("One")]],
+      ["another first line without an ending", ["<html>"]],
+      ["nothing", []],
+      ["blank lines alone", ["\r\n", "\n"]],
+    ])("fails as the check says on %s, of any size", async (_, pieces) => {
+      for (const size of [null, PLAYLIST_BYTES + 1]) {
+        const { entries, passed } = checking(pieces.map(encode), size);
+        await expect(entries).rejects.toMatchObject(signInAgain);
+        expect(passed).not.toHaveBeenCalled();
+      }
+    });
+
+    it("waits for the first line up to its own limit and no byte more", async () => {
+      const header = (size: number) => ["#EXTM3U".padEnd(size), `\n${entry("One")}`].map(encode);
+      expect(await checking(header(HEADER_BYTES)).entries).toHaveLength(1);
+      const { entries, cancelled } = checking(header(HEADER_BYTES + 1));
+      await expect(entries).rejects.toMatchObject(signInAgain);
+      expect(cancelled).toHaveBeenCalledOnce();
+    });
+
+    it("keeps the size limit for a playlist, read or only declared", async () => {
+      const tooLarge = failure("unexpected", "too large");
+      await expect(checking(sized(PLAYLIST_BYTES + 1)).entries).rejects.toMatchObject(tooLarge);
+
+      const declared = checking(
+        ["#EXTM3U\n", entry("One"), entry("Two")].map(encode),
+        PLAYLIST_BYTES + 1,
+      );
+
+      await expect(declared.entries).rejects.toMatchObject(tooLarge);
+      expect(declared.cancelled).toHaveBeenCalledOnce();
+    });
+
+    it("tells a page larger than the size limit from a playlist, in one piece too", async () => {
+      const page = new Uint8Array(PLAYLIST_BYTES + 1).fill(0x20);
+      page.set(encode("<html>\n"));
+      await expect(checking([page]).entries).rejects.toMatchObject(signInAgain);
+    });
   });
 
   it("says a failure in the words of the moment it fails", async () => {

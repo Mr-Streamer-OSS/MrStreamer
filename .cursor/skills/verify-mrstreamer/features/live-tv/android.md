@@ -24,6 +24,16 @@ removal and a new login, a damaged file, a full disk and an app killed during a 
 emulator, the file is `cache/channels/` in the app's data; start once online and let it save, then
 start again with the provider stopped.
 
+## A saved playlist at a launch and Retry
+
+A launch and **Retry** ask a saved playlist link for its list once, and check the link by that
+answer's first line. One that isn't a playlist asks for the login again and drops the addresses its
+channels played from, as a refused link does; a busy or silent provider keeps them. Nothing of a list
+shows until all of it is in. Connecting a new link asks twice: a check before the link is saved, then
+the list. `apps/android/test/playlist-restore.test.ts` covers this through the real sources against a
+host that answers 429 to a second request, and the time limits: 15 seconds for the first line, 90 for
+all of it. On the emulator, count the requests for the link at the provider.
+
 ## A programme's Play from start and Catch-up
 
 A programme's details offer **Watch live** at once, and **Play from start** or **Catch-up** when the

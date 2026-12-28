@@ -326,10 +326,8 @@ it("keeps each subscription's channels its own, a playlist's too", async () => {
 
   expectGuideOf(app, 0);
   expectGuideOf(app, 1);
-  // Of the playlist: its check at launch, its list, and the guide's address in its first line.
-  await expect
-    .poll(() => asked.toSorted())
-    .toEqual(["channels", "playlist", "playlist", "playlist"]);
+  // Of the playlist: its list, checked as it is read, and the guide's address in its first line.
+  await expect.poll(() => asked.toSorted()).toEqual(["channels", "playlist", "playlist"]);
 });
 
 it("leaves out a channel with a stream for adults", async () => {

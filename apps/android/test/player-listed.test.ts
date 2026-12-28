@@ -447,7 +447,7 @@ describe("a channel of a loaded playlist", () => {
   });
 
   it("plays its own address whatever order a newer list has, before and after that shows", async () => {
-    const { id, sources, player, host, urls, given, listed, channels } = await playing();
+    const { id, sources, player, reads, host, urls, given, listed, channels } = await playing();
     const late = Promise.withResolvers<void>();
 
     const tap = async (title: string) => {
@@ -463,10 +463,11 @@ describe("a channel of a loaded playlist", () => {
 
     expect(await tap("Sports")).toBe("http://cdn.example/sports.ts");
     host.body = playlist("key-1", [WORLD, SPORTS]);
-    host.rest = (read) => (read === 2 ? late.promise : undefined);
+    host.rest = (read) => (read === 1 ? late.promise : undefined);
     sources.retry(id);
-    expect(channels()?.kind).toBe("loading");
+    await vi.waitFor(() => expect(reads.length).toBe(1));
     expect(await tap("Sports")).toBe("http://cdn.example/sports.ts");
+    expect(channels()?.kind).toBe("loading");
     late.resolve();
     await listed();
     expect(await tap("Sports")).toBe("http://cdn.example/sports.ts");
@@ -475,16 +476,16 @@ describe("a channel of a loaded playlist", () => {
   it("plays from the newest list, never from one asked for before it that answers late", async () => {
     const { id, sources, player, reads, host, urls, given, listed } = await playing();
     const late = Promise.withResolvers<void>();
-    // Checked, then listed: the first list asked for is held.
-    host.hold = (read) => (read === 2 ? late.promise : undefined);
+    // The first list asked for is held.
+    host.hold = (read) => (read === 1 ? late.promise : undefined);
     host.body = playlist("key-late");
     sources.retry(id);
-    await vi.waitFor(() => expect(reads.length).toBe(2));
+    await vi.waitFor(() => expect(reads.length).toBe(1));
     host.body = playlist("key-2");
     sources.retry(id);
     await listed();
     late.resolve();
-    await vi.waitFor(() => expect(reads[1]).toMatchObject({ whole: true }));
+    await vi.waitFor(() => expect(reads[0]).toMatchObject({ whole: true }));
     await settle();
     player.play(live("last", id));
     await given(1);

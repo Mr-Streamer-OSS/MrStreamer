@@ -16,6 +16,9 @@ export const PLAYLIST_TIMEOUT_MS = 90_000;
 export const PLAYLIST_BYTES = 64 * 1024 * 1024;
 export const PLAYLIST_ENTRIES = 100_000;
 
+/** A first line this long heads no playlist. */
+export const HEADER_BYTES = 65_536;
+
 /** What a playlist host answers a link it no longer serves with. */
 const REFUSED: ReadonlySet<number> = new Set([401, 403, 404, 410]);
 
@@ -25,6 +28,14 @@ export interface PlaylistCopy {
   readonly notAPlaylist: string;
   readonly tooLarge: string;
   readonly tooMany: string;
+}
+
+/** What a read that also checks the link does with its first line, before any size limit counts. */
+export interface FirstLineCheck {
+  /** Told once, when it is in and starts a playlist. */
+  readonly passed: () => void;
+  /** What an answer that starts none within `HEADER_BYTES` fails with. */
+  readonly failure: () => AppFailure;
 }
 
 type Body = ReadableStream<Uint8Array>;
@@ -153,23 +164,35 @@ export function playlistLink(
 
   /**
    * Hands `take` the entries of `body` as they arrive, within the limits, until it answers true.
-   * Whether the text read is a playlist: one that says it isn't fails, an empty one is not.
+   * Whether the text read is a playlist: one that says it isn't fails, an empty one is not. With
+   * `check`, both fail as it says.
    */
   async function read(
     body: Body,
     take: (found: readonly PlaylistEntry[]) => boolean,
     signal?: AbortSignal,
+    check?: FirstLineCheck,
   ): Promise<boolean> {
     const reader = m3uReader();
     let entries = 0;
+    let unchecked = check;
 
     await readText(
       body,
       (text, bytes, done) => {
-        if (bytes > PLAYLIST_BYTES) throw tooLarge();
         const found = reader.push(text);
 
         if (done) found.push(...reader.end());
+
+        if (unchecked) {
+          if (reader.playlist) {
+            unchecked.passed();
+            unchecked = undefined;
+          } else if (reader.playlist === false || done || bytes > HEADER_BYTES)
+            throw unchecked.failure();
+        }
+
+        if (bytes > PLAYLIST_BYTES) throw tooLarge();
         entries += found.length;
 
         if (entries > PLAYLIST_ENTRIES) throw tooMany();
@@ -186,12 +209,18 @@ export function playlistLink(
     return reader.playlist === true;
   }
 
-  /** Every entry of an `open`ed playlist. */
+  /**
+   * Every entry of an `open`ed playlist. With `check`, an answer that starts no playlist fails as
+   * it says, however large it says it is.
+   */
   async function entries(
     { body, size }: { readonly body: Body; readonly size: number | null },
     signal?: AbortSignal,
+    check?: FirstLineCheck,
   ): Promise<PlaylistEntry[]> {
-    if (size !== null && size > PLAYLIST_BYTES) {
+    const oversized = size !== null && size > PLAYLIST_BYTES;
+
+    if (oversized && !check) {
       void body.cancel().catch(() => {});
       throw tooLarge();
     }
@@ -206,6 +235,13 @@ export function playlistLink(
         return false;
       },
       signal,
+      check && {
+        failure: check.failure,
+        passed() {
+          if (oversized) throw tooLarge();
+          check.passed();
+        },
+      },
     );
 
     if (!playlist) throw notAPlaylist();

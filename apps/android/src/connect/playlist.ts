@@ -7,6 +7,7 @@ import { m3uReader } from "@mrstreamer/core/playlist/m3u";
 import { providerFetch, type LiveCatalogue } from "@mrstreamer/core/provider";
 import {
   CHECK_TIMEOUT_MS,
+  HEADER_BYTES,
   PLAYLIST_TIMEOUT_MS,
   playlistLink,
   readText,
@@ -15,9 +16,6 @@ import type { CatalogueReader } from "./sources.ts";
 
 // An M3U playlist link as a catalogue reader. Reading it under the phone's limits is shared with
 // the iOS app (packages/mobile/accounts/playlist.ts); parsing and channel import are core's.
-
-/** A first line this long heads no playlist. */
-const HEADER_BYTES = 65_536;
 
 const copy = () => ({
   refused: t(
@@ -28,6 +26,13 @@ const copy = () => ({
   tooMany: t("This playlist has more than 100,000 entries, more than the phone reads."),
 });
 
+/** What signing in with a link that answers with no playlist fails with. */
+const noPlaylist = () =>
+  new AppFailure({
+    kind: "incomplete-login",
+    detail: t("This address isn't a playlist. A server address needs a username and password."),
+  });
+
 export function playlistReader(
   link: string,
   options: { readonly userAgent: string; readonly fetch: typeof fetch },
@@ -35,10 +40,36 @@ export function playlistReader(
   const get = providerFetch(options.fetch, playlistLogin(link));
   const { open, entries, typed } = playlistLink(link, { userAgent: options.userAgent, copy });
 
-  /** The channels with their addresses, which can hold a login. */
-  async function playlist(signal?: AbortSignal): Promise<PlaylistCatalogue> {
+  /** Every entry of the playlist, its link checked before. */
+  async function listed(signal?: AbortSignal) {
     const answer = await open((init) => get(link, init), PLAYLIST_TIMEOUT_MS, signal);
-    const all = await typed(signal, () => entries(answer));
+
+    return typed(signal, () => entries(answer));
+  }
+
+  /**
+   * Every entry of the playlist, its link checked by the same answer: held to what `authenticate`
+   * holds its own to, the first line's time limit included.
+   */
+  function checked(signal?: AbortSignal) {
+    const silent = new AbortController();
+    const limit = AbortSignal.timeout(CHECK_TIMEOUT_MS);
+    const giveUp = () => silent.abort(limit.reason);
+    limit.addEventListener("abort", giveUp);
+    const passed = () => limit.removeEventListener("abort", giveUp);
+    const either = signal ? AbortSignal.any([signal, silent.signal]) : silent.signal;
+
+    // Typed by the caller's signal alone: running out of time is a failure, not a cancellation.
+    return typed(signal, async () => {
+      const answer = await open((init) => get(link, init), PLAYLIST_TIMEOUT_MS, either);
+
+      return entries(answer, undefined, { passed, failure: noPlaylist });
+    });
+  }
+
+  /** The channels with their addresses, which can hold a login. */
+  async function playlist(signal?: AbortSignal, check = false): Promise<PlaylistCatalogue> {
+    const all = await (check ? checked(signal) : listed(signal));
 
     return importPlaylist(all.map(unmappedEntry)).live;
   }
@@ -60,13 +91,7 @@ export function playlistReader(
         }),
       );
 
-      if (!reader.playlist)
-        throw new AppFailure({
-          kind: "incomplete-login",
-          detail: t(
-            "This address isn't a playlist. A server address needs a username and password.",
-          ),
-        });
+      if (!reader.playlist) throw noPlaylist();
     },
 
     async liveCatalogue(signal): Promise<LiveCatalogue> {
