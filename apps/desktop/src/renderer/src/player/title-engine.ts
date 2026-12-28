@@ -242,7 +242,15 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
   let delivery: Pick<TitleError, "video" | "audio"> = {};
 
   const fail = (cause: TitleError) => {
-    const error = { ...delivery, ...cause };
+    // VP9 and AV1 decoders stop at damage the conversion plays over, so the picture converts first.
+    const damaged = cause.kind === "media" && /^(?:vp09|av01)/.test(codecs ?? "");
+
+    const error = {
+      ...delivery,
+      ...defined({ rejectedTrack: damaged ? ("video" as const) : undefined }),
+      ...cause,
+    };
+
     observation.stop();
 
     if (finished) return;
@@ -582,7 +590,7 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
         .split(",")
         .some(
           (codec) =>
-            /^(?:avc|hev|hvc)/.test(codec.trim()) &&
+            /^(?:avc|hev|hvc|vp09|av01)/.test(codec.trim()) &&
             !MediaSource.isTypeSupported(`video/mp4; codecs="${codec.trim()}"`),
         );
 

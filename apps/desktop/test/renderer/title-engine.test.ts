@@ -692,24 +692,47 @@ it("cancels a pending body read on close without a playback failure", async () =
   expect(failed).not.toHaveBeenCalled();
 });
 
-it("identifies a copied video codec refusal and forwards conversion to subsequent runs", async () => {
-  let requested = "";
-  vi.stubGlobal("fetch", async (url: string) => {
-    requested = url;
+it.each(["avc1.64001f", "vp09.02.51.10", "av01.0.13M.10"])(
+  "identifies a refusal of copied %s and forwards conversion to subsequent runs",
+  async (codecs) => {
+    let requested = "";
+    vi.mocked(mp4.readMp4Start).mockReturnValue({ ...tracks, codecs });
+    vi.stubGlobal("fetch", async (url: string) => {
+      requested = url;
 
-    return new Response(new Uint8Array([1]), {
-      headers: { "x-title-video": "copy", "x-title-audio": "copy" },
+      return new Response(new Uint8Array([1]), {
+        headers: { "x-title-video": "copy", "x-title-audio": "copy" },
+      });
     });
-  });
-  vi.spyOn(Source, "isTypeSupported").mockReturnValue(false);
-  engine = titleEngine(document.createElement("video"), { ...run, rejectedCopy: true });
-  await expect(engine.started).rejects.toMatchObject({
-    kind: "unsupported",
-    video: "copy",
-    audio: "copy",
-    rejectedTrack: "video",
-  });
-  expect(new URL(requested).searchParams.get("picture")).toBe("convert");
+    vi.spyOn(Source, "isTypeSupported").mockReturnValue(false);
+    engine = titleEngine(document.createElement("video"), { ...run, rejectedCopy: true });
+    await expect(engine.started).rejects.toMatchObject({
+      kind: "unsupported",
+      video: "copy",
+      audio: "copy",
+      rejectedTrack: "video",
+    });
+    expect(new URL(requested).searchParams.get("picture")).toBe("convert");
+  },
+);
+
+it.each([
+  ["vp09.02.51.10,mp4a.40.2", "video"],
+  ["av01.0.13M.10,mp4a.40.2", "video"],
+  ["avc1.64001f,mp4a.40.2", undefined],
+])("blames the picture for damage in copied %s: %s", async (codecs, rejectedTrack) => {
+  vi.mocked(mp4.readMp4Start).mockReturnValue({ ...tracks, codecs });
+  const video = document.createElement("video");
+  engine = titleEngine(video, run);
+  await vi.advanceTimersByTimeAsync(0);
+  video.currentTime = 0.2;
+  video.dispatchEvent(new Event("timeupdate"));
+  await engine.started;
+  const failed = vi.fn();
+  engine.onFailure(failed);
+  Object.defineProperty(video, "error", { value: { code: 3, message: "Decode error" } });
+  video.dispatchEvent(new Event("error"));
+  expect(failed.mock.calls[0]?.[0]?.rejectedTrack).toBe(rejectedTrack);
 });
 
 it("retains delivery facts on a rejection after playback started", async () => {

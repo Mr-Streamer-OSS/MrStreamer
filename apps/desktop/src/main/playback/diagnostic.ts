@@ -30,7 +30,7 @@ export function titleDiagnostic(
 ): PlaybackDiagnostic {
   const sound = probe?.audio.find((track) => track.id === audio) ?? probe?.audio[0];
   const video = probe?.video?.name;
-  // These source codecs always convert. They are not browser capability literals.
+  // Named by the file, since the probe's codec is null for the kinds that always convert.
   const software = video === "vp8" || video === "vp9" || video === "av1" ? video : null;
 
   return {

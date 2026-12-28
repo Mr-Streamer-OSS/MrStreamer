@@ -269,6 +269,18 @@ function sampleCodec(view: DataView, stsd: Box): string | null {
       return hvcC ? hevcCodec(view, entry.type, hvcC.start) : null;
     }
 
+    case "vp09": {
+      const vpcC = child(view, entry, "vpcC", 78);
+
+      return vpcC ? vp9Codec(view, vpcC.start) : null;
+    }
+
+    case "av01": {
+      const av1C = child(view, entry, "av1C", 78);
+
+      return av1C ? av1Codec(view, av1C.start) : null;
+    }
+
     case "mp4a": {
       // Audio sample entries have 28 bytes before their boxes.
       const esds = child(view, entry, "esds", 28);
@@ -314,6 +326,27 @@ function hevcCodec(view: DataView, type: string, start: number): string {
   const level = view.getUint8(start + 12);
 
   return `${type}.${space}${profile}.${(reversed >>> 0).toString(16).toUpperCase()}.${tier}${level}.${constraints.join(".").toUpperCase()}`;
+}
+
+/** "vp09.02.51.10": profile, level and bit depth, after the box's version and flags. */
+function vp9Codec(view: DataView, start: number): string {
+  const [profile, level, depth] = [
+    view.getUint8(start + 4),
+    view.getUint8(start + 5),
+    view.getUint8(start + 6) >> 4,
+  ];
+
+  return `vp09.${decimal(profile)}.${decimal(level)}.${decimal(depth)}`;
+}
+
+/** "av01.0.13M.10": profile, level and tier, and bit depth. */
+function av1Codec(view: DataView, start: number): string {
+  const first = view.getUint8(start + 1);
+  const second = view.getUint8(start + 2);
+  const tier = second & 0x80 ? "H" : "M";
+  const depth = second & 0x40 ? (second & 0x20 ? 12 : 10) : 8;
+
+  return `av01.${first >> 5}.${decimal(first & 0x1f)}${tier}.${decimal(depth)}`;
 }
 
 /** "mp4a.40.2" from the elementary stream descriptor: object type, then the AAC audio type. */
@@ -396,4 +429,8 @@ function fourCC(view: DataView, offset: number): string {
 
 function hex(byte: number): string {
   return byte.toString(16).padStart(2, "0");
+}
+
+function decimal(value: number): string {
+  return String(value).padStart(2, "0");
 }

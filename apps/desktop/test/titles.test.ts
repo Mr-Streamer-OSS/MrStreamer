@@ -16,6 +16,7 @@ import { subtitleDecoder, type SubtitleCodec } from "@mrstreamer/core/subtitles/
 import { readFeedLine, type SubtitlesUnavailable } from "@mrstreamer/core/subtitles/feed";
 import type { SubtitleChange } from "@mrstreamer/core/subtitles/screen";
 import { readMp4Start } from "../src/renderer/src/player/mp4.ts";
+import type { JsonObject } from "@mrstreamer/contracts/json";
 import { fixture, type FakeProviderOptions } from "./fake-provider.ts";
 import {
   collect,
@@ -30,7 +31,7 @@ import {
 } from "./support.ts";
 import { defined } from "@mrstreamer/core/defined";
 
-/** What Chromium on Linux decodes: no HEVC, no AC-3 or E-AC-3. */
+/** What Chromium on Linux decodes, VP9 and AV1 aside: no HEVC, no AC-3 or E-AC-3. */
 const LINUX: readonly Codec[] = ["h264", "aac", "mp3", "opus", "flac"];
 
 // CI points this at the bundled build, with ffprobe beside it; locally the ones on PATH do.
@@ -303,9 +304,12 @@ function linesAt(lines: readonly Line[], at: number): string[] {
   return lines.flatMap(([from, until, text]) => (from <= at && at < until ? [text] : []));
 }
 
-function streamsOf(
-  body: Buffer,
-): { codec_type: string; codec_name: string; channels?: number; pix_fmt?: string }[] {
+function streamsOf(body: Buffer): {
+  codec_type: string;
+  codec_name: string;
+  channels?: number;
+  pix_fmt?: string;
+}[] {
   const probe = spawnSync(
     FFPROBE,
     [
@@ -383,6 +387,22 @@ function picturesOf(body: Buffer): { readonly decoded: number; readonly errors: 
 
   return { decoded: Number(probe.stdout), errors: probe.stderr };
 }
+
+/** The picture of a file whose first stream ffprobe describes as `stream`, else in 1080p24. */
+const pictureOf = (stream: JsonObject) =>
+  readProbe({
+    streams: [
+      {
+        index: 0,
+        codec_type: "video",
+        width: 1920,
+        height: 1080,
+        avg_frame_rate: "24/1",
+        r_frame_rate: "24/1",
+        ...stream,
+      },
+    ],
+  })?.video;
 
 /** How many pictures a run sent. */
 function framesOf(body: Buffer): number {
@@ -465,6 +485,144 @@ describe.skipIf(!hasTools)("movies and episodes", { timeout: 20_000 }, () => {
       }
     },
   );
+
+  it.each([
+    ["vp9-10bit.mp4", "vp9", "vp09.02.10.10"],
+    ["vp9-10bit.webm", "vp9", "vp09.02.10.10"],
+    ["av1-10bit.mkv", "av1", "av01.0.00M.10"],
+    ["av1-10bit.mp4", "av1", "av01.0.00M.10"],
+  ] as const)(
+    "sends %s as it is to a player that decodes it, until the player refuses it",
+    async (file, codec, named) => {
+      const { provider, playback, open, dispose } = await titles();
+
+      try {
+        const movie = provider.titles.movies.find((each) => each.name.includes("Two sound tracks"));
+
+        if (!movie) throw new Error("Missing test movie");
+        provider.replaceMovieFile(movie.id, fixture(`codecs/${file}`));
+        const session = await open("TEST | Two sound tracks", [...LINUX, `${codec}-10bit`]);
+        const copy = await play(`${session.url}?start=0`);
+        expect(copy.response.headers.get("x-title-video")).toBe("copy");
+        expect(copy.streams.map((stream) => stream.codec_name)).toEqual([codec]);
+        // The clips name no colours. The copy says SMPTE 170M, 6, for all three, as the converted
+        // picture is taken to have; not every ffprobe tells.
+        expect(copy.body.includes("colrnclx\0\x06\0\x06\0\x06", 0, "latin1")).toBe(true);
+        expect(readMp4Start(copy.body).codecs).toBe(named);
+        expect(picturesOf(copy.body)).toEqual({ decoded: 12, errors: "" });
+        expect(await playback.diagnostic(session.sessionId)).toMatchObject({
+          diagnostic_video_codec: codec,
+          diagnostic_delivery: "direct",
+        });
+
+        const refused = await play(`${session.url}?start=0&picture=convert`);
+        expect(refused.response.headers.get("x-title-video")).toBe("convert");
+        const later = await play(`${session.url}?start=0.5`);
+        expect(later.response.headers.get("x-title-video")).toBe("convert");
+        expect(later.streams.map((stream) => stream.codec_name)).toEqual(["h264"]);
+        expect(provider.mostFilesAtOnce()).toBe(1);
+      } finally {
+        await dispose();
+      }
+    },
+  );
+
+  it("names a high-tier AV1 picture's level by its tier", async () => {
+    const { provider, open, dispose } = await titles();
+
+    try {
+      const movie = provider.titles.movies.find((each) => each.name.includes("Two sound tracks"));
+
+      if (!movie) throw new Error("Missing test movie");
+      provider.replaceMovieFile(movie.id, fixture("codecs/av1-10bit.mkv"));
+      const session = await open("TEST | Two sound tracks", [...LINUX, "av1-10bit"]);
+      const { body } = await play(`${session.url}?start=0`);
+      const configuration = body.indexOf("av1C") + 4;
+      // Level 5.1, and the tier's bit beside the depth's.
+      body[configuration + 1] = 13;
+      body[configuration + 2] = body[configuration + 2]! | 0x80;
+      expect(readMp4Start(body).codecs).toBe("av01.0.13H.10");
+    } finally {
+      await dispose();
+    }
+  });
+
+  // Every kind outside 4:2:0 at 8 or 10 bits converts: MP4 refuses VP9's 4:4:0 and Chromium shows
+  // its RGB in the wrong colours.
+  it.each([
+    ["vp9", "yuv420p", "vp9"],
+    ["vp9", "yuv420p10le", "vp9-10bit"],
+    ["vp9", "yuv420p12le", null],
+    ["vp9", "yuv440p", null],
+    ["vp9", "yuv444p", null],
+    ["vp9", "gbrp", null],
+    ["av1", "yuv420p", "av1"],
+    ["av1", "yuv420p10le", "av1-10bit"],
+    ["av1", "yuv422p10le", null],
+    ["av1", "gray", null],
+    ["av1", undefined, null],
+    ["vp8", "yuv420p", null],
+  ])("offers %s in %s to the player as %s", (name, format, codec) => {
+    expect(pictureOf({ codec_name: name, ...defined({ pix_fmt: format }) })?.codec).toBe(codec);
+  });
+
+  // The window asks its hardware about 4K at 60 frames, so a picture must be known to be no more.
+  it.each([
+    [{ width: 3840, height: 2160, avg_frame_rate: "24/1" }, "av1"],
+    // Over 1080p at a high rate, a skip takes the hardware seconds.
+    [{ width: 3840, height: 2160, avg_frame_rate: "30/1" }, "av1"],
+    [{ width: 3840, height: 2160, avg_frame_rate: "50/1" }, null],
+    [{ width: 3840, height: 2160, avg_frame_rate: "24/1", r_frame_rate: "60/1" }, null],
+    [{ width: 2560, height: 1080, avg_frame_rate: "60/1" }, null],
+    [{ avg_frame_rate: "60/1" }, "av1"],
+    [{ width: 7680, height: 4320 }, null],
+    [{ width: 2160, height: 3840 }, null],
+    [{ avg_frame_rate: "120/1" }, null],
+    // A rate that varies: half the pictures of its fastest stretch, on average.
+    [{ avg_frame_rate: "30/1", r_frame_rate: "120/1" }, null],
+    [{ avg_frame_rate: "0/0", r_frame_rate: "24/1" }, "av1"],
+    [{ avg_frame_rate: "0/0", r_frame_rate: "0/0" }, null],
+    [{ width: 0 }, null],
+    [{ height: 0 }, null],
+  ])("offers AV1 of %o to the player as %s", (facts, codec) => {
+    const stream = { codec_name: "av1", pix_fmt: "yuv420p", ...facts };
+
+    expect(pictureOf(stream)?.codec).toBe(codec);
+  });
+
+  it("converts a picture whose size the file doesn't say", () => {
+    const probe = readProbe({
+      streams: [{ index: 0, codec_type: "video", codec_name: "vp9", pix_fmt: "yuv420p" }],
+    });
+
+    expect(probe?.video?.codec).toBeNull();
+  });
+
+  // A copy that names no colours shows in others than the conversion of the same film.
+  it.each([
+    ["none", 720, {}, "bt709"],
+    ["none", 576, {}, "smpte170m"],
+    ["the usual matrix alone", 1080, { color_space: "bt709" }, "bt709"],
+    ["another matrix alone", 2160, { color_space: "bt2020nc" }, null],
+    ["another matrix alone", 480, { color_space: "bt709" }, null],
+    [
+      "a reserved one",
+      1080,
+      { color_primaries: "bt709", color_transfer: "reserved", color_space: "bt709" },
+      null,
+    ],
+    [
+      "HDR10",
+      2160,
+      { color_primaries: "bt2020", color_transfer: "smpte2084", color_space: "bt2020nc" },
+      "file",
+    ],
+  ])("takes a picture that names %s at %i lines to have %s", (_, height, named, colours) => {
+    const picture = pictureOf({ codec_name: "av1", pix_fmt: "yuv420p10le", height, ...named });
+
+    expect(picture?.colours).toBe(colours);
+    expect(picture?.codec).toBe(colours && "av1-10bit");
+  });
 
   it("keeps unknown source depth and chroma unknown", () => {
     expect(

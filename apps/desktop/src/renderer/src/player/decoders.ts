@@ -38,4 +38,30 @@ const TITLE_PROBES: readonly Probe[] = [
   ["flac", 'audio/mp4; codecs="flac"'],
 ];
 
-export const titleDecoders: readonly Codec[] = supported(TITLE_PROBES);
+/**
+ * VP9 and AV1 titles play as they are only where hardware decodes 4K of them at 60 frames. In
+ * software Chromium drops frames, and it skips slower than the conversion does.
+ */
+const HARDWARE_PROBES: readonly Probe[] = [
+  ["vp9", 'video/mp4; codecs="vp09.00.51.08"'],
+  ["vp9-10bit", 'video/mp4; codecs="vp09.02.51.10"'],
+  ["av1", 'video/mp4; codecs="av01.0.13M.08"'],
+  ["av1-10bit", 'video/mp4; codecs="av01.0.13M.10"'],
+];
+
+const found: Codec[] = [...supported(TITLE_PROBES)];
+
+// Chromium answers within milliseconds of the window's start, before a title can be opened. Until
+// then, or without an answer, these pictures convert.
+for (const [codec, contentType] of HARDWARE_PROBES) {
+  const video = { contentType, width: 4096, height: 2160, bitrate: 60_000_000, framerate: 60 };
+
+  void navigator.mediaCapabilities
+    ?.decodingInfo({ type: "media-source", video })
+    .then((answer) => {
+      if (answer.supported && answer.smooth && answer.powerEfficient) found.push(codec);
+    })
+    .catch(() => {});
+}
+
+export const titleDecoders: readonly Codec[] = found;
