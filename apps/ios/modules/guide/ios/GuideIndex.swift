@@ -84,14 +84,17 @@ final class GuideIndex {
     try execute("COMMIT; BEGIN IMMEDIATE;")
     connection.phase = "normalize"
     // First duplicate start wins. Missing stops use next start; overlaps end there. Stops are set in
-    // the table the rows came in: a second one would count against the same database limit.
+    // the table the rows came in: a second one would count against the same database limit. Rows that
+    // are dropped anyway get none: with one, fewer fit a page, and many together would pass the limit.
     let next = "(SELECT min(start) FROM raw AS later WHERE later.channel=raw.channel AND later.start>raw.start)"
-    try execute("UPDATE raw SET stop=\(next) WHERE stop IS NULL OR stop>\(next);")
-    let statement = try prepare("DELETE FROM raw WHERE stop IS NULL OR stop-start<60000 OR stop<=? OR start>=?")
-    sqlite3_bind_double(statement, 1, from); sqlite3_bind_double(statement, 2, until)
-    let deleted = sqlite3_step(statement)
-    sqlite3_finalize(statement)
-    if deleted != SQLITE_DONE { try job.check(); throw GuideFailure("disk") }
+    for sql in ["UPDATE raw SET stop=CASE WHEN \(next)>?1 AND \(next)-start>=60000 THEN \(next) END WHERE start<?2 AND (stop IS NULL OR stop>\(next))",
+                "DELETE FROM raw WHERE stop IS NULL OR stop-start<60000 OR stop<=?1 OR start>=?2"] {
+      let statement = try prepare(sql)
+      sqlite3_bind_double(statement, 1, from); sqlite3_bind_double(statement, 2, until)
+      let code = sqlite3_step(statement)
+      sqlite3_finalize(statement)
+      if code != SQLITE_DONE { try job.check(); throw GuideFailure("disk") }
+    }
     try execute("COMMIT;")
     let last: Double = try {
       let summary = try prepare("SELECT count(*),count(DISTINCT channel),max(stop) FROM raw")

@@ -47,11 +47,12 @@ class GuideIndex(file: File, private val job: GuideJob, private val disk: GuideD
     }
     job.check(); disk.check(GuideBudget.DATABASE * 2)
     // Stops are set in the table the rows came in: a second one would count against the same ceiling.
-    // A missing stop is the next start, an overlap ends there.
+    // A missing stop is the next start, an overlap ends there. Rows that are dropped anyway get none:
+    // with one, a row can need another page, and many together would pass the ceiling.
     val next = "(SELECT min(start) FROM raw AS later WHERE later.channel=raw.channel AND later.start>raw.start)"
     try {
       transaction {
-        db.execSQL("UPDATE raw SET stop=$next WHERE stop IS NULL OR stop>$next")
+        db.execSQL("UPDATE raw SET stop=CASE WHEN $next>? AND $next-start>=60000 THEN $next END WHERE start<? AND (stop IS NULL OR stop>$next)", arrayOf(from, until))
         job.check()
         db.execSQL("DELETE FROM raw WHERE stop IS NULL OR stop-start<60000 OR stop<=? OR start>=?", arrayOf(from, until))
       }

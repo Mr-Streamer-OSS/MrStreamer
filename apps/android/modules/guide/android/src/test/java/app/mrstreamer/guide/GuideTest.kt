@@ -384,4 +384,18 @@ class GuideTest {
     assertTrue("$pages pages", pages < 60)
     GuideIndex(database, GuideJob("lease"), GuideDisk(root)).use { assertEquals(128, (it.query(listOf("news"), at, "day", at, at + 86400000, -1)["rows"] as List<*>).size) }
   }
+  @Test fun programmesOverBeforeTheKeptDaysNeedNoRoomForAStop() = fixture { root ->
+    val at = guideTime("20261103120000 +0000")!!; val from = at - 86400000
+    val time = java.time.format.DateTimeFormatter.ofPattern("uuuuMMddHHmmss Z").withZone(java.time.ZoneOffset.UTC)
+    fun programme(start: Long, title: String) = "<programme channel='c001' start='${time.format(java.time.Instant.ofEpochMilli(start))}'><title>$title</title><desc>${"x".repeat(978)}</desc></programme>"
+    // Four such rows fill a page. With a stop, each would spill to a page of its own.
+    val file = File(root, "guide.xml").apply { writeText("<tv>" + (600 downTo 1).joinToString("") { programme(from - it * 60000L, "Over") } + (0..2).joinToString("") { programme(at + it * 60000L, "Kept") } + "</tv>") }
+    val database = File(root, "small.db")
+    GuideIndex(database, GuideJob("lease"), GuideDisk(root), true, 200 * 4096L).use { it.ingest(file, emptyList(), emptyList(), at, from, at + 86400000) }
+    GuideIndex(database, GuideJob("lease"), GuideDisk(root)).use { index ->
+      // The last one over has the first kept one for its stop, so it stays. The last kept one has no stop at all.
+      val rows = (index.query(listOf("c001"), at, "day", from - 3600000, at + 3600000, 0)["rows"] as List<*>).map { row -> (row as Map<*, *>).let { listOf(((it["start"] as Long) - at) / 60000, ((it["stop"] as Long) - at) / 60000, it["title"]) } }
+      assertEquals(listOf(listOf(-1441L, 0L, "Over"), listOf(0L, 1L, "Kept"), listOf(1L, 2L, "Kept")), rows)
+    }
+  }
 }
