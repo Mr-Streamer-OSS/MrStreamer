@@ -4192,15 +4192,27 @@ describe.skipIf(!hasTools)("the queue", () => {
   ) {
     const closing = Promise.withResolvers<void>();
     const closed = Promise.withResolvers<void>();
-    // The one paused is held as it closes: the first to be written, or the one after `earlier`.
-    let before = earlier ? 1 : 0;
+    const queued = Promise.withResolvers<void>();
+    // `earlier` is written first, and done only once the one to pause is queued behind it.
+    let ahead = earlier !== undefined;
+    let holding = true;
 
     const disk: Disk = {
       ...fileDisk,
       write: (path, start) => {
         const sink = fileDisk.write(path, start);
 
-        if (before-- !== 0) return sink;
+        if (ahead) {
+          ahead = false;
+
+          return new Writable({
+            write: (chunk, encoding, done) => void sink.write(chunk, encoding, done),
+            final: (done) => void queued.promise.then(() => sink.end(() => done())),
+          });
+        }
+
+        if (!holding) return sink;
+        holding = false;
 
         return new Writable({
           write: (chunk, encoding, done) => void sink.write(chunk, encoding, done),
@@ -4226,10 +4238,11 @@ describe.skipIf(!hasTools)("the queue", () => {
 
     started.provider.stallMovieFile(film.id, 200_000, 60_000);
 
-    // Queued ahead of it and finished before it starts, which leaves its place in the queue free.
+    // It finishes before the one to pause starts, which leaves its place in the queue free.
     if (earlier)
       await started.downloads.add(movie(started.provider, started.subscriptionId, earlier).ref);
     const id = (await started.downloads.add(film.ref)).id;
+    queued.resolve();
     await vi.waitFor(
       async () => expect((await started.find(id))?.status).toMatchObject({ received: 200_000 }),
       { timeout: LONG },
