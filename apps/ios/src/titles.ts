@@ -894,7 +894,7 @@ export function tilesOf(made: Collections, of: "genres" | "services"): readonly 
 export const titleCount = (index: IndexedCatalogue, kind: TitleKind) =>
   kindOf(index, kind).titles.length;
 
-/** Which of TMDB's names a search reads. */
+/** Which of TMDB's names a search reads, and the time their age is judged at throughout. */
 const namesNow = () => ({
   store: metadata,
   revision: metadata.revision(),
@@ -946,21 +946,15 @@ export function* searchTitlesSteps(
     last && noNewNames(last.names, names) ? last.matches : undefined,
     (title) => {
       if (!title.tmdbId) return "";
-      const shown = metadata.name(tk, title.tmdbId, viewerLanguage);
+      const shown = metadata.name(tk, title.tmdbId, viewerLanguage, names.at);
 
       return {
         ...defined({ title: shown?.name, original: shown?.original }),
-        names: metadata.searchAliases(tk, title.tmdbId),
+        names: metadata.searchAliases(tk, title.tmdbId, names.at),
       };
     },
     limit,
   );
-
-  const after = namesNow();
-
-  // A name that came meanwhile may be of a title the search had passed.
-  if (noNewNames(names, after)) kept.set(kind, { matches, names: after });
-  else kept.delete(kind);
 
   const titles: Title[] = [];
   const due = pacer();
@@ -969,6 +963,11 @@ export function* searchTitlesSteps(
     if (due()) yield;
     titles.push(namedIn(title, viewerLanguage));
   }
+
+  // Past the last pause, which one cancelled never gets to. A name that came meanwhile may be of
+  // a title the search had passed.
+  if (noNewNames(names, namesNow())) kept.set(kind, { matches, names });
+  else kept.delete(kind);
 
   return { ...page, titles };
 }

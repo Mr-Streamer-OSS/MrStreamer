@@ -382,6 +382,10 @@ describe("warmed metadata aliases", () => {
     expect(store.get("movie", "1")).toBeNull();
     expect(store.name("movie", "1", "en")).toBeNull();
     expect(store.searchAliases("movie", "1")).toEqual([]);
+    // Judged at an earlier time, as a search judges every name at the time it began.
+    expect(store.name("movie", "1", "en", now - 1)?.name).toBe("Translated");
+    expect(store.searchAliases("movie", "1", now - 1)).toEqual(["Translated", "Original"]);
+    expect(store.searchAliases("movie", "1", now)).toEqual([]);
     now -= DAY;
     expect(store.searchAliases("movie", "1")).toEqual(["Translated", "Original"]);
   });
