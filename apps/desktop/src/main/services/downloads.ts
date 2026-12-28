@@ -364,12 +364,24 @@ function make(deps: DownloadsDeps) {
     >();
 
     /**
+     * What the database holds for a download that failed only as far as this run knows: its pause
+     * or its place in the queue, which the next start goes on with.
+     */
+    const storedAs = new Map<string, StoredDownload>();
+
+    /**
      * Writes a record and keeps it. Every write is synchronous, as the database is: none can come
      * between a removal's and its record going, so nothing writes a removed download back.
      */
     const write = (record: StoredDownload, durable = false) => {
       Effect.runSync(store.put(record, durable));
       records.set(record.id, record);
+      storedAs.delete(record.id);
+    };
+
+    const failForThisRun = (record: StoredDownload, failure: DownloadFailure) => {
+      storedAs.set(record.id, record);
+      records.set(record.id, { ...record, state: "failed", failure });
     };
 
     /** Changes a download's record as it is now; one removed meanwhile stays removed. */
@@ -388,7 +400,10 @@ function make(deps: DownloadsDeps) {
       if (changed.length === 0) return;
       Effect.runSync(store.putMany(changed));
 
-      for (const record of changed) records.set(record.id, record);
+      for (const record of changed) {
+        records.set(record.id, record);
+        storedAs.delete(record.id);
+      }
     };
 
     /** A download's place in the queue: its own, or when it was added, as an older build kept it. */
@@ -538,11 +553,7 @@ function make(deps: DownloadsDeps) {
             // A transient stat failure on an external/chosen volume holds back only this record in
             // memory (keeping its queued state on disk for recovery on retry or next launch)
             // without locking all of Downloads or blocking subscription removal.
-            records.set(record.id, {
-              ...record,
-              state: "failed",
-              failure: { kind: "folder", detail: messageOf(checked.failure) },
-            });
+            failForThisRun(record, { kind: "folder", detail: messageOf(checked.failure) });
             continue;
           }
 
@@ -918,11 +929,7 @@ function make(deps: DownloadsDeps) {
           const latest = records.get(record.id);
 
           if (latest?.state === "queued") {
-            records.set(record.id, {
-              ...latest,
-              state: "failed",
-              failure: { kind: "app", error: failure.error },
-            });
+            failForThisRun(latest, { kind: "app", error: failure.error });
           }
 
           return failure;
@@ -1190,6 +1197,7 @@ function make(deps: DownloadsDeps) {
 
             Effect.runSync(store.removeWithCleanup(id, pending));
             records.delete(id);
+            storedAs.delete(id);
             missing.delete(id);
             await Effect.runPromise(
               savedSubtitles.forget(subtitlesOfCopy(id, record.title)).pipe(Effect.ignore),
@@ -1230,6 +1238,7 @@ function make(deps: DownloadsDeps) {
 
         Effect.runSync(store.remove(id));
         records.delete(id);
+        storedAs.delete(id);
         missing.delete(id);
         await Effect.runPromise(
           savedSubtitles.forget(subtitlesOfCopy(id, record.title)).pipe(Effect.ignore),
@@ -2109,10 +2118,18 @@ function make(deps: DownloadsDeps) {
           await mkdir(folderOf(id), { recursive: true });
           await writeFile(join(folderOf(id), artwork), bytes, { signal: lateWrites.signal });
           lateWrites.signal.throwIfAborted();
-          update(id, (latest) => ({
-            ...latest,
-            about: { ...latest.about, [artwork]: type } satisfies About,
-          }));
+          const latest = records.get(id);
+
+          if (!latest) return;
+          const about: About = { ...latest.about, [artwork]: type };
+          const stored = storedAs.get(id);
+
+          if (stored) {
+            const kept = { ...stored, about };
+            Effect.runSync(store.put(kept));
+            storedAs.set(id, kept);
+            records.set(id, { ...latest, about });
+          } else update(id, (record) => ({ ...record, about }));
         } catch {
           // Without it, the copy shows its name.
         }

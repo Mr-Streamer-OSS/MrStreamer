@@ -4185,7 +4185,10 @@ describe.skipIf(!hasTools)("the queue", () => {
    * lock is taken, so the lock meets that very write. New injected cases fail that write at
    * SQLite instead; the production store preserves Failed advice and wraps other causes.
    */
-  async function pausedUnkept(settlement?: { cause: unknown; error: AppError }) {
+  async function pausedUnkept(
+    settlement?: { cause: unknown; error: AppError },
+    fetchPicture?: typeof fetch,
+  ) {
     const closing = Promise.withResolvers<void>();
     const closed = Promise.withResolvers<void>();
     let holding = true;
@@ -4212,7 +4215,7 @@ describe.skipIf(!hasTools)("the queue", () => {
       },
     };
 
-    const started = await connected({}, disk);
+    const started = await connected({}, disk, undefined, fetchPicture);
 
     const film = movie(
       started.provider,
@@ -4644,6 +4647,27 @@ describe.skipIf(!hasTools)("the queue", () => {
     });
     expect(digest(await copyOf(dataDir, id))).toBe(digest(film.bytes));
     expect(provider.fileBytes() - sent).toBe(film.bytes.length - 200_000);
+  }, 60_000);
+
+  it("keeps that pause for the next start when the copy's picture arrives after it", async () => {
+    const late = Promise.withResolvers<void>();
+
+    const { dataDir, downloads, find, quit, id } = await pausedUnkept(
+      undefined,
+      async (...asked) => {
+        await late.promise;
+
+        return pictures(...asked);
+      },
+    );
+
+    late.resolve();
+    await vi.waitFor(async () => expect(await downloads.artwork(id, "poster")).not.toBeNull());
+    expect((await find(id))?.status.kind).toBe("failed");
+    await quit();
+    const again = await app(dataDir);
+    expect((await again.find(id))?.status.kind).toBe("paused");
+    expect(await again.downloads.artwork(id, "poster")).not.toBeNull();
   }, 60_000);
 
   async function expectMovedOrderThroughRestart(options?: {
