@@ -263,6 +263,8 @@ export interface TitlePlayerState {
    * subtitles off, on a receiver and while a downloaded result shows. `useSubtitleNote` says it.
    */
   readonly subtitleState: SubtitleState | null;
+  /** Monotonic identity of the viewer's subtitle choice, so unavailable notices show once per choice. */
+  readonly subtitleChoice: number;
   /**
    * Main-owned local playback session. Receivers have no online subtitle session, and neither
    * has a session whose file the provider replaced while it played.
@@ -323,6 +325,7 @@ const idle: TitlePlayerState = {
   audioId: null,
   subtitle: null,
   subtitleState: null,
+  subtitleChoice: 0,
   subtitleSessionId: null,
   savedSubtitle: null,
   downloadedOn: false,
@@ -736,7 +739,12 @@ listen("playback.fileReplaced", ({ sessionId }) => {
     setSubtitleDelay(video, 0);
   }
 
-  store.setState({ subtitleSessionId: null, savedSubtitle: null, downloadedOn: false });
+  store.setState({
+    subtitleSessionId: null,
+    savedSubtitle: null,
+    downloadedOn: false,
+    subtitleChoice,
+  });
 });
 
 /**
@@ -2150,6 +2158,7 @@ export const titlePlayer = {
       speed: sameSeries ? before.speed : 1,
       continued,
       sleep: before.sleep,
+      subtitleChoice,
     });
     // Which episode comes next, the record says: none is offered until it has.
     void refreshNext();
@@ -2436,7 +2445,7 @@ export const titlePlayer = {
     if (receiver) {
       // Only the kinds a receiver shows: the others are listed, and play here only.
       if (track && !shows?.includes(track.format)) return;
-      store.setState({ subtitle: track });
+      store.setState({ subtitle: track, subtitleChoice });
 
       if (track) lastSubtitle = track;
       rememberSubtitles(track);
@@ -2452,7 +2461,7 @@ export const titlePlayer = {
 
     if ((track && !SHOWN_SUBTITLES.has(track.format)) || !session) return;
     subtitleChoices?.();
-    store.setState({ subtitle: track, downloadedOn: false });
+    store.setState({ subtitle: track, downloadedOn: false, subtitleChoice });
 
     if (downloadedOn) setSubtitleDelay(video, 0);
     keepSubtitleChoice();
@@ -2517,6 +2526,7 @@ export const titlePlayer = {
       downloadedOn: saved.subtitle !== null,
       subtitle: null,
       subtitleState: null,
+      subtitleChoice,
     });
     engine?.hideSubtitles();
 
@@ -2537,7 +2547,7 @@ export const titlePlayer = {
 
     if (store.getState().downloadedOn) {
       subtitleChoice++;
-      store.setState({ downloadedOn: false, subtitleState: null });
+      store.setState({ downloadedOn: false, subtitleState: null, subtitleChoice });
       clearSubtitles(video);
       setSubtitleDelay(video, 0);
     }
@@ -2555,7 +2565,12 @@ export const titlePlayer = {
     subtitleChoices?.();
     subtitleChoice++;
     lastWasDownloaded = true;
-    store.setState({ downloadedOn: true, subtitle: null, subtitleState: null });
+    store.setState({
+      downloadedOn: true,
+      subtitle: null,
+      subtitleState: null,
+      subtitleChoice,
+    });
     engine?.hideSubtitles();
     paintDownloaded();
     keepSubtitleChoice();

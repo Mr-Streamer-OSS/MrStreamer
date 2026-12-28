@@ -406,7 +406,7 @@ describe("subtitles on a playing movie", () => {
       const note = await watching();
       await act(async () => titlePlayer.setSubtitle(english));
       await act(settle);
-      runs.send(line(137, "The tide waits for no one."));
+      runs.send(line(137, "The tide waits for no one.", 139) + line(141, "After.", 143));
       await act(settle);
       expect(shown()).toEqual(["The tide waits for no one."]);
       runs.send(`${JSON.stringify({ unavailable: reason })}\n`);
@@ -416,6 +416,20 @@ describe("subtitles on a playing movie", () => {
       expect(shown()).toEqual(changed ? [] : ["The tide waits for no one."]);
       expect(note()).toBe(changed ? "Subtitles unavailable" : null);
       expect(await chosenInPanel()).toBe(changed ? "EnglishUnavailable" : "English");
+
+      if (!changed) {
+        // Pauses between live lines and near the end stay silent once text has started showing.
+        await act(async () => skipTo(140));
+        expect(shown()).toEqual([]);
+        expect(note()).toBeNull();
+        expect(await chosenInPanel()).toBe("English");
+        await act(async () => skipTo(142));
+        expect(shown()).toEqual(["After."]);
+        expect(note()).toBeNull();
+        await act(async () => skipTo(145));
+        expect(shown()).toEqual([]);
+        expect(note()).toBeNull();
+      }
     },
   );
 
@@ -507,7 +521,81 @@ describe("subtitles on a playing movie", () => {
     expect(await chosenInPanel()).toBe("EnglishLoading");
   });
 
-  it("say unavailable at the end of the wait only where no line covers the picture", async () => {
+  it("says unavailable once for a broken feed, not again in every pause between remaining lines", async () => {
+    const runs = serveRuns();
+    await opened(0);
+    const note = await watching();
+    await act(async () => titlePlayer.setSubtitle(english));
+    await act(settle);
+    runs.send(line(0, "First line.", 4) + line(6, "Second line.", 9));
+    await act(settle);
+    await act(async () => runs.end());
+    await act(settle);
+    expect(note()).toBeNull();
+
+    // First gap after the feed broke announces unavailability once.
+    await act(async () => skipTo(5));
+    expect(note()).toBe("Subtitles unavailable");
+    expect(await chosenInPanel()).toBe("EnglishUnavailable");
+
+    // A remaining buffered line clears the banner, and the pause after it does not re-ping.
+    await act(async () => skipTo(7));
+    expect(shown()).toEqual(["Second line."]);
+    expect(note()).toBeNull();
+    await act(async () => skipTo(10));
+    expect(shown()).toEqual([]);
+    expect(note()).toBeNull();
+    expect(await chosenInPanel()).toBe("EnglishUnavailable");
+
+    // Choosing another track that also fails still announces once for that new choice.
+    await act(async () => titlePlayer.setSubtitle(dutch));
+    await act(settle);
+    await act(async () => runs.end());
+    await act(settle);
+    expect(note()).toBe("Subtitles unavailable");
+  });
+
+  it.each([
+    {
+      kind: "picture",
+      codec: "pgs",
+      track: { ...english, id: 5, format: "picture" as const, page: null },
+    },
+    {
+      kind: "captions",
+      codec: "captions",
+      track: { ...english, id: 6, format: "captions" as const, page: 1 },
+    },
+  ])(
+    "recovers from timed ready while paused or after a seek for $kind tracks",
+    async ({ codec, track }) => {
+      const runs = serveRuns(false, codec);
+      await opened(137, [track, dutch]);
+      const note = await watching();
+
+      await act(async () => titlePlayer.setSubtitle(track));
+      await act(settle);
+      runs.send('{"unavailable":"unreadable"}\n');
+      await act(settle);
+      expect(note()).toBe("Subtitles unavailable");
+      expect(player.element.paused).toBe(true);
+
+      // Timed ready at the current paused position clears unavailability without waiting for timeupdate.
+      runs.send('{"ready":true,"at":137}\n');
+      await act(settle);
+      expect(note()).toBeNull();
+      expect(await chosenInPanel()).toBe("English");
+
+      // A later unavailable + future timed ready recovers as soon as a seek reaches it.
+      runs.send('{"unavailable":"unreadable"}\n{"ready":true,"at":141}\n');
+      await act(settle);
+      await act(async () => skipTo(141));
+      expect(note()).toBeNull();
+      expect(await chosenInPanel()).toBe("English");
+    },
+  );
+
+  it("recovers once live text starts showing after the loading wait, without pinging in later pauses", async () => {
     const runs = serveRuns(false);
     await opened(0);
     const note = await watching();
@@ -516,15 +604,35 @@ describe("subtitles on a playing movie", () => {
     await act(async () => vi.advanceTimersByTimeAsync(35_050));
     expect(note()).toBe("Subtitles unavailable");
     expect(await chosenInPanel()).toBe("EnglishUnavailable");
-    // The feed goes on after the wait: the line it brought shows, and nothing says otherwise.
+    // The feed goes on after the wait: once playback reaches the live line, recovery is done.
     await act(async () => skipTo(5));
     expect(shown()).toEqual(["We sail at first light."]);
     expect(note()).toBeNull();
     expect(await chosenInPanel()).toBe("English");
-    // Once it ends, nothing stands for the position again.
+    // Later pauses between lines stay silent.
     await act(async () => skipTo(9));
     expect(shown()).toEqual([]);
-    expect(note()).toBe("Subtitles unavailable");
+    expect(note()).toBeNull();
+    expect(await chosenInPanel()).toBe("English");
+  });
+
+  it("accounts for Earlier/Later timing when recovering live text after history fails", async () => {
+    const runs = serveRuns(false);
+    await opened(140);
+    const note = await watching();
+    await act(async () => titlePlayer.setSubtitle(english));
+    await act(settle);
+    // File cue 141..143 shifted 3 s earlier displays at 138..140, so by 140 s it has already shown.
+    await act(async () => {
+      for (let i = 0; i < 30; i++) nudgeSubtitles(english, -1);
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    runs.send(line(141, "Shifted earlier.", 143));
+    runs.send('{"unavailable":"limit"}\n');
+    await act(settle);
+    expect(shown()).toEqual([]);
+    expect(note()).toBeNull();
+    expect(await chosenInPanel()).toBe("English");
   });
 
   it("start a replacement track with nothing to show as loading", async () => {
@@ -568,7 +676,7 @@ describe("subtitles on a playing movie", () => {
     runs.send(line(141, "The tide waits for no one."));
     await act(settle);
     expect(shown()).toEqual([]);
-    skipTo(141);
+    await act(async () => skipTo(141));
     expect(shown()).toEqual(["The tide waits for no one."]);
 
     // Off takes the note with the subtitles.
