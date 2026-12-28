@@ -170,6 +170,39 @@ it("refuses wrong files and failed details; cleanup drops pending entry work wit
   }
 });
 
+it("plays from details its caller just read once they name the file, and Try again reads its own", async () => {
+  const f = await setup();
+  const details = await f.model.details(f.title);
+  const read = vi.spyOn(f.model, "details");
+
+  try {
+    for (const [handed, reason] of [
+      [{ ...details, containers: new Map([["first", "mkv"]]) }, "file"],
+      [{ ...details, value: null }, "file"],
+      [{ ...details, providerFailed: true }, "details"],
+    ] as const) {
+      await f.intents.state.get().play?.(f.intent, f.media, handed);
+      expect(f.refused).toHaveBeenLastCalledWith(reason, expect.any(Function), undefined);
+    }
+
+    expect(f.refused).toHaveBeenCalledTimes(3);
+    expect(f.open).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    f.refused.mock.lastCall![1]();
+    await vi.waitFor(() => expect(f.open).toHaveBeenCalledTimes(1));
+    expect(read).toHaveBeenCalledTimes(1);
+
+    await f.intents.state.get().play?.(f.intent, f.media, details);
+    expect(f.open).toHaveBeenCalledTimes(2);
+    expect(f.player.media.state.get().next?.intent.id).toBe("second");
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    read.mockRestore();
+    f.stop();
+    await f.player.stop();
+  }
+});
+
 it("lets a newer channel play or a source withdrawal win over late episode details", async () => {
   const f = await setup();
 

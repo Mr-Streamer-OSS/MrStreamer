@@ -320,6 +320,7 @@ it("resumes through the registered handler despite a position tick while details
     expect(play).toHaveBeenCalledWith(
       expect.objectContaining({ id: title.id, media: "movie" }),
       expect.objectContaining({ version: entry.version }),
+      await spy.mock.results[0]!.value,
     );
     expect(outcome).toBe("played");
     spy.mockRejectedValueOnce(new Error("details"));

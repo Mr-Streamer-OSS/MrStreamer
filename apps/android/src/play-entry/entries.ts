@@ -2,7 +2,7 @@ import { playSource, providerRequired } from "../preview/session.ts";
 import type { Title } from "@mrstreamer/contracts/ondemand";
 import type { TitleProgress } from "@mrstreamer/contracts/viewing";
 import { resumePoint } from "@mrstreamer/core/viewing/continue";
-import type { LibraryModel } from "../library/model.ts";
+import type { DetailState, LibraryModel } from "../library/model.ts";
 import type { MediaIdentity, intentRegistry } from "../library/intents.ts";
 import type { PlayIntent } from "../player/intent.ts";
 import { onTvOrConnecting } from "../player/output.ts";
@@ -36,7 +36,8 @@ export function startEntries(options: {
   observePlayer();
   const stopPlayer = options.player.state.subscribe(observePlayer);
 
-  const play = async (intent: PlayIntent, media?: MediaIdentity) => {
+  // `read` holds for this one Play: Try again leaves it out, so it asks the provider afresh.
+  const play = async (intent: PlayIntent, media?: MediaIdentity, read?: DetailState) => {
     if (providerRequired("play", playSource(intent))) return;
 
     if (intent.kind === "catch-up" && onTvOrConnecting(options.player.cast.state.get())) {
@@ -77,9 +78,11 @@ export function startEntries(options: {
         authority = () => options.library().reader(intent.sourceId) === reader;
         failure = "details";
 
-        const details = await model.details({ ...title, ...version }, undefined, {
-          metadata: false,
-        });
+        const details =
+          read ??
+          (await model.details({ ...title, ...version }, undefined, {
+            metadata: false,
+          }));
 
         if (!stands()) return;
 

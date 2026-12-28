@@ -350,6 +350,7 @@ export function startViewing(): () => void {
     });
 
     let observed: string | undefined;
+    let lastPlayed: string | undefined;
     let lastCheckpoint = 0;
 
     const stopObservations = player.state.subscribe(() => {
@@ -365,7 +366,9 @@ export function startViewing(): () => void {
         if (intent.kind === "title") {
           const key = playKey(intent.sourceId, intent.media, intent.id);
           const entry = known.get(key);
+          const before = lastPlayed ? known.get(lastPlayed)?.media : undefined;
           const since = Date.now();
+          lastPlayed = key;
 
           if (entry) known.set(key, { ...entry, since });
           else if (intent.media === "movie") {
@@ -386,42 +389,65 @@ export function startViewing(): () => void {
                 since,
               });
           } else {
-            const candidates = new Map(
-              [...known.values()].flatMap((entry) =>
-                entry.media.kind === "episode" && entry.media.sourceId === intent.sourceId
-                  ? [[entry.media.titleKey, entry.media] as const]
-                  : [],
-              ),
+            // Next plays an episode of a series Play already read, so its numbers are at hand.
+            const opened = library().playbackEpisode(
+              intent.sourceId,
+              intent.id,
+              intent.container,
+              before?.kind === "episode" ? before.version.id : undefined,
             );
 
-            for (const media of candidates.values()) {
-              const title = library().title("series", media.titleKey);
+            if (opened)
+              known.set(key, {
+                media: {
+                  kind: "episode",
+                  sourceId: intent.sourceId,
+                  titleKey: opened.title.key,
+                  titleId: opened.title.id,
+                  version: opened.version,
+                  episodeId: opened.episode.id,
+                },
+                episode: opened.episode,
+                since,
+              });
+            else {
+              const candidates = new Map(
+                [...known.values()].flatMap((entry) =>
+                  entry.media.kind === "episode" && entry.media.sourceId === intent.sourceId
+                    ? [[entry.media.titleKey, entry.media] as const]
+                    : [],
+                ),
+              );
 
-              if (!title) continue;
-              void library()
-                .details({ ...title, ...media.version }, undefined, { metadata: false })
-                .then((details) => {
-                  const current = player.state.get();
+              for (const media of candidates.values()) {
+                const title = library().title("series", media.titleKey);
 
-                  if (
-                    current.kind !== "playing" ||
-                    current.attempt !== now.attempt ||
-                    details.providerFailed ||
-                    details.value?.kind !== "series"
-                  )
-                    return;
+                if (!title) continue;
+                void library()
+                  .details({ ...title, ...media.version }, undefined, { metadata: false })
+                  .then((details) => {
+                    const current = player.state.get();
 
-                  const episode = details.value.seasons
-                    .flatMap((season) => season.episodes)
-                    .find((episode) => episode.id === intent.id);
+                    if (
+                      current.kind !== "playing" ||
+                      current.attempt !== now.attempt ||
+                      details.providerFailed ||
+                      details.value?.kind !== "series"
+                    )
+                      return;
 
-                  if (episode)
-                    known.set(key, {
-                      media: { ...media, kind: "episode", episodeId: episode.id },
-                      episode,
-                      since,
-                    });
-                });
+                    const episode = details.value.seasons
+                      .flatMap((season) => season.episodes)
+                      .find((episode) => episode.id === intent.id);
+
+                    if (episode)
+                      known.set(key, {
+                        media: { ...media, kind: "episode", episodeId: episode.id },
+                        episode,
+                        since,
+                      });
+                  });
+              }
             }
           }
         }
@@ -534,6 +560,7 @@ export async function resumeEntry(entry: Continuing) {
           version,
           episodeId: episode.id,
         },
+        details,
       );
 
       return "played" as const;
@@ -564,6 +591,7 @@ export async function resumeEntry(entry: Continuing) {
         resumeAt: Math.max(0, (entry.progress?.position ?? 0) - 5) * 1000,
       },
       media,
+      details,
     );
 
     return "played" as const;
