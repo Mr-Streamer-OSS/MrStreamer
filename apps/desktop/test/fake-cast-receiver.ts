@@ -72,12 +72,12 @@ function der(tag: number, ...parts: Uint8Array[]): Buffer {
   return Buffer.concat([Buffer.from([tag, ...length]), body]);
 }
 
-/** A key and a certificate it signed itself, good for twenty years and for nobody's trust. */
-function selfSigned(): { key: string; cert: string } {
+/** A key and a certificate for `host` it signed itself, good for twenty years and for nobody's trust. */
+export function selfSigned(host = "Fake Cast"): { key: string; cert: string } {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const ecdsaWithSha256 = der(0x30, der(0x06, Buffer.from("2a8648ce3d040302", "hex")));
   const commonName = der(0x06, Buffer.from("550403", "hex"));
-  const name = der(0x30, der(0x31, der(0x30, commonName, der(0x0c, Buffer.from("Fake Cast")))));
+  const name = der(0x30, der(0x31, der(0x30, commonName, der(0x0c, Buffer.from(host)))));
 
   const validity = der(
     0x30,
