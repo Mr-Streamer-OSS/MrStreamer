@@ -596,6 +596,8 @@ export function useLiveListings(keys: readonly string[], catalogue: Library) {
       const standing = standingOf(key, snapshot, catalogue);
       let minute = 0;
       running.set(key, read);
+      // Out of date, so an earlier batch that ends first doesn't show it.
+      waiting.delete(key);
 
       const got = await lane(signal, () => {
         minute = minuteOf(Date.now());

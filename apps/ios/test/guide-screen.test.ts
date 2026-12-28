@@ -1682,6 +1682,38 @@ describe("Live's channel list as it scrolls", () => {
     for (const n of [4, 5, 6, 7, 8, 9, 11]) expect(row(n)).toContain(`On trusted-${n}`);
   });
 
+  it("never shows a batch's out-of-date row while a scroll reads it again", async () => {
+    await open();
+    const starts = at + 80_000;
+    let release = () => {};
+
+    const held = new Promise<Result<Query>>((resolve) => {
+      release = () => resolve(named(trusted(10), "New"));
+    });
+
+    // Row 4's next programme starts before row 10, the last of the batch, is read.
+    state.answer = async (_mode, ids) =>
+      ids[0] === "trusted-10"
+        ? held
+        : ids[0] === "trusted-4"
+          ? answer([{ ...next, start: starts }])
+          : named(ids, "New");
+    await tick();
+    vi.setSystemTime(starts);
+    const gate = holdQueries(async (_mode, ids) => named(ids, "Later"));
+    state.queries = [];
+    await scrollTo(4);
+    expect(asked()).toEqual(trusted(4));
+    await React.act(async () => release());
+    await settle();
+    expect(row(4)).toContain("On trusted-4");
+
+    for (let n = 5; n <= 10; n++) expect(row(n)).toContain(`New trusted-${n}`);
+    await gate.release();
+    expect(row(4)).toContain("Later trusted-4");
+    expect(row(11)).toContain("Later trusted-11");
+  });
+
   it("never shows what a batch read before a change that stops the rest of it", async () => {
     await open();
     // Row 4 has nothing on any more, which waits to be shown until row 10 is read too.
