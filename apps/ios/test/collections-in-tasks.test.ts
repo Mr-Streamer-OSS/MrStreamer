@@ -3,7 +3,8 @@ import { join } from "node:path";
 import * as React from "react";
 import type { CollectionId, Title, TitleKind } from "@mrstreamer/contracts/ondemand";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
-import type { TitleMetadata } from "@mrstreamer/core/metadata/tmdb";
+import { TMDB_EXPIRE_MS, TMDB_REFRESH_MS } from "@mrstreamer/core/metadata/policy";
+import { tmdb, TmdbError, type TitleMetadata, type TmdbKind } from "@mrstreamer/core/metadata/tmdb";
 import { indexCatalogue, kindOf, type IndexedCatalogue } from "@mrstreamer/core/ondemand/catalogue";
 import { finish } from "@mrstreamer/core/steps";
 import {
@@ -49,6 +50,8 @@ const edges = vi.hoisted(() => ({
   named: null as ((id: string, language: string, at: number) => string | null) | null,
   /** TMDB's names of a title in every language, as the metadata store has them at a time. */
   aliases: null as ((id: string, at: number) => string[]) | null,
+  /** Core's own metadata store, answering for names in place of what is said here. */
+  store: null as ReturnType<typeof import("@mrstreamer/core/metadata/store").metadataStore> | null,
   /** How often what the metadata store knows changed, told or not. */
   revision: 0,
   /** The owner's notices of what the metadata store learned. */
@@ -314,17 +317,19 @@ vi.mock("@mrstreamer/core/metadata/store", () => ({
 
     return {
       get: (kind: string, id: string) => edges.known?.(kind, id) ?? null,
-      name: (_kind: string, id: string, language: string, at = Date.now()) => {
+      name: (kind: TmdbKind, id: string, language: string, at = Date.now()) => {
+        if (edges.store) return edges.store.name(kind, id, language, at);
         const name = edges.named?.(id, language, at);
 
         return name ? { name, original: null } : null;
       },
-      revision: () => edges.revision,
+      revision: () => edges.store?.revision() ?? edges.revision,
       close: async () => undefined,
       flush: async () => undefined,
       services: () => edges.services,
       expiresAt: (kind: string, id?: string) => edges.expiry?.(kind, id) ?? Infinity,
-      searchAliases: (_kind: string, id: string, at = Date.now()) => edges.aliases?.(id, at) ?? [],
+      searchAliases: (kind: TmdbKind, id: string, at = Date.now()) =>
+        edges.store?.searchAliases(kind, id, at) ?? edges.aliases?.(id, at) ?? [],
       want: () => undefined,
       status: () => null,
     };
@@ -460,6 +465,7 @@ describe("the collections Movies, Series, Home and details show", () => {
     edges.known = null;
     edges.named = null;
     edges.aliases = null;
+    edges.store = null;
     edges.revision = 0;
     edges.services = [];
     edges.expiry = null;
@@ -688,6 +694,46 @@ describe("the collections Movies, Series, Home and details show", () => {
         expect(search("zanzi")).toEqual([middle.id]);
       },
     );
+
+    it.each([
+      ["once it is too old", TMDB_EXPIRE_MS + 90_000],
+      ["with the clock set back to before it was", TMDB_REFRESH_MS + 90_000],
+    ])("finds a title whose name TMDB gave again unchanged, %s", async (_, renewed) => {
+      const { metadataStore } = await vi.importActual<
+        typeof import("@mrstreamer/core/metadata/store")
+      >("@mrstreamer/core/metadata/store");
+
+      const store = metadataStore({
+        read: async () => null,
+        write: async () => undefined,
+        client: {
+          ...tmdb({ key: "test" }),
+          details: async () => ({ ...tmdbOf(0)("movie", "1"), name: "Zanzibar", original: null }),
+          services: async () => {
+            throw new TmdbError({ kind: "missing" });
+          },
+        },
+        region: "NL",
+        onChange: () => undefined,
+      });
+
+      const ask = async () => {
+        store.want([{ kind: "movie", tmdbId: hidden.tmdbId, addedAt: 0 }], "en");
+        await vi.waitFor(() => expect(store.status().fetching).toBe(false));
+      };
+
+      edges.store = store;
+      await ask();
+      expect(search("zanz")).toEqual([hidden.id]);
+      // Too old, so a search doesn't find it and keeps nothing of it.
+      shift = TMDB_EXPIRE_MS + 60_000;
+      expect(search("zanz")).toEqual([]);
+      shift = renewed;
+      await ask();
+      shift = TMDB_EXPIRE_MS + 120_000;
+      expect(search("zanzi")).toEqual([hidden.id]);
+      await store.close();
+    });
 
     it("searches every title once another TMDB key starts the names over", async () => {
       let known = false;

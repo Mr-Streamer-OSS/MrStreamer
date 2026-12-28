@@ -145,12 +145,12 @@ export function metadataStore(deps: MetadataDeps) {
 
       if (!found || found instanceof type.errors) return;
       file = found;
+      revision++;
 
       // Lists built before this show the provider's names and no genres, and nothing later
       // would say so when the cache needs no fetching: that is content, told once.
       if (shows(found)) {
         untold = true;
-        revision++;
         notify(true);
       }
 
@@ -181,7 +181,7 @@ export function metadataStore(deps: MetadataDeps) {
   let contentGap = CONTENT_FIRST_MS;
   /** Content that arrived and the UI hasn't been told of yet. */
   let untold = false;
-  /** How often content arrived, told or not. */
+  /** How often entries were taken in, those renewed unchanged too. */
   let revision = 0;
   /** When TMDB asked to wait until, for every request. */
   let pausedUntil = 0;
@@ -227,11 +227,7 @@ export function metadataStore(deps: MetadataDeps) {
   function changed(change: "content" | "status" | "same", force = false): void {
     dirty = true;
 
-    if (change === "content") {
-      untold = true;
-      revision++;
-    }
-
+    if (change === "content") untold = true;
     const at = now();
     const content = untold && (force || at - lastContent > contentGap);
 
@@ -406,6 +402,7 @@ export function metadataStore(deps: MetadataDeps) {
         const shown = current(title.kind, title.tmdbId);
         const counted = answered(title.kind, title.tmdbId);
         file.entries[key] = entry;
+        revision++;
 
         // A wrong "same" would leave lists stale, so anything but equal is content, and an entry
         // that had expired is always content: lists built before and after it differ.
@@ -674,8 +671,10 @@ export function metadataStore(deps: MetadataDeps) {
     },
 
     /**
-     * Rises with every answer that changes what lists show, as it arrives: `onChange` tells of it
-     * up to CONTENT_LAST_MS later. While it stands a title gains no name, but loses one too old.
+     * Rises as entries are read from the file or an answer arrives, whether or not `onChange`
+     * tells of it. An answer that changes nothing counts too: it renews an entry, so after a clock
+     * set back a name can stand at a time it was once too old. While this stays the same, no title
+     * has a name at one time that it lacked at an earlier one.
      */
     revision: () => revision,
 

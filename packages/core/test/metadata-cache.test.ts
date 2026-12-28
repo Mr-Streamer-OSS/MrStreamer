@@ -390,7 +390,7 @@ describe("warmed metadata aliases", () => {
     expect(store.searchAliases("movie", "1")).toEqual(["Translated", "Original"]);
   });
 
-  it("counts what it learns as it arrives, before it tells, and nothing learned again", async () => {
+  it("counts each answer as it arrives, before it tells, and one that changes nothing", async () => {
     vi.useFakeTimers();
     let told = 0;
     let now = 1000 * DAY;
@@ -451,11 +451,12 @@ describe("warmed metadata aliases", () => {
     await finish(store);
     expect(told).toBe(2);
 
-    // Asked again before they grow too old, and answered the same.
+    // Asked again before they grow too old, and answered the same: renewed, but nothing to tell.
     now += 151 * DAY;
     store.want([{ kind: "movie", tmdbId: "1", addedAt: 0 }]);
     await finish(store);
-    expect(known()).toEqual([4, "Film 1", "Film 2", "Saved"]);
+    expect(known()).toEqual([5, "Film 1", "Film 2", "Saved"]);
+    expect(told).toBe(2);
   });
 
   it("removes aliases when a refreshed title becomes missing", async () => {
