@@ -146,9 +146,10 @@ function Schedule({
   const schedule = useGuideSchedule(channel.key, day, library);
   const today = localDay(clock.now).from;
 
+  // Of the guide that answered the day, else of the provider's own.
   const message = schedule.stale
     ? "Guide may be out of date"
-    : guideMessage(schedule.snapshot.get(channel.subscriptionId));
+    : guideMessage(schedule.snapshot.get(schedule.page?.guide ?? channel.subscriptionId));
 
   return (
     <FlatList
@@ -297,6 +298,11 @@ export function Programme({
   const catchUp: CatchUp =
     read.value && channel ? catchUpOf(channel, read.value, read.now) : { kind: "later" };
 
+  // Of the guide that answered the programme, else of the provider's own while none shows.
+  const status = read.value
+    ? guide.programmeStatus(channel?.key ?? key, read.value.start, detail || undefined)
+    : read.snapshot.get(channel?.subscriptionId ?? "");
+
   const kept = catchUp.kind === "past" || catchUp.kind === "on";
   const reminder = useReminder(channel?.key ?? key, read.value?.start);
   const belled = reminder?.status.kind === "upcoming";
@@ -368,7 +374,7 @@ export function Programme({
         />
       )}
       <GuideNotice
-        message={guideMessage(read.snapshot.get(channel.subscriptionId))}
+        message={guideMessage(status ?? undefined)}
         origin={origin}
         {...(onSettings ? { onSettings } : {})}
       />

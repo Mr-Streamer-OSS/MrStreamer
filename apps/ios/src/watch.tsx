@@ -1045,8 +1045,11 @@ function useOnNow(channel: Channel | undefined) {
     const controller = new AbortController();
     guide.listings([channel.key], { signal: controller.signal }).then(
       (listings) => {
-        if (!controller.signal.aborted)
-          setRead({ channel, revision, programme: listings.get(channel.key)?.now ?? null });
+        const listing = listings.get(channel.key);
+
+        // A channel that couldn't be read has no listing, and keeps what was read before.
+        if (!controller.signal.aborted && listing)
+          setRead({ channel, revision, programme: listing.now });
       },
       () => undefined,
     );

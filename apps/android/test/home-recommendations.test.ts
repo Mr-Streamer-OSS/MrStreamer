@@ -143,9 +143,15 @@ vi.mock("../src/player/instance.ts", async () => {
 
 vi.mock("../src/player/surface.ts", () => ({ PlayerSurface: () => null }));
 
-vi.mock("../src/guide/hooks.ts", () => ({ useGuideStart: () => {}, useListingRevision: () => 0 }));
+vi.mock("../src/guide/hooks.ts", () => ({
+  useAwake: () => true,
+  useGuideStart: () => {},
+  useListingRevision: () => 0,
+}));
 
-vi.mock("../src/guide/guide.ts", () => ({ guide: { listings: async () => new Map() } }));
+vi.mock("../src/guide/guide.ts", () => ({
+  guide: { awake: { get: () => true }, listings: async () => new Map() },
+}));
 
 vi.mock("../src/navigation/screen.tsx", async () => {
   const { createElement: h } = await import("react");

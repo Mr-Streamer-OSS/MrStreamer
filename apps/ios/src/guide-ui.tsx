@@ -1,4 +1,5 @@
 import type { Listing, Programme } from "@mrstreamer/contracts/guide";
+import { defined } from "@mrstreamer/core/defined";
 import { formatDate } from "@mrstreamer/core/i18n";
 import { router, useIsFocused } from "expo-router";
 import {
@@ -108,10 +109,17 @@ export function useGuideOwner(subscriptionIds: readonly string[] = []) {
   return { snapshot, focused, now: Date.now(), identity, valid, revision: revisionOf(ids) };
 }
 
-/** Keep the same authorized presentation mounted while its next read is pending or fails. */
+/** Every read answers in whole: nothing of the one before it stays. */
+const whole = <T,>(value: T) => value;
+
+/**
+ * Keep the same authorized presentation mounted while its next read is pending or fails. `keep`
+ * fills in what a read answered in part from the one shown before it.
+ */
 export function useGuideRead<T>(
   load: (signal: AbortSignal) => Promise<T>,
   subscriptionIds: readonly string[],
+  keep: (value: T, before: T) => T = whole,
 ) {
   const { snapshot, focused, now, identity, valid } = useGuideOwner(subscriptionIds);
   const request = useMemo(() => ({ load, identity }), [load, identity]);
@@ -132,7 +140,16 @@ export function useGuideRead<T>(
     void load(controller.signal).then(
       (value) => {
         if (!controller.signal.aborted && valid())
-          setResult({ request, snapshot, attempt, value, failed: false });
+          setResult((before) => ({
+            request,
+            snapshot,
+            attempt,
+            value:
+              before?.request === request && before.value !== undefined
+                ? keep(value, before.value)
+                : value,
+            failed: false,
+          }));
       },
       () => {
         if (!controller.signal.aborted && valid())
@@ -147,7 +164,7 @@ export function useGuideRead<T>(
     );
 
     return () => controller.abort();
-  }, [request, load, snapshot, attempt, focused, valid]);
+  }, [request, load, snapshot, attempt, focused, valid, keep]);
   const current = result?.request === request ? result : null;
 
   return {
@@ -160,6 +177,12 @@ export function useGuideRead<T>(
     now,
   };
 }
+
+type Listings = ReadonlyMap<string, Listing>;
+
+/** A channel that couldn't be read has no entry (guide.ts `listings`): its last one still stands. */
+const keepListings = (value: Listings, before: Listings): Listings =>
+  new Map([...before, ...value]);
 
 export function useGuideListings(keys: readonly string[], catalogue: Library | null) {
   const signature = JSON.stringify(keys.slice(0, 40));
@@ -176,7 +199,8 @@ export function useGuideListings(keys: readonly string[], catalogue: Library | n
 
   return useGuideRead(
     load,
-    requested.map((key) => key.slice(0, key.indexOf(":"))),
+    requested.flatMap((key) => catalogue?.byKey.get(key)?.subscriptionId ?? []),
+    keepListings,
   );
 }
 
@@ -194,6 +218,8 @@ const GRID_PAGES = 2;
 export interface GridDay {
   readonly programmes: readonly ScheduleItem[];
   readonly more: boolean;
+  /** The guide that answered (`DayPage.guide`), whose status its notices follow. */
+  readonly guide?: string;
   readonly failed?: true;
 }
 
@@ -210,8 +236,13 @@ const NO_ROWS: ReadonlyMap<string, GridDay> = new Map();
 
 // With the owner's tokens for the day, which going to the background or eviction withdraws, so a
 // row's cells still open.
-const versionOf = (key: string, from: number, snapshot: ReturnType<typeof guide.getSnapshot>) => {
-  const id = key.slice(0, key.indexOf(":"));
+const versionOf = (
+  key: string,
+  from: number,
+  snapshot: ReturnType<typeof guide.getSnapshot>,
+  catalogue: Library,
+) => {
+  const id = catalogue.byKey.get(key)?.subscriptionId ?? "";
 
   return JSON.stringify([
     currentSource(id)?.revision ?? null,
@@ -252,11 +283,13 @@ async function readRow(key: string, day: Day, signal: AbortSignal) {
   const programmes: ScheduleItem[] = [];
   let cursor: string | undefined;
   let refused = false;
+  let answering: string | undefined;
 
   for (let page = 0; page < GRID_PAGES && !signal.aborted; page++) {
     try {
       const got = await guide.schedule(key, day, cursor, { signal });
       programmes.push(...got.programmes);
+      answering ??= got.guide;
       // A page after a cursor has programmes, so an empty one was refused.
       refused = cursor !== undefined && got.programmes.length === 0;
       cursor = got.cursor ?? undefined;
@@ -276,7 +309,12 @@ async function readRow(key: string, day: Day, signal: AbortSignal) {
 
   return signal.aborted
     ? undefined
-    : { programmes, more: cursor !== undefined || refused, refused };
+    : {
+        programmes,
+        more: cursor !== undefined || refused,
+        refused,
+        ...defined({ guide: answering }),
+      };
 }
 
 /**
@@ -335,7 +373,11 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
   // Only what a row is read under starts reads, not every notification, which ingestion sends
   // often and would abort each read in progress.
   const minute = Math.floor(now / 60_000);
-  const versioned = JSON.stringify(requested.map((key) => versionOf(key, day.from, snapshot)));
+
+  const versioned = JSON.stringify(
+    requested.map((key) => versionOf(key, day.from, snapshot, catalogue)),
+  );
+
   useEffect(() => {
     const running = reading.current;
     const listed = JSON.parse(versioned) as string[];
@@ -389,7 +431,11 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
 
           // A read that a login or guide change or a withdrawal overtook is left out: each of
           // those notifies, so the row is read again under what changed.
-          if (!got || signal.aborted || versionOf(key, day.from, guide.getSnapshot()) !== version)
+          if (
+            !got ||
+            signal.aborted ||
+            versionOf(key, day.from, guide.getSnapshot(), catalogue) !== version
+          )
             return;
           const landed: GridRead = { ...got, version, minute: Math.floor(Date.now() / 60_000) };
           setSettled((prior) => {
@@ -426,7 +472,7 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
     const shown = new Map<string, GridDay>();
 
     for (const [key, row] of settled.rows)
-      if (row.version === versionOf(key, day.from, snapshot)) shown.set(key, row);
+      if (row.version === versionOf(key, day.from, snapshot, catalogue)) shown.set(key, row);
 
     return shown;
     // `identity` and `withdrawals` follow each provider's login and tokens, as `versionOf` reads.
@@ -437,7 +483,8 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
 
 /** Reload the represented page span atomically; never append with a prior generation's cursor. */
 export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
-  const ids = useMemo(() => [key.slice(0, key.indexOf(":"))], [key]);
+  const provider = catalogue.byKey.get(key)?.subscriptionId ?? "";
+  const ids = useMemo(() => [provider], [provider]);
   const { snapshot, focused, identity, valid, revision } = useGuideOwner(ids);
 
   const request = useMemo(
@@ -493,6 +540,7 @@ export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
           const programmes = append && before ? [...before.page.programmes] : [];
           let pages = append && before ? before.pages : 0;
           const count = append ? 1 : (before?.pages ?? 1);
+          let answering = append ? before?.page.guide : undefined;
 
           for (let index = 0; index < count; index++) {
             const page = await guide.schedule(request.key, request.day, cursor, {
@@ -501,6 +549,7 @@ export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
 
             if (!wanted()) return;
             programmes.push(...page.programmes);
+            answering ??= page.guide;
             pages++;
             cursor = page.cursor ?? undefined;
 
@@ -513,7 +562,11 @@ export function useGuideSchedule(key: string, day: Day, catalogue: Library) {
           } else
             commit({
               request,
-              page: { programmes, cursor: cursor ?? null },
+              page: {
+                programmes,
+                cursor: cursor ?? null,
+                ...defined({ guide: answering }),
+              },
               pages,
               revision: version,
               failed: false,

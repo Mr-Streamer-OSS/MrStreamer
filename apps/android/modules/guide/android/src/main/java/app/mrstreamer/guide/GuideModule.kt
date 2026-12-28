@@ -32,7 +32,8 @@ class GuideModule : Module() {
     OnActivityEntersForeground { sendEvent("foreground") }
     OnActivityEntersBackground { workers.execute { available?.background() }; sendEvent("background") }
     Function("begin") { lease: String, job: String -> runCatching { owner.begin(lease, job) }.getOrDefault(false) }
-    Function("revoke") { id: String -> available?.revoke(id) }
+    // Marked on disk before it returns: `forget` waits for a worker, and the process may end first.
+    Function("revoke") { id: String -> available?.withdraw(id) }
     AsyncFunction("restore") { ids: List<String>, kept: List<String> -> owner.restore(ids, kept) }
     AsyncFunction("attach") { id: String, revision: Int -> owner.attach(id, revision) }
     AsyncFunction("forget") { id: String, promise: Promise ->

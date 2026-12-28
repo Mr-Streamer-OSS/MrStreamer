@@ -9,7 +9,7 @@ import { BESIDE } from "../ui/theme.ts";
 import { useLocale } from "../platform/locale.ts";
 import { Beside, CatalogueNotice, useCatalogueState, t } from "./grid.tsx";
 import { type FoundProgramme, type ProgrammeSearch, localDay } from "./guide.ts";
-import { useGuideStart, useListingRevision } from "./hooks.ts";
+import { useAwake, useGuideStart, useListingRevision } from "./hooks.ts";
 import { dayLabel, initials, programmeRange } from "./present.ts";
 import { guidesHref, param, programmeHref, type ChannelIdentity } from "./routes.ts";
 import { guide, useGuideStatus } from "./runtime.ts";
@@ -29,6 +29,7 @@ export function GuideSearchScreen() {
   useLocale();
   useGuideStatus();
   const revision = useListingRevision();
+  const awake = useAwake();
   const focused = useIsFocused();
   const params = useLocalSearchParams<{ query?: string }>();
   const [query, setQuery] = useState(() => param(params.query));
@@ -58,6 +59,12 @@ export function GuideSearchScreen() {
       return;
     }
 
+    if (!awake) {
+      setBusy(false);
+
+      return;
+    }
+
     const controller = new AbortController();
     setBusy(true);
     void guide
@@ -67,14 +74,14 @@ export function GuideSearchScreen() {
         { signal: controller.signal },
       )
       .then((value) => {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted && guide.awake.get())
           setRead((before) => ({
             query,
             value: retain(value, before?.query === query ? before.value : null),
           }));
       })
       .catch(() => {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted && guide.awake.get())
           setRead((before) => ({
             query,
             value: retain(
@@ -88,7 +95,7 @@ export function GuideSearchScreen() {
       });
 
     return () => controller.abort();
-  }, [query, revision, attempt, catalogue.loading, catalogue.failed]);
+  }, [query, revision, awake, attempt, catalogue.loading, catalogue.failed]);
   const value = read?.query === query ? read.value : null;
   const now = Date.now();
 

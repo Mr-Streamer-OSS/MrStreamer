@@ -30,6 +30,7 @@ const keychain = new Map<string, string>();
 let onNow: Programme | null = null;
 let listingGate: Promise<void> | null = null;
 let listingReads = 0;
+let listingFails = false;
 
 vi.mock("../src/guide.ts", async (original) => {
   const actual = await original<typeof import("../src/guide.ts")>();
@@ -38,6 +39,9 @@ vi.mock("../src/guide.ts", async (original) => {
     listingReads++;
 
     if (listingGate) await listingGate;
+
+    // A channel whose guide couldn't be read has no entry.
+    if (listingFails) return new Map();
 
     return new Map(keys.map((key) => [key, { now: onNow, next: null }]));
   };
@@ -691,6 +695,38 @@ describe("a programme from catch-up", () => {
         await tick();
       });
       request.mockRestore();
+    }
+  });
+
+  it("keeps the start-over action when its guide can't be read again, until the programme ends", async () => {
+    await connect([3, 3, 3]);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const stop = Date.now() + 60_000;
+    onNow = { ...aired(HOUR / 4), description: null, stop };
+    const { guide } = await import("../src/guide.ts");
+
+    try {
+      await React.act(async () => {
+        account.playChannel(channel, "News", { watch: true });
+        await tick();
+      });
+      await until(() => fromStart() !== null);
+      const before = listingReads;
+      listingFails = true;
+      await React.act(async () => {
+        guide.foreground();
+        await tick();
+      });
+      expect(listingReads).toBeGreaterThan(before);
+      expect(fromStart()).not.toBeNull();
+      await React.act(async () => {
+        await vi.advanceTimersByTimeAsync(60_001);
+        await tick();
+      });
+      expect(fromStart()).toBeNull();
+    } finally {
+      listingFails = false;
+      vi.useRealTimers();
     }
   });
 

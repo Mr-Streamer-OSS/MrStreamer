@@ -365,3 +365,63 @@ it("ignores an older response after a newer query", async () => {
     ui.params.query = "news";
   }
 });
+
+it("searches only in the foreground, and again on return", async () => {
+  ui.search.mockClear().mockResolvedValue({ unsearched: false, found: [] });
+  ui.setAwake(false);
+  const screen = await mount(h(GuideSearchScreen));
+
+  try {
+    expect(ui.search).not.toHaveBeenCalled();
+    expect(screen.container.textContent).not.toContain("Nothing named");
+    await act(async () => ui.setAwake(true));
+    expect(ui.search).toHaveBeenCalledTimes(1);
+    expect(screen.container.textContent).toContain('Nothing named "news"');
+  } finally {
+    ui.setAwake(true);
+    await screen.close();
+  }
+});
+
+it("stops saying Searching. in the background, and says so again on return", async () => {
+  ui.search.mockReset().mockReturnValue(new Promise(() => {}));
+  const screen = await mount(h(GuideSearchScreen));
+
+  try {
+    expect(screen.container.textContent).toContain("Searching.");
+    await act(async () => ui.setAwake(false));
+    expect(screen.container.textContent).not.toContain("Searching.");
+    await act(async () => ui.setAwake(true));
+    expect(screen.container.textContent).toContain("Searching.");
+  } finally {
+    ui.setAwake(true);
+    await screen.close();
+  }
+});
+
+it.each(["answers", "fails"] as const)(
+  "shows nothing of a search that %s in the background before a render follows it",
+  async (settle) => {
+    const held = Promise.withResolvers<ProgrammeSearch>();
+    ui.search.mockReset().mockReturnValue(held.promise);
+    const screen = await mount(h(GuideSearchScreen));
+
+    try {
+      await act(async () => {
+        // What a read finds before React hears of it.
+        ui.awake = false;
+
+        if (settle === "answers") held.resolve({ found: [], unsearched: false });
+        else held.reject(new Error("disk"));
+
+        for (let n = 0; n < 10; n++) await Promise.resolve();
+      });
+      await act(async () => ui.setAwake(false));
+      expect(screen.container.textContent).not.toContain("Nothing named");
+      expect(screen.container.textContent).not.toContain("Some programmes not searched.");
+    } finally {
+      ui.setAwake(true);
+      await screen.close();
+    }
+  },
+);

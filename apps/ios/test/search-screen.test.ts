@@ -226,6 +226,7 @@ vi.mock("../src/guide.ts", () => {
         unsearched: scenario.unsearched,
       }),
       programme: async (detail: string) => scenario.details.get(detail) ?? null,
+      programmeStatus: () => null,
     },
   };
 });

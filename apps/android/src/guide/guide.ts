@@ -58,6 +58,7 @@ export interface ScheduleItem extends Omit<Programme, "description"> {
 export interface DayPage {
   readonly programmes: readonly ScheduleItem[];
   readonly cursor: string | null;
+  /** The subscription or external guide that answered. */
   readonly guide?: string;
 }
 
@@ -80,6 +81,8 @@ interface Entry {
   readonly source: GuideOrigin | undefined;
   part?: Part;
   generation: Generation | null;
+  /** When the provider last answered that it has no guide, fresh for FRESH. */
+  noneAt: number;
   failedAt: number;
   refresh?: Promise<void>;
   refreshAbort?: AbortController;
@@ -124,6 +127,7 @@ export function localDay(at: number, offset = 0): Day {
 export const origins = new Map<string, GuideOrigin>();
 
 const FRESH = 6 * 3600_000;
+const BACKOFF = 15 * 60_000;
 
 /**
  * Channel days whose withdrawals `withdrawn` tells apart: a week of the Guide grid's 24 rows
@@ -156,6 +160,10 @@ export function createGuide(
   const state = store<ReadonlyMap<string, GuideStatus>>(new Map());
   const tokens = new Map<string, Minted>();
   const versions = new Map<string, number>();
+  const attachFailedAt = new Map<string, number>();
+  const attaching = new Map<string, GuideOrigin>();
+  /** Keys whose native store was revoked and isn't erased yet: `attach` erases it first. */
+  const pendingForget = new Set<string>();
   let sequence = 0;
   let era = 0;
   let foreground = true;
@@ -189,15 +197,23 @@ export function createGuide(
     now() - g.fetchedAt <= MAX_AGE &&
     g.fetchedAt - now() <= 600_000;
 
+  const freshNone = (at: number) => at !== -Infinity && now() - at < FRESH && at - now() <= 600_000;
+
   const status = (key: string) => state.get().get(key) ?? EMPTY;
 
   const update = (key: string, change: Partial<GuideStatus> = {}) => {
-    const g = entries.get(key)?.generation ?? null;
+    const entry = entries.get(key);
+    const g = entry?.generation ?? null;
+
+    const fresh =
+      (usable(g) && g !== null && now() - g.fetchedAt < FRESH) ||
+      (entry !== undefined && freshNone(entry.noneAt));
+
     state.set(
       new Map(state.get()).set(key, {
         ...status(key),
         fetchedAt: g?.fetchedAt ?? null,
-        stale: !usable(g) || (g !== null && now() - g.fetchedAt >= FRESH),
+        stale: !fresh,
         ...change,
       }),
     );
@@ -233,6 +249,8 @@ export function createGuide(
   let floor = 0;
   /** Changes once after a run of withdrawals, which evictions make without another notification. */
   const withdrawing = store(0);
+  /** Whether the app is in the foreground, as foreground() and background() last said. */
+  const awake = store(true);
   let announced = false;
   const read = (key: string, on: number) => JSON.stringify([key, on]);
 
@@ -360,11 +378,7 @@ export function createGuide(
 
     if (entry.refresh) return entry.refresh;
 
-    if (
-      !explicit &&
-      now() - entry.failedAt < (status(key).availability === "none" ? FRESH : 15 * 60_000)
-    )
-      return;
+    if (!explicit && now() - entry.failedAt < BACKOFF) return;
     const source = entry.source;
     const lease = entry.activation.lease;
     const job = id();
@@ -398,53 +412,50 @@ export function createGuide(
 
         if (request.kind === "none") {
           // Only an authoritative provider answer clears availability.
-          native.revoke(key);
+          if (entry.generation !== null || entry.noneAt === -Infinity) {
+            pendingForget.add(key);
+            native.revoke(key);
+            const forgotten = await native.forget(key).catch(() => false);
 
-          let forgotten = false;
+            if (forgotten) pendingForget.delete(key);
 
-          try {
-            forgotten = await native.forget(key);
-          } catch {
-            forgotten = false;
-          }
+            if (!stands(key, entry)) return;
 
-          if (!stands(key, entry)) return;
+            try {
+              // A withdrawn guide still on disk never opens again: attach() erases it first.
+              if (!forgotten) throw new GuideFault("disk");
+              entry.activation = await native.attach(key, source.revision);
+            } catch {
+              if (stands(key, entry)) {
+                cancelEntry(entry);
+                entries.delete(key);
+                attachFailedAt.set(key, now());
+                // Once erased, the provider's answer stands: it has no guide, though its store
+                // couldn't be opened again (`error`).
+                update(key, {
+                  availability: forgotten ? "none" : "unknown",
+                  activity: "idle",
+                  error: "unavailable",
+                });
+              }
 
-          try {
-            entry.activation = await native.attach(key, source.revision);
-          } catch {
-            if (stands(key, entry)) {
-              cancelEntry(entry);
-              entries.delete(key);
-              update(
-                key,
-                forgotten
-                  ? { availability: "none", activity: "idle", error: "unavailable" }
-                  : { availability: "unknown", activity: "idle", error: "disk" },
-              );
+              return;
             }
 
-            return;
-          }
-
-          if (!stands(key, entry)) return;
-
-          if (!forgotten) {
-            entry.generation = entry.activation.generation;
+            if (!stands(key, entry)) return;
+            entry.generation = null;
             invalidate(entry);
-
-            if (!usable(entry.generation) && status(key).availability === "available")
-              update(key, { availability: "unknown" });
-            throw new GuideFault("disk");
           }
 
-          entry.generation = null;
-          invalidate(entry);
-          entry.failedAt = now();
-          update(key, { availability: "none" });
+          entry.noneAt = now();
+          entry.failedAt = -Infinity;
+          update(key, { availability: "none", error: null });
 
           return;
         }
+
+        // The provider now names a guide address, so a failed download must stay stale for backoff.
+        entry.noneAt = -Infinity;
 
         const result = await ingest(
           native,
@@ -508,10 +519,18 @@ export function createGuide(
 
   /** The channel an owned key names, by its canonical key, with its subscription's Part. */
   const channelOf = (key: string) => {
-    const part = [...parts.values()].find((part) => key.startsWith(`${part.subscriptionId}:`));
-    const channel = part?.byId.get(key.slice(part.subscriptionId.length + 1));
+    // One subscription's id can begin another's: the longest that lists the channel owns it.
+    const named = [...parts.values()]
+      .filter((part) => key.startsWith(`${part.subscriptionId}:`))
+      .sort((a, b) => b.subscriptionId.length - a.subscriptionId.length);
 
-    return part && channel ? { part, channel } : null;
+    for (const part of named) {
+      const channel = part.byId.get(key.slice(part.subscriptionId.length + 1));
+
+      if (channel) return { part, channel };
+    }
+
+    return null;
   };
 
   /** The guide ids to read a channel by, a pass over every guide each: its mapped id, then its own. */
@@ -547,23 +566,50 @@ export function createGuide(
     );
   };
 
-  /** The first candidate whose guide has the channel, with its answer. */
+  type Asked<T> =
+    | { readonly kind: "ok"; readonly value: T }
+    | { readonly kind: "stale" }
+    | { readonly kind: "failed"; readonly error: GuideProblem };
+
+  type First =
+    | { readonly kind: "ok"; readonly captured: Token; readonly answer: Query }
+    | { readonly kind: "none" }
+    | { readonly kind: "stale" }
+    | { readonly kind: "failed"; readonly error: GuideProblem };
+
+  /**
+   * The first candidate whose guide has the channel, with its answer; keeps trying remaining
+   * guides if one fails or goes stale, returning the first failure only when none answers.
+   */
   async function first(
     key: string,
     mode: "listing" | "day",
     day: Day,
     signal?: AbortSignal,
     trying?: string,
-  ) {
+  ): Promise<First> {
+    let failed: Extract<Asked<Query>, { readonly kind: "failed" }> | null = null;
+    let stale = false;
+
     for (const captured of candidates(key, trying)) {
-      const answer = await query(captured, mode, day, signal);
+      const outcome = await query(captured, mode, day, signal);
 
-      if (signal?.aborted) return null;
+      if (signal?.aborted) return { kind: "stale" };
 
-      if (answer?.guideId) return { captured, answer };
+      if (outcome.kind === "failed") {
+        failed ??= outcome;
+        continue;
+      }
+
+      if (outcome.kind === "stale") {
+        stale = true;
+        continue;
+      }
+
+      if (outcome.value.guideId) return { kind: "ok", captured, answer: outcome.value };
     }
 
-    return null;
+    return failed ?? (stale ? { kind: "stale" } : { kind: "none" });
   }
 
   function query(
@@ -571,7 +617,7 @@ export function createGuide(
     mode: "listing" | "day" | "detail",
     day: Day,
     signal?: AbortSignal,
-  ): Promise<Query | null> {
+  ): Promise<Asked<Query>> {
     return ask(value, signal, (native, lease, job) =>
       native.query(
         lease,
@@ -584,75 +630,139 @@ export function createGuide(
         day.until,
         value.start,
       ),
-    ).then((answer) => {
-      if (answer === null && !signal?.aborted && validToken(value))
-        throw new GuideFault("unavailable");
-
-      return answer;
-    });
+    );
   }
 
   /**
-   * Runs `read` as a job of `value`'s guide within its 2 second budget: its answer, or null where
-   * `value` no longer stands, `signal` aborted, the budget ran out or the native reader refused.
+   * Runs `read` as a job of `value`'s guide within its 2 second budget: its answer, `stale` where
+   * `value` no longer stands, `signal` aborted or the app backgrounded, or `failed` where a
+   * standing guide could not be read in the foreground (disk error, timeout, refusal, rejection).
    */
   async function ask<T>(
     value: Token,
     signal: AbortSignal | undefined,
     read: (native: GuideNative, lease: string, job: string) => Promise<Result<T>>,
-  ): Promise<T | null> {
-    if (signal?.aborted || !validToken(value)) return null;
-    const native = port();
+  ): Promise<Asked<T>> {
+    if (signal?.aborted || !foreground || !validToken(value)) return { kind: "stale" };
+    const startedCycle = foregroundCycle;
+    let native: GuideNative;
+
+    try {
+      native = port();
+    } catch (cause) {
+      return {
+        kind: "failed",
+        error: cause instanceof GuideFault ? cause.problem : "unavailable",
+      };
+    }
+
     const job = id();
     value.entry.jobs.add(job);
 
     if (!native.begin(value.entry.activation.lease, job)) {
       value.entry.jobs.delete(job);
 
-      return null;
+      if (
+        signal?.aborted ||
+        !foreground ||
+        foregroundCycle !== startedCycle ||
+        !validToken(value) ||
+        value.entry.activating
+      )
+        return { kind: "stale" };
+
+      return { kind: "failed", error: "busy" };
     }
 
-    const cancel = () => {
-      void native.cancel(job);
-    };
+    const stop = () => void cancel(job);
 
-    signal?.addEventListener("abort", cancel, { once: true });
+    signal?.addEventListener("abort", stop, { once: true });
     let expired = false;
 
     const timeout = setTimeout(() => {
       expired = true;
-      cancel();
+      stop();
     }, 2000);
 
-    let result: Result<T>;
+    let result: Result<T> | undefined;
+    let thrown = false;
+    let caught: unknown;
 
     try {
       result = await read(native, value.entry.activation.lease, job);
+    } catch (cause) {
+      thrown = true;
+      caught = cause;
     } finally {
-      try {
-        await native.cancel(job);
-      } finally {
-        clearTimeout(timeout);
-        signal?.removeEventListener("abort", cancel);
-        value.entry.jobs.delete(job);
-      }
+      await cancel(job);
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", stop);
+      value.entry.jobs.delete(job);
     }
 
     // Cleanup is an asynchronous boundary too. Validate at the final public return.
-    return !expired && !signal?.aborted && validToken(value) && result.kind === "ok"
-      ? result.value
-      : null;
+    if (signal?.aborted || !foreground || foregroundCycle !== startedCycle || !validToken(value))
+      return { kind: "stale" };
+
+    if (expired) return { kind: "failed", error: "time" };
+
+    if (thrown)
+      return {
+        kind: "failed",
+        error: caught instanceof GuideFault ? caught.problem : "reply",
+      };
+
+    if (result?.kind === "ok") return { kind: "ok", value: result.value };
+
+    if (result?.kind === "failed") return { kind: "failed", error: result.error };
+
+    if (result?.kind === "changed" && value.entry.activating) return { kind: "stale" };
+
+    return { kind: "failed", error: result?.kind === "cancelled" ? "busy" : "unavailable" };
   }
 
-  const tick = () => {
-    for (const key of new Set([...parts.keys(), ...state.get().keys()]))
-      if (!entries.has(key) && originOf(key)) void service.attach(key);
-
+  /**
+   * The owner's minute: a guide that couldn't be opened is tried again after BACKOFF, or at once
+   * when `returning` to the app.
+   */
+  const tick = (returning = false) => {
     for (const key of entries.keys()) {
       update(key);
 
       if (status(key).stale) void refresh(key, false);
     }
+
+    if (!foreground) return;
+
+    for (const [key, current] of state.get()) {
+      if (entries.has(key) || current.error !== "unavailable") continue;
+      const source = originOf(key);
+
+      if (!source || attaching.get(key) === source) continue;
+
+      if (!returning && now() - (attachFailedAt.get(key) ?? -Infinity) < BACKOFF) continue;
+      void service.attach(key);
+    }
+  };
+
+  /** The owner's minute runs in the foreground while anything follows it, Home's listings too. */
+  const followed = (subscribe: (listener: () => void) => () => void) => (listener: () => void) => {
+    const stop = subscribe(listener);
+    let following = true;
+    listeners++;
+
+    if (listeners === 1 && foreground) clock = setInterval(() => tick(), 60_000);
+
+    return () => {
+      if (!following) return;
+      following = false;
+      stop();
+
+      if (--listeners === 0) {
+        clearInterval(clock);
+        clock = undefined;
+      }
+    };
   };
 
   const service = {
@@ -660,7 +770,7 @@ export function createGuide(
     /** Immutable owner snapshot for React; notifications also carry the foreground minute tick. */
     getSnapshot: state.get,
     /** Changes when guide contents, channel ids or mappings invalidate listing answers, not status. */
-    listingRevision: { get: revision.get, subscribe: revision.subscribe },
+    listingRevision: { get: revision.get, subscribe: followed(revision.subscribe) },
     /**
      * Changes as the detail tokens schedule() handed out for a channel's own key (`Channel.key`)
      * on the day from `on` are withdrawn, as by background() or eviction, and may change as other
@@ -669,21 +779,9 @@ export function createGuide(
     withdrawn: (key: string, on: number) => withdrawals.get(read(key, on)) ?? floor,
     /** Notifies, once a run of them is over, that `withdrawn` changed. */
     withdrawals: { get: withdrawing.get, subscribe: withdrawing.subscribe },
-    subscribe(listener: () => void) {
-      const stop = state.subscribe(listener);
-      listeners++;
-
-      if (listeners === 1 && foreground) clock = setInterval(tick, 60_000);
-
-      return () => {
-        stop();
-
-        if (--listeners === 0) {
-          clearInterval(clock);
-          clock = undefined;
-        }
-      };
-    },
+    /** Whether the app is in the foreground: a read the background overtakes answers nothing. */
+    awake: { get: awake.get, subscribe: followed(awake.subscribe) },
+    subscribe: followed(state.subscribe),
     /**
      * At launch: restores the saved guides of `ids` and erases the rest, keeping unread those
      * whose id starts with one of `kept` (guide-native.ts `restore`).
@@ -693,6 +791,9 @@ export function createGuide(
 
       for (const entry of entries.values()) cancelEntry(entry);
       entries.clear();
+      attachFailedAt.clear();
+      attaching.clear();
+      pendingForget.clear();
       withdrawAll();
 
       try {
@@ -708,6 +809,7 @@ export function createGuide(
             activation: value.activation,
             source: undefined,
             generation: value.activation.generation,
+            noneAt: -Infinity,
             failedAt: -Infinity,
             jobs: new Set(),
           };
@@ -743,6 +845,7 @@ export function createGuide(
           activating: true,
           source,
           generation: before.generation,
+          noneAt: -Infinity,
           failedAt: -Infinity,
           jobs: new Set(),
           ...defined({ part: before.part }),
@@ -752,10 +855,20 @@ export function createGuide(
 
       const version = (versions.get(key) ?? 0) + 1;
       versions.set(key, version);
+      attaching.set(key, source);
 
       try {
         connect();
-        const activation = await port().attach(key, source.revision);
+        const native = port();
+
+        if (pendingForget.has(key)) {
+          if (!(await native.forget(key))) throw new GuideFault("disk");
+          pendingForget.delete(key);
+
+          if (originOf(key) !== source || versions.get(key) !== version || cycle !== era) return;
+        }
+
+        const activation = await native.attach(key, source.revision);
 
         if (originOf(key) !== source || versions.get(key) !== version || cycle !== era) return;
 
@@ -763,6 +876,7 @@ export function createGuide(
           activation,
           source,
           generation: activation.generation,
+          noneAt: -Infinity,
           failedAt: -Infinity,
           jobs: new Set(),
         };
@@ -775,6 +889,7 @@ export function createGuide(
 
         if (part) entry.part = part;
         entries.set(key, entry);
+        attachFailedAt.delete(key);
         update(key, {
           availability: usable(entry.generation) ? "available" : "unknown",
           activity: "idle",
@@ -788,8 +903,13 @@ export function createGuide(
           entries.delete(key);
         }
 
-        if (originOf(key) === source && versions.get(key) === version && cycle === era)
-          update(key, { error: "unavailable" });
+        if (originOf(key) === source && versions.get(key) === version && cycle === era) {
+          attachFailedAt.set(key, now());
+          update(key, { availability: "unknown", activity: "idle", error: "unavailable" });
+        }
+      } finally {
+        if (attaching.get(key) === source && versions.get(key) === version && cycle === era)
+          attaching.delete(key);
       }
     },
     setPart(part: Part) {
@@ -843,27 +963,21 @@ export function createGuide(
     },
     /**
      * What channel `key` shows now and next when mapped to `guideId`, and from which guide: its
-     * subscription's or an external guide's id. Null where no guide has current programmes for it;
-     * failed when a standing guide could not be read.
+     * subscription's or an external guide's id. Null where no guide has current programmes for it.
      */
     async preview(
       key: string,
       guideId: string,
       options?: { readonly signal?: AbortSignal },
-    ): Promise<{ readonly guide: string; readonly listing: Listing } | "failed" | null> {
-      const read = await first(
-        key,
-        "listing",
-        { from: 0, until: 0 },
-        options?.signal,
-        guideId,
-      ).catch(() => "failed" as const);
+    ): Promise<{ readonly guide: string; readonly listing: Listing } | null> {
+      const outcome = await first(key, "listing", { from: 0, until: 0 }, options?.signal, guideId);
 
-      if (read === "failed") return "failed";
+      if (outcome.kind === "failed") throw new GuideFault(outcome.error);
 
-      if (!read || options?.signal?.aborted || !validToken(read.captured)) return null;
+      if (outcome.kind !== "ok" || options?.signal?.aborted || !validToken(outcome.captured))
+        return null;
 
-      return { guide: read.captured.owner, listing: listingOf(read.answer.rows, now()) };
+      return { guide: outcome.captured.owner, listing: listingOf(outcome.answer.rows, now()) };
     },
     /**
      * Up to 20 programmes on now or later whose title has every word of `text`, from every guide:
@@ -893,6 +1007,7 @@ export function createGuide(
       // What every answer stands on, which a change during the search leaves it none of.
       const footing = () => [
         layout,
+        foregroundCycle,
         ...[...entries].flatMap(([key, entry]) => [key, entry, entry.generation, originOf(key)]),
         ...parts.values(),
       ];
@@ -906,11 +1021,11 @@ export function createGuide(
         value: Token,
         read: (native: GuideNative, lease: string, job: string) => Promise<Result<T>>,
       ) => {
-        const answer = await ask(value, signal, read);
+        const outcome = await ask(value, signal, read);
 
-        if (!answer && !signal?.aborted && foreground && validToken(value)) unsearched = true;
+        if (outcome.kind === "failed") unsearched = true;
 
-        return answer;
+        return outcome.kind === "ok" ? outcome.value : null;
       };
 
       // The guide ids each guide has programmes for now, which tell which guide answers a channel,
@@ -979,6 +1094,7 @@ export function createGuide(
 
       if (
         signal?.aborted ||
+        !foreground ||
         after.length !== before.length ||
         after.some((v, n) => v !== before[n])
       )
@@ -1008,9 +1124,13 @@ export function createGuide(
     },
     async forget(key: string): Promise<boolean> {
       withdrawChannels(key);
-      versions.set(key, (versions.get(key) ?? 0) + 1);
+      const version = (versions.get(key) ?? 0) + 1;
+      versions.set(key, version);
       const entry = entries.get(key);
       entries.delete(key);
+      attachFailedAt.delete(key);
+      attaching.delete(key);
+      pendingForget.add(key);
       parts.delete(key);
       state.set(new Map([...state.get()].filter(([id]) => id !== key)));
 
@@ -1019,52 +1139,58 @@ export function createGuide(
 
         if (entry) cancelEntry(entry);
 
-        return await port().forget(key);
+        const forgotten = await port().forget(key);
+
+        // A later removal or attach still waits for its own erasure.
+        if (forgotten && versions.get(key) === version) pendingForget.delete(key);
+
+        return forgotten;
       } catch {
         return false;
       }
     },
     refresh,
     foreground() {
-      foregroundCycle++;
+      // Told twice of one return (its activity and AppState), a read begun between them still stands.
+      if (!foreground) foregroundCycle++;
       foreground = true;
+      awake.set(true);
 
-      if (listeners && !clock) clock = setInterval(tick, 60_000);
-      tick();
+      if (listeners && !clock) clock = setInterval(() => tick(), 60_000);
+      tick(true);
     },
     background() {
       foreground = false;
+      awake.set(false);
       clearInterval(clock);
       clock = undefined;
 
       for (const entry of entries.values()) cancelEntry(entry);
     },
-    /** Failed channel reads have no map entry; successful empty reads have an empty listing. */
+    /** Failed channel reads have no map entry; other channels still answer. */
     async listings(
       keys: readonly string[],
       options?: { readonly signal?: AbortSignal },
     ): Promise<ReadonlyMap<string, Listing>> {
       if (keys.length > 40) throw new GuideFault("reply");
-      const answers = new Map<string, Awaited<ReturnType<typeof first>>>();
+      const answers = new Map<string, First>();
 
       // Retain each requested alias independently. Later batches must not hide earlier captures.
       for (let offset = 0; offset < keys.length; offset += 2)
         await Promise.all(
           keys.slice(offset, offset + 2).map(async (key) => {
-            try {
-              answers.set(key, await first(key, "listing", { from: 0, until: 0 }, options?.signal));
-            } catch {
-              // An absent map entry marks an unavailable channel; other channels still answer.
-            }
+            answers.set(key, await first(key, "listing", { from: 0, until: 0 }, options?.signal));
           }),
         );
       const result = new Map<string, Listing>();
       const at = now();
 
-      for (const [key, value] of answers) {
+      for (const [key, outcome] of answers) {
+        if (outcome.kind === "failed" && !options?.signal?.aborted) continue;
+
         const rows =
-          !options?.signal?.aborted && value && validToken(value.captured)
-            ? value.answer.rows
+          !options?.signal?.aborted && outcome.kind === "ok" && validToken(outcome.captured)
+            ? outcome.answer.rows
             : undefined;
 
         result.set(key, listingOf(rows ?? [], at));
@@ -1082,7 +1208,7 @@ export function createGuide(
       const whole = localDay(day.from);
 
       if (whole.from !== day.from || whole.until !== day.until) throw new GuideFault("time");
-      let read: Awaited<ReturnType<typeof first>> = null;
+      let read: { readonly captured: Token; readonly answer: Query } | null = null;
 
       if (cursor) {
         const captured = tokens.get(cursor);
@@ -1094,11 +1220,20 @@ export function createGuide(
           captured.day.until === day.until &&
           channelOf(key)?.channel.key === captured.key
         ) {
-          const answer = await query(captured, "day", day, options?.signal);
+          const outcome = await query(captured, "day", day, options?.signal);
 
-          if (answer) read = { captured, answer };
+          if (outcome.kind === "failed") throw new GuideFault(outcome.error);
+
+          if (outcome.kind === "ok") read = { captured, answer: outcome.value };
         }
-      } else read = await first(key, "day", day, options?.signal);
+      } else {
+        const outcome = await first(key, "day", day, options?.signal);
+
+        if (outcome.kind === "failed") throw new GuideFault(outcome.error);
+
+        if (outcome.kind === "ok") read = { captured: outcome.captured, answer: outcome.answer };
+      }
+
       const guideId = read?.answer.guideId;
 
       if (!read || !guideId || options?.signal?.aborted || !validToken(read.captured))
@@ -1128,10 +1263,11 @@ export function createGuide(
     programmeStatus(key: string, start: number, detail?: string): GuideStatus | null {
       const byDetail = detail ? tokens.get(detail) : undefined;
 
+      // The latest read's: a guide that answered before may still stand once another does again.
       const captured =
         byDetail && validToken(byDetail)
           ? byDetail
-          : [...tokens.values()].find(
+          : [...tokens.values()].findLast(
               (value) => value.key === key && value.start === start && validToken(value),
             );
 
@@ -1144,12 +1280,17 @@ export function createGuide(
       const captured = tokens.get(detail);
 
       if (!captured || !validToken(captured)) return null;
-      // Newest again, so a programme read as it shows outlasts the day pages minted after it.
-      tokens.delete(detail);
-      tokens.set(detail, captured);
-      const answer = await query(captured, "detail", { from: 0, until: 0 }, options?.signal);
+      const outcome = await query(captured, "detail", { from: 0, until: 0 }, options?.signal);
 
-      return !options?.signal?.aborted && validToken(captured) ? (answer?.rows[0] ?? null) : null;
+      if (outcome.kind === "failed") throw new GuideFault(outcome.error);
+
+      if (options?.signal?.aborted || outcome.kind !== "ok" || !validToken(captured)) return null;
+
+      // Newest again once read, so a programme read as it shows outlasts the day pages minted after
+      // it. One evicted meanwhile stays withdrawn.
+      if (tokens.delete(detail)) tokens.set(detail, captured);
+
+      return outcome.value.rows[0] ?? null;
     },
     /**
      * The programme channel `key` (`Channel.key`) has starting exactly at `start`, from the
@@ -1205,23 +1346,16 @@ export function createGuide(
             layout,
           };
 
-          const answer = await query(
-            captured,
-            "detail",
-            { from: 0, until: 0 },
-            options?.signal,
-          ).catch((cause) => {
-            if (options?.signal?.aborted) return null;
-            throw cause instanceof GuideFault ? cause : new GuideFault("reply");
-          });
+          const outcome = await query(captured, "detail", { from: 0, until: 0 }, options?.signal);
 
-          // `ask` answers null for a read aborted, or withdrawn meanwhile.
-          if (options?.signal?.aborted || !answer) return undefined;
+          if (options?.signal?.aborted || outcome.kind === "stale") return undefined;
 
-          if (answer.guideId) {
-            token({ ...captured, on: localDay(start).from });
+          if (outcome.kind === "failed") throw new GuideFault(outcome.error);
 
-            return answer.rows[0] ?? null;
+          if (outcome.value.guideId) {
+            token({ ...captured, ids: [outcome.value.guideId], on: localDay(start).from });
+
+            return outcome.value.rows[0] ?? null;
           }
         }
 

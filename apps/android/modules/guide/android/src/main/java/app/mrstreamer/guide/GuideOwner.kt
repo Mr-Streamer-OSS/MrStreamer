@@ -9,6 +9,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 
 /** A short state lock fences every publication against cancellation and revocation. Network,
  * parsing and queries run on separate workers; published databases are immutable. */
@@ -22,11 +23,16 @@ class GuideOwner(root: File) {
   private val activeReads = mutableMapOf<File, Int>()
   private val retired = mutableSetOf<File>()
   private val candidates = mutableMapOf<String, Candidate>()
+  /** Withdrawn ids whose erasure hasn't begun: none opens. From then on, and after a restart, the marker beside its folder refuses it. */
+  private val blocked = mutableSetOf<String>()
+  /** Ids whose erasure waits behind `ingest`, once for each `forget`. */
+  private val erasing = mutableListOf<String>()
   private val ingest = Executors.newSingleThreadExecutor()
   private val readers = Executors.newFixedThreadPool(2)
+  private fun name(id: String) = MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
+  private fun marker(name: String) = File(disk.root, "$name.revoked")
   private fun folder(id: String): File {
-    val name = MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
-    return File(disk.root, name).apply {
+    return File(disk.root, name(id)).apply {
       if (!exists() && !mkdirs()) throw GuideFailure("disk")
       val metadata = File(this, "owner")
       if (!metadata.exists()) {
@@ -47,7 +53,8 @@ class GuideOwner(root: File) {
     return mapOf("id" to generation, "fetchedAt" to value.getLong("fetchedAt"), "until" to value.getLong("until"))
   }
   init {
-    disk.root.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+    // A withdrawn guide's folder goes whole, in restore or attach.
+    disk.root.listFiles()?.filter { it.isDirectory && !marker(it.name).exists() }?.forEach { dir ->
       val current = AtomicFile(File(dir, "current.json"))
       val retained = try { JSONObject(String(current.readFully(), Charsets.UTF_8)).getString("id") }
         catch (_: java.io.FileNotFoundException) { null }
@@ -59,27 +66,51 @@ class GuideOwner(root: File) {
   }
   fun attach(id: String, revision: Int): Map<String, Any?> = synchronized(lock) {
     if (id.isEmpty() || id.length > 512) throw GuideFailure("reply")
+    // Its forget is still to come, or waits behind an ingest.
+    if (id in blocked || id in erasing) throw GuideFailure("disk")
+    // A marker is then an erasure that failed or that a restart cut short: it finishes first.
+    if (marker(name(id)).exists() && !erase(id)) throw GuideFailure("disk")
     val old = entries[id]
     if (old != null && old.revision == revision) return mapOf("lease" to old.lease, "generation" to old.generation)
-    revoke(id)
+    release(id)
     val saved = runCatching { receipt(id) }
     val entry = Entry(id, UUID.randomUUID().toString(), revision, saved.getOrNull())
     entries[id] = entry
     mapOf("lease" to entry.lease, "generation" to entry.generation, "error" to if (saved.isFailure) "disk" else null)
   }
-  fun restore(ids: List<String>, kept: List<String>): List<Map<String, Any?>> = synchronized(lock) {
-    background(); entries.clear()
+  fun restore(ids: List<String>, kept: List<String>): List<Map<String, Any?>> {
+    synchronized(lock) { background(); entries.clear() }
+    // Behind the ingest just cancelled, which may still write in a folder erased here. Not under the
+    // lock, which that ingest takes to finish.
+    try { return ingest.submit<List<Map<String, Any?>>> { restored(ids, kept) }.get() }
+    catch (e: ExecutionException) { throw e.cause ?: e }
+  }
+  private fun restored(ids: List<String>, kept: List<String>): List<Map<String, Any?>> = synchronized(lock) {
     // Folder names are hashed, so persisted owner names live only in non-secret metadata.
-    val retain = ids.map { folder(it).name }.toSet()
+    val retain = ids.map { name(it) }.toSet()
     disk.root.listFiles()?.filter { dir ->
       dir.isDirectory && dir.name !in retain && !runCatching {
         val owner = File(dir, "owner").readText()
         kept.any { owner.startsWith(it) }
       }.getOrDefault(false)
-    }?.forEach { if (!it.deleteRecursively()) throw GuideFailure("disk") }
+    }?.forEach { dir ->
+      // One attached while this waited goes with its folder.
+      entries.keys.filter { name(it) == dir.name }.forEach { release(it) }
+      if (!dir.deleteRecursively()) throw GuideFailure("disk")
+    }
+    // A removed guide's marker goes once its folder has.
+    disk.root.listFiles()?.filter { it.extension == "revoked" && it.nameWithoutExtension !in retain && !File(disk.root, it.nameWithoutExtension).exists() }?.forEach { it.delete() }
+    // One withdrawn before is erased now, or left out while it can't be.
+    ids.filter { it in blocked }.forEach { erase(it) }
+    // One with nothing left on disk has nothing to refuse, should it be added again; a marker refuses by itself.
+    blocked.retainAll { File(disk.root, name(it)).exists() && !marker(name(it)).exists() }
     ids.mapNotNull { id -> runCatching { mapOf("subscriptionId" to id, "activation" to attach(id, 0)) }.getOrNull() }
   }
-  fun revoke(id: String) = synchronized(lock) {
+  /** Withdraws `id` in this process: it doesn't attach again until `forget` erases its guide. */
+  fun revoke(id: String) = synchronized(lock) { blocked.add(id); release(id) }
+  /** Withdraws `id` past a restart too: false where its marker couldn't be written. */
+  fun withdraw(id: String): Boolean = synchronized(lock) { revoke(id); mark(id) }
+  private fun release(id: String) = synchronized(lock) {
     val lease = entries.remove(id)?.lease
     jobs.values.filter { it.lease == lease }.forEach { it.cancel() }
   }
@@ -92,10 +123,23 @@ class GuideOwner(root: File) {
     jobs.remove(id)?.cancel()
     candidates.filterValues { it.job == id }.keys.toList().forEach { candidates.remove(it)?.file?.delete() }
   }
-  fun forget(id: String): CompletableFuture<Boolean> {
-    revoke(id)
+  /** Withdraws `id` and erases its guide: false where either couldn't be written, and `id` stays refused. */
+  fun forget(id: String): CompletableFuture<Boolean> = synchronized(lock) {
+    // Marked before the wait, so a process that ends during it still refuses the guide.
+    if (!withdraw(id)) return CompletableFuture.completedFuture(false)
+    erasing.add(id)
     // Serialize erasure behind any ingest that still has this owner's candidate open.
-    return CompletableFuture.supplyAsync({ synchronized(lock) { if (entries.containsKey(id)) false else folder(id).deleteRecursively() } }, ingest)
+    CompletableFuture.supplyAsync({ synchronized(lock) { erasing.remove(id); erase(id) } }, ingest)
+  }
+  /** Writes the marker, an empty file, of an `id` with a folder on disk. */
+  private fun mark(id: String): Boolean =
+    !File(disk.root, name(id)).exists() || runCatching { marker(name(id)).createNewFile() }.isSuccess
+  /** Erases `id`'s guide under a marker, which stays with whatever couldn't be deleted. */
+  private fun erase(id: String): Boolean = synchronized(lock) {
+    val name = name(id); val marker = marker(name)
+    if (!mark(id)) return false
+    blocked.remove(id)
+    File(disk.root, name).deleteRecursively() && (!marker.exists() || marker.delete())
   }
   private fun job(lease: String, id: String): Pair<Entry, GuideJob> = synchronized(lock) {
     val entry = entries.values.firstOrNull { it.lease == lease } ?: throw GuideFailure("changed")

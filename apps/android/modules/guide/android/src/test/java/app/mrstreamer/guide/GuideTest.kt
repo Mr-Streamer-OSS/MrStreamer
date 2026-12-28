@@ -347,7 +347,8 @@ class GuideTest {
     val candidate = prepared(owner, lease, "revoked", root)
     owner.revoke("source")
     assertEquals("changed", owner.publish(lease, "revoked", candidate)["kind"])
-    assertEquals(good, (owner.attach("source", 2)["generation"] as Map<*, *>)["id"])
+    refused("disk") { owner.attach("source", 2) }
+    assertEquals(good, (GuideOwner(root).attach("source", 2)["generation"] as Map<*, *>)["id"])
     val folder = root.listFiles()!!.single { it.isDirectory }
     assertEquals(good, org.json.JSONObject(File(folder, "current.json").readText()).getString("id"))
     owner.cancel("revoked")

@@ -46,6 +46,8 @@ export interface ScheduleItem extends Omit<Programme, "description"> {
 export interface DayPage {
   readonly programmes: readonly ScheduleItem[];
   readonly cursor: string | null;
+  /** The subscription or external guide that answered. */
+  readonly guide?: string;
 }
 
 /** A programme `search` found, on channel `key` (`Channel.key`). */
@@ -494,13 +496,18 @@ export function createGuide(
 
   /** The channel an owned key names, by its canonical key, with its subscription's Part. */
   const channelOf = (key: string) => {
-    const colon = key.indexOf(":");
+    // One subscription's id can begin another's: the longest that lists the channel owns it.
+    const named = [...parts.values()]
+      .filter((part) => key.startsWith(`${part.subscriptionId}:`))
+      .sort((a, b) => b.subscriptionId.length - a.subscriptionId.length);
 
-    if (colon < 1) return null;
-    const part = parts.get(key.slice(0, colon));
-    const channel = part?.byId.get(key.slice(colon + 1));
+    for (const part of named) {
+      const channel = part.byId.get(key.slice(part.subscriptionId.length + 1));
 
-    return part && channel ? { part, channel } : null;
+      if (channel) return { part, channel };
+    }
+
+    return null;
   };
 
   /** The guide ids to read a channel by, a pass over every guide each: its mapped id, then its own. */
@@ -539,13 +546,13 @@ export function createGuide(
   type Asked<T> =
     | { readonly kind: "ok"; readonly value: T }
     | { readonly kind: "stale" }
-    | { readonly kind: "failed"; readonly error: GuideProblem; readonly thrown?: true };
+    | { readonly kind: "failed"; readonly error: GuideProblem };
 
   type First =
     | { readonly kind: "ok"; readonly captured: Token; readonly answer: Query }
     | { readonly kind: "none" }
     | { readonly kind: "stale" }
-    | { readonly kind: "failed"; readonly error: GuideProblem; readonly thrown?: true };
+    | { readonly kind: "failed"; readonly error: GuideProblem };
 
   /**
    * The first candidate whose guide has the channel, with its answer; keeps trying remaining
@@ -623,7 +630,6 @@ export function createGuide(
       return {
         kind: "failed",
         error: cause instanceof GuideFault ? cause.problem : "unavailable",
-        thrown: true,
       };
     }
 
@@ -645,16 +651,14 @@ export function createGuide(
       return { kind: "failed", error: "busy" };
     }
 
-    const cancel = () => {
-      void native.cancel(job);
-    };
+    const stop = () => void cancel(job);
 
-    signal?.addEventListener("abort", cancel, { once: true });
+    signal?.addEventListener("abort", stop, { once: true });
     let expired = false;
 
     const timeout = setTimeout(() => {
       expired = true;
-      cancel();
+      stop();
     }, 2000);
 
     let result: Result<T> | undefined;
@@ -667,13 +671,10 @@ export function createGuide(
       thrown = true;
       caught = cause;
     } finally {
-      try {
-        await native.cancel(job);
-      } finally {
-        clearTimeout(timeout);
-        signal?.removeEventListener("abort", cancel);
-        value.entry.jobs.delete(job);
-      }
+      await cancel(job);
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", stop);
+      value.entry.jobs.delete(job);
     }
 
     // Cleanup is an asynchronous boundary too. Validate at the final public return.
@@ -685,11 +686,7 @@ export function createGuide(
     if (thrown) {
       return backgrounded
         ? { kind: "stale" }
-        : {
-            kind: "failed",
-            error: caught instanceof GuideFault ? caught.problem : "reply",
-            thrown: true,
-          };
+        : { kind: "failed", error: caught instanceof GuideFault ? caught.problem : "reply" };
     }
 
     if (result?.kind === "ok") return { kind: "ok", value: result.value };
@@ -703,7 +700,11 @@ export function createGuide(
     return { kind: "failed", error: result?.kind === "cancelled" ? "busy" : "unavailable" };
   }
 
-  const tick = () => {
+  /**
+   * The owner's minute: a guide that couldn't be opened is tried again after BACKOFF, or at once
+   * when `returning` to the app.
+   */
+  const tick = (returning = false) => {
     for (const key of entries.keys()) {
       update(key);
 
@@ -718,7 +719,7 @@ export function createGuide(
 
       if (!source || attaching.get(key) === source) continue;
 
-      if (now() - (attachFailedAt.get(key) ?? -Infinity) < BACKOFF) continue;
+      if (!returning && now() - (attachFailedAt.get(key) ?? -Infinity) < BACKOFF) continue;
       void service.attach(key);
     }
   };
@@ -743,7 +744,7 @@ export function createGuide(
       const stop = state.subscribe(listener);
       listeners++;
 
-      if (listeners === 1 && foreground) clock = setInterval(tick, 60_000);
+      if (listeners === 1 && foreground) clock = setInterval(() => tick(), 60_000);
 
       return () => {
         stop();
@@ -956,6 +957,7 @@ export function createGuide(
       // What every answer stands on, which a change during the search leaves it none of.
       const footing = () => [
         layout,
+        foregroundCycle,
         ...[...entries].flatMap(([key, entry]) => [key, entry, entry.generation, originOf(key)]),
         ...parts.values(),
       ];
@@ -1042,6 +1044,7 @@ export function createGuide(
 
       if (
         signal?.aborted ||
+        !foreground ||
         after.length !== before.length ||
         after.some((v, n) => v !== before[n])
       )
@@ -1096,8 +1099,8 @@ export function createGuide(
       foreground = true;
       awake.set(true);
 
-      if (listeners && !clock) clock = setInterval(tick, 60_000);
-      tick();
+      if (listeners && !clock) clock = setInterval(() => tick(), 60_000);
+      tick(true);
     },
     background() {
       foreground = false;
@@ -1107,6 +1110,7 @@ export function createGuide(
 
       for (const entry of entries.values()) cancelEntry(entry);
     },
+    /** Failed channel reads have no map entry; other channels still answer. */
     async listings(
       keys: readonly string[],
       options?: { readonly signal?: AbortSignal },
@@ -1125,9 +1129,7 @@ export function createGuide(
       const at = now();
 
       for (const [key, outcome] of answers) {
-        if (outcome.kind === "failed" && outcome.thrown && !options?.signal?.aborted) {
-          throw new GuideFault(outcome.error);
-        }
+        if (outcome.kind === "failed" && !options?.signal?.aborted) continue;
 
         const rows =
           !options?.signal?.aborted && outcome.kind === "ok" && validToken(outcome.captured)
@@ -1202,11 +1204,26 @@ export function createGuide(
 
       return {
         programmes,
+        guide: captured.owner,
         cursor:
           answer.more && last
             ? token({ ...captured, ids, start: last.start, day, on: day.from })
             : null,
       };
+    },
+    /** The status of the guide that minted a programme token, including custom guides. */
+    programmeStatus(key: string, start: number, detail?: string): GuideStatus | null {
+      const byDetail = detail ? tokens.get(detail) : undefined;
+
+      // The latest read's: a guide that answered before may still stand once another does again.
+      const captured =
+        byDetail && validToken(byDetail)
+          ? byDetail
+          : [...tokens.values()].findLast(
+              (value) => value.key === key && value.start === start && validToken(value),
+            );
+
+      return captured ? status(captured.owner) : null;
     },
     async programme(
       detail: string,
@@ -1215,16 +1232,17 @@ export function createGuide(
       const captured = tokens.get(detail);
 
       if (!captured || !validToken(captured)) return null;
-      // Newest again, so a programme read as it shows outlasts the day pages minted after it.
-      tokens.delete(detail);
-      tokens.set(detail, captured);
       const outcome = await query(captured, "detail", { from: 0, until: 0 }, options?.signal);
 
       if (outcome.kind === "failed") throw new GuideFault(outcome.error);
 
-      return !options?.signal?.aborted && outcome.kind === "ok" && validToken(captured)
-        ? (outcome.value.rows[0] ?? null)
-        : null;
+      if (options?.signal?.aborted || outcome.kind !== "ok" || !validToken(captured)) return null;
+
+      // Newest again once read, so a programme read as it shows outlasts the day pages minted after
+      // it. One evicted meanwhile stays withdrawn.
+      if (tokens.delete(detail)) tokens.set(detail, captured);
+
+      return outcome.value.rows[0] ?? null;
     },
     /**
      * The programme channel `key` (`Channel.key`) has starting exactly at `start`, from the
@@ -1286,7 +1304,11 @@ export function createGuide(
 
           if (outcome.kind === "failed") throw new GuideFault(outcome.error);
 
-          if (outcome.value.guideId) return outcome.value.rows[0] ?? null;
+          if (outcome.value.guideId) {
+            token({ ...captured, ids: [outcome.value.guideId], on: dayOf(start) });
+
+            return outcome.value.rows[0] ?? null;
+          }
         }
 
       return undefined;
