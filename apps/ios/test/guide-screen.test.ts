@@ -2798,12 +2798,15 @@ describe("Live's Guide grid as it scrolls", () => {
 
   /** What each draw of the grid showed: the titles of the rows in view, or null for a blank one. */
   let draws: Map<string, string | null>[] = [];
+  /** The most programmes any draw since `draws` was cleared had of rows out of view. */
+  let kept = 0;
   let day = today;
   let Grid: React.ComponentType<{ keys: readonly string[]; on: typeof today }>;
 
   /** Scrolls to `keys` and lets their reads land. The draws and reads are of this scroll alone. */
   async function scrollTo(keys: readonly string[]) {
     draws = [];
+    kept = 0;
     state.queries = [];
     await draw(React.createElement(Grid, { keys, on: day }));
     await settle();
@@ -2822,6 +2825,13 @@ describe("Live's Guide grid as it scrolls", () => {
       const read = useGuideGrid(keys, on, state.catalogue.library);
       draws.push(
         new Map(keys.map((key) => [key, read.rows.get(key)?.programmes[0]?.title ?? null])),
+      );
+      kept = Math.max(
+        kept,
+        [...read.rows].reduce(
+          (n, [key, row]) => n + (keys.includes(key) ? 0 : row.programmes.length),
+          0,
+        ),
       );
 
       return null;
@@ -2912,24 +2922,64 @@ describe("Live's Guide grid as it scrolls", () => {
     expect(asked()).toEqual([]);
   });
 
-  it("never blanks a row in view for the tokens of rows kept out of view", async () => {
+  it.each([
+    ["fewer rows", 8],
+    ["as many rows", 24],
+  ])("keeps rows shown without a read when %s then read two more", async (_view, count) => {
+    // 30 rows of 256 programmes hold most of the tokens the owner keeps.
+    state.answer = paged(256);
+
+    for (const first of [30, 36, 30]) await scrollTo(rows(first, 24));
+    expect(asked()).toEqual([]);
+    await scrollTo(rows(28, count));
+
+    for (const index of draws.keys())
+      expect(blank(index).filter((key) => !["a:28", "a:29"].includes(key))).toEqual([]);
+    expect(blank(-1)).toEqual([]);
+    // Two pages each.
+    expect(asked().sort()).toEqual(["a:28", "a:28", "a:29", "a:29"]);
+  });
+
+  it("never blanks a full screen's rows over a long scroll down and back up past its start", async () => {
     state.answer = paged(256);
     let before: readonly string[] = [];
 
     const steps = [
-      ...Array.from({ length: 31 }, (_, i) => 40 + i),
-      ...Array.from({ length: 42 }, (_, i) => 69 - i),
+      ...Array.from({ length: 31 }, (_, i) => 35 + i),
+      ...Array.from({ length: 42 }, (_, i) => 64 - i),
     ];
 
     for (const first of steps) {
-      await scrollTo(rows(first, 12));
-      const stayed = before.filter((key) => rows(first, 12).includes(key));
+      const keys = rows(first, 24);
+      await scrollTo(keys);
+      const stayed = before.filter((key) => keys.includes(key));
       expect(
         draws.flatMap((_, index) => blank(index)).filter((key) => stayed.includes(key)),
       ).toEqual([]);
       expect(blank(-1)).toEqual([]);
-      before = rows(first, 12);
+      before = keys;
     }
+  });
+
+  it("keeps at most 1536 programmes out of view on every draw, though no read lands", async () => {
+    state.answer = paged(256);
+    await scrollTo(rows(3));
+    // One row of the eight stays, as in a window made short: six of the other seven are kept.
+    await scrollTo(rows(3, 1));
+    expect(kept).toBe(1536);
+    expect(asked()).toEqual([]);
+    await scrollTo(rows(3));
+    expect(blank(-1)).toEqual([]);
+    const gate = holdQueries(paged(256));
+
+    for (const first of [11, 19, 27, 35]) {
+      await scrollTo(rows(first));
+      expect(kept).toBe(1536);
+    }
+
+    await gate.release();
+    expect(blank(-1)).toEqual([]);
+    expect(kept).toBe(1536);
   });
 
   it("reads an empty, failed or refused row again once back in view, and none of the rest", async () => {
@@ -2961,11 +3011,30 @@ describe("Live's Guide grid as it scrolls", () => {
     expect(asked()).toEqual([]);
     broken = false;
     await scrollTo(rows(3));
+    expect(blank(0)).toEqual(["a:3", "a:4", "a:5"]);
     expect(asked().sort()).toEqual(["a:3", "a:4", "a:5"]);
     expect(blank(-1)).toEqual([]);
     await scrollTo(rows(11));
     await scrollTo(rows(3));
     expect(asked()).toEqual([]);
+  });
+
+  it("reads a failed row that came back into view under another screen, once that closes", async () => {
+    const base = paged(4);
+    state.answer = async (mode, ids, ...rest) =>
+      ids[0] === "trusted-4" ? { kind: "failed", error: "disk" } : base(mode, ids, ...rest);
+    await scrollTo(rows(11));
+    await scrollTo(rows(3));
+    expect(blank(-1)).toEqual(["a:4"]);
+    state.answer = base;
+    state.focused = false;
+    await scrollTo(rows(11));
+    await scrollTo(rows(3));
+    expect(asked()).toEqual([]);
+    state.focused = true;
+    await scrollTo(rows(3));
+    expect(asked()).toEqual(["a:4"]);
+    expect(blank(-1)).toEqual([]);
   });
 
   it("shows no row of another day, even before that day's are read", async () => {

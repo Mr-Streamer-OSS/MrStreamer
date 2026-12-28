@@ -216,8 +216,8 @@ const GRID_PAGES = 2;
 
 /**
  * Programmes kept of the grid's rows out of view, about 32 channels of 48. With the pages and
- * cursors of GRID_ROWS in view they are fewer than the owner's 8192 detail tokens (guide.ts),
- * which leaves some for a Schedule beside the grid.
+ * cursors of GRID_ROWS in view they are fewer than the owner's 8192 detail tokens (guide.ts). As
+ * rows in view renew theirs, the owner evicts those of rows no longer kept first.
  */
 const GRID_KEPT = 1536;
 
@@ -243,6 +243,15 @@ const NO_ROWS: ReadonlyMap<string, GridDay> = new Map();
 
 /** Whether a row stands for as long as its version does: an empty or refused one is tried again. */
 const complete = (row: GridRead) => row.programmes.length > 0 && !row.refused;
+
+/** The rows read on a day, by channel key: those out of view, the last seen last, then `view`'s. */
+interface GridRows {
+  readonly from: number;
+  readonly catalogue: Library;
+  /** The keys in view. */
+  readonly view: readonly string[];
+  readonly rows: ReadonlyMap<string, GridRead>;
+}
 
 /** What a row shows on: its provider's login, and whether that provider has a guide. */
 const standingOf = (
@@ -271,6 +280,41 @@ const versionOf = (
     guide.withdrawn(key, from),
   ]);
 };
+
+/**
+ * `read` with the rows it keeps: every one in view, and of the rest the complete ones still under
+ * their version, from the last seen, up to GRID_KEPT programmes.
+ */
+function keepSeen(
+  { from, catalogue, view, rows }: GridRows,
+  snapshot: ReturnType<typeof guide.getSnapshot>,
+): GridRows {
+  const kept: [string, GridRead][] = [];
+  let room = GRID_KEPT;
+
+  for (const [key, row] of [...rows].reverse()) {
+    if (
+      view.includes(key) ||
+      !complete(row) ||
+      row.version !== versionOf(key, from, snapshot, catalogue)
+    )
+      continue;
+    room -= row.programmes.length;
+
+    if (room < 0) break;
+    kept.push([key, row]);
+  }
+
+  const next = new Map(kept.reverse());
+
+  for (const key of view) {
+    const row = rows.get(key);
+
+    if (row) next.set(key, row);
+  }
+
+  return { from, catalogue, view, rows: next };
+}
 
 /** Runs reads `width` at a time, in the order asked for; an aborted one gives way at once. */
 function lanes(width: number) {
@@ -340,8 +384,8 @@ async function readRow(key: string, day: Day, signal: AbortSignal) {
 /**
  * The Guide grid's days on a local day, by channel key, for the first GRID_ROWS of `keys`: those
  * in view, two at a time, as listings are read. A row shows once it is read and stays while it is
- * in view, and a complete one stays past it while it is among the last GRID_KEPT programmes seen,
- * so scrolling back shows it without a read. A day is the same all through a guide's generation,
+ * in view, and a complete one is kept past it while among the last GRID_KEPT programmes seen, so
+ * scrolling back shows it without a read. A day is the same all through a guide's generation,
  * so a row is read again when its provider's login or guide changes, which first takes it away,
  * when its tokens are withdrawn, or, when it came back empty or with a page refused, in the next
  * minute or once back in view. Such a change aborts only that row's read in progress.
@@ -364,32 +408,29 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
     guide.withdrawals.get,
   );
 
-  type Settled = {
-    from: number;
-    catalogue: Library;
-    rows: ReadonlyMap<string, GridRead>;
-  };
+  const [stored, setStored] = useState<GridRows>(() => ({
+    from: day.from,
+    catalogue,
+    view: requested,
+    rows: new Map(),
+  }));
 
-  const [settled, setSettled] = useState<Settled | null>(null);
+  // As the view changes, before anything is drawn, so a row that left it incomplete, or is past
+  // those kept, never shows again before it is read.
+  const settled =
+    stored.view === requested ? stored : keepSeen({ ...stored, view: requested }, snapshot);
+
+  if (settled !== stored) setStored(settled);
+
   const latest = useRef(settled);
-  const inView = useRef(requested);
-  // The rows in view and those kept, the last seen at the end.
-  const seen = useRef(requested);
   useLayoutEffect(() => {
     latest.current = settled;
-    inView.current = requested;
-    seen.current = [
-      ...seen.current.filter((key) => settled?.rows.has(key) && !requested.includes(key)),
-      ...requested,
-    ];
-  }, [settled, requested]);
+  }, [settled]);
 
   // Each row's read in progress, under what it was started, so only a change to that aborts it.
   type Reading = { from: number; catalogue: Library; version: string; controller: AbortController };
 
   const reading = useRef(new Map<string, Reading>());
-  // The rows in view when reads were last started, so one back in view is told from one that stayed.
-  const looked = useRef(requested);
   const [lane] = useState(() => lanes(2));
   useEffect(() => {
     const running = reading.current;
@@ -425,15 +466,18 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
         running.delete(key);
       }
 
-    const stayed = looked.current;
-    looked.current = requested;
-
     if (!focused) return;
 
     const before =
-      latest.current?.from === day.from && latest.current.catalogue === catalogue
+      latest.current.from === day.from && latest.current.catalogue === catalogue
         ? latest.current.rows
         : null;
+
+    // Rows shown without a read keep their tokens as long as those read now.
+    guide.renew(
+      requested.filter((key) => before?.get(key)?.version === versions.get(key)),
+      day.from,
+    );
 
     for (const key of requested) {
       const row = before?.get(key);
@@ -442,9 +486,7 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
       if (
         running.has(key) ||
         !catalogue.byKey.has(key) ||
-        (row &&
-          row.version === version &&
-          (complete(row) || (row.minute === minute && stayed.includes(key))))
+        (row && row.version === version && (complete(row) || row.minute === minute))
       )
         continue;
 
@@ -470,11 +512,9 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
           )
             return;
           const landed: GridRead = { ...got, version, minute: Math.floor(Date.now() / 60_000) };
-          setSettled((prior) => {
-            const kept =
-              prior?.from === day.from && prior.catalogue === catalogue ? prior.rows : undefined;
-
-            const existing = kept?.get(key);
+          setStored((prior) => {
+            const same = prior.from === day.from && prior.catalogue === catalogue;
+            const existing = same ? prior.rows.get(key) : undefined;
 
             const nextRow: GridRead =
               landed.failed &&
@@ -484,30 +524,12 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
                 ? { ...existing, refused: true, minute: landed.minute }
                 : landed;
 
-            const rows = new Map<string, GridRead>();
-            let room = GRID_KEPT;
+            const rows = new Map(same ? prior.rows : []).set(key, nextRow);
 
-            // From the last seen, so those in view come first and none of them is dropped.
-            for (const each of [...seen.current].reverse()) {
-              const row = each === key ? nextRow : kept?.get(each);
-
-              if (!row) continue;
-
-              if (!inView.current.includes(each)) {
-                if (
-                  !complete(row) ||
-                  row.version !== versionOf(each, day.from, guide.getSnapshot(), catalogue)
-                )
-                  continue;
-                room -= row.programmes.length;
-
-                if (room < 0) break;
-              }
-
-              rows.set(each, row);
-            }
-
-            return { from: day.from, catalogue, rows };
+            return keepSeen(
+              { from: day.from, catalogue, view: prior.view, rows },
+              guide.getSnapshot(),
+            );
           });
         },
       );
@@ -515,7 +537,7 @@ export function useGuideGrid(keys: readonly string[], day: Day, catalogue: Libra
   }, [day.from, day.until, catalogue, requested, versioned, minute, focused, lane]);
 
   const rows = useMemo(() => {
-    if (settled?.from !== day.from || settled.catalogue !== catalogue) return NO_ROWS;
+    if (settled.from !== day.from || settled.catalogue !== catalogue) return NO_ROWS;
     const shown = new Map<string, GridDay>();
 
     for (const [key, row] of settled.rows)

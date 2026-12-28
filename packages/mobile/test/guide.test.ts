@@ -130,6 +130,58 @@ it("fails a read a repeated foreground notice meets only where a phone ignores t
   }
 });
 
+it("evicts a renewed day's tokens last, its page's cursor too, and no other day's for it", async () => {
+  const { owner, native } = phone();
+  await owner.attach("a");
+  const ids = ["1", "2", "3"];
+  owner.setPart({
+    subscriptionId: "a",
+    guideIds: new Map(ids.map((id) => [id, [`bbc${id}`]])),
+    byId: new Map(ids.map((id) => [id, { id, key: `a:${id}`, title: `BBC ${id}` }])),
+  });
+  const today = localDay(NOW);
+  const tomorrow = localDay(NOW, 1);
+  let count = 2;
+  native.query = async (_lease, _generation, _job, [guideId = null], _at, _mode, from) => ({
+    kind: "ok",
+    value: {
+      guideId,
+      rows: Array.from({ length: count }, (_, i) => ({
+        ...programme,
+        start: from + i,
+        stop: from + i + 1,
+      })),
+      more: true,
+    },
+  });
+
+  // Three days of three tokens: two programmes and the next page's cursor.
+  const page = await owner.schedule("a:1", today);
+  await owner.schedule("a:1", tomorrow);
+  const other = await owner.schedule("a:2", today);
+
+  const withdrawn = () => [
+    owner.withdrawn("a:1", today.from),
+    owner.withdrawn("a:1", tomorrow.from),
+    owner.withdrawn("a:2", today.from),
+  ];
+
+  const before = withdrawn();
+  owner.renew(["a:1"], today.from);
+  expect(withdrawn()).toEqual(before);
+  // Room for all but six of the nine, once this day of 8189 is read.
+  count = 8188;
+  await owner.schedule("a:3", today);
+  const after = withdrawn();
+  expect(after[0]).toBe(before[0]);
+  expect(after[1]).not.toBe(before[1]);
+  expect(after[2]).not.toBe(before[2]);
+  count = 2;
+  expect(await owner.programme(page.programmes[0]!.detail)).not.toBeNull();
+  expect(await owner.programme(other.programmes[0]!.detail)).toBeNull();
+  expect((await owner.schedule("a:1", today, page.cursor!)).programmes).toHaveLength(2);
+});
+
 it("refuses a schedule longer than 26 hours, even one whole local day", async () => {
   // Kwajalein crossed the date line on 30 September 1969, a local day of 47 hours.
   vi.stubEnv("TZ", "Pacific/Kwajalein");
