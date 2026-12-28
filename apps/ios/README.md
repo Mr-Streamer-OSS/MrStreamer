@@ -1197,7 +1197,8 @@ during ingestion on the
 exact Expo/Hermes native candidate. These native checks remain UNRUN by this source unit.
 
 A guide is asked for with `Accept-Encoding: gzip`. URLSession unpacks an answer labelled gzip before
-it delivers it, so there only the Content-Length bounds the wire. Initial native refusals are a
+it delivers it, so there only the Content-Length bounds the wire. An answer under that label it can't
+read (plain text, a gzip cut off or in several parts) is asked for once more, uncompressed. Initial native refusals are a
 32 MiB Content-Length, 32 MiB delivered callback bytes of an unlabelled answer, 64 MiB unpacked XML
 (by URLSession or from a `.gz` file), 64 KiB raw
 tokens/channel/programme elements, depth 32, 250,000 input programme rows, 10,000 kept programme
