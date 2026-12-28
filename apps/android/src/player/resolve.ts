@@ -7,20 +7,20 @@ import {
   streamFormat,
   type PlaylistStream,
 } from "@mrstreamer/core/playlist/catalogue";
-import { safeName } from "@mrstreamer/core/playlist/import";
-import { m3uReader, type PlaylistEntry } from "@mrstreamer/core/playlist/m3u";
-import { providerFetch, type LiveStream, type ProviderLogin } from "@mrstreamer/core/provider";
-import { describeNetworkError, xtreamProvider } from "@mrstreamer/core/xtream";
+import { unmappedEntry } from "@mrstreamer/core/playlist/import";
+import { playlistLogin } from "@mrstreamer/core/playlist/login";
+import type { PlaylistEntry } from "@mrstreamer/core/playlist/m3u";
+import { providerFetch, type LiveStream } from "@mrstreamer/core/provider";
+import { xtreamProvider } from "@mrstreamer/core/xtream";
+import { PLAYLIST_TIMEOUT_MS, playlistLink } from "@mrstreamer/mobile/accounts/playlist";
 import type { Credentials } from "../platform/credentials.ts";
 import type { PlayIntent } from "./intent.ts";
 import type { Admission, PlaybackMode, StreamFormat } from "./native.ts";
 
 // From an intent to the address the native player opens, read from the source's protected login
 // each time. Xtream addresses are core's; a playlist's channel is found by reading the playlist
-// again until its entry, as core's playlist provider reads itself again for a stream, under the
-// limits the app's playlist reader keeps (src/connect/playlist.ts). The card "Share mobile account
-// and catalogue behavior without changing iOS outcomes" owns one shared playlist adapter, which
-// can answer this from the catalogue it already read.
+// again until its entry, under the limits the app's playlist reader keeps
+// (packages/mobile/accounts/playlist.ts).
 
 /** An admission without its attempt: what an intent plays. */
 export type StreamRequest = Omit<Admission, "attempt">;
@@ -39,78 +39,19 @@ export interface ResolvePlatform {
   readonly now: () => number;
 }
 
-// The app's playlist reader's limits (src/connect/playlist.ts).
-const PLAYLIST_TIMEOUT_MS = 90_000;
-const PLAYLIST_BYTES = 64 * 1024 * 1024;
-const PLAYLIST_ENTRIES = 100_000;
-
-/** What a playlist host answers a link it no longer serves with. */
-const REFUSED: ReadonlySet<number> = new Set([401, 403, 404, 410]);
-
-/** Query names whose values are a playlist link's login, as src/connect/playlist.ts reads them. */
-const LOGIN_NAMES: ReadonlySet<string> = new Set([
-  "username",
-  "user",
-  "password",
-  "pass",
-  "pwd",
-  "login",
-  "token",
-  "access_token",
-  "auth",
-  "key",
-  "apikey",
-  "api_key",
-  "secret",
-]);
-
-/** `text` with its percent escapes read as core's login checks read them: a broken one stays. */
-function decoded(text: string): string {
-  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
-
-  return text.replace(/(?:%[\da-f]{2})+/gi, (run) =>
-    utf8.decode(Uint8Array.from(run.slice(1).split("%"), (hex) => Number.parseInt(hex, 16))),
-  );
-}
-
-function playlistLogin(link: string): ProviderLogin {
-  const url = new URL(link);
-  const secrets = [decoded(url.username), decoded(url.password)];
-  const uncertain: string[] = [];
-
-  for (const [name, value] of url.searchParams)
-    (LOGIN_NAMES.has(name.toLowerCase()) ? secrets : uncertain).push(value);
-
-  return { secrets: secrets.filter(Boolean), uncertain };
-}
-
-/** Each of a value's ";"-separated groups cleaned on its own. */
-const eachGroup = (value: string) => value.split(";").map(safeName).join(";");
-
-/**
- * `entry` named as the app's playlist reader names it (src/connect/playlist.ts), so its channel
- * gets the id the catalogue shows.
- */
-const asListed = (entry: PlaylistEntry): PlaylistEntry => ({
-  ...entry,
-  name: safeName(entry.name),
-  group: entry.group === null ? null : eachGroup(entry.group),
-  attributes: {
-    ...entry.attributes,
-    ...Object.fromEntries(
-      (["tvg-id", "tvg-name", "group-title"] as const).flatMap((name) => {
-        const value = entry.attributes[name];
-
-        return value === undefined ? [] : [[name, eachGroup(value)]];
-      }),
-    ),
-  },
+const copy = () => ({
+  refused:
+    "Your provider refused this playlist link. Check it, or get a new one from your provider.",
+  notAPlaylist: "The address answered, but not with a playlist.",
+  tooLarge: "This playlist is larger than 64 MB, more than the phone reads.",
+  tooMany: "This playlist has more than 100,000 entries, more than the phone reads.",
 });
 
 /**
  * The playlist's stream for `channelId`, reading the playlist only as far as its entry. Channel
- * ids depend only on the entries before them, so the catalogue of what is read so far names it as
- * the whole playlist's does.
+ * ids depend only on the entries before them, so the catalogue of what is read so far, its entries
+ * cleaned as the app's playlist reader cleans them (`unmappedEntry`), names it as the whole
+ * playlist's does.
  */
 async function playlistStream(
   link: string,
@@ -118,41 +59,11 @@ async function playlistStream(
   platform: ResolvePlatform,
   signal: AbortSignal,
 ): Promise<PlaylistStream> {
-  const origin = new URL(link).origin;
-
-  const unreachable = (detail: string) =>
-    new AppFailure({ kind: "unreachable", server: origin, detail });
-
-  const timeout = AbortSignal.timeout(PLAYLIST_TIMEOUT_MS);
-  let response: Response;
-
-  try {
-    response = await providerFetch(platform.fetch, playlistLogin(link))(link, {
-      headers: { "User-Agent": platform.userAgent },
-      signal: AbortSignal.any([signal, timeout]),
-    });
-  } catch (cause) {
-    if (signal.aborted || cause instanceof AppFailure) throw cause;
-    throw unreachable(describeNetworkError(cause));
-  }
-
-  if (!response.ok || !response.body) {
-    void response.body?.cancel().catch(() => {});
-
-    if (REFUSED.has(response.status))
-      throw new AppFailure({
-        kind: "incomplete-login",
-        detail:
-          "Your provider refused this playlist link. Check it, or get a new one from your provider.",
-      });
-    throw new AppFailure({ kind: "provider-error", status: response.status });
-  }
-
-  const pieces = response.body.getReader();
-  const decoder = new TextDecoder();
-  const reader = m3uReader();
+  const { open, read, typed } = playlistLink(link, { userAgent: platform.userAgent, copy });
+  const get = providerFetch(platform.fetch, playlistLogin(link));
+  const { body } = await open((init) => get(link, init), PLAYLIST_TIMEOUT_MS, signal);
   const entries: PlaylistEntry[] = [];
-  let bytes = 0;
+  let stream: PlaylistStream | undefined;
 
   // An entry names the channel only when the id starts with its tvg-id, else its name, else the
   // "Channel <n>" one without either gets: the catalogue is worked out again only after such an
@@ -163,15 +74,9 @@ async function playlistStream(
     return channelId.startsWith(base || "Channel ");
   };
 
-  const found = (read: readonly PlaylistEntry[]) => {
-    const more = read.map(asListed);
+  const found = (latest: readonly PlaylistEntry[]) => {
+    const more = latest.map(unmappedEntry);
     entries.push(...more);
-
-    if (entries.length > PLAYLIST_ENTRIES)
-      throw new AppFailure({
-        kind: "unexpected",
-        detail: "This playlist has more than 100,000 entries, more than the phone reads.",
-      });
 
     if (!more.some(couldName)) return;
     const { categories, channels, streams } = playlistCatalogue(entries);
@@ -184,39 +89,17 @@ async function playlistStream(
     return streams.get(channelId);
   };
 
-  try {
-    for (;;) {
-      const { done, value } = await pieces.read();
+  await typed(signal, () =>
+    read(body, (latest) => {
+      stream = found(latest);
 
-      if (!done) {
-        bytes += value.byteLength;
+      return stream !== undefined;
+    }),
+  );
 
-        if (bytes > PLAYLIST_BYTES)
-          throw new AppFailure({
-            kind: "unexpected",
-            detail: "This playlist is larger than 64 MB, more than the phone reads.",
-          });
-      }
+  if (!stream) throw new AppFailure({ kind: "channel-not-found", channelId });
 
-      const stream = done
-        ? found([...reader.push(decoder.decode()), ...reader.end()])
-        : found(reader.push(decoder.decode(value, { stream: true })));
-
-      if (stream) return stream;
-
-      if (reader.playlist === false)
-        throw unreachable("The address answered, but not with a playlist.");
-
-      if (done) break;
-    }
-  } catch (cause) {
-    if (signal.aborted || cause instanceof AppFailure) throw cause;
-    throw unreachable(describeNetworkError(cause));
-  } finally {
-    void pieces.cancel().catch(() => {});
-  }
-
-  throw new AppFailure({ kind: "channel-not-found", channelId });
+  return stream;
 }
 
 /** Resolves intents for the sources whose logins `platform.credentials` holds. */

@@ -6,9 +6,10 @@ import {
   importPlaylist,
   inspectPlaylist,
   playlistDetails,
-  safeName,
+  unmappedEntry,
   type ImportedPlaylist,
 } from "@mrstreamer/core/playlist/import";
+import { playlistGuideLogin, playlistLogin } from "@mrstreamer/core/playlist/login";
 import {
   m3uReader,
   waitForPlaylist,
@@ -21,35 +22,40 @@ import {
   type GuideRequest,
   type LiveCatalogue,
   type Provider,
-  type ProviderLogin,
 } from "@mrstreamer/core/provider";
-import { bodySize, describeNetworkError } from "@mrstreamer/core/xtream";
+import {
+  CHECK_TIMEOUT_MS,
+  PLAYLIST_TIMEOUT_MS,
+  playlistLink,
+  readText,
+} from "@mrstreamer/mobile/accounts/playlist";
 
-// An M3U playlist link as a provider: the desktop app's playlist adapter, read the way the phone
-// reads (a body stream through TextDecoder) and always under the mapping limits, so a playlist
-// too large for the phone fails saying so instead of exhausting its memory. Its parsing, group
-// mapping and exact title versions are core's. The link can hold a token: it stays here and in
-// the Keychain, and what it holds is the login (`playlistLogin`).
+export { playlistSecrets, playlistUncertain } from "@mrstreamer/core/playlist/login";
+
+// An M3U playlist link as a provider: the desktop app's playlist adapter, read as both phones read
+// one (packages/mobile/accounts/playlist.ts). Its parsing, group mapping and exact title versions
+// are core's. The link can hold a token: it stays here and in the Keychain, and what it holds is
+// the login (`playlistLogin`).
 
 export interface PlaylistAccount {
   readonly link: string;
   readonly mapping?: PlaylistMapping;
 }
 
-/** Reading the first line, to check the link answers with a playlist or for its guide. */
-const CHECK_TIMEOUT_MS = 15_000;
-const PLAYLIST_TIMEOUT_MS = 90_000;
-
 /** The whole guide download, as the desktop app allows it. */
 const GUIDE_TIMEOUT_MS = 15 * 60_000;
 
-/** Core's mapping limits, for every read on the phone. */
-const PLAYLIST_BYTES = 64 * 1024 * 1024;
-const PLAYLIST_ENTRIES = 100_000;
+/** A first line this long heads no playlist. */
 const HEADER_CHARACTERS = 65_536;
 
-/** What a playlist host answers a link it no longer serves with. */
-const REFUSED: ReadonlySet<number> = new Set([401, 403, 404, 410]);
+// These reasons stay English here: errors.ts says them in the interface language.
+const copy = () => ({
+  refused:
+    "Your provider refused this playlist link. Check it, or get a new one from your provider.",
+  notAPlaylist: "The address answered, but not with a playlist.",
+  tooLarge: "This playlist is larger than 64 MB, more than iPhone reads.",
+  tooMany: "This playlist has more than 100,000 entries, more than iPhone reads.",
+});
 
 /** Each line with its ending, and what is left of the last. */
 const LINES = /[^\r\n]*(?:\r\n|\r|\n|$)/g;
@@ -73,6 +79,13 @@ export function playlistProvider(
   const guideLogin = playlistGuideLogin(account.link);
   const getGuide = providerFetch(options.fetch, guideLogin);
   const origin = new URL(account.link).origin;
+
+  const playlist = playlistLink(account.link, {
+    userAgent: options.userAgent,
+    copy,
+    dropAborted: true,
+  });
+
   let last: Read | null = null;
   /** How often the link was refused: so may be every live address read before the last time. */
   let refusals = 0;
@@ -81,61 +94,22 @@ export function playlistProvider(
   let reading: PlaylistReading<Read> | null = null;
 
   /** `url`'s answer, its network and HTTP failures typed, its redirects held to `from`. */
-  async function open(
-    url: string,
-    timeoutMs: number,
-    signal?: AbortSignal,
-    from = url,
-    request = get,
-  ) {
-    signal?.throwIfAborted();
-    const timeout = AbortSignal.timeout(timeoutMs);
-    let response: Response;
+  const open = (url: string, timeoutMs: number, signal?: AbortSignal, from = url, request = get) =>
+    playlist.open(
+      (init) => request(url, init, from),
+      timeoutMs,
+      signal,
+      url === account.link
+        ? () => {
+            // The link refused or gone, as a revoked or expired token is: no later try helps.
+            refusals++;
+            // A read under way began before this: the next call reads afresh.
+            reading = null;
 
-    try {
-      response = await request(
-        url,
-        {
-          headers: { "User-Agent": options.userAgent },
-          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        },
-        from,
-      );
-    } catch (cause) {
-      if (signal?.aborted) throw cause;
-      throw unreachable(cause);
-    }
-
-    if (signal?.aborted) {
-      void response.body?.cancel().catch(() => {});
-      throw signal.reason;
-    }
-
-    if (!response.ok || !response.body) {
-      void response.body?.cancel().catch(() => {});
-
-      // The link refused or gone, as a revoked or expired token is: no later try helps.
-      if (url === account.link && REFUSED.has(response.status)) {
-        refusals++;
-        // A read under way began before this: the next call reads afresh.
-        reading = null;
-        throw linkRefused();
-      }
-
-      throw new AppFailure({ kind: "provider-error", status: response.status });
-    }
-
-    return { body: response.body, size: bodySize(response) };
-  }
-
-  const unreachable = (cause: unknown) =>
-    cause instanceof AppFailure
-      ? cause
-      : new AppFailure({
-          kind: "unreachable",
-          server: origin,
-          detail: describeNetworkError(cause),
-        });
+            return playlist.refused();
+          }
+        : null,
+    );
 
   // Once every caller leaves, a retry can own the slot before the old read finishes.
   function releaseRead(stop: AbortController) {
@@ -150,7 +124,7 @@ export function playlistProvider(
 
   /** What a read the link was refused during answers: the read begun after that, or the refusal. */
   function sinceRefusal(): Read {
-    if (!last || linkIsRefused()) throw linkRefused();
+    if (!last || linkIsRefused()) throw playlist.refused();
 
     return last;
   }
@@ -170,56 +144,10 @@ export function playlistProvider(
 
     const promise = (async () => {
       try {
-        const { body, size } = await open(account.link, PLAYLIST_TIMEOUT_MS, stop.signal);
-
-        if (size !== null && size > PLAYLIST_BYTES) {
-          void body.cancel().catch(() => {});
-          throw tooLarge();
-        }
-
-        const pieces = body.getReader();
-
-        const cancel = () => {
-          void pieces.cancel().catch(() => {});
-        };
-
-        const decoder = new TextDecoder();
-        const reader = m3uReader();
-        const entries: PlaylistEntry[] = [];
-
-        const take = (found: readonly PlaylistEntry[]) => {
-          entries.push(...found);
-
-          if (entries.length > PLAYLIST_ENTRIES) throw tooMany();
-        };
-
-        let bytes = 0;
-        stop.signal.addEventListener("abort", cancel, { once: true });
-
-        try {
-          for (;;) {
-            const { done, value } = await pieces.read();
-            // A chunk or EOF may already be buffered when the final waiter cancels the request.
-            stop.signal.throwIfAborted();
-
-            if (done) break;
-            bytes += value.byteLength;
-
-            if (bytes > PLAYLIST_BYTES) throw tooLarge();
-            take(reader.push(decoder.decode(value, { stream: true })));
-
-            if (reader.playlist === false) throw notAPlaylist(origin);
-          }
-        } catch (cause) {
-          cancel();
-          throw cause;
-        } finally {
-          stop.signal.removeEventListener("abort", cancel);
-        }
-
-        take([...reader.push(decoder.decode()), ...reader.end()]);
-
-        if (!reader.playlist) throw notAPlaylist(origin);
+        const answer = await open(account.link, PLAYLIST_TIMEOUT_MS, stop.signal);
+        const entries = await playlist.entries(answer, stop.signal);
+        // The last caller can leave between the body's end and here: nothing of it is kept.
+        stop.signal.throwIfAborted();
 
         if (refusalsBefore !== refusals) return sinceRefusal();
 
@@ -245,7 +173,7 @@ export function playlistProvider(
         if (stop.signal.aborted) throw cause;
 
         if (refusalsBefore !== refusals) return sinceRefusal();
-        throw unreachable(cause);
+        throw playlist.unreachable(cause);
       } finally {
         releaseRead(stop);
       }
@@ -261,46 +189,36 @@ export function playlistProvider(
 
   /** The first line, read alone and afresh: whether the link is a playlist, and its guide. */
   async function firstLine(signal?: AbortSignal) {
-    const pieces = (await open(account.link, CHECK_TIMEOUT_MS, signal)).body.getReader();
-
-    const cancel = () => {
-      void pieces.cancel().catch(() => {});
-    };
-
-    const decoder = new TextDecoder();
+    const { body } = await open(account.link, CHECK_TIMEOUT_MS, signal);
     const reader = m3uReader();
     let characters = 0;
-    signal?.addEventListener("abort", cancel, { once: true });
 
-    try {
-      while (reader.playlist === null) {
-        const { done, value } = await pieces.read();
-        signal?.throwIfAborted();
+    await playlist.typed(signal, () =>
+      readText(
+        body,
+        (text, _bytes, done) => {
+          if (done) {
+            reader.push(text);
+            reader.end();
 
-        if (done) {
-          reader.push(decoder.decode());
-          reader.end();
-          break;
-        }
+            return true;
+          }
 
-        // Line by line, up to the first that says: a piece can hold the whole playlist.
-        for (const [line] of decoder.decode(value, { stream: true }).matchAll(LINES)) {
-          characters += line.length;
+          // Line by line, up to the first that says: a piece can hold the whole playlist.
+          for (const [line] of text.matchAll(LINES)) {
+            characters += line.length;
 
-          // A first line this long heads no playlist.
-          if (characters > HEADER_CHARACTERS) return { playlist: false, guideUrl: null };
-          reader.push(line);
+            if (characters > HEADER_CHARACTERS) return true;
+            reader.push(line);
 
-          if (reader.playlist !== null) break;
-        }
-      }
-    } catch (cause) {
-      if (signal?.aborted) throw cause;
-      throw unreachable(cause);
-    } finally {
-      signal?.removeEventListener("abort", cancel);
-      cancel();
-    }
+            if (reader.playlist !== null) return true;
+          }
+
+          return false;
+        },
+        signal,
+      ),
+    );
 
     return { playlist: reader.playlist === true, guideUrl: reader.guideUrl };
   }
@@ -324,18 +242,18 @@ export function playlistProvider(
    * `playlistGuideLogin`.
    */
   async function guideRequest(signal?: AbortSignal): Promise<GuideRequest> {
-    const { playlist, guideUrl } = await firstLine(signal);
+    const first = await firstLine(signal);
 
-    if (!playlist) throw notAPlaylist(origin);
+    if (!first.playlist) throw playlist.notAPlaylist();
 
-    if (!guideUrl) return { kind: "none" };
+    if (!first.guideUrl) return { kind: "none" };
     let url: string;
 
     try {
       url = nextProviderRedirect({
         original: account.link,
         current: account.link,
-        location: guideUrl,
+        location: first.guideUrl,
         followed: 0,
         login: guideLogin,
       });
@@ -377,7 +295,7 @@ export function playlistProvider(
     currentLiveStream: (channelId) =>
       linkIsRefused() ? undefined : last?.snapshot.live.streams.get(channelId),
 
-    currentLiveRefusal: () => (linkIsRefused() ? linkRefused() : undefined),
+    currentLiveRefusal: () => (linkIsRefused() ? playlist.refused() : undefined),
 
     currentLiveCatalogue: () => last?.channels,
 
@@ -450,159 +368,3 @@ export function playlistProvider(
     },
   };
 }
-
-/**
- * `entry` with no address in what Live shows and saves of it, as a mapping's import has it.
- * The desktop app keeps an unmapped playlist's names as they were for favourites saved before;
- * the phone has none.
- */
-const unmappedEntry = (entry: PlaylistEntry): PlaylistEntry => ({
-  ...entry,
-  name: safeName(entry.name),
-  group: entry.group === null ? null : eachGroup(entry.group),
-  attributes: {
-    ...entry.attributes,
-    ...Object.fromEntries(
-      (["tvg-id", "tvg-name", "group-title"] as const).flatMap((name) => {
-        const value = entry.attributes[name];
-
-        return value === undefined ? [] : [[name, eachGroup(value)]];
-      }),
-    ),
-  },
-});
-
-/** `value` with each of several groups cleaned on its own, as a mapping's import reads them. */
-const eachGroup = (value: string) => value.split(";").map(safeName).join(";");
-
-/** Query names whose values are as much a playlist link's login as the user info before its host. */
-const LOGIN_NAMES: ReadonlySet<string> = new Set([
-  "username",
-  "user",
-  "password",
-  "pass",
-  "pwd",
-  "login",
-  "token",
-  "access_token",
-  "auth",
-  "key",
-  "apikey",
-  "api_key",
-  "secret",
-]);
-
-/**
- * What of playlist links is a login (`ProviderLogin`): the user info and `LOGIN_NAMES` values for
- * certain, other query values uncertain, as the desktop app's adapter reads them.
- */
-export function playlistLogin(...links: string[]): ProviderLogin {
-  const secrets: string[] = [];
-  const uncertain: string[] = [];
-
-  for (const link of links) {
-    const url = new URL(link);
-    secrets.push(decoded(url.username), decoded(url.password));
-
-    for (const [name, value] of url.searchParams)
-      (LOGIN_NAMES.has(name.toLowerCase()) ? secrets : uncertain).push(value);
-  }
-
-  return { secrets: secrets.filter(Boolean), uncertain };
-}
-
-/** Query names whose values say what a panel's playlist serves, as `type=m3u_plus&output=ts`. */
-const SETTING_NAMES: ReadonlySet<string> = new Set(["type", "output"]);
-
-/**
- * The query values of `link` under names neither of its login (`LOGIN_NAMES`) nor of a setting
- * (`SETTING_NAMES`): each may be a token under a name of the publisher's own, as `sig`, as well
- * as a setting the app doesn't know. Saved copies hold none whole, however short (`Source.uncertain`).
- */
-export function playlistUncertain(link: string): readonly string[] {
-  return [...new URL(link).searchParams].flatMap(([name, value]) => {
-    const known = name.toLowerCase();
-
-    return value !== "" && !LOGIN_NAMES.has(known) && !SETTING_NAMES.has(known) ? [value] : [];
-  });
-}
-
-/** An uncertain value this long is taken for a token wherever it is: settings are shorter. */
-const TOKEN_LENGTH = 16;
-
-/** Query names whose values name the viewer, as the user info before the host does. */
-const USER_NAMES: ReadonlySet<string> = new Set(["username", "user", "login"]);
-
-/**
- * What of a playlist link no saved copy may hold, as a Source's `[username, ...passwords]`: the
- * user it names, found only as a whole text as an account's username is, and as passwords the
- * rest of its login (`playlistLogin`), that user too when it is long enough to be a token, and
- * each uncertain value (`playlistUncertain`) that long. Shorter ones, as `hd=1`, would be found
- * within ordinary words: they count only whole.
- */
-export function playlistSecrets(link: string): readonly string[] {
-  const url = new URL(link);
-
-  const username =
-    [
-      decoded(url.username),
-      ...[...url.searchParams].flatMap(([name, value]) =>
-        USER_NAMES.has(name.toLowerCase()) ? [value] : [],
-      ),
-    ].find(Boolean) ?? "";
-
-  const { secrets } = playlistLogin(link);
-  const at = username.length < TOKEN_LENGTH ? secrets.indexOf(username) : -1;
-
-  return [
-    username,
-    ...(at === -1 ? secrets : secrets.toSpliced(at, 1)),
-    ...playlistUncertain(link).filter((value) => value.length >= TOKEN_LENGTH),
-  ];
-}
-
-/** `text` with its percent escapes read as core's login checks read them: a broken one stays. */
-function decoded(text: string): string {
-  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
-
-  return text.replace(/(?:%[\da-f]{2})+/gi, (run) =>
-    utf8.decode(Uint8Array.from(run.slice(1).split("%"), (hex) => Number.parseInt(hex, 16))),
-  );
-}
-
-/**
- * What of a playlist link its guide's address may not carry over http, as the native guide
- * reader checks the guide's redirects: `type` and `output` never count, and an unknown value long
- * enough to be a token counts wherever it is.
- */
-function playlistGuideLogin(link: string): ProviderLogin {
-  return { secrets: playlistSecrets(link).filter(Boolean), uncertain: playlistUncertain(link) };
-}
-
-// These reasons stay English here: errors.ts says them in the interface language.
-
-const linkRefused = () =>
-  new AppFailure({
-    kind: "incomplete-login",
-    detail:
-      "Your provider refused this playlist link. Check it, or get a new one from your provider.",
-  });
-
-const notAPlaylist = (server: string) =>
-  new AppFailure({
-    kind: "unreachable",
-    server,
-    detail: "The address answered, but not with a playlist.",
-  });
-
-const tooLarge = () =>
-  new AppFailure({
-    kind: "unexpected",
-    detail: "This playlist is larger than 64 MB, more than iPhone reads.",
-  });
-
-const tooMany = () =>
-  new AppFailure({
-    kind: "unexpected",
-    detail: "This playlist has more than 100,000 entries, more than iPhone reads.",
-  });

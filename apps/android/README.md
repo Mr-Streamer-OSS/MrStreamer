@@ -285,8 +285,10 @@ the android-emulator skill's cleanup procedure.
   committed `sources.json` (or when it is genuinely absent on first launch), so a connect cut short
   leaves no login behind while an unreadable, malformed, newer or uncommitted temporary registry
   keeps saved logins and bytes intact for Retry.
-- **Temporary copies.** `src/connect/playlist.ts` reads M3U links under the iOS app's limits, and
-  `src/platform/storage.ts` and `store.ts` follow the iOS app's. The card "Share mobile account
+- **Playlist links.** `src/connect/playlist.ts` and `src/player/resolve.ts` read M3U links under
+  the limits they share with the iOS app, 64 MB and 100,000 entries
+  (`@mrstreamer/mobile/accounts/playlist`).
+- **Temporary copies.** `src/platform/storage.ts` and `store.ts` follow the iOS app's. The card "Share mobile account
   and catalogue behavior without changing iOS outcomes" owns their one shared replacement.
 
 ## Where it stands

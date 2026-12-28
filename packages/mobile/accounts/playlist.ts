@@ -1,0 +1,217 @@
+import { AppFailure } from "@mrstreamer/contracts/errors";
+import { m3uReader, type PlaylistEntry } from "@mrstreamer/core/playlist/m3u";
+import { bodySize, describeNetworkError } from "@mrstreamer/core/xtream";
+
+// How both mobile apps read a playlist link: asked for within a time, read as it arrives through
+// TextDecoder, and always under core's mapping limits, so a playlist too large for the phone fails
+// saying so instead of exhausting its memory. Each app builds its own reader or provider on this,
+// and says the failures in its own words.
+
+/** Reading the first line, to check the link answers with a playlist or for its guide. */
+export const CHECK_TIMEOUT_MS = 15_000;
+
+/** Reading the whole playlist. */
+export const PLAYLIST_TIMEOUT_MS = 90_000;
+
+export const PLAYLIST_BYTES = 64 * 1024 * 1024;
+export const PLAYLIST_ENTRIES = 100_000;
+
+/** What a playlist host answers a link it no longer serves with. */
+const REFUSED: ReadonlySet<number> = new Set([401, 403, 404, 410]);
+
+/** What an app says of a link it can't read. */
+export interface PlaylistCopy {
+  readonly refused: string;
+  readonly notAPlaylist: string;
+  readonly tooLarge: string;
+  readonly tooMany: string;
+}
+
+type Body = ReadableStream<Uint8Array>;
+
+/**
+ * Hands `take` the text of `body` as it arrives, with the bytes read so far, until it answers
+ * true or, with what was left as `done`, the body ends. However that goes, the body is let go of.
+ * An aborted `signal` ends it at once, text already buffered included.
+ */
+export async function readText(
+  body: Body,
+  take: (text: string, bytes: number, done: boolean) => boolean,
+  signal?: AbortSignal,
+): Promise<void> {
+  const pieces = body.getReader();
+
+  const cancel = () => {
+    void pieces.cancel().catch(() => {});
+  };
+
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  signal?.addEventListener("abort", cancel, { once: true });
+
+  try {
+    // One aborted before the listener was added cancels nothing: a silent body would never end.
+    signal?.throwIfAborted();
+
+    for (;;) {
+      const { done, value } = await pieces.read();
+      signal?.throwIfAborted();
+
+      if (done) {
+        take(decoder.decode(), bytes, true);
+
+        return;
+      }
+
+      bytes += value.byteLength;
+
+      if (take(decoder.decode(value, { stream: true }), bytes, false)) return;
+    }
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    cancel();
+  }
+}
+
+/** Reads the playlist at `link`. `copy` is asked at each failure, for the language of then. */
+export function playlistLink(
+  link: string,
+  options: {
+    readonly userAgent: string;
+    readonly copy: () => PlaylistCopy;
+    /**
+     * Whether `open` asks nothing for a caller that already gave up, and drops an answer that
+     * comes once it has. Without it the caller's signal only reaches the request, and an answer
+     * that comes anyway is given: its caller tells a late one itself.
+     */
+    readonly dropAborted?: boolean;
+  },
+) {
+  const server = new URL(link).origin;
+
+  /** A lost connection or a timeout, with no address beyond the link's origin. */
+  const unreachable = (cause: unknown) =>
+    cause instanceof AppFailure
+      ? cause
+      : new AppFailure({ kind: "unreachable", server, detail: describeNetworkError(cause) });
+
+  const refused = () =>
+    new AppFailure({ kind: "incomplete-login", detail: options.copy().refused });
+
+  const notAPlaylist = () =>
+    new AppFailure({ kind: "unreachable", server, detail: options.copy().notAPlaylist });
+
+  const tooLarge = () => new AppFailure({ kind: "unexpected", detail: options.copy().tooLarge });
+  const tooMany = () => new AppFailure({ kind: "unexpected", detail: options.copy().tooMany });
+
+  /** `work`'s answer, or its failure typed: as it came once `signal` is aborted. */
+  async function typed<T>(signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (cause) {
+      if (signal?.aborted) throw cause;
+      throw unreachable(cause);
+    }
+  }
+
+  /**
+   * The body `send` gets, its network and HTTP failures typed. `refusal` says what an answer that
+   * the link is no longer served fails with, or null for an address other than the link's. With
+   * `dropAborted`, an answer that comes once `signal` is aborted says nothing: only its body is
+   * let go of.
+   */
+  async function open(
+    send: (init: RequestInit) => Promise<Response>,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    refusal: (() => AppFailure) | null = refused,
+  ): Promise<{ readonly body: Body; readonly size: number | null }> {
+    if (options.dropAborted) signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(timeoutMs);
+
+    const response = await typed(signal, () =>
+      send({
+        headers: { "User-Agent": options.userAgent },
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      }),
+    );
+
+    if (options.dropAborted && signal?.aborted) {
+      void response.body?.cancel().catch(() => {});
+      throw signal.reason;
+    }
+
+    if (!response.ok || !response.body) {
+      void response.body?.cancel().catch(() => {});
+
+      if (refusal && REFUSED.has(response.status)) throw refusal();
+      throw new AppFailure({ kind: "provider-error", status: response.status });
+    }
+
+    return { body: response.body, size: bodySize(response) };
+  }
+
+  /**
+   * Hands `take` the entries of `body` as they arrive, within the limits, until it answers true.
+   * Whether the text read is a playlist: one that says it isn't fails, an empty one is not.
+   */
+  async function read(
+    body: Body,
+    take: (found: readonly PlaylistEntry[]) => boolean,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const reader = m3uReader();
+    let entries = 0;
+
+    await readText(
+      body,
+      (text, bytes, done) => {
+        if (bytes > PLAYLIST_BYTES) throw tooLarge();
+        const found = reader.push(text);
+
+        if (done) found.push(...reader.end());
+        entries += found.length;
+
+        if (entries > PLAYLIST_ENTRIES) throw tooMany();
+
+        if (take(found)) return true;
+
+        if (reader.playlist === false) throw notAPlaylist();
+
+        return false;
+      },
+      signal,
+    );
+
+    return reader.playlist === true;
+  }
+
+  /** Every entry of an `open`ed playlist. */
+  async function entries(
+    { body, size }: { readonly body: Body; readonly size: number | null },
+    signal?: AbortSignal,
+  ): Promise<PlaylistEntry[]> {
+    if (size !== null && size > PLAYLIST_BYTES) {
+      void body.cancel().catch(() => {});
+      throw tooLarge();
+    }
+
+    const all: PlaylistEntry[] = [];
+
+    const playlist = await read(
+      body,
+      (found) => {
+        all.push(...found);
+
+        return false;
+      },
+      signal,
+    );
+
+    if (!playlist) throw notAPlaylist();
+
+    return all;
+  }
+
+  return { unreachable, refused, notAPlaylist, typed, open, read, entries };
+}

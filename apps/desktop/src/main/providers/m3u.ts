@@ -10,6 +10,7 @@ import {
   playlistDetails,
   type ImportedPlaylist,
 } from "@mrstreamer/core/playlist/import";
+import { playlistLogin } from "@mrstreamer/core/playlist/login";
 import type { PlaylistMapping } from "@mrstreamer/contracts/playlist";
 import {
   m3uReader,
@@ -17,12 +18,7 @@ import {
   type PlaylistEntry,
   type PlaylistReading,
 } from "@mrstreamer/core/playlist/m3u";
-import {
-  providerFetch,
-  type Provider,
-  type ProviderLogin,
-  type ProviderOptions,
-} from "@mrstreamer/core/provider";
+import { providerFetch, type Provider, type ProviderOptions } from "@mrstreamer/core/provider";
 import { t } from "@mrstreamer/core/i18n";
 import { bodySize, describeNetworkError } from "@mrstreamer/core/xtream";
 
@@ -108,7 +104,7 @@ function playlistRead(
  * never parsed in one go, and keeps the last successful read for exact stream versions.
  */
 export function playlistProvider(account: PlaylistAccount, options: ProviderOptions): Provider {
-  const fetchImpl = providerFetch(options.fetch ?? fetch, loginIn(account.link));
+  const fetchImpl = providerFetch(options.fetch ?? fetch, playlistLogin(account.link));
   let last: PlaylistRead | null = null;
   let titleAddresses = new Set<string>();
 
@@ -365,7 +361,7 @@ export function playlistProvider(account: PlaylistAccount, options: ProviderOpti
     request(url, init, from = url) {
       // Title credentials belong to exact imported files. Live keeps its existing redirect policy.
       return titleAddresses.has(from)
-        ? providerFetch(options.fetch ?? fetch, loginIn(account.link, from))(url, init, from)
+        ? providerFetch(options.fetch ?? fetch, playlistLogin(account.link, from))(url, init, from)
         : fetchImpl(url, init, from);
     },
 
@@ -414,54 +410,6 @@ export function playlistProvider(account: PlaylistAccount, options: ProviderOpti
       return file;
     },
   };
-}
-
-/**
- * Query names a playlist link's login goes by. Their values are as much the login as the user and
- * password before the host.
- */
-const LOGIN_NAMES: ReadonlySet<string> = new Set([
-  "username",
-  "user",
-  "password",
-  "pass",
-  "pwd",
-  "login",
-  "token",
-  "access_token",
-  "auth",
-  "key",
-  "apikey",
-  "api_key",
-  "secret",
-]);
-
-/**
- * What in playlist links is a login (see `ProviderLogin`): the user and password before the host,
- * and the values of `LOGIN_NAMES`. Any other query value, such as `output=ts`, can be a setting
- * as well as a token under a name of the publisher's own, so it is uncertain.
- */
-function loginIn(...links: string[]): ProviderLogin {
-  const secrets: string[] = [];
-  const uncertain: string[] = [];
-
-  for (const link of links) {
-    const url = new URL(link);
-    secrets.push(decoded(url.username), decoded(url.password));
-
-    for (const [name, value] of url.searchParams)
-      (LOGIN_NAMES.has(name.toLowerCase()) ? secrets : uncertain).push(value);
-  }
-
-  return { secrets, uncertain };
-}
-
-function decoded(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
 }
 
 function notAPlaylist(link: string): AppFailure {
