@@ -13,7 +13,13 @@ import { type } from "arktype";
 import { Directory, File, Paths } from "expo-file-system";
 import { encoded, MaybeFinite, queued, Url } from "./cache-file.ts";
 import { inTasks } from "./library.ts";
-import { holds, loginFrom, safeUrl, type Login, type SourceLogin } from "./login-safety.ts";
+import {
+  holdsSecret,
+  safeUrl,
+  secretsFrom,
+  type Secrets,
+  type SourceLogin,
+} from "./login-safety.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 // Each subscription's last channel list and movie and series lists, as its provider gave them,
@@ -50,7 +56,8 @@ export type Saved =
 
 type SavedKind = Saved["kind"];
 
-const VERSION = 1;
+const VERSION = 2;
+const LEGACY_VERSION = 1;
 
 /** A file larger than this isn't read or kept. */
 const FILE_BYTES = 64 * 1024 * 1024;
@@ -109,7 +116,7 @@ const Title = lazy(() =>
 
 const Head = {
   "+": "reject",
-  version: `${VERSION}`,
+  version: `${LEGACY_VERSION} | ${VERSION}`,
   subscriptionId: "string",
   fetchedAt: "number",
   "mapping?": "string",
@@ -138,8 +145,12 @@ const Envelopes = lazy(() => ({
   }),
 }));
 
-/** Each of `list` as `row` checks it, a slice at a time; null at the first that doesn't check. */
-function* rows<R>(list: readonly unknown[], row: Type<R>): Steps<Type<R>["infer"][] | null> {
+/** Each of `list` as `row` checks it and `safe` admits it, a slice at a time; null at the first that fails. */
+function* rows<R>(
+  list: readonly unknown[],
+  row: Type<R>,
+  safe?: (value: Type<R>["infer"]) => boolean,
+): Steps<Type<R>["infer"][] | null> {
   const due = pacer();
   const checked: Type<R>["infer"][] = [];
 
@@ -147,7 +158,7 @@ function* rows<R>(list: readonly unknown[], row: Type<R>): Steps<Type<R>["infer"
     if (due()) yield;
     const result = row(each);
 
-    if (result instanceof type.errors) return null;
+    if (result instanceof type.errors || (safe && !safe(result))) return null;
     checked.push(result);
   }
 
@@ -156,15 +167,17 @@ function* rows<R>(list: readonly unknown[], row: Type<R>): Steps<Type<R>["infer"
 
 /**
  * `head` as `id`'s saved `kind` made under `mapping`, or "invalid": its envelope, its age, then
- * every row of every list. Nothing of it is answered until all have checked.
+ * every row of every list. Copies written under `LEGACY_VERSION` are checked against `secrets`
+ * too before they are trusted. Nothing of it is answered until all have checked.
  */
 function* checked(
   head:
     ReturnType<typeof Envelopes>["live"]["infer"] | ReturnType<typeof Envelopes>["titles"]["infer"],
   id: string,
   kind: SavedKind,
+  secrets: Secrets,
   mapping: string | null,
-): Steps<Saved | "invalid"> {
+): Steps<{ readonly saved: Saved; readonly legacy: boolean } | "invalid"> {
   const stands = (head: { subscriptionId: string; fetchedAt: number; mapping?: string }) => {
     const age = Date.now() - head.fetchedAt;
 
@@ -177,33 +190,55 @@ function* checked(
   };
 
   if (!stands(head)) return "invalid";
+  const legacy = head.version === LEGACY_VERSION;
+  const safeCategory = legacy ? (row: ProviderCategory) => !holdsCategory(row, secrets) : undefined;
 
   if (head.kind === "live") {
-    const categories = yield* rows(head.catalogue.categories, Category());
+    const categories = yield* rows(head.catalogue.categories, Category(), safeCategory);
 
     if (!categories) return "invalid";
-    const channels = yield* rows(head.catalogue.channels, Channel());
+
+    const safeChannel = legacy
+      ? (row: ProviderChannel) =>
+          (row.logoUrl === null || safeUrl(row.logoUrl, secrets) === row.logoUrl) &&
+          !holdsChannel(row, secrets)
+      : undefined;
+
+    const channels = yield* rows(head.catalogue.channels, Channel(), safeChannel);
 
     if (!channels) return "invalid";
 
-    return { kind: "live", catalogue: { categories, channels }, fetchedAt: head.fetchedAt };
+    return {
+      saved: { kind: "live", catalogue: { categories, channels }, fetchedAt: head.fetchedAt },
+      legacy,
+    };
   }
 
-  const movieCategories = yield* rows(head.catalogue.movieCategories, Category());
+  const safeTitle = legacy
+    ? (row: ProviderTitle) =>
+        (row.posterUrl === null || safeUrl(row.posterUrl, secrets) === row.posterUrl) &&
+        (row.backdropUrl === null || safeUrl(row.backdropUrl, secrets) === row.backdropUrl) &&
+        !holdsTitle(row, secrets)
+    : undefined;
+
+  const movieCategories = yield* rows(head.catalogue.movieCategories, Category(), safeCategory);
 
   if (!movieCategories) return "invalid";
-  const movies = yield* rows(head.catalogue.movies, Title());
+  const movies = yield* rows(head.catalogue.movies, Title(), safeTitle);
 
   if (!movies) return "invalid";
-  const seriesCategories = yield* rows(head.catalogue.seriesCategories, Category());
+  const seriesCategories = yield* rows(head.catalogue.seriesCategories, Category(), safeCategory);
 
   if (!seriesCategories) return "invalid";
-  const series = yield* rows(head.catalogue.series, Title());
+  const series = yield* rows(head.catalogue.series, Title(), safeTitle);
 
   if (!series) return "invalid";
   const catalogue = { movieCategories, movies, seriesCategories, series };
 
-  return { kind: "titles", catalogue, fetchedAt: head.fetchedAt };
+  return {
+    saved: { kind: "titles", catalogue, fetchedAt: head.fetchedAt },
+    legacy,
+  };
 }
 
 /** Deletes the file if it is there, whatever stops it. */
@@ -224,9 +259,10 @@ async function load(
   file: File,
   id: string,
   kind: SavedKind,
+  secrets: Secrets,
   mapping: string | null,
   wanted: () => boolean,
-): Promise<Saved | "none" | "stopped"> {
+): Promise<{ readonly saved: Saved; readonly legacy: boolean } | "none" | "stopped"> {
   if (!file.exists) return "none";
 
   try {
@@ -236,13 +272,13 @@ async function load(
     const head = Envelopes()[kind === "live" ? "live" : "titles"](json);
 
     if (head instanceof type.errors) throw new TypeError();
-    const saved = await inTasks(checked(head, id, kind, mapping), wanted);
+    const result = await inTasks(checked(head, id, kind, secrets, mapping), wanted);
 
-    if (saved === null) return "stopped";
+    if (result === null) return "stopped";
 
-    if (saved === "invalid") throw new TypeError();
+    if (result === "invalid") throw new TypeError();
 
-    return saved;
+    return result;
   } catch {
     discard(file);
 
@@ -250,31 +286,85 @@ async function load(
   }
 }
 
+/** Writes a verified legacy copy back under `VERSION` so later launches don't re-scan every row. */
+async function upgradeLegacy(
+  id: string,
+  saved: Saved,
+  mapping: string | null,
+  stands: () => boolean,
+  fresh: () => boolean,
+): Promise<void> {
+  const { kind } = saved;
+  const file = fileOf(id, kind);
+
+  if (!stands() || !fresh() || !file.exists) return;
+  const pending = pendingOf(id, kind);
+
+  try {
+    const text = JSON.stringify({
+      version: VERSION,
+      subscriptionId: id,
+      fetchedAt: saved.fetchedAt,
+      mapping: mapping ?? undefined,
+      kind,
+      catalogue: saved.catalogue,
+    });
+
+    pending.create({ overwrite: true });
+    await pending.write(text);
+
+    if (!stands() || !fresh() || !file.exists || pending.size > FILE_BYTES) return discard(pending);
+    await pending.move(file, { overwrite: true });
+
+    if (!stands()) return discard(file);
+    shed(nameOf(id, kind), false);
+  } catch {
+    discard(pending);
+  }
+}
+
+/** Rises with each queued write or drop per list so a legacy upgrade never overwrites a newer save. */
+const generations = new Map<string, number>();
+
+const bump = (key: string) => generations.set(key, (generations.get(key) ?? 0) + 1);
+
 /**
- * `id`'s saved `kind` made under `mapping`, or null when there is none that checks out. A write
- * left halfway takes the copy's place while `stands` holds, as the app was stopped before it could;
- * every other file of the list that doesn't check out is deleted. Null too, leaving the files, once
- * `stands` fails while the rows are checked.
+ * `id`'s saved `kind` made under `mapping` and free of `login`, or null when there is none that
+ * checks out. A write left halfway takes the copy's place while `stands` holds, as the app was
+ * stopped before it could; every other file of the list that doesn't check out is deleted. Null
+ * too, leaving the files, once `stands` fails while the rows are checked.
  */
 export function readList(
   id: string,
   kind: SavedKind,
+  login: SourceLogin,
   mapping: string | null,
   stands: () => boolean,
 ) {
-  return queued(nameOf(id, kind), null, async () => {
+  const secrets = secretsFrom(login);
+  const key = nameOf(id, kind);
+  const gen = generations.get(key) ?? 0;
+  const fresh = () => (generations.get(key) ?? 0) === gen;
+
+  return queued(key, null, async () => {
     const pending = pendingOf(id, kind);
-    const kept = await load(fileOf(id, kind), id, kind, mapping, stands);
+    const kept = await load(fileOf(id, kind), id, kind, secrets, mapping, stands);
 
     if (kept === "stopped") return null;
 
     if (kept !== "none") {
       discard(pending);
 
-      return kept;
+      if (!stands()) return null;
+
+      if (kept.legacy) {
+        void queued(key, undefined, () => upgradeLegacy(id, kept.saved, mapping, stands, fresh));
+      }
+
+      return kept.saved;
     }
 
-    const left = await load(pending, id, kind, mapping, stands);
+    const left = await load(pending, id, kind, secrets, mapping, stands);
 
     if (left === "stopped") return null;
 
@@ -286,10 +376,17 @@ export function readList(
 
     await pending.move(fileOf(id, kind), { overwrite: true });
 
-    if (stands()) return left;
-    discard(fileOf(id, kind));
+    if (!stands()) {
+      discard(fileOf(id, kind));
 
-    return null;
+      return null;
+    }
+
+    if (left.legacy) {
+      void queued(key, undefined, () => upgradeLegacy(id, left.saved, mapping, stands, fresh));
+    }
+
+    return left.saved;
   });
 }
 
@@ -307,8 +404,10 @@ export function writeList(
   stands: () => boolean,
 ): Promise<void> {
   const { kind } = saved;
+  const key = nameOf(id, kind);
+  bump(key);
 
-  return queued(nameOf(id, kind), undefined, async () => {
+  return queued(key, undefined, async () => {
     if (!stands()) return;
     // Stopped once `stands` fails, or not kept when the password is in the provider's text. It goes
     // last, so channels and titles show before their copies are made.
@@ -340,15 +439,18 @@ export function writeList(
  */
 export async function dropLists(id: string): Promise<boolean> {
   const gone = await Promise.all(
-    (["live", "titles"] as const).map((kind) =>
-      queued(nameOf(id, kind), false, async () => {
+    (["live", "titles"] as const).map((kind) => {
+      const key = nameOf(id, kind);
+      bump(key);
+
+      return queued(key, false, async () => {
         const files = [fileOf(id, kind), pendingOf(id, kind)];
 
         for (const file of files) if (file.exists) file.delete();
 
         return files.every((file) => !file.exists);
-      }),
-    ),
+      });
+    }),
   );
 
   return gone.every(Boolean);
@@ -428,19 +530,21 @@ function* textOf(
   login: SourceLogin,
   mapping: string | null,
 ): Steps<string | false> {
-  const known = loginFrom(login);
+  const known = secretsFrom(login);
   const art = (url: string | null) => safeUrl(url, known);
   let catalogue: LiveCatalogue | OnDemandCatalogue;
 
   if (saved.kind === "live") {
-    const categories = yield* copies(saved.catalogue.categories, categoryCopy, known);
+    const categories = yield* copies(saved.catalogue.categories, categoryCopy, (row) =>
+      holdsCategory(row, known),
+    );
 
     if (!categories) return false;
 
     const channels = yield* copies(
       saved.catalogue.channels,
       (each) => channelCopy(each, art),
-      known,
+      (row) => holdsChannel(row, known),
     );
 
     if (!channels) return false;
@@ -448,16 +552,18 @@ function* textOf(
   } else {
     const { movieCategories, movies, seriesCategories, series } = saved.catalogue;
     const titleOf = (each: ProviderTitle) => titleCopy(each, art);
-    const movieCopies = yield* copies(movieCategories, categoryCopy, known);
+    const checkCategory = (row: ProviderCategory) => holdsCategory(row, known);
+    const checkTitle = (row: ProviderTitle) => holdsTitle(row, known);
+    const movieCopies = yield* copies(movieCategories, categoryCopy, checkCategory);
 
     if (!movieCopies) return false;
-    const movieRows = yield* copies(movies, titleOf, known);
+    const movieRows = yield* copies(movies, titleOf, checkTitle);
 
     if (!movieRows) return false;
-    const seriesCopies = yield* copies(seriesCategories, categoryCopy, known);
+    const seriesCopies = yield* copies(seriesCategories, categoryCopy, checkCategory);
 
     if (!seriesCopies) return false;
-    const seriesRows = yield* copies(series, titleOf, known);
+    const seriesRows = yield* copies(series, titleOf, checkTitle);
 
     if (!seriesRows) return false;
     catalogue = {
@@ -478,11 +584,11 @@ function* textOf(
   });
 }
 
-/** `list` copied by `copy`, a slice at a time; false at the first copy whose text holds `login`. */
+/** `list` copied by `copy`, a slice at a time; false at the first copy for which `unsafe` holds. */
 function* copies<A, B extends Json>(
   list: readonly A[],
   copy: (each: A) => B,
-  login: Login,
+  unsafe: (row: B) => boolean,
 ): Steps<B[] | false> {
   const due = pacer();
   const copied: B[] = [];
@@ -491,12 +597,31 @@ function* copies<A, B extends Json>(
     if (due()) yield;
     const row = copy(each);
 
-    if (holds(row, login)) return false;
+    if (unsafe(row)) return false;
     copied.push(row);
   }
 
   return copied;
 }
+
+const holdsCategory = (row: ProviderCategory, secrets: Secrets) =>
+  holdsSecret(row.id, secrets) || holdsSecret(row.name, secrets);
+
+const holdsChannel = (row: ProviderChannel, secrets: Secrets) =>
+  holdsSecret(row.id, secrets) ||
+  holdsSecret(row.name, secrets) ||
+  (row.guideId !== null && holdsSecret(row.guideId, secrets)) ||
+  row.categoryIds.some((id) => holdsSecret(id, secrets));
+
+const holdsTitle = (row: ProviderTitle, secrets: Secrets) =>
+  holdsSecret(row.id, secrets) ||
+  holdsSecret(row.name, secrets) ||
+  (row.releaseDate !== null && holdsSecret(row.releaseDate, secrets)) ||
+  (row.container !== null && holdsSecret(row.container, secrets)) ||
+  (row.tmdbId !== undefined && row.tmdbId !== null && holdsSecret(row.tmdbId, secrets)) ||
+  (row.metadata !== undefined && holdsSecret(row.metadata, secrets)) ||
+  row.categoryIds.some((id) => holdsSecret(id, secrets)) ||
+  (row.episodeFiles !== undefined && row.episodeFiles.some((file) => holdsSecret(file, secrets)));
 
 type Art = (url: string | null) => string | null;
 

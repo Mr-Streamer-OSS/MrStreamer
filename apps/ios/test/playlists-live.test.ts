@@ -156,7 +156,12 @@ async function signIn(link = LINK) {
     },
   );
 
-  sources.setSource("sub", { revision: ++revision, login: [link], provider });
+  sources.setSource("sub", {
+    revision: ++revision,
+    login: [link],
+    secrets: { anywhere: [], words: [] },
+    provider,
+  });
   const catalogue = await provider.liveCatalogue();
   const { buildLibrary } = await import("../src/library.ts");
   const [channel] = buildLibrary([{ subscriptionId: "sub", label: "Home", catalogue }]).channels;

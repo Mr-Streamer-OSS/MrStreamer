@@ -84,7 +84,7 @@ beforeAll(async () => {
   [one, two] = await Promise.all([
     startFakeProvider({ username: "one", password: "one+Pw@1", channels: 40, titles: 4 }),
     startFakeProvider({
-      username: "two",
+      username: "acct-two",
       password: "two+Pw@2",
       channels: 40,
       titles: 4,
@@ -103,7 +103,7 @@ beforeAll(async () => {
 });
 
 const ONE = { username: "one", password: "one+Pw@1" };
-const TWO = { username: "two", password: "two+Pw@2" };
+const TWO = { username: "acct-two", password: "two+Pw@2" };
 
 /** Resolves once `ready` holds; fails the test when it doesn't within a few seconds. */
 async function until(ready: () => boolean, what: string) {

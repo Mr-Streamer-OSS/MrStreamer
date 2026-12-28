@@ -10,6 +10,7 @@ import type { Catalogue } from "../src/account.ts";
 import type { Channel } from "../src/library.ts";
 import type { Query, Result } from "@mrstreamer/mobile/guide/native";
 import type { createGuide } from "../src/guide.ts";
+import { NO_SECRETS } from "@mrstreamer/mobile/accounts/login-in-text";
 import { currentSource, dropSource, setSource } from "../src/sources.ts";
 import { xtreamProvider } from "@mrstreamer/core/xtream";
 import type { guideFixture } from "./native-guide.ts";
@@ -899,7 +900,7 @@ describe("selected A public guide UI with the real guide owner", () => {
     );
 
     await React.act(async () => {
-      setSource("a", { revision: 1, provider, login: [] });
+      setSource("a", { revision: 1, provider, login: [], secrets: NO_SECRETS });
       await owner().attach("a");
     });
     const catalogue = state.catalogue;
@@ -916,7 +917,7 @@ describe("selected A public guide UI with the real guide owner", () => {
 
     await tick();
     await React.act(async () => {
-      setSource("a", { revision: 2, provider, login: [] });
+      setSource("a", { revision: 2, provider, login: [], secrets: NO_SECRETS });
       await owner().attach("a");
     });
     await settle();
@@ -1425,7 +1426,7 @@ describe("a source whose id has a colon", () => {
 
     try {
       await React.act(async () => {
-        setSource(id, { revision: 1, provider, login: [] });
+        setSource(id, { revision: 1, provider, login: [], secrets: NO_SECRETS });
         await owner().attach(id);
       });
       await draw(React.createElement(Reads));
@@ -1433,7 +1434,9 @@ describe("a source whose id has a colon", () => {
       const shown = current.title;
       expect(container.textContent).toBe(`Listing: ${shown}. Row: ${shown}. Day: ${shown}.`);
       const gate = holdQueries(async () => answer([]));
-      await React.act(async () => setSource(id, { revision: 2, provider, login: [] }));
+      await React.act(async () =>
+        setSource(id, { revision: 2, provider, login: [], secrets: NO_SECRETS }),
+      );
       expect(container.textContent).toBe("Listing: none. Row: none. Day: none.");
       await gate.release();
     } finally {
@@ -1779,6 +1782,7 @@ describe("Live's Guide grid", () => {
           { userAgent: "fixture" },
         ),
         login: [],
+        secrets: NO_SECRETS,
       });
     });
     await settle();

@@ -93,7 +93,7 @@ const { startFakeProvider } = (await import(FAKE_PROVIDER)) as {
 };
 
 const ONE = { username: "one", password: "one+Pw@1" };
-const TWO = { username: "two", password: "two+Pw@2" };
+const TWO = { username: "acct-two", password: "two+Pw@2" };
 let one: FakeProvider;
 let two: FakeProvider;
 

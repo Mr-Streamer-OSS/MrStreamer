@@ -762,7 +762,14 @@ describe("an episode's end", () => {
   it("plays nothing once the provider's login was replaced during the countdown", async () => {
     const { setSource, dropSource } = await import("../src/sources.ts");
     const { demoProvider } = await import("../src/demo.ts");
-    const source = { revision: 1, provider: demoProvider(), login: ["viewer", "fixture"] };
+
+    const source = {
+      revision: 1,
+      provider: demoProvider(),
+      login: ["viewer", "fixture"],
+      secrets: { anywhere: [], words: [] },
+    };
+
     setSource(SUB, source);
 
     try {
@@ -911,7 +918,13 @@ it("keeps a personal reserved-id episode's finish after its login Source changes
     })),
   };
 
-  const source = { revision: 1, provider: demoProvider(), login: ["viewer", "fixture"] };
+  const source = {
+    revision: 1,
+    provider: demoProvider(),
+    login: ["viewer", "fixture"],
+    secrets: { anywhere: [], words: [] },
+  };
+
   setSource("demo", source);
 
   try {

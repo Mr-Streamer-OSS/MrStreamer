@@ -240,6 +240,7 @@ function signIn() {
   sources.setSource("sub", {
     revision: ++revision,
     login: [],
+    secrets: { anywhere: [], words: [] },
     provider: {
       ...demoProvider(),
       liveStream: async (id) => ({ url: `http://panel.example/${id}.m3u8`, format: "hls" }),
@@ -725,7 +726,12 @@ describe("a playlist's channel", () => {
     );
 
     const list = await playlist.liveCatalogue();
-    sources.setSource("sub", { revision: ++revision, login: [LINK], provider: playlist });
+    sources.setSource("sub", {
+      revision: ++revision,
+      login: [LINK],
+      secrets: { anywhere: [], words: [] },
+      provider: playlist,
+    });
     const { buildLibrary } = await import("../src/library.ts");
 
     const [channel] = buildLibrary([

@@ -6,6 +6,7 @@ import { createGuide, type GuideOrigin } from "../src/guide.ts";
 import { ingest, type Query, type Result } from "@mrstreamer/mobile/guide/native";
 import type { GuideNative } from "../src/guide-native.ts";
 import { partSteps } from "../src/library.ts";
+import { NO_SECRETS } from "@mrstreamer/mobile/accounts/login-in-text";
 import type { Source } from "../src/sources.ts";
 import { guideFixture } from "./native-guide.ts";
 
@@ -54,6 +55,7 @@ const part = (subscriptionId = "a") =>
 const source: Source = {
   revision: 1,
   login: ["fixture", "canary"],
+  secrets: NO_SECRETS,
   provider: xtreamProvider(
     { server: "https://fixture.test", username: "fixture", password: "canary" },
     { userAgent: "fixture" },

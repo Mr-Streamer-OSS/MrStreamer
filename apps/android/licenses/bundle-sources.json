@@ -1527,6 +1527,7 @@
   "/packages/core/src/viewing/service.ts",
   "/packages/core/src/viewing/titles.ts",
   "/packages/core/src/xtream.ts",
+  "/packages/mobile/accounts/login-in-text.ts",
   "/packages/mobile/accounts/playlist.ts",
   "/packages/mobile/accounts/sign-ins.ts",
   "/packages/mobile/cast/playlist.ts",

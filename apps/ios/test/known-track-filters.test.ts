@@ -7,6 +7,7 @@ import type { ObservedTrackSnapshot } from "expo-video";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { secretsOf } from "@mrstreamer/mobile/accounts/login-in-text";
 import { observedFileTracks } from "../src/media-policy.ts";
 
 // Real Titles, controls, poster tiles, account and facts owner over the fake panel and real local
@@ -548,7 +549,7 @@ describe("Known audio/subtitles on the real title grids", () => {
       await click("Sort & filter");
       const observed = await found(app, "movie", "91001", ["en"]);
       const { readFiles } = await import("../src/details-cache.ts");
-      await readFiles(app.id, { login: [LOGIN.username, LOGIN.password] }, () => true);
+      await readFiles(app.id, { secrets: secretsOf({ kind: "xtream", ...LOGIN }) }, () => true);
       await click("Audio: English · 1");
       const source = (await import("../src/sources.ts")).currentSource(app.id);
 

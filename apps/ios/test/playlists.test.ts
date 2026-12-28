@@ -301,9 +301,9 @@ describe("a playlist subscription", () => {
     }
   });
 
-  it("saves lists that name its user within a longer text, but no address that holds it", async () => {
+  it("saves lists that name a short user only inside another word, not standing alone or in artwork", async () => {
     host.serve([
-      `#EXTINF:-1 tvg-logo="${host.origin}/logo.png?u=tv" group-title="News",tv news`,
+      `#EXTINF:-1 tvg-logo="${host.origin}/logo.png?u=tv" group-title="News",RTV10 News`,
       `${host.origin}/live/one.ts`,
     ]);
     const app = await launch();
@@ -313,7 +313,7 @@ describe("a playlist subscription", () => {
       "the saved channels",
     );
     const live = memory.files.get(`/cache/catalogues/${id}.live.json`)!;
-    expect(live).toContain("tv news");
+    expect(live).toContain("RTV10 News");
     expect(live).not.toContain("u=tv");
   });
 
@@ -457,6 +457,73 @@ describe("a playlist subscription", () => {
     expect(memory.files.has(`/cache/catalogues/${id}.titles.json`)).toBe(false);
 
     for (const [path, value] of memory.files) expect(text(value), path).not.toContain("short");
+  });
+
+  it("keeps a path token and its Base64 form out of saved lists, and replaces an older copy holding them", async () => {
+    const pathToken = "tok-7f3kQ9";
+    const b64Token = Buffer.from(`http://cdn.example/live/${pathToken}/1.ts`).toString("base64");
+    const link = `${host.origin}/playlist/${pathToken}/channels.m3u`;
+    host.serve([
+      `#EXTINF:-1 tvg-logo="${host.origin}/${pathToken}/logo.png" group-title="News",News One`,
+      `${host.origin}/live/one.ts`,
+      `#EXTINF:-1 tvg-logo="${host.origin}/logo.png?d=${b64Token}" group-title="News",News Two`,
+      `${host.origin}/live/two.ts`,
+      `#EXTINF:-1 tvg-logo="${host.origin}/public/logo.png" group-title="News",News Three`,
+      `${host.origin}/live/three.ts`,
+    ]);
+    const app = await launch();
+    const id = (await app.add({ server: link, ...PLAYLIST }))!;
+    const cachePath = `/cache/catalogues/${id}.live.json`;
+    await until(() => memory.files.get(cachePath) !== undefined, "the saved channels");
+    const saved = memory.files.get(cachePath)!;
+    expect(saved).toContain(`${host.origin}/public/logo.png`);
+    expect(saved).not.toContain(pathToken);
+    expect(saved).not.toContain(b64Token);
+
+    // Simulate an older version 1 saved copy on disk that still holds the path token in a logoUrl.
+    const older = JSON.parse(saved);
+    older.version = 1;
+    older.catalogue.channels[0].logoUrl = `${host.origin}/${pathToken}/logo.png`;
+    memory.files.set(cachePath, JSON.stringify(older));
+
+    const again = await launch();
+    await until(() => channelNames(again).length === 3, "reloaded channels");
+    await until(
+      () =>
+        memory.files.get(cachePath) !== undefined &&
+        !memory.files.get(cachePath)!.includes(pathToken) &&
+        JSON.parse(memory.files.get(cachePath)!).version === 2,
+      "replaced copy without path token",
+    );
+
+    // Channel text carrying the path token leaves the list unsaved.
+    host.serve([`#EXTINF:-1 group-title="News",VIP ${pathToken}`, `${host.origin}/live/one.ts`]);
+    memory.files.delete(cachePath);
+    const third = await launch();
+    await until(() => channelNames(third).includes(`VIP ${pathToken}`), "loaded channels");
+    await new Promise((settled) => setTimeout(settled, 200));
+    expect(memory.files.has(cachePath)).toBe(false);
+  });
+
+  it("still saves an ordinary public playlist and reloads it from cache", async () => {
+    host.serve([
+      `#EXTINF:-1 tvg-logo="${host.origin}/logos/bbc.png" group-title="News",BBC One HD`,
+      `${host.origin}/live/one.ts`,
+    ]);
+    const app = await launch();
+
+    const id = (await app.add({
+      server: `${host.origin}/iptv/countries/be.m3u`,
+      ...PLAYLIST,
+    }))!;
+
+    const cachePath = `/cache/catalogues/${id}.live.json`;
+    await until(() => memory.files.get(cachePath) !== undefined, "saved public playlist");
+    expect(memory.files.get(cachePath)).toContain("BBC One HD");
+
+    host.fail(503);
+    const again = await launch();
+    await until(() => channelNames(again).includes("BBC One"), "reloaded from cache");
   });
 
   it("stays the same subscription with a new link, added again, or removed and added back", async () => {

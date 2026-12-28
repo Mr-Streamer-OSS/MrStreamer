@@ -1,20 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
-import { holdsSecret, secretsOf } from "../src/connect/login-in-text.ts";
-import type { Authority } from "../src/platform/credentials.ts";
+import { describe, expect, it } from "vitest";
+import { holdsSecret, secretsOf, type LoginAuthority } from "../accounts/login-in-text.ts";
 
-// What of a login is found in a text about to be kept outside the Keystore, and what isn't.
+// What of a login is found in a text about to be kept outside the Keystore / Keychain, and what isn't.
 
-vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
-
-const account = (username: string, password = "s3cret-Pass"): Authority => ({
+const account = (username: string, password = "s3cret-Pass"): LoginAuthority => ({
   kind: "xtream",
-  server: "http://tv.example",
   username,
   password,
 });
 
-const playlist = (link: string): Authority => ({ kind: "m3u", link });
-const found = (authority: Authority, text: string) => holdsSecret(text, secretsOf(authority));
+const playlist = (link: string): LoginAuthority => ({ kind: "m3u", link });
+const found = (authority: LoginAuthority, text: string) => holdsSecret(text, secretsOf(authority));
 const TOKEN = "tok-7f3kQ9";
 
 describe("a playlist link", () => {

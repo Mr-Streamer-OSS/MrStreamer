@@ -8,7 +8,7 @@ import { Directory, File, FileMode, Paths } from "expo-file-system";
 import type { Listed } from "../guide/part.ts";
 import type { Authority } from "../platform/credentials.ts";
 import { inTasks } from "../platform/tasks.ts";
-import { holdsSecret, secretsOf } from "./login-in-text.ts";
+import { holdsSecret, secretsOf } from "@mrstreamer/mobile/accounts/login-in-text";
 
 // Each source's last channel list, as the app names it (guide/part.ts `Listed`), in the app's cache
 // folder, so a launch shows it at once while the provider is asked again. sources.ts decides when

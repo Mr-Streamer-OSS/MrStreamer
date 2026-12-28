@@ -1,9 +1,8 @@
 import { regionForCode } from "@mrstreamer/core/catalogue/regions";
-import { playlistSecrets } from "../guide/secrets.ts";
-import type { Authority } from "../platform/credentials.ts";
+import { playlistSecrets } from "@mrstreamer/core/playlist/login";
 
-// Whether text about to be kept outside the Keystore could give a source's login away. In doubt it
-// does: the text then isn't kept, and the app does without.
+// Whether text about to be kept outside the Keystore / Keychain could give a source's login away.
+// In doubt it does: the text then isn't kept, and the app does without.
 //
 // A secret is found in any capitals, whatever stands beside it, and as percent or form encoding
 // ("+" a space) spells it, up to `LAYERS` times over. One of six bytes or more is found in Base64
@@ -11,7 +10,12 @@ import type { Authority } from "../platform/credentials.ts";
 // isn't found in another spelling: percent encoded within Base64, hexadecimal, HTML entities,
 // full-width letters, backwards, or with something between its characters.
 //
-// The host isn't looked for, as sources.json and the screens name each source by it.
+// The host isn't looked for, as the saved sources and screens name each source by it.
+
+/** What of a saved login `secretsOf` reads: an Xtream username and password, or a playlist link. */
+export type LoginAuthority =
+  | { readonly kind: "xtream"; readonly username: string; readonly password: string }
+  | { readonly kind: "m3u"; readonly link: string };
 
 /**
  * What the path of a playlist link may say in the open, beside a country's code as in
@@ -60,17 +64,23 @@ export interface Secrets {
   readonly words: readonly string[];
 }
 
-const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
+/** Empty secrets for a source with no login, such as Demo. */
+export const NO_SECRETS: Secrets = { anywhere: [], words: [] };
 
-const bytesOf = (text: string) => new TextEncoder().encode(text);
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
+const encoder = new TextEncoder();
+
+const bytesOf = (text: string) => encoder.encode(text);
 
 const unescaped = (text: string) =>
   text.replace(/(?:%[\da-f]{2})+/gi, (run) =>
     utf8.decode(Uint8Array.from(run.slice(1).split("%"), (hex) => Number.parseInt(hex, 16))),
   );
 
+const NON_ASCII = /[^\t\n\r -~]/;
+
 /** `text` with its capitals and the ways to write an accent put aside. */
-const plain = (text: string) => text.normalize().toLowerCase();
+const plain = (text: string) => (NON_ASCII.test(text) ? text.normalize() : text).toLowerCase();
 
 /** `text` as it is and as its encodings spell it; null when they go on. */
 function readings(text: string): ReadonlySet<string> | null {
@@ -163,7 +173,7 @@ function inBase64(secret: string): readonly string[] {
 }
 
 /** What of `authority` no text kept may hold. */
-export function secretsOf(authority: Authority): Secrets {
+export function secretsOf(authority: LoginAuthority): Secrets {
   const [name = "", ...passwords] =
     authority.kind === "xtream"
       ? [authority.username, authority.password]
@@ -197,9 +207,15 @@ export function secretsOf(authority: Authority): Secrets {
 /** Whether `text` has `word` with no letter or digit on either side. */
 function standsAlone(text: string, word: string): boolean {
   for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
-    const beside = [text[at - 1], text[at + word.length]];
+    const before = text[at - 1];
+    const after = text[at + word.length];
 
-    if (!beside.some((next) => next !== undefined && /[\p{L}\p{N}]/u.test(next))) return true;
+    if (
+      !(before !== undefined && /[\p{L}\p{N}]/u.test(before)) &&
+      !(after !== undefined && /[\p{L}\p{N}]/u.test(after))
+    ) {
+      return true;
+    }
   }
 
   return false;
@@ -208,19 +224,32 @@ function standsAlone(text: string, word: string): boolean {
 /** An address with a login of its own, whoever's: "http://name:password@tv.example/1.ts". */
 const USER_INFO = /\/\/[^\s"/]*@/;
 
+function matches(form: string, anywhere: readonly string[], words: readonly string[]): boolean {
+  const lowered = plain(form);
+
+  if (lowered.includes("@") && USER_INFO.test(lowered)) return true;
+
+  for (let index = 0; index < anywhere.length; index++) {
+    if (lowered.includes(anywhere[index]!)) return true;
+  }
+
+  for (let index = 0; index < words.length; index++) {
+    if (standsAlone(lowered, words[index]!)) return true;
+  }
+
+  return false;
+}
+
 /** Whether `text` may hold one of `secrets`, or an address with a login. */
 export function holdsSecret(text: string, { anywhere, words }: Secrets): boolean {
+  if (!/[%+]/.test(text)) return matches(text, anywhere, words);
   const forms = readings(text);
 
-  return (
-    !forms ||
-    [...forms]
-      .map(plain)
-      .some(
-        (form) =>
-          USER_INFO.test(form) ||
-          anywhere.some((secret) => form.includes(secret)) ||
-          words.some((word) => standsAlone(form, word)),
-      )
-  );
+  if (!forms) return true;
+
+  for (const form of forms) {
+    if (matches(form, anywhere, words)) return true;
+  }
+
+  return false;
 }

@@ -6,7 +6,14 @@ import type { ProviderDetails } from "@mrstreamer/core/provider";
 import { type, type Type } from "arktype";
 import { Directory, File, Paths } from "expo-file-system";
 import { encoded, Finite, MaybeFinite, queued, Url } from "./cache-file.ts";
-import { holds, loginFrom, safeUrl, type SourceLogin } from "./login-safety.ts";
+import {
+  holds,
+  holdsSecret,
+  safeUrl,
+  secretsFrom,
+  type Secrets,
+  type SourceLogin,
+} from "./login-safety.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 // Title and season details the app has opened, kept in Caches/details so a launch shows them
@@ -385,18 +392,31 @@ function release(reservation: Reservation, placed: boolean) {
 /**
  * Writes `text` as `name` in `at`, while `stands` holds: before, while it waits on the disk, and
  * once it is in place, which goes again when it no longer holds. Its UTF-8 bytes are admitted
- * against the budget first (`admit`), and are what is written.
+ * against the budget first (`admit`), and are what is written. Answers whether the write landed
+ * and still stands.
  */
-async function store(at: Directory, name: string, text: string, stands: () => boolean) {
-  if (!stands() || text.length > RECORD_BYTES) return;
+async function store(
+  at: Directory,
+  name: string,
+  text: string,
+  stands: () => boolean,
+): Promise<boolean> {
+  if (!stands() || text.length > RECORD_BYTES) return false;
   const bytes = new TextEncoder().encode(text);
 
-  if (bytes.length > RECORD_BYTES) return;
-  at.create({ intermediates: true, idempotent: true });
-  const file = new File(at, name);
-  const reservation = admit(file, bytes.length);
+  if (bytes.length > RECORD_BYTES) return false;
+  let file: File;
+  let reservation: Reservation | null;
 
-  if (!reservation) return;
+  try {
+    at.create({ intermediates: true, idempotent: true });
+    file = new File(at, name);
+    reservation = admit(file, bytes.length);
+  } catch {
+    return false;
+  }
+
+  if (!reservation) return false;
   const pending = new File(at, `${name}.next`);
   let placed = false;
 
@@ -404,7 +424,7 @@ async function store(at: Directory, name: string, text: string, stands: () => bo
     pending.create({ overwrite: true });
     await pending.write(bytes);
 
-    if (!stands()) return;
+    if (!stands()) return false;
     await pending.move(file, { overwrite: true });
     placed = true;
   } catch {
@@ -415,7 +435,13 @@ async function store(at: Directory, name: string, text: string, stands: () => bo
     if (!placed && index) abandon(new File(at, `${name}.next`), index);
   }
 
-  if (!stands()) discard(file);
+  if (!stands()) {
+    discard(file);
+
+    return false;
+  }
+
+  return placed;
 }
 
 const titleName = (kind: TitleKind, titleId: string) => `${kind}.${encoded(titleId)}.json`;
@@ -428,13 +454,30 @@ const seasonName = (tmdbId: string, season: number, language: string) =>
 
 const always = () => true;
 
-/** `id`'s saved facts of a title, or null. Null too once `stands` fails while it is read. */
+const safePicture = (url: string | null, secrets: Secrets) =>
+  url === null || safeUrl(url, secrets) === url;
+
+/** Whether a saved provider title record has only safe artwork addresses and holds none of `secrets`. */
+function providerSafe(details: ReturnType<typeof Provider>["infer"], secrets: Secrets): boolean {
+  return (
+    safePicture(details.posterUrl, secrets) &&
+    safePicture(details.backdropUrl, secrets) &&
+    details.seasons.every((season) => safePicture(season.posterUrl, secrets)) &&
+    details.episodes.every((episode) => safePicture(episode.stillUrl, secrets)) &&
+    !holds(details, secrets)
+  );
+}
+
+/** `id`'s saved facts of a title free of `login`, or null. Null too once `stands` fails while it is read. */
 export function readTitle(
   id: string,
   kind: TitleKind,
   titleId: string,
+  login: SourceLogin,
   stands: () => boolean,
 ): Promise<SavedTitle | null> {
+  const secrets = secretsFrom(login);
+
   return queued(`provider|${id}`, null, () =>
     load(
       new File(subscriptionFolder(id), titleName(kind, titleId)),
@@ -442,7 +485,9 @@ export function readTitle(
       (record) => {
         const same = record.subscriptionId === id && record.kind === kind && record.id === titleId;
 
-        return same ? { at: record.at, listedAt: record.listedAt, value: record.value } : null;
+        return same && !holdsSecret(record.id, secrets) && providerSafe(record.value, secrets)
+          ? { at: record.at, listedAt: record.listedAt, value: record.value }
+          : null;
       },
       MAX_AGE,
       stands,
@@ -463,7 +508,9 @@ export function writeTitle(
   stands: () => boolean,
 ): Promise<void> {
   return queued(`provider|${id}`, undefined, async () => {
-    const known = loginFrom(login);
+    const known = secretsFrom(login);
+
+    if (holdsSecret(titleId, known)) return;
     const value = providerCopy(saved.value, (url) => safeUrl(url, known));
 
     if (holds(value, known)) return;
@@ -506,9 +553,14 @@ export function writeAbout(
   const name = aboutName(kind, tmdbId, language);
   const value = saved.value && aboutCopy(saved.value);
 
-  return queued(name, undefined, () =>
-    store(tmdbFolder(), name, JSON.stringify({ version: VERSION, at: saved.at, value }), always),
-  );
+  return queued(name, undefined, async () => {
+    await store(
+      tmdbFolder(),
+      name,
+      JSON.stringify({ version: VERSION, at: saved.at, value }),
+      always,
+    );
+  });
 }
 
 /** TMDB's episodes of a season in `language`, as last answered, or null. Null as its value: missing. */
@@ -535,45 +587,52 @@ export function writeSeason(
   const name = seasonName(tmdbId, season, language);
   const value = saved.value && saved.value.map(episodeCopy);
 
-  return queued(name, undefined, () =>
-    store(tmdbFolder(), name, JSON.stringify({ version: VERSION, at: saved.at, value }), always),
-  );
+  return queued(name, undefined, async () => {
+    await store(
+      tmdbFolder(),
+      name,
+      JSON.stringify({ version: VERSION, at: saved.at, value }),
+      always,
+    );
+  });
 }
 
 /**
  * Whether a file's facts may be kept: within the bounds, of a time the clock can stand behind,
- * and with no text that gives `login` away (its username, or anything holding its password or an
- * uncertain value whole).
+ * and with no text that gives `secrets` away.
  */
-function keepable(file: SavedFile, now: number, login: SourceLogin): boolean {
-  const known = loginFrom(login);
-  const { username } = known;
+function keepable(file: SavedFile, now: number, secrets: Secrets): boolean {
   const texts = [file.id, file.seriesId ?? "", file.name, file.container];
   const age = now - file.at;
 
   return (
-    texts.every((text) => text.length <= FILE_TEXT && (username === "" || text !== username)) &&
+    texts.every((text) => text.length <= FILE_TEXT) &&
     file.audio.length <= FILE_TRACKS &&
     file.subtitles.length <= FILE_TRACKS &&
     age <= MAX_AGE &&
     age >= -MAX_AHEAD &&
-    !holds({ ...file }, known)
+    !holds({ ...file }, secrets)
   );
 }
 
 /**
  * `id`'s saved file facts, each one still keepable for `login`, the latest found first and at
  * most FILES of them, as they are written; null when there are none, or they don't read as this
- * release writes them, which deletes them. Null too once `stands` fails while they are read.
+ * release writes them, which deletes them. Rows that no longer pass are rewritten out on disk, or
+ * the file is deleted when rewriting fails. Null too once `stands` fails while they are read.
  */
 export function readFiles(
   id: string,
   login: SourceLogin,
   stands: () => boolean,
 ): Promise<readonly SavedFile[] | null> {
+  const secrets = secretsFrom(login);
+
   return queued(`provider|${id}`, null, async () => {
+    const file = new File(subscriptionFolder(id), FILES_NAME);
+
     const record = await load(
-      new File(subscriptionFolder(id), FILES_NAME),
+      file,
       Records.files(),
       (record) => (record.subscriptionId === id ? record : null),
       MAX_AGE,
@@ -583,10 +642,29 @@ export function readFiles(
     if (!record) return null;
     const now = Date.now();
 
-    return record.files
-      .filter((file) => keepable(file, now, login))
+    const kept = record.files
+      .filter((each) => keepable(each, now, secrets))
       .toSorted((a, b) => b.at - a.at)
       .slice(0, FILES);
+
+    if (kept.length < record.files.length && stands()) {
+      if (kept.length === 0) {
+        discard(file);
+      } else {
+        const text = JSON.stringify({
+          version: VERSION,
+          subscriptionId: id,
+          at: record.at,
+          files: kept,
+        });
+
+        const replaced = await store(subscriptionFolder(id), FILES_NAME, text, stands);
+
+        if (!replaced && stands()) discard(file);
+      }
+    }
+
+    return stands() ? kept : null;
   });
 }
 
@@ -600,11 +678,13 @@ export function writeFiles(
   login: SourceLogin,
   stands: () => boolean,
 ): Promise<void> {
+  const secrets = secretsFrom(login);
+
   return queued(`provider|${id}`, undefined, async () => {
     const now = Date.now();
 
     const kept = files
-      .filter((file) => keepable(file, now, login))
+      .filter((file) => keepable(file, now, secrets))
       .toSorted((a, b) => b.at - a.at)
       .slice(0, FILES)
       .map((file) => ({

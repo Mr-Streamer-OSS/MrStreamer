@@ -1,7 +1,7 @@
 import { type as arkType } from "arktype";
 import { Directory, File, Paths } from "expo-file-system";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
-import { exposes, loginFrom, URL_LENGTH } from "./login-safety.ts";
+import { exposes, NO_SECRETS, URL_LENGTH } from "./login-safety.ts";
 import { fetchPicture } from "./picture-transfer.ts";
 import { onSignedIn, retiredLogins, signedIn, type Source } from "./sources.ts";
 
@@ -133,6 +133,9 @@ const failures = new Map<string, number>();
 
 /** Rises with each login set or dropped: an address checked in an earlier one is checked again. */
 let generation = 0;
+
+/** The `generation` in which the `index.json` on disk was last verified and written cleanly. */
+let indexVerifiedAt = -1;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let saving = Promise.resolve();
 let made = 0;
@@ -159,7 +162,11 @@ function fetchable(url: string): boolean {
 
 /** The signed-in sources whose login `url` gives away. */
 const exposersOf = (url: string): readonly Source[] =>
-  signedIn().filter((source) => exposes(url, loginFrom(source)));
+  signedIn().filter((source) => exposes(url, source.secrets));
+
+/** Whether `url` may never enter the index, for a signed-in login or a login of its own. */
+const unsafeForIndex = (url: string): boolean =>
+  exposes(url, NO_SECRETS) || exposersOf(url).length > 0;
 
 function failedLately(url: string): boolean {
   const at = failures.get(url);
@@ -241,7 +248,7 @@ function usable(url: string): Entry | undefined {
   }
 
   if (!entry.session && entry.checked !== generation) {
-    if (exposersOf(url).length > 0) {
+    if (unsafeForIndex(url)) {
       forget(url, entry);
 
       return undefined;
@@ -358,7 +365,13 @@ interface Started {
 async function fetchArt(url: string, slot: Slot) {
   const exposed = exposersOf(url);
   slot.exposed = exposed;
-  const started = { exposed, durable: exposed.length === 0 && retiredLogins() === 0, generation };
+
+  const started = {
+    exposed,
+    durable: exposed.length === 0 && !exposes(url, NO_SECRETS) && retiredLogins() === 0,
+    generation,
+  };
+
   const folder = started.durable ? kept() : session();
   const file = new File(folder, fresh());
   running.set(url, file.name);
@@ -469,7 +482,7 @@ async function write() {
       if (entry.session || entries.get(url) !== entry) continue;
 
       if (entry.checked !== at) {
-        if (exposersOf(url).length > 0) {
+        if (unsafeForIndex(url)) {
           forget(url, entry);
           continue;
         }
@@ -496,8 +509,14 @@ async function write() {
     }
 
     await pending.move(new File(kept(), INDEX), { overwrite: true });
+    indexVerifiedAt = at;
   } catch {
-    // The next change writes it again; a launch without it starts over.
+    // The next change writes it again; a launch without it starts over. Delete an unverified
+    // index on disk so addresses that no longer check out do not linger, while preserving an
+    // index already verified for the current logins on an ordinary write failure.
+    deleted(new File(kept(), PENDING_INDEX));
+
+    if (indexVerifiedAt !== generation) deleted(new File(kept(), INDEX));
   }
 }
 
@@ -508,7 +527,7 @@ const isRow = (row: unknown): row is Row =>
   row.length === 5 &&
   arkType.keywords.string.root.allows(row[0]) &&
   row[0].length <= URL_LENGTH &&
-  /^https?:\/\//.test(row[0]) &&
+  /^https?:\/\//i.test(row[0]) &&
   arkType.keywords.string.root.allows(row[1]) &&
   NAME.test(row[1]) &&
   Number.isInteger(row[2]) &&
@@ -517,13 +536,16 @@ const isRow = (row: unknown): row is Row =>
   Number.isFinite(row[3]) &&
   Number.isFinite(row[4]);
 
-/** The index's rows that check out, least recently shown first; none when it won't read. */
-async function readIndex(): Promise<readonly Row[]> {
+/** The index's rows that check out, least recently shown first, and whether an index file existed. */
+async function readIndex(): Promise<{ readonly rows: readonly Row[]; readonly existed: boolean }> {
+  let existed = false;
+
   for (const name of [INDEX, PENDING_INDEX]) {
     try {
       const file = new File(kept(), name);
 
       if (!file.exists) continue;
+      existed = true;
       const value: unknown = JSON.parse(await file.text());
 
       if (
@@ -533,18 +555,18 @@ async function readIndex(): Promise<readonly Row[]> {
         "entries" in value &&
         Array.isArray(value.entries)
       ) {
-        return value.entries.filter(isRow);
+        return { rows: value.entries.filter(isRow), existed };
       }
     } catch {
       // Unreadable: try the other, then start again.
     }
   }
 
-  return [];
+  return { rows: [], existed };
 }
 
 async function load() {
-  const rows = await readIndex();
+  const { rows, existed } = await readIndex();
   const now = Date.now();
 
   for (const [url, name, bytes, fetchedAt, usedAt] of rows) {
@@ -569,8 +591,8 @@ async function load() {
   }
 
   // The index is checked against the logins signed in now, and written again without what gives
-  // one away.
-  if (rows.length > 0) save(0);
+  // one away or failed to parse.
+  if (existed) save(0);
 }
 
 /**

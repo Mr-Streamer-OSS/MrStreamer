@@ -1,4 +1,5 @@
 import type { Provider } from "@mrstreamer/core/provider";
+import type { Secrets } from "@mrstreamer/mobile/accounts/login-in-text";
 import { signIns } from "@mrstreamer/mobile/accounts/sign-ins";
 
 // What signs in to each saved subscription: its provider adapter, which holds the login, and the
@@ -15,10 +16,14 @@ export interface Source {
   /** `[username, ...passwords]`: a playlist's are the user and secrets its link names. */
   readonly login: readonly string[];
   /**
-   * A playlist link's query values that may be a token or a setting (`playlistUncertain`): saved
-   * copies hold none whole (core's `whole`), as a text, address part or part of either.
+   * A playlist link's query values that may be a token or a setting (`playlistUncertain`):
+   * playback redacts them too.
    */
   readonly uncertain?: readonly string[];
+  /**
+   * What of the login no saved copy or picture index may hold (`@mrstreamer/mobile/accounts/login-in-text`).
+   */
+  readonly secrets: Secrets;
 }
 
 const logins = signIns<Source>();
