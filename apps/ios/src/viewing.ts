@@ -282,6 +282,7 @@ export interface ViewingCatalogue {
    * its subscription's titles aren't listed. Rejects when the lists don't come in time.
    */
   readonly series: (version: OwnedId) => Promise<Title | undefined>;
+  /** Its episodes as its provider lists them, once the provider answered. TMDB isn't asked. */
   readonly details: (title: Title) => Promise<TitleDetails>;
 }
 

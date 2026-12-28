@@ -21,7 +21,7 @@
 import { rename, rm } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
 import { AppFailure } from "@mrstreamer/contracts/errors";
 import {
   GUIDE_RANGE,
@@ -45,6 +45,17 @@ const VERSION = 3;
 
 /** Programmes written per transaction while a document is read, or text of this many bytes. */
 const BATCH = { programmes: 5_000, bytes: 8 * 1024 * 1024 };
+
+/**
+ * Programmes written by one statement, which costs less than a statement each. Until then their
+ * descriptions wait in memory, and each may be part of its element's whole text (see `copied`):
+ * once those elements reach this many characters, what waits is written at once.
+ */
+const STATEMENT = { programmes: 40, heldChars: 64 * 1024 };
+
+/** The values of one row of `programme`. */
+const PROGRAMME_ROW = "(?, ?, ?, ?, ?, ?)";
+const PROGRAMME_VALUES = 6;
 
 /** How often the build says how far it got. */
 const PROGRESS_MS = 200;
@@ -215,9 +226,32 @@ export async function buildGuideIndex(
     // Duplicates of a start time count once: the first the document lists, also when it has no
     // end and a later one does, so it runs until the next start. Releases before 0.0.13 kept the
     // later one then, as they dropped an entry whose end the next start would make empty.
-    const insertProgramme = db.prepare("insert or ignore into programme values (?, ?, ?, ?, ?, ?)");
-    // Each programme is written as it is read, so nothing of it stays in memory; a transaction
-    // ends every so many programmes or bytes.
+    const insertProgramme = db.prepare(`insert or ignore into programme values ${PROGRAMME_ROW}`);
+
+    const insertProgrammes = db.prepare(
+      `insert or ignore into programme values ${Array(STATEMENT.programmes).fill(PROGRAMME_ROW).join(", ")}`,
+    );
+
+    /** The values of the programmes read and not yet written, in the order they were read. */
+    let waiting: SQLInputValue[] = [];
+    /** How many characters the elements they came from hold. */
+    let heldChars = 0;
+
+    /** Writes the programmes that wait, in the order the document lists them. */
+    const flush = () => {
+      if (waiting.length === STATEMENT.programmes * PROGRAMME_VALUES) {
+        insertProgrammes.run(...waiting);
+      } else {
+        for (let row = 0; row < waiting.length; row += PROGRAMME_VALUES)
+          insertProgramme.run(...waiting.slice(row, row + PROGRAMME_VALUES));
+      }
+
+      waiting = [];
+      heldChars = 0;
+    };
+
+    // Programmes are written a statement of them at a time, so little of them stays in memory; a
+    // transaction ends every so many programmes or bytes.
     let pending = { programmes: 0, bytes: 0 };
     let read = 0;
     let told = performance.now();
@@ -225,6 +259,7 @@ export async function buildGuideIndex(
     let needsTimelineDelete = false;
 
     const commit = () => {
+      flush();
       db.exec("commit");
       pending = { programmes: 0, bytes: 0 };
 
@@ -241,7 +276,7 @@ export async function buildGuideIndex(
         channel({ id, name }) {
           if (id.length <= GUIDE_KEPT.idChars) listed(id, name);
         },
-        programme(entry) {
+        programme(entry, held) {
           read++;
 
           if (entry.stop !== null && entry.stop <= cutoff) return;
@@ -270,7 +305,7 @@ export async function buildGuideIndex(
 
           const metadata = entry.metadata ? JSON.stringify(entry.metadata) : null;
 
-          insertProgramme.run(
+          waiting.push(
             channelEntry.key,
             entry.start,
             entry.stop,
@@ -278,6 +313,13 @@ export async function buildGuideIndex(
             description,
             metadata,
           );
+          heldChars += held;
+
+          if (
+            waiting.length === STATEMENT.programmes * PROGRAMME_VALUES ||
+            heldChars >= STATEMENT.heldChars
+          )
+            flush();
           pending.programmes++;
           pending.bytes +=
             2 * (title.length + (description?.length ?? 0) + (metadata?.length ?? 0));
@@ -292,6 +334,7 @@ export async function buildGuideIndex(
     db.exec("begin");
 
     for await (const chunk of xmltvDocument(file, limits.bytes)) reader.push(chunk);
+    flush();
     db.exec("commit");
     progress(read);
     const ending = reader.end();

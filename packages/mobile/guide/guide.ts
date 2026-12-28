@@ -217,6 +217,8 @@ export function createGuide({
 }: GuidePlatform) {
   const entries = new Map<string, Entry>();
   const parts = new Map<string, Part>();
+  /** Each part's channels once each, kept from `channels`'s first pass until the part is set again. */
+  const listed = new WeakMap<Part, readonly GuideChannel[]>();
   const state = store<ReadonlyMap<string, GuideStatus>>(new Map());
   const tokens = new Map<string, Minted>();
   const versions = new Map<string, number>();
@@ -1009,6 +1011,8 @@ export function createGuide({
       }
     },
     setPart(part: Part) {
+      // The same part may come back filled in. Its list goes before screens hear and read again.
+      listed.delete(part);
       parts.set(part.subscriptionId, part);
       withdrawChannels(part.subscriptionId);
     },
@@ -1034,10 +1038,16 @@ export function createGuide({
     /**
      * Each subscription's channels whose catalogue is read, once each (a variant's id names its
      * channel), in catalogue order. `listingRevision` changes as a catalogue is read or forgotten.
+     * A subscription's list is the same array until its catalogue is set again.
      */
     channels(): ReadonlyMap<string, readonly GuideChannel[]> {
       return new Map(
-        [...parts.values()].map((part) => [part.subscriptionId, [...new Set(part.byId.values())]]),
+        [...parts.values()].map((part) => {
+          const channels = listed.get(part) ?? [...new Set(part.byId.values())];
+          listed.set(part, channels);
+
+          return [part.subscriptionId, channels];
+        }),
       );
     },
     /** The channel `key` names, a variant's key its channel's, or null before its catalogue is read. */

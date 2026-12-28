@@ -6,14 +6,15 @@
 import { chmod, mkdtemp, readdir, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { basename, join } from "node:path";
 import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import { ownedKey } from "@mrstreamer/contracts/subscription";
 import type { LiveChannel } from "@mrstreamer/contracts/library";
 import { AppFailure } from "@mrstreamer/contracts/errors";
 import { Failed } from "@mrstreamer/core/failure";
-import { openGuideIndex } from "@mrstreamer/core/guide/index-file";
-import { GUIDE_KEPT } from "@mrstreamer/core/guide/limits";
+import { buildGuideIndex, openGuideIndex } from "@mrstreamer/core/guide/index-file";
+import { GUIDE_KEPT, GUIDE_LIMITS, type GuideLimits } from "@mrstreamer/core/guide/limits";
 import type { CatalogueChannels } from "@mrstreamer/core/guide/programmes";
 import {
   Guide,
@@ -83,6 +84,50 @@ async function indexesIn(dir: string): Promise<string[]> {
 
 const programme = (id: string, from: string, to: string, title: string) =>
   `<programme start="20261002${from}00 +0200" stop="20261002${to}00 +0200" channel="${id}"><title>${title}</title></programme>`;
+
+/** Indexes the document `xml` on this thread, and answers where its index is. */
+async function indexOf(
+  xml: string,
+  { target, limits }: { readonly target?: string; readonly limits?: GuideLimits } = {},
+): Promise<string> {
+  const document = join(await tempDir(), "guide.xml");
+  await writeFile(document, xml);
+  const file = target ?? join(await tempDir(), "guide-index.sqlite");
+
+  await buildGuideIndex(
+    {
+      document,
+      target: file,
+      previous: null,
+      since: NOW,
+      archive: GUIDE_ARCHIVE_MS,
+      strict: false,
+      ...(limits && { limits }),
+    },
+    () => {},
+  );
+
+  return file;
+}
+
+/** Every programme in the index at `path`, in time order, as it is kept. */
+function rowsOf(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+
+  try {
+    return db
+      .prepare(
+        `select channel.id as channel, start, stop, title.text as title, description, metadata
+        from programme join channel on channel.key = programme.channel
+          join title on title.key = programme.title
+        order by start, channel.id`,
+      )
+      .all()
+      .map((row) => ({ ...row }));
+  } finally {
+    db.close();
+  }
+}
 
 const tv = (...elements: string[]) =>
   `<?xml version="1.0" encoding="utf-8"?><tv>${elements.join("")}</tv>`;
@@ -749,6 +794,140 @@ describe("the files of a guide while it is read", () => {
     } finally {
       await rm(documents, { recursive: true, force: true });
     }
+  });
+
+  it("reads short descriptions of large elements within a small heap, though each keeps its element in memory", async () => {
+    const documents = await tempDir();
+    const target = join(await tempDir(), "guide-index.sqlite");
+    // Sixty elements of half a mebibyte each, nearly all of it a tag the index doesn't keep.
+    const filler = "f".repeat(512 * 1024);
+    const minute = 60_000;
+
+    await writeFile(
+      join(documents, "guide.xml"),
+      tv(
+        ...Array.from(
+          { length: 60 },
+          (_, n) =>
+            `<programme start="${xmltvUtc(NOW + n * minute)}" stop="${xmltvUtc(NOW + (n + 1) * minute)}" channel="one.test"><title>Item ${n}</title><desc>What programme ${n} is about</desc><category>${filler}</category></programme>`,
+        ),
+      ),
+    );
+
+    const indexer = await runtimeFor(
+      guideIndexerLayer((options) =>
+        guideIndexWorker({
+          ...options,
+          resourceLimits: { maxOldGenerationSizeMb: 24, maxYoungGenerationSizeMb: 4 },
+        }),
+      ),
+    ).runPromise(GuideIndexer);
+
+    await indexer.build(
+      {
+        document: join(documents, "guide.xml"),
+        target,
+        previous: null,
+        since: NOW,
+        archive: GUIDE_ARCHIVE_MS,
+        strict: false,
+      },
+      () => {},
+      new AbortController().signal,
+    );
+
+    expect(rowsOf(target).map((row) => row["description"])).toEqual(
+      Array.from({ length: 60 }, (_, n) => `What programme ${n} is about`),
+    );
+  });
+
+  // Programmes are written 40 to a statement and 5,000 to a transaction: each count here ends
+  // before, at or after one of those.
+  it.each([1, 39, 40, 41, 80, 4_999, 5_000, 5_001, 5_040])(
+    "keeps every one of %i programmes, in full",
+    async (count) => {
+      const listed = Array.from({ length: count }, (_, n) => ({
+        channel: `c${n % 7}.test`,
+        start: NOW + n * HOUR,
+        stop: NOW + (n + 1) * HOUR,
+        title: `Item ${n % 50}`,
+        // Some have none, and some fill what may wait before forty of them do.
+        description: n % 3 === 0 ? null : `${n} `.repeat(n % 11 === 0 ? 300 : 3).trim(),
+        metadata: n % 4 === 0 ? JSON.stringify({ subtitle: `Part ${n}` }) : null,
+      }));
+
+      const target = await indexOf(
+        tv(
+          ...listed.map(
+            (each, n) =>
+              `<programme start="${xmltvUtc(each.start)}" stop="${xmltvUtc(each.stop)}" channel="${each.channel}"><title>${each.title}</title>${each.description === null ? "" : `<desc>${each.description}</desc>`}${each.metadata === null ? "" : `<sub-title>Part ${n}</sub-title>`}</programme>`,
+          ),
+        ),
+      );
+
+      expect(rowsOf(target)).toEqual(listed);
+    },
+  );
+
+  it("keeps the first of the programmes that start together, whether they are written together or apart", async () => {
+    /** Slot `n`, as listed for the `time`th time. */
+    const slot = (n: number, time: number) =>
+      `<programme start="${xmltvUtc(NOW + n * HOUR)}" stop="${xmltvUtc(NOW + (n + 1) * HOUR)}" channel="one.test"><title>Slot ${n}, listing ${time}</title></programme>`;
+
+    // Slot 0 comes again next to itself, as the last of the first forty, as the first of the
+    // next, and past the first transaction.
+    const listed = [
+      slot(0, 1),
+      slot(0, 2),
+      ...Array.from({ length: 37 }, (_, n) => slot(n + 1, 1)),
+      slot(0, 3),
+      slot(0, 4),
+      ...Array.from({ length: 5_000 }, (_, n) => slot(n + 38, 1)),
+      slot(0, 5),
+      slot(5_037, 2),
+    ];
+
+    const target = await indexOf(tv(...listed));
+
+    expect(rowsOf(target).map((row) => row["title"])).toEqual(
+      Array.from({ length: 5_038 }, (_, n) => `Slot ${n}, listing 1`),
+    );
+  });
+
+  it("lays out programmes without an end, and ones that overlap, across statements", async () => {
+    // Every one starts an hour after the one before; even ones name no end, odd ones run for two
+    // hours, and the last ends as listed.
+    const listed = Array.from({ length: 82 }, (_, n) => {
+      const stop = n % 2 === 0 ? "" : ` stop="${xmltvUtc(NOW + (n + 2) * HOUR)}"`;
+
+      return `<programme start="${xmltvUtc(NOW + n * HOUR)}"${stop} channel="one.test"><title>Item ${n}</title></programme>`;
+    });
+
+    const target = await indexOf(tv(...listed));
+
+    expect(rowsOf(target).map((row) => [row["start"], row["stop"]])).toEqual(
+      Array.from({ length: 82 }, (_, n) => [
+        NOW + n * HOUR,
+        NOW + (n === 81 ? n + 2 : n + 1) * HOUR,
+      ]),
+    );
+  });
+
+  it("leaves no file of a guide that lists nothing, or that fails with programmes read and not yet written", async () => {
+    const dir = await tempDir();
+    const target = join(dir, "guide-index.sqlite");
+
+    const some = Array.from({ length: 45 }, (_, n) =>
+      programme(`c${n}.test`, "2100", "2200", "Item"),
+    );
+
+    await expect(indexOf(tv(), { target })).rejects.toMatchObject({
+      error: { failure: { kind: "empty" } },
+    });
+    await expect(
+      indexOf(tv(...some), { target, limits: { ...GUIDE_LIMITS, channels: 44 } }),
+    ).rejects.toMatchObject({ error: { failure: { kind: "too-large", limit: "channels" } } });
+    expect(await readdir(dir)).toEqual([]);
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(

@@ -83,8 +83,12 @@ export function resume({ title, version, progress }: ContinueEntry) {
   }
 
   const asked = request();
-  // The details load meanwhile; the record is read once its saves ended.
-  void Promise.all([detailsOf(opened), progressSettled().then(() => seriesViewing(version))]).then(
+  // The episodes load meanwhile, without TMDB, which says nothing that plays; the record is read
+  // once its saves ended.
+  void Promise.all([
+    detailsOf(opened, undefined, { metadata: false }),
+    progressSettled().then(() => seriesViewing(version)),
+  ]).then(
     ([found, standing]) => {
       if (!asked.stands()) return;
 

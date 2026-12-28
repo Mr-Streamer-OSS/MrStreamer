@@ -4,7 +4,7 @@ import { viewing } from "../home/index.ts";
 import { sources } from "../bootstrap/sources.ts";
 import { router } from "expo-router";
 import { Alert } from "react-native";
-import { libraryIntents } from "../library/intents.ts";
+import { libraryIntents, libraryViewing } from "../library/intents.ts";
 import { library } from "../library/runtime.ts";
 import { player } from "../player/instance.ts";
 import { watchHref } from "../player/intent.ts";
@@ -39,6 +39,7 @@ export const startPlayEntries = () =>
 
       return viewing.progress(title);
     },
+    starts: (media, episode) => libraryViewing.state.get()?.play(media, episode),
     open: (intent) => router.push(watchHref(intent)),
     refused: (reason, retry, beginning) =>
       Alert.alert(

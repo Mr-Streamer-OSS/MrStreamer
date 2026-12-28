@@ -1,5 +1,4 @@
 import type { Json } from "@mrstreamer/contracts/json";
-import type { Type } from "arktype";
 import { lazy } from "@mrstreamer/contracts/lazy";
 import type {
   LiveCatalogue,
@@ -146,20 +145,19 @@ const Envelopes = lazy(() => ({
 }));
 
 /** Each of `list` as `row` checks it and `safe` admits it, a slice at a time; null at the first that fails. */
-function* rows<R>(
+function* rows<A>(
   list: readonly unknown[],
-  row: Type<R>,
-  safe?: (value: Type<R>["infer"]) => boolean,
-): Steps<Type<R>["infer"][] | null> {
+  row: { allows(value: unknown): value is A },
+  safe?: (value: A) => boolean,
+): Steps<A[] | null> {
   const due = pacer();
-  const checked: Type<R>["infer"][] = [];
+  const checked: A[] = [];
 
   for (const each of list) {
     if (due()) yield;
-    const result = row(each);
 
-    if (result instanceof type.errors || (safe && !safe(result))) return null;
-    checked.push(result);
+    if (!row.allows(each) || (safe && !safe(each))) return null;
+    checked.push(each);
   }
 
   return checked;

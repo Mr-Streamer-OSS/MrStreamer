@@ -1143,24 +1143,26 @@ async function underLogin<A>(id: string, read: (source: Source) => Promise<A>): 
  * is fresher than a day and its lists haven't come again since; else the provider is asked, the
  * saved facts showing meanwhile and staying when it fails. TMDB's answer is waited for only by
  * the result, with what it said before showing until then, and the result says where it stands.
+ * Without `metadata` TMDB is neither asked nor waited for: the provider's facts are the result.
  */
 async function detailsUnder(
   title: Title,
   source: Source,
   show: ((details: ShownDetails) => void) | undefined,
   reading: ReadingLanguage,
+  metadata: boolean,
 ): Promise<ShownDetails> {
   if (!currentLanguage(reading)) throw retiredLanguage;
   const id = title.subscriptionId;
   const stands = () => savable(id, source);
 
-  if (title.tmdbId) await readKey();
+  if (metadata && title.tmdbId) await readKey();
   const saved = await readTitle(id, title.kind, title.id, source, stands);
 
   // Provider records belong to the source, not the presentation language. A retired
   // attempt must return before it can launch work or rejoin the current metadata map.
   if (!currentLanguage(reading) || !stands()) throw retiredLanguage;
-  const about = aboutOf(title, reading);
+  const about = metadata ? aboutOf(title, reading) : undefined;
 
   const shown = (raw: ProviderDetails, known: TitleAbout | null) =>
     title.kind === "movie"
@@ -1168,11 +1170,11 @@ async function detailsUnder(
       : seriesDetails(title, raw, known, reading.language);
 
   const early = async (raw: ProviderDetails) => {
-    const known = "now" in about ? await about.now : null;
+    const known = about && "now" in about ? await about.now : null;
     // Asking again only with a key to ask with; no TMDB id says so from the first.
-    const since = "now" in about && client ? await about.asking : null;
+    const since = about && "now" in about && client ? await about.asking : null;
 
-    const standing = !("now" in about)
+    const standing = !(about && "now" in about)
       ? about
       : since === null
         ? undefined
@@ -1202,6 +1204,8 @@ async function detailsUnder(
 
   if (!raw) throw new AppFailure({ kind: "title-not-found", titleId: title.id });
 
+  if (!about) return shown(raw, null);
+
   if (!("now" in about)) return { ...shown(raw, null), about };
   const told = await about.final;
 
@@ -1212,11 +1216,13 @@ async function detailsUnder(
  * A title's details, as `detailsUnder` reads them under its subscription's current login, read
  * again under a new password (`underLogin`). `show`, when given, has the facts already known
  * before the result: saved ones while the provider and TMDB are asked. Nothing of a login replaced
- * or removed since is shown or answered.
+ * or removed since is shown or answered. `metadata: false` is for a caller that reads only the
+ * listed title and its episodes: it answers once the provider has, and TMDB is never asked.
  */
 export async function detailsOf(
   title: Title,
   show?: (details: ShownDetails) => void,
+  { metadata = true }: { readonly metadata?: boolean } = {},
 ): Promise<ShownDetails> {
   if (title.adult) throw new AppFailure({ kind: "title-not-found", titleId: title.id });
   const check = () => admitTitle({ kind: title.kind, ...ownedId(title) });
@@ -1238,6 +1244,7 @@ export async function detailsOf(
               show(details);
             }),
           reading,
+          metadata,
         ),
       );
 
@@ -1892,5 +1899,5 @@ serveViewing({
         throw cause;
       },
     ),
-  details: detailsOf,
+  details: (title) => detailsOf(title, undefined, { metadata: false }),
 });

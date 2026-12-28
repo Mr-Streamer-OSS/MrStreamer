@@ -47,6 +47,29 @@ closed.
 stand-in native guide and list. Native scrolling needs the emulator: in Guide, scroll a few screens
 down and back, and the rows show their programmes without **Loading guide…**.
 
+## A saved playlist at a launch and Retry
+
+A launch and **Retry** ask a saved playlist link for its list once, and check the link by that
+answer's first line. One that isn't a playlist asks for the login again and drops the addresses its
+channels played from, as a refused link does; a busy or silent provider keeps them. Nothing of a list
+shows until all of it is in. Connecting a new link asks twice: a check before the link is saved, then
+the list. `apps/android/test/playlist-restore.test.ts` covers this through the real sources against a
+host that answers 429 to a second request, and the time limits: 15 seconds for the first line, 90 for
+all of it. On the emulator, count the requests for the link at the provider.
+
+## A guide's download at a launch
+
+Opening the Guide starts each provider's download while its channels still load. That one download
+goes on as the saved channels, the provider's list and a reload of it come in. Another login or
+removing the provider ends it. So does leaving the app, and it begins again on return, and so do 3
+minutes, which count as a failure. A guide that failed, or that the provider said it has none of, is
+asked for again at once when the viewer presses **Retry**, **Reload channels** or the Guide's **Try
+again**, signs in again, or comes back to the app after the channels failed too. Asked during a
+download, that one goes on, and another begins only if it fails. By itself a failed guide waits 15
+minutes. A login the phone couldn't read, or a guide it couldn't open, is tried again as the
+channels change. `apps/android/test/guide-part.test.ts` covers this for a subscription and a
+playlist through the real sources, and counts the downloads begun and cancelled.
+
 ## A programme's Play from start and Catch-up
 
 A programme's details offer **Watch live** at once, and **Play from start** or **Catch-up** when the

@@ -76,7 +76,8 @@ const QUESTION = 0x3f;
  */
 export function xmltvReader(
   found: {
-    programme(entry: XmltvProgramme): void;
+    /** `held` is how many characters of its element keeping any of its text may keep in memory. */
+    programme(entry: XmltvProgramme, held: number): void;
     channel(entry: XmltvChannel): void;
   },
   maxElementBytes: number,
@@ -97,9 +98,10 @@ export function xmltvReader(
     {
       ...PROGRAMME,
       read(attributes: string, body: string | null) {
-        const entry = body === null ? null : programmeOf(attributes, body);
+        if (body === null) return;
+        const entry = programmeOf(attributes, body);
 
-        if (entry) found.programme(entry);
+        if (entry) found.programme(entry, body.length);
       },
     },
     {

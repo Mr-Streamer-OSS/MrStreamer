@@ -1512,9 +1512,37 @@ it("hands the selected episode's exact identity to playback after opening series
   await f.model.details(title);
   expect(f.model.playbackEpisode("source", "second", "mp4")).toMatchObject({
     title: { title: title.title },
+    version: { subscriptionId: "source", id: title.id },
     episode: { season: 2, number: 1 },
   });
   expect(f.model.playbackEpisode("source", "second", "mkv")).toBeNull();
   f.remove();
   expect(f.model.playbackEpisode("source", "second", "mp4")).toBeNull();
+});
+
+it("names a file several opened series list by the one that plays, and none by a replaced login", async () => {
+  const f = fixture();
+  let reader = {};
+
+  const model = libraryModel({
+    language: () => "en",
+    sources: () => [{ ...f.source, reader }],
+  });
+
+  await model.refresh();
+  const [first, second, unopened] = model.made("series").list("all");
+  await model.details(first!);
+  await model.details(second!);
+
+  const named = (playing?: string) =>
+    model.playbackEpisode("source", "second", "mp4", playing)?.version.id;
+
+  expect(named(first!.id)).toBe(first!.id);
+  expect(named(second!.id)).toBe(second!.id);
+  expect([first!.id, second!.id]).toContain(named());
+  expect(named(unopened!.id)).toBeUndefined();
+  reader = {};
+  await model.refresh();
+  expect(model.title("series", first!.key)).toBeDefined();
+  expect(named(first!.id)).toBeUndefined();
 });

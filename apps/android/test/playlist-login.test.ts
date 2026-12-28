@@ -39,7 +39,11 @@ it.each(spellings)("keeps %s off http as the playlist is checked and loaded", as
   const reader = playlistReader(link, { fetch: fetchImpl, userAgent: "test" });
   await expect(reader.authenticate()).rejects.toMatchObject({ error: { kind: "unreachable" } });
   await expect(reader.liveCatalogue()).rejects.toMatchObject({ error: { kind: "unreachable" } });
-  expect(asked).toEqual([link, link]);
+  // Checked and loaded at once, as a saved link is.
+  await expect(reader.playlist!(undefined, true)).rejects.toMatchObject({
+    error: { kind: "unreachable" },
+  });
+  expect(asked).toEqual([link, link, link]);
 });
 
 it.each(spellings)("keeps %s off http as a channel is looked for", async (...login) => {

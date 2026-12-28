@@ -1,6 +1,35 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { AppFailure } from "@mrstreamer/contracts/errors";
-import { PLAYLIST_BYTES, PLAYLIST_ENTRIES, playlistLink, readText } from "../accounts/playlist.ts";
+import {
+  HEADER_BYTES,
+  PLAYLIST_BYTES,
+  PLAYLIST_ENTRIES,
+  playlistLink,
+  readText,
+} from "../accounts/playlist.ts";
+
+/** How many characters the parser was given, which no answer shows. */
+const parsed = vi.hoisted(() => ({ characters: 0 }));
+
+vi.mock("@mrstreamer/core/playlist/m3u", async (original) => {
+  const m3u = await original<typeof import("@mrstreamer/core/playlist/m3u")>();
+
+  return {
+    ...m3u,
+    m3uReader() {
+      const reader = m3u.m3uReader();
+      const { push } = reader;
+
+      return Object.assign(reader, {
+        push(text: string) {
+          parsed.characters += text.length;
+
+          return push(text);
+        },
+      });
+    },
+  };
+});
 
 // Reading a playlist link as both mobile apps do. Each app's own suite proves its reader or
 // provider on it; these hold what both rely on.
@@ -214,6 +243,32 @@ describe("reading a playlist", () => {
     await expect(entries(9, PLAYLIST_BYTES + 1)).rejects.toMatchObject(tooLarge);
   });
 
+  it("parses nothing of the piece that goes past the size limit", async () => {
+    const check = { passed: () => {}, failure: link.refused };
+    const whole = new Uint8Array(PLAYLIST_BYTES + 1).fill(0x23);
+    whole.set(encode("#EXTM3U\n"));
+
+    const past = function* () {
+      yield* sized(PLAYLIST_BYTES);
+      yield encode(entry("Past"));
+    };
+
+    const read = async (pieces: Iterable<Uint8Array>, checked: boolean) => {
+      parsed.characters = 0;
+      await expect(
+        link.read(body(pieces).stream, () => false, undefined, checked ? check : undefined),
+      ).rejects.toMatchObject(failure("unexpected", "too large"));
+
+      return parsed.characters;
+    };
+
+    expect(await read(past(), false)).toBe(PLAYLIST_BYTES);
+    expect(await read(past(), true)).toBe(PLAYLIST_BYTES);
+    expect(await read([whole], false)).toBe(0);
+    // As far as a first line may go, to check it.
+    expect(await read([whole], true)).toBe(HEADER_BYTES + 1);
+  });
+
   it("reads up to the entry limit and no entry more", async () => {
     const thousand = encode(entry("One").repeat(1000));
 
@@ -228,6 +283,90 @@ describe("reading a playlist", () => {
     await expect(
       link.entries({ body: body([...pieces, encode(entry("Last"))]).stream, size: null }),
     ).rejects.toMatchObject(failure("unexpected", "too many"));
+  });
+
+  describe("that checks the link too", () => {
+    /** Reads `pieces` checking their first line, with what was let go of and how often it passed. */
+    function checking(pieces: Iterable<Uint8Array>, size: number | null = null) {
+      const { stream, cancelled } = body(pieces);
+      const passed = vi.fn();
+      const failure = () => new AppFailure({ kind: "incomplete-login", detail: "sign in again" });
+      const entries = link.entries({ body: stream, size }, undefined, { passed, failure });
+
+      return { entries, passed, cancelled };
+    }
+
+    const signInAgain = failure("incomplete-login", "sign in again");
+
+    it("says once that the first line is in, then gives every entry", async () => {
+      const { entries, passed } = checking(
+        ["#EXT", "M3U\n", entry("One"), entry("Two")].map(encode),
+      );
+
+      expect((await entries).map((each) => each.name)).toEqual(["One", "Two"]);
+      expect(passed).toHaveBeenCalledOnce();
+    });
+
+    it.each<[string, readonly string[]]>([
+      ["another first line", ["<html>\n", entry("One")]],
+      ["another first line without an ending", ["<html>"]],
+      ["nothing", []],
+      ["blank lines alone", ["\r\n", "\n"]],
+    ])("fails as the check says on %s, of any size", async (_, pieces) => {
+      for (const size of [null, PLAYLIST_BYTES + 1]) {
+        const { entries, passed } = checking(pieces.map(encode), size);
+        await expect(entries).rejects.toMatchObject(signInAgain);
+        expect(passed).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each<[string, (first: string, rest: string) => readonly string[]]>([
+      ["ends in the piece it began in", (first, rest) => [first + rest]],
+      ["ends in the next piece", (first, rest) => [first, rest]],
+      ["came in many pieces", (first, rest) => [...(first.match(/.{1,9999}/g) ?? []), rest]],
+    ])("takes a first line up to its own limit and no byte more, when it %s", async (_, pieces) => {
+      const ending = `\r\n${entry("One")}`;
+
+      for (const size of [null, PLAYLIST_BYTES + 1]) {
+        // Two bytes to a character: the limit is in bytes.
+        const line = `#EXTM3U ${"é".repeat((HEADER_BYTES - 8) / 2)}`;
+        const longest = checking(pieces(line, ending).map(encode), size);
+
+        if (size === null) expect(await longest.entries).toHaveLength(1);
+        else
+          await expect(longest.entries).rejects.toMatchObject(failure("unexpected", "too large"));
+
+        const longer = checking(pieces(`${line}x`, ending).map(encode), size);
+        await expect(longer.entries).rejects.toMatchObject(signInAgain);
+        expect(longer.passed).not.toHaveBeenCalled();
+        expect(longer.cancelled).toHaveBeenCalledOnce();
+      }
+    });
+
+    it("gives the entries that came in one piece with the first line, however many", async () => {
+      const names = Array.from({ length: 5000 }, (_, index) => `Één ${index}`);
+      const { entries } = checking([encode(`#EXTM3U\n${names.map(entry).join("")}`)]);
+      expect((await entries).map((each) => each.name)).toEqual(names);
+    });
+
+    it("keeps the size limit for a playlist, read or only declared", async () => {
+      const tooLarge = failure("unexpected", "too large");
+      await expect(checking(sized(PLAYLIST_BYTES + 1)).entries).rejects.toMatchObject(tooLarge);
+
+      const declared = checking(
+        ["#EXTM3U\n", entry("One"), entry("Two")].map(encode),
+        PLAYLIST_BYTES + 1,
+      );
+
+      await expect(declared.entries).rejects.toMatchObject(tooLarge);
+      expect(declared.cancelled).toHaveBeenCalledOnce();
+    });
+
+    it("tells a page larger than the size limit from a playlist, in one piece too", async () => {
+      const page = new Uint8Array(PLAYLIST_BYTES + 1).fill(0x20);
+      page.set(encode("<html>\n"));
+      await expect(checking([page]).entries).rejects.toMatchObject(signInAgain);
+    });
   });
 
   it("says a failure in the words of the moment it fails", async () => {
