@@ -16,8 +16,8 @@ packages/core        @mrstreamer/core: rules that run without Electron, React or
                      Depends on contracts.
 packages/mobile      @mrstreamer/mobile: behavior only the iOS and Android apps share, behind each
                      app's own storage and secrets: which login each saved source is signed in
-                     with, which list answers still count, the native guide port and the
-                     statistics transport. Runs on Hermes. Depends on contracts
+                     with, which list answers still count, the guide owner over each
+                     native guide store and the statistics transport. Runs on Hermes. Depends on contracts
                      and core; the desktop doesn't depend on it.
 apps/desktop         The app, package name mrstreamer
   src/main           Electron main process

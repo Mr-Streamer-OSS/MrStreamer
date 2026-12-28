@@ -1,4 +1,5 @@
 import { t as sharedT } from "@mrstreamer/core/i18n";
+import type { StatusLine } from "@mrstreamer/mobile/guide/status";
 import { router, useSegments } from "expo-router";
 import { useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, ScrollView, Text, View } from "react-native";
@@ -36,7 +37,7 @@ function GuideRow({
 }: {
   icon: IconName;
   name: string;
-  lines: readonly { readonly text: string; readonly failed?: true }[];
+  lines: readonly StatusLine[];
   trailing?: ReactNode;
 }) {
   return (

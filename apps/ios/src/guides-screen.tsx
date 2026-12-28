@@ -1,6 +1,6 @@
 import type { Listing } from "@mrstreamer/contracts/guide";
 import { formatDate } from "@mrstreamer/core/i18n";
-import type { GuideProblem } from "@mrstreamer/mobile/guide/native";
+import { guideCopy, labelOf } from "@mrstreamer/mobile/guide/status";
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -19,16 +19,8 @@ import {
   View,
 } from "react-native";
 import { retryChannels, useCatalogue, useRoster } from "./account.ts";
-import {
-  GUIDE_LIMIT,
-  LINK_MAX,
-  MAPPING_MAX,
-  NAME_MAX,
-  guides,
-  type GuideLink,
-  type GuideRefusal,
-} from "./guide-sources.ts";
-import { guide, type GuideStatus } from "./guide.ts";
+import { guides, type GuideLink, type GuideRefusal } from "./guide-sources.ts";
+import { guide } from "./guide.ts";
 import { tabHref, useTabs } from "./header.tsx";
 import { useLocale } from "./i18n/catalogue.ts";
 import { t } from "./i18n/pages.ts";
@@ -41,76 +33,14 @@ import { colors, largeText, Notice, TextButton } from "./ui.tsx";
 // named by its name or its link's host, and the link field is masked. Words follow the interface
 // language (i18n/pages.ts); guide, channel and provider names and guide ids stay as they are.
 
-/** What a guide's row and sheet call it: its name, else its link's host. */
-const labelOf = (link: GuideLink) => link.name ?? URL.parse(link.origin)?.host ?? link.origin;
-
-const when = (at: number) => `${formatDate(at, "day")} ${formatDate(at, "time")}`;
-
-/** Each download failure in plain words, as its catalogue key. */
-const PROBLEMS = {
-  login: "The guide's server refused the link",
-  http: "The guide's server answered with an error",
-  network: "The guide's server didn't answer",
-  redirect: "The link went somewhere this iPhone won't follow",
-  xml: "That link isn't an XMLTV guide",
-  gzip: "The compressed guide couldn't be opened",
-  empty: "The guide has no programmes",
-  ended: "The guide's programmes have all ended",
-  body: "The guide is too large",
-  element: "The guide has an entry too large to read",
-  depth: "The guide's file is nested too deeply",
-  rows: "The guide has too many programmes or channels",
-  time: "The download took too long",
-  disk: "There isn't enough space on this iPhone",
-  reply: "The guide couldn't be read",
-  unavailable: "The guide couldn't be read on this iPhone",
-  busy: "The guide was busy. Try again.",
-} as const satisfies Record<GuideProblem, Parameters<typeof t>[0]>;
-
-/** Why an add, a new link or a mapping wasn't taken. */
-const refusalText = (refusal: GuideRefusal): string => {
-  switch (refusal) {
-    case "address":
-      return t("That isn't a web link");
-    case "duplicate":
-      return t("That guide is added already");
-    case "name":
-      return t("A name can't be a link");
-    case "limit":
-      return t("{count} guides is the most this iPhone reads", { count: GUIDE_LIMIT });
-    case "long":
-      return t("A guide id is at most {count} bytes", { count: MAPPING_MAX });
-    case "long-link":
-      return t("A link is at most {count} characters", { count: LINK_MAX });
-    case "long-name":
-      return t("A name is at most {count} characters", { count: NAME_MAX });
-    case "saving":
-      return t("Couldn't save. Nothing changed.");
-  }
-};
-
-/** A guide's status as lines under its name, a failure first and marked so. */
-function standing(
-  link: GuideLink,
-  status: GuideStatus,
-): readonly { readonly text: string; readonly failed?: true }[] {
-  const kept =
-    status.availability === "available" && status.fetchedAt !== null
-      ? [{ text: t("Showing the guide from {time}", { time: when(status.fetchedAt) }) }]
-      : [];
-
-  if (link.locked) return [{ text: t("Enter the link again"), failed: true }, ...kept];
-
-  if (status.activity === "loading") return [{ text: t("Downloading") }];
-
-  if (status.error) return [{ text: t(PROBLEMS[status.error]), failed: true }, ...kept];
-
-  if (status.fetchedAt !== null) {
-    return [{ text: t("Updated {time}", { time: when(status.fetchedAt) }) }];
-  }
-
-  return [{ text: t("Not downloaded yet") }];
-}
+/** How a guide's download stands and why a change wasn't taken, naming the iPhone as iOS does. */
+const { statusLines, refusalText } = guideCopy({
+  redirect: () => t("The link went somewhere this iPhone won't follow"),
+  disk: () => t("There isn't enough space on this iPhone"),
+  unavailable: () => t("The guide couldn't be read on this iPhone"),
+  limit: (count) => t("{count} guides is the most this iPhone reads", { count }),
+  saving: () => t("Couldn't save. Nothing changed."),
+});
 
 /**
  * The external guides, each a row with its status that offers Refresh, Replace link and Remove,
@@ -222,7 +152,7 @@ export function GuidesScreen() {
       keyboardShouldPersistTaps="handled"
     >
       {links.map((link) => {
-        const lines = standing(link, guide.status(link.id));
+        const lines = statusLines(guide.status(link.id), link.locked);
         const label = labelOf(link);
 
         return (

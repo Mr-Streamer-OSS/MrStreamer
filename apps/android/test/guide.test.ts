@@ -882,6 +882,16 @@ it("keeps a read begun between the two notices of one return to the foreground",
   expect((await day).programmes.map((each) => each.title)).toEqual(["News"]);
 });
 
+it("still says why a read failed when a repeated foreground notice came meanwhile", async () => {
+  const { owner, control, key } = await setup();
+  const held = Promise.withResolvers<Result<Query>>();
+  control.query = () => held.promise;
+  const day = owner.schedule(key, localDay(at));
+  owner.foreground();
+  held.resolve({ kind: "failed", error: "disk" });
+  await expect(day).rejects.toMatchObject({ problem: "disk" });
+});
+
 it.each(["stays away", "returns"] as const)(
   "refuses an answer the background overtakes while it is tidied up, where the app %s",
   async (then) => {
