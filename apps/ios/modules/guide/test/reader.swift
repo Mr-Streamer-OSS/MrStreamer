@@ -62,16 +62,16 @@ extension GuideFixtures {
       ("a+b", "a b"), ("a%2Bb", "a+b"), ("a+b", "a+b"), ("100%25", "100%"),
       ("cafe\u{301}!", "café"), ("café!", "cafe\u{301}"), ("9\u{212A}", "9K"), ("a\u{37E}b", "a;b"), ("a\u{1FEF}b", "a`b"),
     ]
-    for (text, password) in held { try require(guideHolds(text, ["no", password], []), "held-" + text) }
+    for (text, password) in held { try require(GuideLogin(["no", password], []).held(in: text), "held-" + text) }
     // An attribute is backed by NSString, whose search reads other scripts' numerals as digits.
-    try require(guideHolds(NSString(string: "nr \u{661}\u{662}\u{663}") as String, ["123"], []), "held-numerals")
+    try require(GuideLogin(["123"], []).held(in: NSString(string: "nr \u{661}\u{662}\u{663}") as String), "held-numerals")
     for (text, password) in [("s3cre t", "s3cret"), ("S3cret", "s3cret"), ("cafe\u{301}", "cafe"), ("caf\u{E8}", "café"), ("", "a"), ("100%", "%25")] {
-      try require(!guideHolds(text, [password], []), "free-" + text)
+      try require(!GuideLogin([password], []).held(in: text), "free-" + text)
     }
     for (text, value, whole) in [("on ts.", "ts", false), ("on ts", "ts", true), ("on %74s", "ts", true), ("shots", "ts", false), ("shots|ts", "ts", true), ("é1", "é1", true), ("e\u{301}1", "é1", false)] {
-      try require(guideHolds(text, [], [value]) == whole, "whole-" + text)
+      try require(GuideLogin([], [value]).held(in: text) == whole, "whole-" + text)
     }
-    try require(!guideHolds("100% a+b", [], []), "no-login")
+    try require(!GuideLogin([], []).held(in: "100% a+b"), "no-login")
   }
 
   static func markup(_ folder: URL) throws {

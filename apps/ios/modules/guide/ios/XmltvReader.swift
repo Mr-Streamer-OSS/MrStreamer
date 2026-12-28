@@ -218,7 +218,7 @@ func guideTime(_ raw: String?) -> Double? {
     to four more decodings, as login-safety.ts holds() reads saved text. Text that still decodes
     after the last counts as holding one. */
 func guideHolds(_ text: String, _ passwords: [String], _ uncertain: [String]) -> Bool {
-  guard !passwords.isEmpty || !uncertain.isEmpty, guideMayHold(text, passwords, uncertain) else { return false }
+  guard !passwords.isEmpty || !uncertain.isEmpty else { return false }
   var forms: Set<String> = [text]
   var layer = [text]
   let found = { (form: String) in
@@ -236,25 +236,6 @@ func guideHolds(_ text: String, _ passwords: [String], _ uncertain: [String]) ->
     layer = Array(next)
   }
   return true
-}
-
-/** False only where `guideHolds` finds nothing, told from the bytes of `text`. True asks it in full:
-    where a value's bytes are there, and where equal text can have other bytes. That is text with a
-    "%" or "+", or with a scalar that equals an ASCII one: U+212A (K), U+37E (;), U+1FEF (`) and, in
-    NSString's search, the numerals of every script. It is also any password with an accent. */
-private func guideMayHold(_ text: String, _ passwords: [String], _ uncertain: [String]) -> Bool {
-  if passwords.contains(where: { $0.utf8.contains { $0 > 127 } }) { return true }
-  let varies: (Unicode.Scalar) -> Bool = {
-    $0 == "%" || $0 == "+" || $0.value > 127 && ($0.properties.numericType != nil || "\u{212A}\u{37E}\u{1FEF}".unicodeScalars.contains($0))
-  }
-  if text.unicodeScalars.contains(where: varies) { return true }
-  var text = text
-  return text.withUTF8 { bytes in
-    (passwords + uncertain).contains { value in
-      var value = value
-      return value.withUTF8 { memmem(bytes.baseAddress, bytes.count, $0.baseAddress, $0.count) != nil }
-    }
-  }
 }
 
 /** Whether `value` is in `text` without a name's character (a letter, digit, "-", ".", "_" or
@@ -306,15 +287,39 @@ private func hexDigit(_ byte: UInt8) -> UInt8? {
   }
 }
 
-final class XmltvReader: NSObject, XMLParserDelegate {
-  private let index: GuideIndex
-  private let job: GuideJob
-  private let disk: GuideDisk
+/** A login's values, looked for by byte before `guideHolds` reads a text in full. */
+struct GuideLogin {
   /// Every login part after the username: an account's password, or each secret of a playlist link
   /// but a short user it names.
   private let passwords: [String]
   /// A playlist link's query values that may be a token (`Source.uncertain`), refused whole.
   private let uncertain: [String]
+  /// The bytes of both, or nil with a password outside ASCII: text equal to it can have other bytes.
+  private let bytes: [[UInt8]]?
+  init(_ passwords: [String], _ uncertain: [String]) {
+    self.passwords = passwords; self.uncertain = uncertain
+    bytes = passwords.allSatisfy { $0.utf8.allSatisfy { $0 < 128 } } ? (passwords + uncertain).map { Array($0.utf8) } : nil
+  }
+  func held(in text: String) -> Bool { mayBeHeld(in: text) && guideHolds(text, passwords, uncertain) }
+  /** False only where `guideHolds` finds nothing. True where a value's bytes are there, and where text
+      can hold one in other bytes: with a "%" or "+", or a scalar that equals an ASCII one, U+212A (K),
+      U+37E (;), U+1FEF (`) and, in NSString's search, the numerals of every script. */
+  private func mayBeHeld(in text: String) -> Bool {
+    guard let bytes = bytes else { return true }
+    let varies: (Unicode.Scalar) -> Bool = {
+      $0 == "%" || $0 == "+" || $0.value > 127 && ($0.properties.numericType != nil || "\u{212A}\u{37E}\u{1FEF}".unicodeScalars.contains($0))
+    }
+    if text.unicodeScalars.contains(where: varies) { return true }
+    var text = text
+    return text.withUTF8 { text in bytes.contains { memmem(text.baseAddress, text.count, $0, $0.count) != nil } }
+  }
+}
+
+final class XmltvReader: NSObject, XMLParserDelegate {
+  private let index: GuideIndex
+  private let job: GuideJob
+  private let disk: GuideDisk
+  private let login: GuideLogin
   private var stack = [String]()
   private var channel: String?
   private var start: Double?
@@ -327,7 +332,7 @@ final class XmltvReader: NSObject, XMLParserDelegate {
   private var opened = false
   private var closed = false
   private var failure: Error?
-  init(index: GuideIndex, job: GuideJob, disk: GuideDisk, login: [String], uncertain: [String]) { self.index = index; self.job = job; self.disk = disk; passwords = login.dropFirst().filter { !$0.isEmpty }; self.uncertain = uncertain.filter { !$0.isEmpty } }
+  init(index: GuideIndex, job: GuideJob, disk: GuideDisk, login: [String], uncertain: [String]) { self.index = index; self.job = job; self.disk = disk; self.login = GuideLogin(login.dropFirst().filter { !$0.isEmpty }, uncertain.filter { !$0.isEmpty }) }
   func run(_ file: URL) throws {
     if let external = try guidePreflight(file, job) {
       // Overwrite only the bounded declaration, without a second XML spool or growth.
@@ -391,7 +396,7 @@ final class XmltvReader: NSObject, XMLParserDelegate {
         // as written or percent/form decoded, refuses persistence. Username substrings in
         // ordinary text are allowed. No artwork/URL fields are saved.
         let fields = [id, title, descriptionText ?? ""]
-        if fields.contains(where: { guideHolds($0, passwords, uncertain) }) { throw GuideFailure("xml") }
+        if fields.contains(where: login.held) { throw GuideFailure("xml") }
         try index.insert(id, start, stop, title, descriptionText)
       }
       if stack == ["tv"] { closed = true }
