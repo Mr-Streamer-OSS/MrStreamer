@@ -1336,10 +1336,11 @@ describe("details of a series this run has the provider's answer for", () => {
 
     const refused = expect(file).rejects.toBeDefined();
     await until(() => memory.heldDetails.length === 1, "the provider to be asked");
+    const reads = savedReads(series);
     const reading = app.detailsOf(series);
     // Handled now: a rejection before the assertion below is still told by it.
     reading.catch(() => undefined);
-    await settle();
+    await until(() => reads.length === 1, "the saved copy to be read");
     memory.holdDetails = false;
 
     for (const go of memory.heldDetails.splice(0)) go();
