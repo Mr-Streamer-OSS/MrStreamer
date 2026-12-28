@@ -199,6 +199,16 @@ export interface TitleFile {
     readonly poster: string | null;
     readonly wide: string | null;
   }>;
+  /**
+   * An episode's series, of what finding its file read, so queuing it needn't read that again;
+   * a movie has none. Nothing is worked out or asked of TMDB until one of these runs.
+   */
+  readonly series?: {
+    /** The series' details, with what TMDB has said of it by the time this runs. */
+    readonly details: Effect.Effect<TitleDetails>;
+    /** The episode's season with TMDB's details, asked for as `season` does. */
+    readonly season: Effect.Effect<readonly EpisodeDetails[], Failed>;
+  };
 }
 
 export class OnDemand extends Context.Service<
@@ -1385,19 +1395,27 @@ function make(deps: OnDemandDeps) {
 
         if (metadata.flightKey && asking.has(metadata.flightKey)) late.add(metadata.flightKey);
 
-        const about = metadata.key
-          ? validAbout(metadata.key, yield* Clock.currentTimeMillis)
-          : metadata.value;
+        const aboutNow = Effect.map(Clock.currentTimeMillis, (now) =>
+          metadata.key ? validAbout(metadata.key, now) : metadata.value,
+        );
 
+        const about = yield* aboutNow;
         const { raw } = downloaded;
 
-        const version = {
-          ...title,
-          subscriptionId,
-          id,
-          tags:
-            title.versions.find((each) => each.subscriptionId === subscriptionId && each.id === id)
-              ?.tags ?? title.tags,
+        const showing = (title: Title, about: TitleAbout | null) => {
+          const version = {
+            ...title,
+            subscriptionId,
+            id,
+            tags:
+              title.versions.find(
+                (each) => each.subscriptionId === subscriptionId && each.id === id,
+              )?.tags ?? title.tags,
+          };
+
+          return kind === "movie"
+            ? movieDetails(version, raw, about)
+            : seriesDetails(version, raw, about, viewer);
         };
 
         return {
@@ -1410,14 +1428,11 @@ function make(deps: OnDemandDeps) {
             if (metadata.flight)
               yield* joinFlight(metadata.flight, source, Effect.succeed(undefined));
 
-            return metadata.key
-              ? validAbout(metadata.key, yield* Clock.currentTimeMillis)
-              : metadata.value;
+            return yield* aboutNow;
           }),
-          shown:
-            kind === "movie"
-              ? movieDetails(version, raw, about)
-              : seriesDetails(version, raw, about, viewer),
+          shown: showing(title, about),
+          /** `shown` for the title as listed since, with what TMDB has said by the time this runs. */
+          latest: (listed: Title) => Effect.map(aboutNow, (now) => showing(listed, now)),
         };
       });
 
@@ -2280,6 +2295,20 @@ function make(deps: OnDemandDeps) {
                 wide: listed ? (listed.stillUrl ?? (asking ? null : shown.backdropUrl)) : null,
               })),
             ),
+            // The lists can have learned the series' name and language from TMDB during those reads.
+            series: {
+              details: series.latest(current),
+              season: episodesIn(
+                {
+                  ...series,
+                  shown: {
+                    ...shown,
+                    title: { ...shown.title, originalLanguage: current.originalLanguage },
+                  },
+                },
+                title.season,
+              ),
+            },
           };
         }),
 

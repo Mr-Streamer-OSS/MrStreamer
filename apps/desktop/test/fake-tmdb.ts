@@ -23,6 +23,8 @@ export interface FakeTmdb {
   failSeasons(answer: number | "hold" | null): void;
   /** Holds the answers to titles' details as they open, or sends those held and stops holding. */
   holdAbout(hold: boolean): void;
+  /** The same for the details the lists ask for, which name their titles. */
+  holdListed(hold: boolean): void;
   /** Makes every request answer 401, as for a revoked key, or restores them. */
   refuse(refused: boolean): void;
   /** What the service streams, as TMDB ids, by kind. */
@@ -125,6 +127,8 @@ export async function startFakeTmdb(): Promise<FakeTmdb> {
   let aboutHeld = false;
   /** Answers to a title's details as it opens, waiting while they are held. */
   const held: (() => void)[] = [];
+  let listedHeld = false;
+  const heldListed: (() => void)[] = [];
   const streamed: Record<string, readonly string[]> = { movie: [], tv: [] };
 
   const json = (response: import("node:http").ServerResponse, body: Json, status = 200) =>
@@ -255,6 +259,8 @@ export async function startFakeTmdb(): Promise<FakeTmdb> {
 
       if (opened && aboutHeld) return void held.push(answer);
 
+      if (!opened && listedHeld) return void heldListed.push(answer);
+
       return answer();
     }
 
@@ -302,6 +308,11 @@ export async function startFakeTmdb(): Promise<FakeTmdb> {
       aboutHeld = hold;
 
       if (!hold) for (const answer of held.splice(0)) answer();
+    },
+    holdListed: (hold) => {
+      listedHeld = hold;
+
+      if (!hold) for (const answer of heldListed.splice(0)) answer();
     },
     detailRequests: (language) =>
       language === undefined

@@ -55,6 +55,7 @@ import {
   testConfig,
 } from "./support.ts";
 import { defined } from "@mrstreamer/core/defined";
+import type { WorkerRequest } from "../src/main/ondemand/protocol.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -83,10 +84,11 @@ async function app(
   tmdb?: FakeTmdb,
   observeTransfer?: OperationObserver,
   fetchPicture = pictures,
+  config = testConfig(dataDir),
 ) {
   const runtime = runtimeFor(
     mainLayer({
-      ...testConfig(dataDir),
+      ...config,
       ...defined({ tmdbKey: tmdb ? "test-key" : undefined, tmdbApi: tmdb?.url }),
       ffmpeg: "ffmpeg",
       ffprobe: "ffprobe",
@@ -1615,6 +1617,247 @@ describe.skipIf(!hasTools)("downloads", () => {
 
       return () => coordination.closed("live");
     }
+
+    describe("what queuing asks", () => {
+      /** The app with its subscription playing, so nothing transfers, and its worker calls told. */
+      async function waiting(tmdb?: FakeTmdb, named = true) {
+        const host = pictureHost();
+        const provider = await fakeProvider({ maxConnections: 1, longSeries: true });
+        const dataDir = await tempDir();
+        const config = testConfig(dataDir);
+        const calls: string[] = [];
+
+        const started = await app(dataDir, undefined, tmdb, undefined, host.fetch, {
+          ...config,
+          catalogueWorker: (setup) => {
+            const worker = config.catalogueWorker(setup);
+            const send = worker.postMessage.bind(worker);
+
+            worker.postMessage = (value: WorkerRequest, transfers) => {
+              calls.push(value.method);
+              send(value, transfers);
+            };
+
+            return worker;
+          },
+        });
+
+        const { id: subscriptionId } = await started.subscriptions.add(demoLogin(provider));
+        await started.onDemand.refresh(subscriptionId);
+
+        // TMDB's names for the lists come after them: a title is compared once it has its own.
+        if (tmdb && named)
+          await vi.waitFor(
+            async () => {
+              const { metadata } = await started.onDemand.status();
+              expect(metadata?.wanted).toBeGreaterThan(0);
+              expect(metadata?.known).toBe(metadata?.wanted);
+            },
+            { timeout: LONG },
+          );
+
+        await played(started, subscriptionId);
+
+        /** The calls `work` makes to the catalogue worker, by method. */
+        const callsOf = async <T>(work: () => Promise<T>) => {
+          calls.length = 0;
+          await work();
+
+          return calls.toSorted();
+        };
+
+        /** What the download `id` keeps of its title. */
+        const keptOf = (id: string) => {
+          const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+
+          try {
+            const row = db.prepare("select record from downloads where id = ?").get(id);
+            const { about, series } = JSON.parse(String(row!["record"]));
+
+            return { about, series };
+          } finally {
+            db.close();
+          }
+        };
+
+        return { ...started, host, provider, subscriptionId, callsOf, keptOf };
+      }
+
+      it("asks the catalogue for an episode only what finding its file does, once per episode", async () => {
+        const { provider, subscriptionId, downloads, onDemand, callsOf } = await waiting();
+        const [opened, ...episodes] = longSeason(provider, subscriptionId, 4).episodes;
+        await onDemand.file(opened!.ref);
+        const file = await callsOf(() => onDemand.file(opened!.ref));
+        expect(file.length).toBeGreaterThan(0);
+
+        for (const { ref } of episodes)
+          expect(await callsOf(() => downloads.add(ref))).toEqual(file);
+      });
+
+      it("still reads a movie's details, which finding its file doesn't", async () => {
+        const { provider, subscriptionId, downloads, onDemand, callsOf, keptOf } = await waiting();
+        const { ref } = movie(provider, subscriptionId, "TEST | Index at the end");
+        const file = await callsOf(() => onDemand.file(ref));
+        const asked = provider.detailRequests();
+        let id = "";
+        const add = await callsOf(async () => ({ id } = await downloads.add(ref)));
+        expect(provider.detailRequests() - asked).toBe(1);
+        expect(add.length).toBeGreaterThan(file.length);
+        const details = await onDemand.details("movie", ref);
+        expect(details.duration).not.toBeNull();
+        expect(keptOf(id).about).toMatchObject({
+          name: details.title.title,
+          year: details.title.year,
+          duration: details.duration,
+        });
+      });
+
+      it.each([
+        ["without TMDB", false, null],
+        ["with TMDB", true, null],
+        ["with TMDB failing its seasons", true, 500],
+      ])("keeps an episode as its series and season show it, %s", async (_, metadata, failure) => {
+        const tmdb = metadata ? await startFakeTmdb() : undefined;
+        onTestFinished(() => tmdb?.close());
+        tmdb?.failSeasons(failure);
+
+        const { host, provider, subscriptionId, downloads, onDemand, keptOf } = await waiting(tmdb);
+
+        const { ref } = episode(provider, subscriptionId);
+        const version = { subscriptionId, id: ref.seriesId };
+
+        // Opened first, as a viewer does, until TMDB's answer is in what shows.
+        const details = await vi.waitFor(async () => {
+          const shown = await onDemand.details("series", version);
+
+          if (metadata) expect(shown.title.posterUrl).toMatch(/^https:\/\/image\.tmdb\.org/);
+
+          return shown;
+        });
+
+        const { url } = await onDemand.file(ref);
+        expect(url).toContain(ref.id);
+        // Finding a file to play asks TMDB for no season.
+        expect(tmdb?.seasonRequests() ?? []).toEqual([]);
+
+        const { id } = await downloads.add(ref);
+        expect((tmdb?.seasonRequests() ?? []).length > 0).toBe(metadata);
+        const listed = await onDemand.season(version, ref.season);
+        const shown = listed.find((each) => each.id === ref.id)!;
+
+        // The fake TMDB names this Dutch series' second episode only in its own language.
+        if (metadata && failure === null) expect(shown.title).toBe("Origineel 1x2");
+        else expect(shown.title).not.toMatch(/^Origineel/);
+
+        if (details.kind !== "series") throw new Error("Expected a series");
+        expect(keptOf(id)).toEqual({
+          about: {
+            name: details.title.title,
+            episodeName: shown.title,
+            year: details.title.year,
+            duration: shown.duration,
+            originalLanguage: details.title.originalLanguage,
+            poster: null,
+            wide: null,
+          },
+          series: {
+            tmdb: details.title.tmdbId,
+            seasons: details.seasons.map(({ number, episodes }) => ({
+              number,
+              episodes: episodes.map((each) => each.number),
+            })),
+            sourceOrder: false,
+          },
+        });
+
+        const pictures = [
+          details.title.posterUrl,
+          shown.stillUrl ?? details.backdropUrl ?? details.title.backdropUrl,
+        ].filter((picture) => picture !== null);
+
+        expect(pictures.length).toBeGreaterThan(0);
+        await host.answerUntil(async () => host.asked().length === pictures.length);
+        expect(host.asked()).toEqual(pictures);
+      });
+
+      it("queues an episode under the provider's name when its season can't be looked up", async () => {
+        const { provider, subscriptionId, downloads, onDemand, keptOf } = await waiting();
+        const { ref } = episode(provider, subscriptionId);
+        const version = { subscriptionId, id: ref.seriesId };
+        const listed = await onDemand.season(version, ref.season);
+        const { title } = listed.find((each) => each.id === ref.id)!;
+        const elsewhere = { ...ref, season: 9 };
+        await expect(onDemand.season(version, elsewhere.season)).rejects.toMatchObject({
+          error: { kind: "title-not-found" },
+        });
+        const { id } = await downloads.add(elsewhere);
+        expect(keptOf(id).about.episodeName).toBe(title);
+      });
+
+      it("keeps the poster TMDB told of while the episode's season was asked for", async () => {
+        const tmdb = await startFakeTmdb();
+        onTestFinished(() => tmdb.close());
+        tmdb.holdAbout(true);
+        tmdb.failSeasons("hold");
+        const { host, provider, subscriptionId, downloads, onDemand } = await waiting(tmdb);
+        const { ref } = episode(provider, subscriptionId);
+        const adding = downloads.add(ref);
+        await vi.waitFor(() => expect(tmdb.seasonRequests()).not.toEqual([]));
+        tmdb.holdAbout(false);
+
+        const poster = await vi.waitFor(async () => {
+          const { title } = await onDemand.details("series", { subscriptionId, id: ref.seriesId });
+          expect(title.posterUrl).toMatch(/^https:\/\/image\.tmdb\.org/);
+
+          return title.posterUrl;
+        });
+
+        tmdb.failSeasons(null);
+        await adding;
+        await host.request(poster!);
+      });
+
+      it.each([
+        ["once TMDB told of the series", false],
+        ["while TMDB is still asked about the series", true],
+      ])(
+        "keeps the name and language the lists learned as the episode's file was found, %s",
+        async (_, about) => {
+          const hold = seriesDetailsHold();
+          const tmdb = await startFakeTmdb();
+          onTestFinished(() => tmdb.close());
+          tmdb.holdListed(true);
+          tmdb.holdAbout(about);
+
+          const { provider, subscriptionId, downloads, onDemand, keptOf } = await waiting(
+            tmdb,
+            false,
+          );
+
+          const { ref } = episode(provider, subscriptionId);
+          const version = { subscriptionId, id: ref.seriesId };
+          const listed = async () => (await onDemand.titles("series", [version]))[0];
+          expect(await listed()).toMatchObject({ title: "TEST | Formats", originalLanguage: null });
+
+          const details = hold();
+          const adding = downloads.add(ref);
+          await details.arrived;
+          tmdb.holdListed(false);
+          const learned = { title: "Origineel 90000", originalLanguage: "nl" };
+          await vi.waitFor(async () => expect(await listed()).toMatchObject(learned), {
+            timeout: LONG,
+          });
+          details.release();
+
+          const { id } = await adding;
+          expect(keptOf(id).about).toMatchObject({
+            name: learned.title,
+            originalLanguage: learned.originalLanguage,
+            episodeName: "Origineel 1x2",
+          });
+        },
+      );
+    });
 
     /**
      * The first episodes of a long series, queued, with a picture host a test answers for. With
