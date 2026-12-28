@@ -31,6 +31,7 @@ import type { LiveStream } from "@mrstreamer/core/provider";
 import { PlaybackCoordination } from "../services/playback-coordination.ts";
 import { hlsShares } from "./hls-capture.ts";
 import { historyStore, PIECE_BYTES, TEMPORARY_BYTES, type History } from "./live-history.ts";
+import { readerStream } from "./reader-stream.ts";
 
 const PACKET = 188;
 const SYNC = 0x47;
@@ -360,14 +361,9 @@ function make(options: LiveCapturesOptions) {
       const reading = { cursor: offset };
       capture.readers.add(reading);
       coordination.connected(owner, capture.key);
-      let left = false;
-      let stream: ReadableStreamDefaultController<Uint8Array> | null = null;
       const stop = new AbortController();
 
-      const leave = () => {
-        if (left) return;
-        left = true;
-        signal.removeEventListener("abort", aborted);
+      const release = () => {
         stop.abort();
         capture.readers.delete(reading);
 
@@ -375,61 +371,38 @@ function make(options: LiveCapturesOptions) {
         own(closings, owner, close(capture));
       };
 
-      const aborted = () => {
-        leave();
+      const { body } = readerStream(signal, release, async (controller, reader) => {
+        for (;;) {
+          if (reader.left()) return;
+          const read = await capture.history.read(reading.cursor);
 
-        try {
-          stream?.error(signal.reason);
-        } catch {
-          // Already closed.
+          if (reader.left()) return;
+
+          if (read instanceof Uint8Array) {
+            reading.cursor += read.length;
+            const view = views.get(owner);
+
+            if (view?.capture === capture && view.generation === generation)
+              view.nextOffset = reading.cursor;
+
+            return controller.enqueue(read);
+          }
+
+          if (read === "evicted") {
+            reader.leave();
+
+            return controller.error(new FellBehind());
+          }
+
+          if (capture.history.finished()) {
+            reader.leave();
+
+            return capture.failure ? controller.error(capture.failure) : controller.close();
+          }
+
+          await capture.history.arrived(reading.cursor, stop.signal);
         }
-      };
-
-      signal.addEventListener("abort", aborted, { once: true });
-
-      const body = new ReadableStream<Uint8Array>(
-        {
-          start: (controller) => {
-            stream = controller;
-
-            if (signal.aborted) aborted();
-          },
-          pull: async (controller) => {
-            for (;;) {
-              if (left) return;
-              const read = await capture.history.read(reading.cursor);
-
-              if (left) return;
-
-              if (read instanceof Uint8Array) {
-                reading.cursor += read.length;
-                const view = views.get(owner);
-
-                if (view?.capture === capture && view.generation === generation)
-                  view.nextOffset = reading.cursor;
-
-                return controller.enqueue(read);
-              }
-
-              if (read === "evicted") {
-                leave();
-
-                return controller.error(new FellBehind());
-              }
-
-              if (capture.history.finished()) {
-                leave();
-
-                return capture.failure ? controller.error(capture.failure) : controller.close();
-              }
-
-              await capture.history.arrived(reading.cursor, stop.signal);
-            }
-          },
-          cancel: leave,
-        },
-        { highWaterMark: 0 },
-      );
+      });
 
       return new Response(body, { status: capture.status, headers: capture.headers });
     };

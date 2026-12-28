@@ -3,6 +3,7 @@
 // two. Captions build up in memory and show as pop-on (a whole caption at once), roll-up (lines
 // scrolling up) or paint-on (letters as they arrive).
 import { oddParity, unescape } from "../bitstream.ts";
+import { concatBytes } from "../bytes.ts";
 import type { SubtitleChange } from "./screen.ts";
 
 /**
@@ -67,15 +68,7 @@ export function captionsInPicture(payload: Uint8Array, codec: "h264" | "hevc"): 
     if (sei) found.push(captionPairs(nal, codec));
   }
 
-  const joined = new Uint8Array(found.reduce((sum, pairs) => sum + pairs.length, 0));
-  let at = 0;
-
-  for (const pairs of found) {
-    joined.set(pairs, at);
-    at += pairs.length;
-  }
-
-  return joined;
+  return concatBytes(found);
 }
 
 /**

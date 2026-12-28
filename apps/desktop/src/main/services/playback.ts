@@ -1366,6 +1366,49 @@ function make(deps: PlaybackDeps) {
       );
     }
 
+    const noStream = (): StreamFailure => ({
+      kind: "network",
+      detail: t("The provider sent no stream."),
+    });
+
+    /**
+     * The session's streams in the order to try them, with their capture keys. A session that
+     * played a stream keeps it (`kept`): a player asking again, as hls.js does for a playlist,
+     * gets that stream or none.
+     */
+    function variantsToTry(session: LiveSession) {
+      const kept = session.delivered.variantId;
+      const listed = kept ? session.variants.filter(({ id }) => id === kept) : session.variants;
+      const keyed = listed.map((variant) => ({ variant, key: keyOf(session, variant) }));
+      // A stream something else reads now goes first: it asks the provider nothing more.
+      const read = (key: string | null) => key !== null && captures?.reading(key) === true;
+
+      return {
+        kept,
+        variants: keyed.toSorted((a, b) => Number(read(b.key)) - Number(read(a.key))),
+      };
+    }
+
+    /**
+     * Records that `variant` failed, for the session unless it `kept` a stream when it began
+     * trying, and for Auto's next order unless the account was refused.
+     */
+    function noteFailed(
+      session: LiveSession,
+      variant: LiveSession["variants"][number],
+      failure: StreamFailure,
+      kept: string | null,
+    ): void {
+      if (!kept) {
+        session.delivered = {
+          ...session.delivered,
+          failed: [...session.delivered.failed, { variantId: variant.id, failure }],
+        };
+      }
+
+      if (failure.kind !== "refused") failedAt.set(variant.url, Date.now());
+    }
+
     /**
      * Connects to the session's streams in turn until one sends something, and reads its start.
      * A stream's request is over before the next one's begins, so the provider sees one at a
@@ -1377,23 +1420,10 @@ function make(deps: PlaybackDeps) {
       signal: AbortSignal,
       failed: (failure: StreamFailure) => void,
     ): Promise<Opened> {
-      const noStream: StreamFailure = {
-        kind: "network",
-        detail: t("The provider sent no stream."),
-      };
+      let failure = noStream();
+      const { kept, variants } = variantsToTry(session);
 
-      let failure: StreamFailure = noStream;
-      // A session that played a stream keeps it: a player asking again, as hls.js does for a
-      // playlist, gets that stream or none.
-      const kept = session.delivered.variantId;
-      const listed = kept ? session.variants.filter(({ id }) => id === kept) : session.variants;
-      const keyed = listed.map((variant) => ({ variant, key: keyOf(session, variant) }));
-      // A stream something else reads now goes first: it asks the provider nothing more.
-      const read = (key: string | null) => key !== null && captures?.reading(key) === true;
-
-      for (const { variant, key } of keyed.toSorted(
-        (a, b) => Number(read(b.key)) - Number(read(a.key)),
-      )) {
+      for (const { variant, key } of variants) {
         const upstream = await connect(
           session,
           variant.url,
@@ -1428,18 +1458,11 @@ function make(deps: PlaybackDeps) {
           void reader.cancel().catch(() => {});
         }
 
-        failure = upstream.ok ? noStream : upstream.failure;
+        failure = upstream.ok ? noStream() : upstream.failure;
         failed(failure);
-
-        if (!kept) {
-          session.delivered = {
-            ...session.delivered,
-            failed: [...session.delivered.failed, { variantId: variant.id, failure }],
-          };
-        }
+        noteFailed(session, variant, failure, kept);
 
         if (failure.kind === "refused") break;
-        failedAt.set(variant.url, Date.now());
       }
 
       return { ok: false, failure };
@@ -1545,9 +1568,7 @@ function make(deps: PlaybackDeps) {
         }
       }
 
-      throw new HlsInputFailure(
-        last ?? { kind: "network", detail: t("The provider sent no stream.") },
-      );
+      throw new HlsInputFailure(last ?? noStream());
     }
 
     /** Probe only the already-inspected TS prefix, without another provider reader. */
@@ -1967,11 +1988,6 @@ function make(deps: PlaybackDeps) {
           outcome,
         });
 
-      const noStream: StreamFailure = {
-        kind: "network",
-        detail: t("The provider sent no stream."),
-      };
-
       const ended = new AbortController();
       response.on("close", () => ended.abort());
       const signal = AbortSignal.any([session.closed.signal, ended.signal]);
@@ -2031,7 +2047,7 @@ function make(deps: PlaybackDeps) {
             void opened?.reader.cancel().catch(() => {});
             response.destroy();
           } else if (!opened) {
-            const failure = upstream.ok ? noStream : upstream.failure;
+            const failure = upstream.ok ? noStream() : upstream.failure;
             outcome(failure);
             response.writeHead("status" in failure ? failure.status : 502).end();
           } else if (opened.playlist) {
@@ -2045,23 +2061,10 @@ function make(deps: PlaybackDeps) {
           return;
         }
 
-        const kept = session.delivered.variantId;
+        const { kept, variants } = variantsToTry(session);
+        let failure = noStream();
 
-        const listed = kept
-          ? session.variants.filter((each) => each.id === kept)
-          : session.variants;
-
-        // A stream something else reads now goes first, as `openVariant` takes it.
-        const read = (variant: LiveSession["variants"][number]) => {
-          const key = keyOf(session, variant);
-
-          return key !== null && captures?.reading(key) === true;
-        };
-
-        const variants = listed.toSorted((a, b) => Number(read(b)) - Number(read(a)));
-        let failure: StreamFailure = noStream;
-
-        for (const variant of variants) {
+        for (const { variant } of variants) {
           const upstream = await requestFor(variant.url, variant);
           const opened = upstream.ok ? await readStart(upstream.response, variant.url) : null;
 
@@ -2099,18 +2102,11 @@ function make(deps: PlaybackDeps) {
                     diagnostic_fallback: "none",
                   },
                 }
-              : noStream;
+              : noStream();
           report(failure.kind);
-
-          if (!kept) {
-            session.delivered = {
-              ...session.delivered,
-              failed: [...session.delivered.failed, { variantId: variant.id, failure }],
-            };
-          }
+          noteFailed(session, variant, failure, kept);
 
           if (failure.kind === "refused") break;
-          failedAt.set(variant.url, Date.now());
         }
 
         outcome(failure);

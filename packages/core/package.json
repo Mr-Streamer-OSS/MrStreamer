@@ -8,6 +8,7 @@
     "./adult": "./src/adult.ts",
     "./artwork": "./src/artwork.ts",
     "./bitstream": "./src/bitstream.ts",
+    "./bytes": "./src/bytes.ts",
     "./catalogue/browse": "./src/catalogue/browse.ts",
     "./catalogue/normalize": "./src/catalogue/normalize.ts",
     "./catalogue/regions": "./src/catalogue/regions.ts",

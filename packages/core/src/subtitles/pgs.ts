@@ -2,6 +2,7 @@
 // composition places objects in windows; palettes give Y, Cr, Cb and alpha per colour index;
 // objects are run-length coded pictures, possibly split over several segments. A composition
 // without objects clears the screen.
+import { concatBytes } from "../bytes.ts";
 import type { SubtitleChange, SubtitlePicture } from "./screen.ts";
 
 interface PgsObject {
@@ -182,9 +183,7 @@ export function pgsSegments() {
 
   return {
     push(chunk: Uint8Array): { at: number; set: Uint8Array }[] {
-      const data = new Uint8Array(carry.length + chunk.length);
-      data.set(carry);
-      data.set(chunk, carry.length);
+      const data = concatBytes([carry, chunk]);
       const sets: { at: number; set: Uint8Array }[] = [];
       let offset = 0;
 
@@ -205,15 +204,7 @@ export function pgsSegments() {
         current.parts.push(data.slice(offset + 10, offset + 13 + size));
 
         if (type === 0x80) {
-          const joined = new Uint8Array(current.parts.reduce((sum, part) => sum + part.length, 0));
-          let at = 0;
-
-          for (const part of current.parts) {
-            joined.set(part, at);
-            at += part.length;
-          }
-
-          sets.push({ at: current.at, set: joined });
+          sets.push({ at: current.at, set: concatBytes(current.parts) });
           current = null;
         }
 

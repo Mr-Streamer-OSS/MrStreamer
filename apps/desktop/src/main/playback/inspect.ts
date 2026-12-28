@@ -4,6 +4,7 @@
 // tables leave open: MP2 or MP3, H.264 field capability, HEVC bit depth, the channel layout.
 import { CODECS, H264_CODECS, type Codec } from "@mrstreamer/contracts/playback";
 import { bitReader, unescape } from "@mrstreamer/core/bitstream";
+import { concatBytes } from "@mrstreamer/core/bytes";
 
 const PACKET = 188;
 const SYNC = 0x47;
@@ -114,7 +115,7 @@ export function createInspector() {
         const collected = payloads.get(pid);
 
         if (!collected && !start) return;
-        const joined = collected ? concat(collected, payload) : payload;
+        const joined = collected ? concatBytes([collected, payload]) : payload;
         payloads.set(pid, joined);
         codec = examine(track.pending, pesData(joined));
         exhausted = joined.length > 64 * 1024;
@@ -131,7 +132,7 @@ export function createInspector() {
 
   return {
     push(chunk: Uint8Array): Inspection | null {
-      const data = carry.length ? concat(carry, chunk) : chunk;
+      const data = carry.length ? concatBytes([carry, chunk]) : chunk;
       let offset = align(data);
 
       if (offset < 0) {
@@ -735,12 +736,4 @@ function* nalUnits(data: Uint8Array): Generator<Uint8Array> {
   }
 
   if (start >= 0 && start < data.length) yield data.subarray(start);
-}
-
-function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
-  const joined = new Uint8Array(a.length + b.length);
-  joined.set(a);
-  joined.set(b, a.length);
-
-  return joined;
 }

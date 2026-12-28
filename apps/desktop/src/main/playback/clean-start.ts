@@ -10,6 +10,7 @@
 // Other tracks are never touched.
 import type { Codec } from "@mrstreamer/contracts/playback";
 import { bitReader } from "@mrstreamer/core/bitstream";
+import { concatBytes } from "@mrstreamer/core/bytes";
 import { readPts } from "@mrstreamer/core/subtitles/transport";
 
 const PACKET = 188;
@@ -60,7 +61,7 @@ export function createCleanStart(pid: number, codec: Codec) {
 
       if (state.held.length === 0 && !start) return;
       state.held.push(packet);
-      const pes = concat(state.held.map(payload));
+      const pes = concatBytes(state.held.map(payload));
       const verdict = isKeyframe(codec, pes);
 
       if (verdict === null) return;
@@ -120,7 +121,7 @@ export function createCleanStart(pid: number, codec: Codec) {
      * unchanged, and is its own copy after.
      */
     push(chunk: Uint8Array): Uint8Array {
-      const data = carry.length ? concat([carry, chunk]) : chunk;
+      const data = carry.length ? concatBytes([carry, chunk]) : chunk;
       // Providers send whole packets, but a chunk can still start mid-packet.
       let offset = 0;
 
@@ -143,7 +144,7 @@ export function createCleanStart(pid: number, codec: Codec) {
       // Owned, so a later write to the chunk can't reach it.
       carry = new Uint8Array(data.subarray(end));
 
-      return concat(out);
+      return concatBytes(out);
     },
   };
 }
@@ -213,22 +214,4 @@ function sliceType(bits: Uint8Array): number | null {
   const type = header.ue();
 
   return header.overrun ? null : type;
-}
-
-function concat(parts: readonly Uint8Array[]): Uint8Array {
-  if (parts.length === 1) return parts[0]!;
-
-  if (parts.length === 0) return new Uint8Array(0);
-  let size = 0;
-
-  for (const part of parts) size += part.length;
-  const joined = new Uint8Array(size);
-  let offset = 0;
-
-  for (const part of parts) {
-    joined.set(part, offset);
-    offset += part.length;
-  }
-
-  return joined;
 }

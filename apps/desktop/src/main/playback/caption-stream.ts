@@ -4,6 +4,7 @@
 // So each picture's CEA-608 pairs go out again as a PES packet on CAPTION_PID with the picture's
 // time, in display order, and the program table lists that stream from the first picture with
 // captions on. A channel without captions passes unchanged.
+import { concatBytes } from "@mrstreamer/core/bytes";
 import { captionsInPicture } from "@mrstreamer/core/subtitles/captions";
 import { presentationTime } from "./clean-start.ts";
 import { crc32 } from "./program-table.ts";
@@ -120,7 +121,7 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
       out.push(...pesPackets(waiting.shift()!));
     }
 
-    const pairs = captionsInPicture(concat(parts), video.codec);
+    const pairs = captionsInPicture(concatBytes(parts), video.codec);
     present ||= pairs.length > 0;
 
     // Pairs that are all padding say nothing.
@@ -239,7 +240,7 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
       ...ptsBytes(stamped),
     ];
 
-    const pes = concat([Uint8Array.from(header), pairs]);
+    const pes = concatBytes([Uint8Array.from(header), pairs]);
     const packets: Uint8Array[] = [];
 
     for (let offset = 0; offset < pes.length; offset += 184) {
@@ -272,7 +273,7 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
      * returned before; what it returns may share memory with `chunk`.
      */
     push(chunk: Uint8Array): Uint8Array {
-      const data = carry.length ? concat([carry, chunk]) : chunk;
+      const data = carry.length ? concatBytes([carry, chunk]) : chunk;
       const end = data.length - (data.length % PACKET);
       // Owned, so a later write to the chunk can't reach it.
       carry = new Uint8Array(data.subarray(end));
@@ -411,7 +412,7 @@ export function createCaptionCopy(onChannels: (channels: readonly number[]) => v
 
       flush(end);
 
-      return concat(out);
+      return concatBytes(out);
     },
   };
 }
@@ -592,18 +593,4 @@ function ptsBytes(pts: number): number[] {
 
 function u16(value: number): number[] {
   return [(value >> 8) & 0xff, value & 0xff];
-}
-
-/** The parts joined in one new array; a sole part is returned as it is, never copied. */
-function concat(parts: readonly Uint8Array[]): Uint8Array {
-  if (parts.length === 1) return parts[0]!;
-  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let at = 0;
-
-  for (const part of parts) {
-    joined.set(part, at);
-    at += part.length;
-  }
-
-  return joined;
 }

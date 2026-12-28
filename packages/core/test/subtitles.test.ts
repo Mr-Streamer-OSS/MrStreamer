@@ -133,6 +133,19 @@ function sei(header: readonly number[], pairs: readonly number[]): number[] {
   return [...header, 4, payload.length, ...payload, 0x80];
 }
 
+describe("packets of a transport stream", () => {
+  it("are the reader's own bytes, whatever happens to the chunk they came in", () => {
+    // A Buffer, as a pipe or a file gives: its `slice` is a view, not a copy.
+    const chunk = Buffer.from(channel);
+    const reader = pesReader();
+    const packets = [...reader.push(chunk), ...reader.end()];
+    const read = packets.map(({ payload }) => Uint8Array.from(payload));
+    chunk.fill(0);
+
+    expect(packets.map(({ payload }) => Uint8Array.from(payload))).toEqual(read);
+  });
+});
+
 describe("captions in Annex B pictures", () => {
   it("keeps H.264 captions after slices and across access units in their original order", () => {
     // prettier-ignore

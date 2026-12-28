@@ -17,6 +17,7 @@ import { observeMediaPlayback } from "./analytics.ts";
 // Reading holds back once enough is buffered ahead. While paused nothing more is read, and the
 // provider's connection sits idle until playback moves on; the controller ends the run after a
 // long pause.
+import { concatBytes } from "@mrstreamer/core/bytes";
 import { subtitleDecoder, type SubtitleCodec } from "@mrstreamer/core/subtitles/decoder";
 import { readFeedLine } from "@mrstreamer/core/subtitles/feed";
 import type { SubtitleChange } from "@mrstreamer/core/subtitles/screen";
@@ -460,7 +461,7 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
       once: true,
     });
     // The start is held until the tracks and the first fragment are known.
-    let head = new Uint8Array(0);
+    let head: Uint8Array = new Uint8Array(0);
     let start = readMp4Start(head);
 
     while (start.codecs === null || start.firstFragment === null) {
@@ -473,10 +474,7 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
         } satisfies EngineError;
       }
 
-      const joined = new Uint8Array(head.length + value.length);
-      joined.set(head);
-      joined.set(value, head.length);
-      head = joined;
+      head = concatBytes([head, value]);
       start = readMp4Start(head);
     }
 

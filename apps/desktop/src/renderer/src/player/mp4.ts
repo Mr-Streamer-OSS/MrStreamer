@@ -1,6 +1,7 @@
 // What the player needs to know from the start of a fragmented MP4 before Media Source Extensions
 // can play it: the codec string of each track, and where the first fragment sits on each track's
 // clock. The title proxy sends ffmpeg's output as it comes, so this reads only the first boxes.
+import { concatBytes } from "@mrstreamer/core/bytes";
 
 /** The first boxes of a stream, read as far as they have arrived. */
 export interface Mp4Start {
@@ -106,8 +107,8 @@ export function createMp4VideoShift(advanceMs: number) {
         input = input.subarray(take);
       }
 
-      if (input.length === 0) return concatChunks(out);
-      const data = pending.length > 0 ? concatChunks([pending, input]) : input;
+      if (input.length === 0) return concatBytes(out);
+      const data = pending.length > 0 ? concatBytes([pending, input]) : input;
       let offset = 0;
 
       while (offset < data.length) {
@@ -168,7 +169,7 @@ export function createMp4VideoShift(advanceMs: number) {
 
       pending = offset < data.length ? new Uint8Array(data.subarray(offset)) : new Uint8Array(0);
 
-      return concatChunks(out);
+      return concatBytes(out);
     },
 
     flush(): Uint8Array {
@@ -178,24 +179,6 @@ export function createMp4VideoShift(advanceMs: number) {
       return rest;
     },
   };
-}
-
-function concatChunks(parts: readonly Uint8Array[]): Uint8Array {
-  if (parts.length === 0) return new Uint8Array(0);
-
-  if (parts.length === 1) return parts[0]!;
-  let total = 0;
-
-  for (const part of parts) total += part.length;
-  const joined = new Uint8Array(total);
-  let at = 0;
-
-  for (const part of parts) {
-    joined.set(part, at);
-    at += part.length;
-  }
-
-  return joined;
 }
 
 interface Box {
