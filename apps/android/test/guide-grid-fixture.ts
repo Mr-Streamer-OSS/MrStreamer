@@ -16,6 +16,8 @@ const ui = vi.hoisted(() => ({
   /** The guide's listing revision, which React hears nothing of. */
   revision: 0,
   accessibilityFocus: vi.fn(),
+  /** The label of each button as it is drawn, a row's own and its programmes' among them. */
+  drawn: [] as string[],
   params: {
     query: "news",
     country: "",
@@ -97,8 +99,10 @@ vi.mock("../src/guide/ui.tsx", () => ({
     accessibilityState?: { selected?: boolean };
     disabled?: boolean;
     style?: unknown;
-  }) =>
-    h(
+  }) => {
+    ui.drawn.push(accessibilityLabel);
+
+    return h(
       "button",
       {
         disabled,
@@ -108,7 +112,8 @@ vi.mock("../src/guide/ui.tsx", () => ({
         "data-style": JSON.stringify(style),
       },
       children,
-    ),
+    );
+  },
   Button: ({ label, onPress }: { label: string; onPress: () => void }) =>
     h("button", { onClick: onPress }, label),
   Still: ({ text }: { text: string }) => h("p", {}, text),

@@ -39,7 +39,9 @@ An empty row, a failed one and one with its second page refused go as they leave
 read again once back in it. So does a complete one after another day, a new login, channel list,
 guide or mapping, the background, an eviction of its detail tokens or the end of its guide. The
 rows in view stay shown while they are read again for these, except after another day or a new
-login, which takes the channels away first. The grid keeps nothing once closed.
+login, which takes the channels away first. The rows of a list that empties, as in a country with no
+channels, count as out of view, though the list says nothing of it. The grid keeps nothing once
+closed.
 
 `apps/android/test/guide-grid-scroll.test.ts` covers this with the real grid and guide owner over a
 stand-in native guide and list. Native scrolling needs the emulator: in Guide, scroll a few screens

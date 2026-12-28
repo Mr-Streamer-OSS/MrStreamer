@@ -210,7 +210,8 @@ it("keeps the rows out of view seen last, not read last, up to 1536 programmes",
 
   for (const first of [0, 20, 40, 0, 60]) await scroll(first);
 
-  for (const first of [0, 40]) expect(await scroll(first)).toEqual(NOTHING);
+  // The screen just left counts among them.
+  for (const first of [0, 60]) expect(await scroll(first)).toEqual(NOTHING);
   expect(await scroll(20)).toEqual({ blank: rows(20), asked: rows(20) });
 });
 
@@ -462,6 +463,104 @@ it("shows nothing read under a login its channels were taken away with", async (
   expect(row("a:0")?.innerHTML).toContain("New guide-0");
 });
 
+/** Shows the channels of `country`, "" for all: none is in another, which empties the list. */
+const choose = (country: string) => screen.render(h(GuideGrid, { country }));
+
+it.each([
+  ["is read", false],
+  ["can't be read", true],
+])(
+  "shows nothing of an old login once its rows are back from an empty country, though the day %s",
+  async (_outcome, fails) => {
+    await scroll(0);
+    // The list says nothing of what is in view as it empties, nor as the same rows return.
+    await choose("Nowhere");
+    expect(row("a:0")).toBeNull();
+    word = "New";
+    await act(async () => guide.clearPart("a"));
+    await act(signIn);
+    await act(async () => guide.setPart(part()));
+
+    if (fails) answer = async () => ({ kind: "failed", error: "disk" });
+    asked = [];
+    gate = Promise.withResolvers<void>();
+    await choose("");
+    await settle();
+    expect(blank(rows(0))).toEqual(rows(0));
+    await release();
+    expect(asked).toEqual(rows(0));
+    expect(screen.container.innerHTML).not.toContain("On guide-");
+    expect(row("a:0")?.innerHTML).toContain(fails ? "Couldn't update schedule" : "New guide-0");
+  },
+);
+
+it("shows rows back from an empty country at once, up to 1536 programmes", async () => {
+  await scroll(0);
+  await choose("Nowhere");
+  asked = [];
+  await choose("");
+  await settle();
+  expect(blank(rows(0))).toEqual([]);
+  expect(asked).toEqual([]);
+
+  // Six rows of 256 are kept, as out of view, and the other two read again, two pages each.
+  answer = day(256);
+  await scroll(20);
+  await choose("Nowhere");
+  asked = [];
+  gate = Promise.withResolvers<void>();
+  await choose("");
+  await settle();
+  expect(blank(rows(20))).toHaveLength(2);
+  await release();
+  expect(asked).toHaveLength(4);
+  expect(blank(rows(20))).toEqual([]);
+});
+
+it("reads a failed row again that left the view and came back before a render", async () => {
+  answer = async (...ask) =>
+    ask[3][0] === "guide-1" ? { kind: "failed", error: "disk" } : day(48)(...ask);
+  await scroll(0);
+  expect(blank(rows(0))).toEqual(["a:1"]);
+  answer = day(48);
+  asked = [];
+  await act(async () => {
+    ui.viewRows(12, 20);
+    ui.viewRows(0, 8);
+  });
+  await settle();
+  expect(asked).toEqual(["a:1"]);
+  expect(blank(rows(0))).toEqual([]);
+});
+
+it("shows no row back from an empty country once its guide has run out meanwhile", async () => {
+  await scroll(0);
+  await choose("Nowhere");
+  vi.setSystemTime(NOON + 25 * 3600_000);
+  await choose("");
+  await settle();
+  expect(blank(rows(0))).toEqual(rows(0));
+  expect(screen.container.innerHTML).not.toContain("Couldn't update schedule");
+});
+
+it("draws only the row whose day lands", async () => {
+  const last = Promise.withResolvers<void>();
+  answer = async (...ask) => {
+    if (ask[3][0] === "guide-3") await last.promise;
+
+    return day(48)(...ask);
+  };
+
+  await scroll(0);
+  expect(blank(rows(0))).toEqual(["a:3"]);
+  ui.drawn = [];
+  last.resolve();
+  await settle();
+  expect(blank(rows(0))).toEqual([]);
+  expect(ui.drawn).toContain("Schedule for Channel 3");
+  expect(ui.drawn.filter((label) => !label.includes("Channel 3"))).toEqual([]);
+});
+
 it("shows no row kept out of view once its guide has run out", async () => {
   await scroll(0);
   await scroll(40);
@@ -475,6 +574,9 @@ it("shows no row kept out of view once its guide has run out", async () => {
 });
 
 it("shows no row of another day, and reads a day again once back on it", async () => {
+  // Days no other test reads: none of their programmes was withdrawn, so only the day tells them apart.
+  await screen.click("Next day");
+  await screen.click("Next day");
   await scroll(0);
   await scroll(12);
 
@@ -484,6 +586,7 @@ it("shows no row of another day, and reads a day again once back on it", async (
     await screen.click(label);
     await settle();
     expect(blank(rows(12))).toEqual(rows(12));
+    expect(row("a:12")?.textContent).toContain("Loading guide…");
     await release();
     expect(asked).toEqual(rows(12));
     expect(blank(rows(12))).toEqual([]);
