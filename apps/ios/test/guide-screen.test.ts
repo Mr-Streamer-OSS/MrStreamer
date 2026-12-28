@@ -307,7 +307,7 @@ const { LiveHome, LiveTab } = await import("../src/live-screen.tsx");
 const { splitAt } = await import("../src/ui.tsx");
 const { default: Home } = await import("../src/app/(tabs)/(home)/index.tsx");
 const { ScheduleScreen, ProgrammeScreen, Programme } = await import("../src/guide-screen.tsx");
-const { programmeRange } = await import("../src/guide-ui.tsx");
+const { programmeRange, useLiveListings } = await import("../src/guide-ui.tsx");
 let root: ReturnType<typeof createRoot>;
 let container: ReturnType<typeof document.createElement>;
 const at = new Date(2026, 9, 24, 12).getTime();
@@ -584,6 +584,7 @@ describe("selected A public guide UI with the real guide owner", () => {
     state.visible = 60;
     await draw(React.createElement(LiveHome));
     await settle();
+    await click("Guide");
     state.queries = [];
     await click("All");
     expect(state.queries.length).toBeLessThanOrEqual(52);
@@ -1485,6 +1486,11 @@ describe("Live's channel list as it scrolls", () => {
     state.answer = async (_mode, ids) => named(ids);
   });
 
+  // Every test has the same guide owner, which `install` leaves its mappings and added guides.
+  afterEach(async () => {
+    await React.act(async () => owner().configure(new Map(), new Map()));
+  });
+
   it("keeps the programmes of rows still in view while the row that came in is read", async () => {
     await open();
     expect(row(3)).toContain("On trusted-3");
@@ -1573,6 +1579,148 @@ describe("Live's channel list as it scrolls", () => {
     await gate.release();
 
     for (let n = 3; n <= 10; n++) expect(row(n)).toContain(`New trusted-${n}`);
+  });
+
+  it.each<[string, () => void]>([
+    ["a mapping", () => owner().configure(new Map(), new Map([["a:39", "trusted-1"]]))],
+    ["the app's return", () => owner().foreground()],
+    ["the background", () => owner().background()],
+    ["new guide contents", () => owner().setPart(part("a", 40))],
+    ["a guide restored", () => void owner().restore(["a"])],
+  ])(
+    "keeps what a suspended screen's rows showed when %s overtakes their reads",
+    async (_change, change) => {
+      if (state.catalogue.kind !== "ready") throw new Error("Catalogue missing");
+      const catalogue = state.catalogue.library;
+      const keys = ["a:3", "a:4"];
+      let resume = () => {};
+      let waiting: Promise<void> | null = null;
+
+      function Rows() {
+        const { value } = useLiveListings(keys, catalogue);
+
+        if (waiting) throw waiting;
+
+        return keys.map((key) => value.get(key)?.now?.title ?? "none").join();
+      }
+
+      const show = () =>
+        draw(
+          React.createElement(React.Suspense, { fallback: "Waiting" }, React.createElement(Rows)),
+        );
+
+      await show();
+      await settle();
+      expect(container.textContent).toBe("On trusted-3,On trusted-4");
+      const releases: (() => void)[] = [];
+      // One the native guide refuses, as when it is cancelled.
+      state.answer = () =>
+        new Promise((resolve) => releases.push(() => resolve({ kind: "cancelled" })));
+      await tick();
+      expect(releases).toHaveLength(2);
+      waiting = new Promise((go) => {
+        resume = go;
+      });
+      await show();
+      // Suspended, the screen draws nothing of the change, so nothing stops its reads.
+      await React.act(async () => {
+        change();
+        releases.forEach((release) => release());
+      });
+      await settle();
+      const gate = holdQueries(async (_mode, ids) => named(ids, "New"));
+      waiting = null;
+      await React.act(async () => resume());
+      await show();
+      await settle();
+      expect(container.textContent).toBe("On trusted-3,On trusted-4");
+      await React.act(async () => owner().foreground());
+      await gate.release();
+      expect(container.textContent).toBe("New trusted-3,New trusted-4");
+    },
+  );
+
+  const soon = at + 20_000;
+
+  it.each<[string, () => Promise<Result<Query>>, number]>([
+    ["failed", async () => ({ kind: "failed", error: "disk" }), at],
+    ["had its programme end", async () => answer([{ ...current, stop: soon }]), soon],
+    ["had its next programme begin", async () => answer([{ ...next, start: soon }]), soon],
+    ["was read a minute ago", async () => answer([current]), at + 60_000],
+  ])(
+    "reads a row that %s again on a scroll while another is still being read",
+    async (_what, reply, later) => {
+      let release = () => {};
+
+      const held = new Promise<Result<Query>>((resolve) => {
+        release = () => resolve(named(trusted(10)));
+      });
+
+      state.answer = async (_mode, ids) =>
+        ids[0] === "trusted-10" ? held : ids[0] === "trusted-4" ? reply() : named(ids);
+      await open();
+      vi.setSystemTime(later);
+      state.answer = async (_mode, ids) => named(ids, "Later");
+      await scrollTo(4);
+      expect(asked().filter((id) => id === "trusted-4")).toHaveLength(1);
+      expect(asked()).not.toContain("trusted-10");
+      expect(row(4)).toContain("Later trusted-4");
+      await React.act(async () => release());
+      await settle();
+      expect(row(10)).toContain("On trusted-10");
+    },
+  );
+
+  it("reads each of up to 40 channels once, however often its list names them or is made anew", async () => {
+    await install("a", 60);
+
+    if (state.catalogue.kind !== "ready") throw new Error("Catalogue missing");
+    const catalogue = state.catalogue.library;
+
+    function Rows() {
+      const named = Array.from({ length: 50 }, (_, i) => `a:${i + 3}`);
+      const { value } = useLiveListings([...named.slice(0, 5), ...named], catalogue);
+
+      return `${value.size} read`;
+    }
+
+    state.answer = async (_mode, ids) =>
+      ids[0] === "trusted-9" ? { kind: "failed", error: "disk" } : named(ids);
+    await draw(React.createElement(Rows));
+    await settle();
+    expect(asked()).toEqual(trusted(3, 42));
+    expect(container.textContent).toBe("39 read");
+    // An unrelated draw is no scroll: the row that failed waits for one.
+    await draw(React.createElement(Rows));
+    await settle();
+    expect(asked()).toHaveLength(40);
+  });
+
+  it("draws nothing for a change to the guide's contents under another screen", async () => {
+    if (state.catalogue.kind !== "ready") throw new Error("Catalogue missing");
+    const catalogue = state.catalogue.library;
+    const keys = ["a:3"];
+    let draws = 0;
+
+    function Rows() {
+      draws++;
+
+      return useLiveListings(keys, catalogue).value.get("a:3")?.now?.title ?? "none";
+    }
+
+    await draw(React.createElement(Rows));
+    await settle();
+    state.focused = false;
+    await draw(React.createElement(Rows));
+    await settle();
+    draws = 0;
+    state.queries = [];
+    await React.act(async () => owner().setPart(part("a", 40)));
+    expect(draws).toBe(0);
+    state.focused = true;
+    await draw(React.createElement(Rows));
+    await settle();
+    expect(asked()).toEqual(trusted(3));
   });
 
   const provider = xtreamProvider(
@@ -1864,6 +2012,10 @@ describe("Live's Guide grid", () => {
     const { closeDetail } = await import("../src/live-screen.tsx");
 
     while (closeDetail());
+
+    // Live keeps the grid's day and window from one test to the next.
+    state.focused = true;
+    await guide(LiveHome);
   });
 
   it("reads the rows in view and reads each programme to VoiceOver with its channel, time and now", async () => {

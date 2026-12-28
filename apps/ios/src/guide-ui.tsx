@@ -517,16 +517,25 @@ const answers = (row: ListingRead | undefined, footing: ListingRead["footing"], 
  * their reads under way go on. Every row in view is read again when the guide's status, contents
  * or mappings, a login or the catalogue changes, and on return to the screen or the app. A scroll
  * also reads again each row that failed, was read in an earlier minute, or whose programme ended
- * or next one began. A row keeps what it shows until then, unless its login, guide or catalogue
- * went.
+ * or next one began. A row keeps what it shows meanwhile, and goes blank at once only when its
+ * provider's login or guide standing (`standingOf`) or any provider's channel list changes.
  */
 export function useLiveListings(keys: readonly string[], catalogue: Library) {
+  const signature = JSON.stringify([...new Set(keys)].slice(0, 40));
+  const requested = useMemo(() => JSON.parse(signature) as string[], [signature]);
   // Every provider's, so scrolling to another provider's rows changes nothing of these.
   const ids = useMemo(() => [...catalogue.labels.keys()], [catalogue]);
   const { snapshot, focused: ownerFocused, now, identity } = useGuideOwner(ids);
   const focused = useSyncExternalStore(guide.awake.subscribe, guide.awake.get) && ownerFocused;
+
   // Mappings and added guides change what a channel answers, not always its provider's status.
-  const revision = useSyncExternalStore(guide.listingRevision.subscribe, guide.listingRevision.get);
+  const revision = useSyncExternalStore(
+    useCallback(
+      (listener: () => void) => (focused ? guide.listingRevision.subscribe(listener) : nothing()),
+      [focused],
+    ),
+    guide.listingRevision.get,
+  );
 
   const footing = useMemo(
     () => ({ catalogue, snapshot, revision, identity, focused }),
@@ -534,12 +543,12 @@ export function useLiveListings(keys: readonly string[], catalogue: Library) {
   );
 
   const [rows, setRows] = useState<ReadonlyMap<string, ListingRead>>(() => new Map());
-  // As `rows` is set, before it draws, so a scroll in between reads nothing twice.
+  // `rows` with those of a wave still being read, so a scroll reads none of them again.
   const latest = useRef(rows);
-  const inView = useRef(keys);
+  const committed = useRef({ requested, footing });
   useLayoutEffect(() => {
-    inView.current = keys;
-  }, [keys]);
+    committed.current = { requested, footing };
+  }, [requested, footing]);
 
   type Reading = { footing: ListingRead["footing"]; controller: AbortController };
 
@@ -556,7 +565,7 @@ export function useLiveListings(keys: readonly string[], catalogue: Library) {
 
   useEffect(() => {
     const running = reading.current;
-    const visible = new Set(keys);
+    const visible = new Set(requested);
 
     for (const [key, read] of running)
       if (read.footing !== footing || !visible.has(key)) {
@@ -567,7 +576,7 @@ export function useLiveListings(keys: readonly string[], catalogue: Library) {
     if (!focused) return;
     const at = Date.now();
 
-    const missing = keys.filter(
+    const missing = requested.filter(
       (key) =>
         !running.has(key) &&
         catalogue.byKey.has(key) &&
@@ -589,33 +598,39 @@ export function useLiveListings(keys: readonly string[], catalogue: Library) {
         return guide.listings([key], { signal });
       }).catch(() => undefined);
 
-      return { key, read, listing: got?.get(key), standing, minute };
-    });
+      // A scroll or a change stopped it, and may have begun another.
+      if (running.get(key) !== read) return;
+      // Before the rest of the wave, so a scroll can read a row that failed or expired again.
+      running.delete(key);
+      const listing = got?.get(key);
 
-    void Promise.all(reads).then((landed) => {
+      // A channel that couldn't be read has no listing: its last one stays. So it does after a
+      // change this screen hasn't drawn, as while it is suspended: the change can leave a read
+      // under way with an empty answer, and the row is read again once it is drawn.
+      if (
+        !listing ||
+        committed.current.footing !== footing ||
+        guide.getSnapshot() !== snapshot ||
+        guide.listingRevision.get() !== revision ||
+        !guide.awake.get() ||
+        standingOf(key, snapshot, catalogue) !== standing
+      )
+        return;
+
       const next = new Map<string, ListingRead>();
 
-      for (const { key, read, listing, standing, minute } of landed) {
-        // One a change or a scroll overtook may answer with nothing: what replaced it answers.
-        if (running.get(key) !== read) continue;
-        running.delete(key);
+      for (const shown of committed.current.requested) {
+        const row =
+          shown === key ? { listing, footing, standing, minute } : latest.current.get(shown);
 
-        // A channel that couldn't be read has no listing: its last one stays, and it is read again.
-        if (listing) next.set(key, { listing, footing, standing, minute });
-      }
-
-      if (next.size === 0) return;
-
-      for (const key of inView.current) {
-        const row = latest.current.get(key);
-
-        if (row?.footing.catalogue === catalogue && !next.has(key)) next.set(key, row);
+        if (row?.footing.catalogue === catalogue) next.set(shown, row);
       }
 
       latest.current = next;
-      setRows(next);
     });
-  }, [keys, footing, catalogue, snapshot, focused, lane]);
+
+    void Promise.all(reads).then(() => setRows(latest.current));
+  }, [requested, footing, catalogue, snapshot, revision, focused, lane]);
 
   const value = useMemo(() => {
     const shown = new Map<string, Listing>();
