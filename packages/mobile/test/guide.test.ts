@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createGuide, localDay, type GuideOrigin, type GuidePlatform } from "../guide/guide.ts";
-import type { Query, Result } from "../guide/native.ts";
+import type { Generation, Match, Query, Result } from "../guide/native.ts";
 
 // The guide owner both mobile apps build over their own native module. Each app's own suite proves
 // what it does on that phone; these hold where the two phones differ to what each asked for.
@@ -312,4 +312,383 @@ it.each([
 
   expect(search.found.map(({ key }) => key)).toEqual(keys);
   expect(search.unsearched).toBe(unsearched);
+});
+
+/**
+ * A phone that reads a subscription's own guide `a`, which has News, then an added one `x`, which
+ * has News and Sport too, at ten seconds past noon. `find` answers what a query finds, as channel
+ * and title; `asked`, the guides asked what they have now since it was last called.
+ */
+async function searching(own: Partial<Generation> = {}, rules: Partial<GuidePlatform> = {}) {
+  const sources = new Map<string, GuideOrigin>();
+  const { owner, native, control } = phone({ sourceOf: (key) => sources.get(key), ...rules });
+  const on = { start: NOW - 1, stop: NOW + 3600_000 };
+
+  /** By generation and guide id. */
+  const held: Record<string, Record<string, readonly Omit<Match, "guideId">[]>> = {
+    a1: {
+      "news.tv": [{ ...on, stop: NOW + 60_000, title: "Own news" }],
+      "sport.tv": [{ ...on, stop: NOW + 8000, title: "Early news" }],
+    },
+    a2: { "sport.tv": [{ ...on, title: "Newer news" }] },
+    x1: {
+      "news.tv": [{ ...on, title: "Added news" }],
+      "sport.tv": [{ ...on, title: "Sport news" }],
+      "mapped.tv": [{ ...on, title: "Mapped news" }],
+    },
+  };
+
+  const activations = new Map([
+    ["a", { lease: "a", generation: { ...generation, ...own, id: "a1" } }],
+    ["x", { lease: "x", generation: { ...generation, id: "x1" } }],
+  ]);
+
+  const guideIds = new Map([
+    ["1", ["news.tv"]],
+    ["2", ["sport.tv"]],
+  ]);
+
+  const part = {
+    subscriptionId: "a",
+    guideIds,
+    byId: new Map([
+      ["1", { id: "1", key: "a:1", title: "News" }],
+      ["2", { id: "2", key: "a:2", title: "Sport" }],
+    ]),
+  };
+
+  const rowsOf = (generationId: string, at: number) =>
+    Object.entries(held[generationId]!).flatMap(([guideId, rows]) =>
+      rows.filter((row) => row.stop > at).map((row) => ({ ...row, guideId })),
+    );
+
+  const current = vi.fn<typeof native.current>(async (_lease, generationId, _job, at) => ({
+    kind: "ok",
+    value: { ids: [...new Set(rowsOf(generationId, at).map(({ guideId }) => guideId))] },
+  }));
+
+  const search = vi.fn<typeof native.search>(
+    async (_lease, generationId, _job, ids, words, at) => ({
+      kind: "ok",
+      value: {
+        rows: rowsOf(generationId, at).filter(
+          ({ guideId, title }) =>
+            ids.includes(guideId) && words.every((word) => title.toLowerCase().includes(word)),
+        ),
+      },
+    }),
+  );
+
+  Object.assign(native, {
+    current,
+    search,
+    attach: async (id: string) => activations.get(id)!,
+    restore: async (ids: readonly string[]) =>
+      ids.map((subscriptionId) => ({
+        subscriptionId,
+        activation: activations.get(subscriptionId)!,
+      })),
+  });
+
+  owner.setPart(part);
+  owner.configure(new Map([["x", undefined]]), new Map());
+  await owner.restore(["a", "x"]);
+  vi.setSystemTime(NOW + 10_000);
+
+  const keys = ["a:1", "a:2"];
+
+  return {
+    owner,
+    native,
+    control,
+    current,
+    search,
+    sources,
+    activations,
+    held,
+    part,
+    guideIds,
+    keys,
+    async find(text = "news", signal?: AbortSignal) {
+      const { found, unsearched } = await owner.search(text, keys, signal && { signal });
+
+      return [
+        ...found.map(({ key, programme: { title } }) => `${key} ${title}`),
+        ...(unsearched ? ["unsearched"] : []),
+      ];
+    },
+    asked() {
+      const leases = current.mock.calls.map(([lease]) => lease);
+      current.mockClear();
+
+      return leases;
+    },
+  };
+}
+
+type Searching = Awaited<ReturnType<typeof searching>>;
+
+const WEEK = 7 * 86400_000;
+const BOTH = ["a:1 Own news", "a:2 Sport news"];
+
+it("reads the next letters of a search by the channels its first found, at their own time", async () => {
+  const { owner, keys, held, search, asked } = await searching();
+  held["x1"]!["sport.tv"] = [
+    { start: NOW - 1, stop: NOW + 20_000, title: "Short news" },
+    { start: NOW + 20_000, stop: NOW + 3600_000, title: "Next news" },
+  ];
+
+  const found = async (text: string) =>
+    (await owner.search(text, [...keys])).found.map(({ key, programme: { title } }) => [
+      key,
+      title,
+    ]);
+
+  expect(await found("ne")).toEqual([
+    ["a:1", "Own news"],
+    ["a:2", "Short news"],
+    ["a:2", "Next news"],
+  ]);
+  expect(asked()).toEqual(["a", "x"]);
+
+  vi.setSystemTime(NOW + 20_000);
+  expect(await found("new")).toEqual([
+    ["a:1", "Own news"],
+    ["a:2", "Next news"],
+  ]);
+  expect(await found("next")).toEqual([["a:2", "Next news"]]);
+  expect(asked()).toEqual([]);
+  expect(search.mock.calls.map(([lease, , , ids, words, at]) => [lease, ids, words, at])).toEqual(
+    [
+      ["ne", NOW + 10_000],
+      ["new", NOW + 20_000],
+      ["next", NOW + 20_000],
+    ].flatMap(([word, at]) => [
+      ["a", ["news.tv"], [word], at],
+      ["x", ["sport.tv"], [word], at],
+    ]),
+  );
+});
+
+it("answers the next letter as before whatever became of the last answer", async () => {
+  const { owner, native, keys, search, find, asked } = await searching();
+  const answered = search.getMockImplementation()!;
+
+  native.search = async (...args) => {
+    const rows = await answered(...args);
+    (args[3] as string[]).length = 0;
+
+    return rows;
+  };
+
+  const first = await owner.search("news", keys);
+  (first.found as unknown[]).length = 0;
+  expect(await find()).toEqual(BOTH);
+  expect(asked()).toEqual(["a", "x"]);
+});
+
+it.each<[string, (phone: Searching) => void, string[]]>([
+  ["the caller's list in another order", ({ keys }) => keys.reverse(), [...BOTH].reverse()],
+  ["the caller's list with one less", ({ keys }) => keys.pop(), ["a:1 Own news"]],
+  [
+    "new mappings",
+    ({ owner }) => owner.configure(new Map([["x", undefined]]), new Map([["a:1", "mapped.tv"]])),
+    ["a:1 Mapped news", "a:2 Sport news"],
+  ],
+  ["no added guide", ({ owner }) => owner.configure(new Map(), new Map()), ["a:1 Own news"]],
+  [
+    "a new catalogue",
+    ({ owner, part }) => owner.setPart({ ...part, guideIds: new Map([["1", ["mapped.tv"]]]) }),
+    ["a:1 Mapped news"],
+  ],
+  [
+    "the same catalogue, filled in since",
+    ({ owner, part, guideIds }) => {
+      guideIds.set("1", ["mapped.tv"]);
+      owner.setPart(part);
+    },
+    ["a:1 Mapped news", "a:2 Sport news"],
+  ],
+  ["a forgotten guide", ({ owner }) => owner.forget("x"), ["a:1 Own news"]],
+  ["fewer guides restored", ({ owner }) => owner.restore(["a"]), ["a:1 Own news"]],
+  [
+    "a login changed before its guide opens again",
+    ({ sources }) => sources.set("a", { revision: 2, login: [], provider: {} }),
+    ["a:1 Added news", "a:2 Sport news"],
+  ],
+  [
+    "a guide opened under a new login",
+    async ({ owner, sources, activations }) => {
+      sources.set("a", { revision: 2, login: [], provider: {} });
+      activations.set("a", { lease: "a", generation: { ...generation, id: "a2" } });
+      await owner.attach("a");
+    },
+    ["a:1 Added news", "a:2 Newer news"],
+  ],
+  [
+    "a return from the background",
+    ({ owner }) => {
+      owner.background();
+      owner.foreground();
+    },
+    BOTH,
+  ],
+])("asks every guide again after %s", async (_, change, expected) => {
+  const phone = await searching();
+  expect(await phone.find()).toEqual(BOTH);
+  expect(phone.asked()).toEqual(["a", "x"]);
+  expect(await phone.find()).toEqual(BOTH);
+  expect(phone.asked()).toEqual([]);
+
+  await change(phone);
+  expect(await phone.find()).toEqual(expected);
+  expect(phone.asked()).not.toEqual([]);
+  expect(await phone.find()).toEqual(expected);
+  expect(phone.asked()).toEqual([]);
+});
+
+it("asks every guide again after one downloads", async () => {
+  const { owner, native, control, sources, find, asked } = await searching();
+  const url = "https://provider.example/xmltv.php";
+  const liveGuideRequest = async () => ({ kind: "request" as const, url, headers: {} });
+  sources.set("a", { revision: 1, login: [], provider: { ...control, liveGuideRequest } });
+  await owner.attach("a");
+  expect(await find()).toEqual(BOTH);
+  expect(await find()).toEqual(BOTH);
+  expect(asked()).toEqual(["a", "x"]);
+
+  native.prepare = async () => ({ kind: "ok", value: { kind: "candidate", id: "new" } });
+  native.publish = async () => ({ kind: "ok", value: { ...generation, id: "a2" } });
+  await owner.refresh("a");
+  expect(await find()).toEqual(["a:1 Added news", "a:2 Newer news"]);
+  expect(asked()).toEqual(["a", "x"]);
+});
+
+const WITHOUT_OWN = ["a:1 Added news", "a:2 Sport news"];
+
+it.each<[string, Partial<Generation>, string[], number, number, string[]]>([
+  // Own news ends with the minute.
+  ["the next minute", {}, BOTH, 59_999, 60_000, WITHOUT_OWN],
+  // Early news hadn't ended yet.
+  ["a clock set back", {}, BOTH, 10_000, 5000, ["a:1 Own news", "a:2 Early news"]],
+  ["a guide's end", { until: NOW + 40_000 }, BOTH, 39_999, 40_000, WITHOUT_OWN],
+  ["a week since", { fetchedAt: NOW + 40_000 - WEEK }, BOTH, 40_000, 40_001, WITHOUT_OWN],
+  [
+    "the clock a guide is ahead of",
+    { fetchedAt: NOW + 640_000 },
+    WITHOUT_OWN,
+    39_999,
+    40_000,
+    BOTH,
+  ],
+])("asks every guide again at %s, and not before", async (...test) => {
+  const [, own, before, still, then, after] = test;
+  const { find, asked } = await searching(own);
+  expect(await find()).toEqual(before);
+  asked();
+  vi.setSystemTime(NOW + still);
+  expect(await find()).toEqual(before);
+  expect(asked()).toEqual([]);
+
+  vi.setSystemTime(NOW + then);
+  expect(await find()).toEqual(after);
+  expect(asked()).not.toEqual([]);
+});
+
+it.each<[string, () => ReturnType<ReturnType<GuidePlatform["port"]>["current"]>]>([
+  ["fails", async () => ({ kind: "failed", error: "disk" })],
+  ["is cancelled", async () => ({ kind: "cancelled" })],
+  ["rejects", async () => Promise.reject(new Error("private native path"))],
+])("asks every guide again for the next letter where one %s", async (_, refuse) => {
+  const { current, find, asked } = await searching();
+  const answered = current.getMockImplementation()!;
+  current.mockImplementation((...args) => (args[0] === "x" ? refuse() : answered(...args)));
+
+  for (const text of ["new", "news"]) {
+    expect(await find(text)).toEqual(["a:1 Own news", "unsearched"]);
+    expect(asked()).toEqual(["a", "x"]);
+  }
+
+  current.mockImplementation(answered);
+  expect(await find()).toEqual(BOTH);
+  expect(asked()).toEqual(["a", "x"]);
+  expect(await find()).toEqual(BOTH);
+  expect(asked()).toEqual([]);
+});
+
+it("says a guide wasn't searched for the letter it fails, by channels found before", async () => {
+  const { search, find, asked } = await searching();
+  expect(await find("new")).toEqual(BOTH);
+  const answered = search.getMockImplementation()!;
+  search.mockImplementation(async (...args) =>
+    args[0] === "x" ? { kind: "failed", error: "disk" } : answered(...args),
+  );
+  expect(await find()).toEqual(["a:1 Own news", "unsearched"]);
+  search.mockImplementation(answered);
+  expect(await find()).toEqual(BOTH);
+  expect(asked()).toEqual(["a", "x"]);
+});
+
+it.each([
+  ["asks every guide again after a search given up while they were asked", "current", ["a", "x"]],
+  ["asks no guide again after a search given up once all had answered", "search", []],
+] as const)("%s", async (_, step, again) => {
+  const { native, current, search, find, asked } = await searching();
+  const giveUp = new AbortController();
+
+  // Once the added guide, the last asked, is.
+  const leave = (lease: string) => {
+    if (lease === "x") giveUp.abort();
+  };
+
+  if (step === "current")
+    native.current = (...args) => {
+      leave(args[0]);
+
+      return current(...args);
+    };
+  else
+    native.search = (...args) => {
+      leave(args[0]);
+
+      return search(...args);
+    };
+
+  expect(await find("new", giveUp.signal)).toEqual([]);
+  Object.assign(native, { current, search });
+  asked();
+  expect(await find()).toEqual(BOTH);
+  expect(asked()).toEqual(again);
+});
+
+it("keeps nothing of a search whose guide was signed out as others answered, though it is back", async () => {
+  const { current, sources, find, asked } = await searching();
+  const answered = current.getMockImplementation()!;
+
+  current.mockImplementation(async (...args) => {
+    if (args[0] === "x") sources.set("a", { revision: 2, login: [], provider: {} });
+
+    return answered(...args);
+  });
+  expect(await find()).toEqual([]);
+  sources.delete("a");
+  current.mockImplementation(answered);
+  asked();
+  expect(await find()).toEqual(BOTH);
+  expect(asked()).toEqual(["a", "x"]);
+});
+
+it("keeps nothing of a search the background overtook, even where a phone reads there", async () => {
+  const { owner, native, current, find, asked } = await searching({}, { readsInBackground: true });
+
+  native.current = (...args) => {
+    if (args[0] === "x") owner.background();
+
+    return current(...args);
+  };
+
+  for (let search = 0; search < 2; search++) {
+    expect(await find()).toEqual([]);
+    expect(asked()).toEqual(["a", "x"]);
+  }
 });
