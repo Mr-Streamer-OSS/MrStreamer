@@ -141,6 +141,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   playlist.nameGuide(false);
 });
 
@@ -790,16 +791,100 @@ it.each([
   expect(app.status()).toMatchObject(FAILED);
 });
 
-it("downloads the guide again when the one under way as the viewer asked then fails", async () => {
+/** Lets `pass` move the app's clock on by 6 hours, for which a provider's answer stands. */
+function clock() {
+  const { now } = Date;
+  let passed = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => now() + passed);
+
+  return {
+    pass() {
+      passed += 6 * 3600_000;
+    },
+  };
+}
+
+it.each(["before", "after"])(
+  "downloads the guide again, once, when the one the viewer asked during fails %s the channels are in",
+  async (order) => {
+    const app = await openLoading();
+    await app.startGuide();
+    await app.followed();
+    await app.held.counts();
+    app.sources.retry(app.id);
+    await app.followed();
+
+    if (order === "after") await app.showProviders();
+    expect(await app.held.counts()).toEqual({ begun: 1, cancelled: 0 });
+    app.held.end({ kind: "failed", error: "network" });
+    expect(await app.held.counts()).toEqual({ begun: 2, cancelled: 0 });
+    await app.followed();
+    await app.failDownload();
+
+    if (order === "before") await app.showProviders();
+    expect(app.status()).toMatchObject(FAILED);
+  },
+);
+
+it("lets a later failure wait once the download the viewer asked during is in", async () => {
+  const time = clock();
   const app = await openLoading();
   await app.startGuide();
   await app.followed();
+  await app.held.counts();
+  app.sources.retry(app.id);
+  await app.followed();
+  await app.showProviders();
+  app.held.end({ kind: "ok", value: { kind: "candidate", id: "one" } });
+  await expect.poll(app.status).toMatchObject({ activity: "idle", availability: "available" });
+  time.pass();
+  app.guide.foreground();
+  expect(await app.held.counts()).toEqual({ begun: 2, cancelled: 0 });
+  await app.failDownload();
+  expect(app.status()).toMatchObject({ ...FAILED, availability: "available" });
+});
+
+it("asks again for a guide that ran out of time though the phone hasn't ended it yet", async () => {
+  const wait = globalThis.setTimeout;
+  let runOut = () => {};
+
+  // The 3 minutes a download has.
+  vi.stubGlobal("setTimeout", (run: () => void, ms?: number) => {
+    if (ms === 180_000) runOut = run;
+
+    return wait(ms === 180_000 ? () => {} : run, ms === 180_000 ? 0 : ms);
+  });
+
+  const app = await openLoading();
+  await app.startGuide();
+  await app.followed();
+  await app.held.counts();
+  vi.spyOn(app.native, "cancel").mockResolvedValue();
+  runOut();
+  expect(app.status()).toMatchObject({ activity: "loading", error: "time" });
+  app.sources.retry(app.id);
+  await expect.poll(() => vi.mocked(app.native.prepare).mock.calls.length).toBe(2);
+});
+
+it("goes on with the guide a provider newly has when the channels are read again", async () => {
+  const time = clock();
+  const app = await openLoading(link());
+  playlist.nameGuide(false);
+  await app.startGuide();
+  await app.followed();
+  await expect.poll(app.status).toMatchObject({ activity: "idle", availability: "none" });
+  await app.showProviders();
+
+  playlist.nameGuide(true);
+  time.pass();
+  app.guide.foreground();
+  expect(await app.held.counts()).toEqual({ begun: 1, cancelled: 0 });
+  expect(app.status()).toMatchObject({ activity: "loading", availability: "none" });
   app.sources.retry(app.id);
   await app.followed();
   expect(await app.held.counts()).toEqual({ begun: 1, cancelled: 0 });
-  await app.failDownload();
   await app.showProviders();
-  expect(await app.held.counts()).toEqual({ begun: 2, cancelled: 0 });
+  expect(await app.held.counts()).toEqual({ begun: 1, cancelled: 0 });
 });
 
 it("asks again on Reload channels for the guide a provider said it has none of", async () => {

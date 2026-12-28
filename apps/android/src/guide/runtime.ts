@@ -100,11 +100,41 @@ export function startGuide(): Promise<void> {
     /** How often the viewer pressed the guide's own Try again or came back to the app. */
     let again = 0;
 
-    /** Whether a guide's last download failed, or its provider has none. */
-    const unanswered = (id: string) => {
-      const { availability, error } = guide.status(id);
+    /** What ends each wait for a download that was under way as the viewer asked again. */
+    const waits = new Map<string, () => void>();
 
-      return error !== null || availability === "none";
+    /**
+     * Whether a guide's last download failed, or its provider said it has none and isn't being
+     * asked again. One that ran out of time has failed while it still winds down.
+     */
+    const unanswered = (id: string) => {
+      const { activity, availability, error } = guide.status(id);
+
+      return error !== null || (activity !== "loading" && availability === "none");
+    };
+
+    const stopWaiting = (id: string) => {
+      waits.get(id)?.();
+      waits.delete(id);
+    };
+
+    /**
+     * Goes through `id` again if the download under way fails, as its channels may not change any
+     * more. It follows the guide no longer than that, which keeps the guide's minute meanwhile.
+     */
+    const waitForDownload = (id: string) => {
+      const stop = guide.subscribe(() => {
+        const { activity, error } = guide.status(id);
+
+        if (error === null && activity === "loading") return;
+        stopWaiting(id);
+
+        if (error === null) return;
+        observed.delete(id);
+        sync();
+      });
+
+      waits.set(id, stop);
     };
 
     const sync = () => {
@@ -120,6 +150,7 @@ export function startGuide(): Promise<void> {
           managed.delete(id);
           observed.delete(id);
           made.delete(id);
+          stopWaiting(id);
           origins.delete(id);
           void guide.forget(id);
           void guides.erase(id).catch(() => {
@@ -147,9 +178,10 @@ export function startGuide(): Promise<void> {
           const before = made.get(source.id);
 
           if (before && before.login !== login) guide.clearPart(source.id);
+          stopWaiting(source.id);
 
           // One login keeps its origin, and so the download under way, whatever its channel list
-          // does. Only a viewer who asks again after it came to nothing gets another at once.
+          // does. Only a viewer who asks again gets another at once, after it came to nothing.
           const renew = before?.login !== login || (before.asks !== asks && unanswered(source.id));
 
           let reader: CatalogueReader;
@@ -177,7 +209,8 @@ export function startGuide(): Promise<void> {
           if (renew) {
             origins.set(source.id, { ...origin, revision: ++revision });
             made.set(source.id, { login, asks });
-          }
+          } else if (before.asks !== asks && guide.status(source.id).activity === "loading")
+            waitForDownload(source.id);
 
           // With the same origin too: this tries again when attaching it failed before.
           await guide.attach(source.id);

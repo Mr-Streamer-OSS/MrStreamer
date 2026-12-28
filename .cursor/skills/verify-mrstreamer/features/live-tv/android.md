@@ -27,12 +27,14 @@ start again with the provider stopped.
 ## A guide's download at a launch
 
 Opening the Guide starts each provider's download while its channels still load. That one download
-goes on as the saved channels, the provider's list and a reload of it come in; only another login or
-removing the provider ends it. A guide that failed, or that the provider said it has none of, is
+goes on as the saved channels, the provider's list and a reload of it come in. Another login or
+removing the provider ends it. So does leaving the app, and it begins again on return, and so do 3
+minutes, which count as a failure. A guide that failed, or that the provider said it has none of, is
 asked for again at once when the viewer presses **Retry**, **Reload channels** or the Guide's **Try
-again**, signs in again, or comes back to the app after the channels failed too. By itself a failed
-one waits 15 minutes. A login the phone couldn't read, or a guide it couldn't open, is tried again
-as the channels change. `apps/android/test/guide-part.test.ts` covers this for a subscription and a
+again**, signs in again, or comes back to the app after the channels failed too. Asked during a
+download, that one goes on, and another begins only if it fails. By itself a failed guide waits 15
+minutes. A login the phone couldn't read, or a guide it couldn't open, is tried again as the
+channels change. `apps/android/test/guide-part.test.ts` covers this for a subscription and a
 playlist through the real sources, and counts the downloads begun and cancelled.
 
 ## A programme's Play from start and Catch-up
