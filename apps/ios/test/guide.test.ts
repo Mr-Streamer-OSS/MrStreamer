@@ -3,7 +3,7 @@ import { xtreamProvider } from "@mrstreamer/core/xtream";
 import { finish } from "@mrstreamer/core/steps";
 import { normalize } from "@mrstreamer/core/text";
 import { createGuide, type GuideOrigin } from "../src/guide.ts";
-import { ingest } from "@mrstreamer/mobile/guide/native";
+import { ingest, type Query, type Result } from "@mrstreamer/mobile/guide/native";
 import type { GuideNative } from "../src/guide-native.ts";
 import { partSteps } from "../src/library.ts";
 import type { Source } from "../src/sources.ts";
@@ -113,6 +113,17 @@ describe("guide public owner", () => {
     expect(control.calls.filter((call) => call.startsWith("begin:"))).toHaveLength(1);
     expect(owner.status("a").availability).toBe("available");
     expect((await owner.listings(["b:2"])).get("b:2")).toEqual({ now: null, next: null });
+  });
+  it("discards a read that fails after the first foreground notice as stale", async () => {
+    const { owner, control } = setup();
+    await owner.restore(["a"]);
+    owner.setPart(part());
+    const answered = Promise.withResolvers<Result<Query>>();
+    control.query = () => answered.promise;
+    const reading = owner.programmeAt("a:1", programme.start);
+    owner.foreground();
+    answered.resolve({ kind: "failed", error: "disk" });
+    await expect(reading).resolves.toBeUndefined();
   });
   it("reads channels of a source whose id has a colon", async () => {
     const { owner, control } = setup();

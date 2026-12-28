@@ -1,23 +1,15 @@
 import type { Programme } from "@mrstreamer/contracts/guide";
 import { formatDate, t as sharedT } from "@mrstreamer/core/i18n";
-import {
-  GUIDE_LIMIT,
-  LINK_MAX,
-  MAPPING_MAX,
-  NAME_MAX,
-  type GuideLink,
-  type GuideRefusal,
-} from "./guide-sources.ts";
 import { localDay, type Day, type GuideChannel } from "./guide.ts";
 import { t } from "./strings.ts";
+
+export { labelOf } from "@mrstreamer/mobile/guide/status";
+
+export { refusalText } from "./status.ts";
 
 // What the guide screens write, apart from React: day headings, programme times, the add form's
 // refusals and Map channels' rows. Words follow the interface language; guide, channel and
 // provider names and guide ids stay as they are.
-
-/** What a guide's row, sheet and dialog call it: its name, else its link's host. */
-export const labelOf = (link: Pick<GuideLink, "name" | "origin">) =>
-  link.name ?? URL.parse(link.origin)?.host ?? link.origin;
 
 /** A day's heading over a Schedule: Today, Tomorrow, else its short date, as "Thu 5 Nov". */
 export function dayLabel(day: Day, now: number): string {
@@ -47,28 +39,6 @@ export function timeLeft(programme: Pick<Programme, "start" | "stop">, now: numb
   return minutes % 60 === 0
     ? sharedT("{hours} h left", { hours })
     : sharedT("{hours} h {minutes} min left", { hours, minutes: minutes % 60 });
-}
-
-/** Why an add, a new link or a mapping wasn't taken. */
-export function refusalText(refusal: GuideRefusal): string {
-  switch (refusal) {
-    case "address":
-      return t("That isn't a web link");
-    case "duplicate":
-      return t("That guide is added already");
-    case "name":
-      return t("A name can't be a link");
-    case "limit":
-      return t("{count} guides is the most this phone reads", { count: GUIDE_LIMIT });
-    case "long":
-      return t("A guide id is at most {count} bytes", { count: MAPPING_MAX });
-    case "long-link":
-      return t("A link is at most {count} characters", { count: LINK_MAX });
-    case "long-name":
-      return t("A name is at most {count} characters", { count: NAME_MAX });
-    case "saving":
-      return t("Couldn't save. Nothing changed.");
-  }
 }
 
 /** A channel Map channels lists: one a catalogue lists, or a mapped one no longer listed. */

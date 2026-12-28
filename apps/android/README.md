@@ -191,9 +191,11 @@ the android-emulator skill's cleanup procedure.
   Custom guide links use the same sealed format through the module's `guideLinks`, with their own
   key and the folder `noBackupFilesDir/guide-links`. `Credentials.retain` never touches them.
 
-- **Guide.** `src/guide/guide.ts` is the one JS owner of `modules/guide`. A read tries each guide in
-  order and fails only when none answers, except a reminder's programme at a start (`programmeAt`),
-  which stops at the first guide that fails. A read the background overtakes answers with nothing, so
+- **Guide.** `src/guide/guide.ts` is the one JS owner of `modules/guide`, built with
+  `src/guide/guide-sources.ts` from what both phones share in `packages/mobile/guide/`, where
+  `GuidePlatform` names what each does its own way. A read tries each guide in order and fails only
+  when none answers, except a reminder's programme at a start (`programmeAt`), which stops at the
+  first guide that fails. A read the background overtakes answers with nothing, so
   screens read only while `awake` (`useAwake`) and keep what they showed. A saved guide that can't be
   opened reads as unavailable and is tried again on foreground and every 15 minutes. A failed
   download waits 15 minutes; a provider that says it has no guide is asked again after six hours, and

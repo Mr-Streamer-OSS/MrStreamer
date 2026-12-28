@@ -1155,8 +1155,9 @@ accept Xcode 27.1 / iOS 27.1 for App Store uploads. Check the actual managed too
 Keep the pinned Expo 58 / RN 0.88 release candidate / Hermes inputs; no SDK upgrade is implied.
 The observed minimum OS remains a candidate artifact fact, not the SDK version.
 
-The provider guide foundation is `src/guide.ts`, fed by account restore, sign-in, catalogue and
-erasure lifecycle calls. It resolves only the current catalogue's trusted IDs, including stream
+The provider guide foundation is `src/guide.ts`, built from what both phones share in
+`packages/mobile/guide/` (`GuidePlatform` names what each does its own way) and fed by account
+restore, sign-in, catalogue and erasure lifecycle calls. It resolves only the current catalogue's trusted IDs, including stream
 aliases. The private Expo Guide module downloads on a utility callback queue, refuses automatic
 redirects, validates gzip and XML before indexing, and publishes complete immutable SQLite
 generations through one atomic manifest. Cached queries and account controls run independently of unrelated ingestion; cancellation waits for the relevant job to close its resources. Failed refreshes retain last-good data, transient read errors at restore or attach keep intact saved guide files on disk and report unavailable until a retry reads them again (while confirmed absence or corruption still prunes), quiet background cancellation permits a foreground retry, and committed publication receipts reconcile the cache across lifecycle changes. Missing native
