@@ -196,10 +196,10 @@ export function createAndroidMetadata(
 
     for (const [entryKey, entry] of Object.entries(entries)) {
       if (!entryKey.startsWith("movie:")) continue;
-      const missing = MissingEntry(entry);
 
-      if (!(missing instanceof type.errors) && current - missing.at < TMDB_EXPIRE_MS) {
-        cachedMissingMovies.set(entryKey.slice("movie:".length), missing.at);
+      // Most entries are movies TMDB knows: calling the type would build an error for each one.
+      if (MissingEntry.allows(entry) && current - entry.at < TMDB_EXPIRE_MS) {
+        cachedMissingMovies.set(entryKey.slice("movie:".length), entry.at);
       }
     }
   }
