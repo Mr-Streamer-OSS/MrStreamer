@@ -397,6 +397,12 @@ function Stage({
 const spoken = (name: string, line: string) =>
   [name, ...line.split(" · ").filter(Boolean)].join(", ");
 
+/** A Continue watching entry's picture: its title's backdrop, or the poster without one. */
+const artworkOf = ({ artworkUrl, title }: Continuing) => ({
+  url: artworkUrl ?? title.posterUrl,
+  landscape: artworkUrl !== null && artworkUrl === title.backdropUrl,
+});
+
 /** Home: what plays now, saved channels, what goes on, the watchlist and movies to try. */
 export function HomeScreen() {
   const home = useHome();
@@ -549,7 +555,7 @@ export function HomeScreen() {
           <TitleRow
             key={entry.key}
             name={entry.title.title}
-            url={entry.artworkUrl ?? entry.title.posterUrl}
+            {...artworkOf(entry)}
             line={entry.line}
             done={entry.done}
             label={spoken(entry.title.title, entry.line)}
@@ -564,7 +570,7 @@ export function HomeScreen() {
             <TitleTile
               key={entry.key}
               name={entry.title.title}
-              url={entry.artworkUrl ?? entry.title.posterUrl}
+              {...artworkOf(entry)}
               line={entry.line}
               done={entry.done}
               label={spoken(entry.title.title, entry.line)}
@@ -749,7 +755,7 @@ export function HomeScreen() {
           <>
             <SheetHeader
               name={held.title.title}
-              url={held.artworkUrl ?? held.title.posterUrl}
+              {...artworkOf(held)}
               lines={[held.line, library().sourceLabel(held.version.subscriptionId)].filter(
                 (line): line is string => !!line,
               )}

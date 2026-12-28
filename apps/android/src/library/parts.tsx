@@ -1,7 +1,8 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import type { ReactNode } from "react";
-import { Image, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
+import { Image, PixelRatio, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
 import type { Title } from "@mrstreamer/contracts/ondemand";
+import { tmdbSized } from "@mrstreamer/core/artwork";
 import { formatNumber } from "@mrstreamer/core/i18n";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import type { IconName } from "../ui/icon-button.tsx";
@@ -395,8 +396,31 @@ export function TextButton({
   );
 }
 
+/** The widths artwork is asked of TMDB at, all of which it serves. */
+const TMDB_WIDTHS = [154, 342, 500, 780, 1280];
+
+/** How far a picture may be stretched rather than ask for the next width: 10% doesn't show. */
+const STRETCH = 1.1;
+
+/**
+ * A TMDB picture's link at the width a frame of this size, in dp, needs on this screen, and never
+ * wider than the one linked. Any other link as it is, and any link in a frame without a size.
+ */
+function sizedFor(url: string, width: number, height: number, landscape: boolean): string {
+  if (![width, height].every((side) => Number.isFinite(side) && side > 0)) return url;
+  // "original" and the like name no width.
+  const linked = Number(/^https?:\/\/image\.tmdb\.org\/t\/p\/w(\d+)/.exec(url)?.[1] ?? Infinity);
+  // A 16:9 picture cropped to a taller frame needs the width that fills the frame's height.
+  const across = landscape ? Math.max(width, (height * 16) / 9) : width;
+  const pixels = across * PixelRatio.get();
+  const enough = TMDB_WIDTHS.find((each) => each * STRETCH >= pixels) ?? Infinity;
+
+  return enough < linked ? tmdbSized(url, enough) : url;
+}
+
 /**
  * Artwork, or the dark fill a missing image leaves, with the title's name on it when `name`.
+ * Without a `width` it fills its parent and shows the picture linked, as a details backdrop does.
  * Hidden from TalkBack: the row or poster it sits in names the title.
  */
 export function Artwork({
@@ -405,12 +429,15 @@ export function Artwork({
   height,
   radius,
   name,
+  landscape = false,
 }: {
   url: string | null;
   width?: number;
   height: number;
   radius: number;
   name?: string;
+  /** Whether the picture is a 16:9 backdrop, which a portrait frame crops. */
+  landscape?: boolean;
 }) {
   return (
     <View
@@ -427,7 +454,11 @@ export function Artwork({
       }}
     >
       {url ? (
-        <Image source={{ uri: url }} resizeMode="cover" style={{ width: "100%", height: "100%" }} />
+        <Image
+          source={{ uri: width === undefined ? url : sizedFor(url, width, height, landscape) }}
+          resizeMode="cover"
+          style={{ width: "100%", height: "100%" }}
+        />
       ) : name ? (
         <Text
           numberOfLines={4}
@@ -460,6 +491,7 @@ export function Poster({
     <Press label={title.title} onPress={onPress} style={{ width }}>
       <Artwork
         url={title.posterUrl}
+        width={width}
         height={Math.round(width * 1.5)}
         radius={8}
         name={title.title}
