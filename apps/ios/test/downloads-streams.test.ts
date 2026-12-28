@@ -244,7 +244,8 @@ describe("downloads", { timeout: 30_000 }, () => {
     app.playChannel(first, "News", { watch: true });
     await until(() => memory.played[0]?.status === 200, "the first channel");
     const film = await app.addDownload(movieRef(a));
-    // Only a stream open this long is followed at once.
+    // Only a stream that played and was open this long is followed at once.
+    memory.player!.state(true);
     await sleep(1_000);
     native.requests.length = 0;
     const waited: number[] = [];

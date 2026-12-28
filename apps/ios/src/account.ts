@@ -1732,10 +1732,14 @@ let chosen: string | null = null;
 /** How long a start that went out early reads its playlist before it uses the loaded address. */
 const REREAD_MS = 10_000;
 
-/** Whether a playlist's host gave no answer, or one that passes: nothing about the playlist. */
+/**
+ * Whether a playlist's host gave no answer, or one that passes: a server's error, or asked too
+ * often (429). Any other status says something of the playlist, or of who asks for it.
+ */
 const unanswered = (cause: unknown) =>
   cause instanceof AppFailure &&
-  (cause.error.kind === "provider-error" ||
+  ((cause.error.kind === "provider-error" &&
+    (cause.error.status >= 500 || cause.error.status === 429)) ||
     (cause.error.kind === "unreachable" && cause.error.detail !== NOT_A_PLAYLIST));
 
 /**

@@ -47,12 +47,17 @@ vi.mock("../src/cast.ts", async (original) => ({
     tv: { id: "tv1", name: "Living Room TV", model: null },
     volume: { get: () => null, subscribe: () => () => undefined },
     setVolume: () => undefined,
-    load: async () => ({
-      play: () => undefined,
-      pause: () => undefined,
-      seek: () => undefined,
-      stop: async () => undefined,
-    }),
+    load: async (_, says) => {
+      // Once the app has what it loaded, as a TV's first status comes.
+      setTimeout(() => says({ state: "playing", time: 0, duration: null }), ANSWER);
+
+      return {
+        play: () => undefined,
+        pause: () => undefined,
+        seek: () => undefined,
+        stop: async () => undefined,
+      };
+    },
     close: async () => undefined,
     lost: new Promise(() => {}),
   }),
@@ -576,6 +581,22 @@ describe("a channel after another on a provider with one connection", () => {
     expect(now).toMatchObject({ asked: ["two refused", ...before.asked], ended: "playing" });
   });
 
+  it("never goes out early after a stream that hadn't come up", async () => {
+    Object.assign(provider, { lag: 300, busy: "ignores" });
+
+    const { before, now } = await change(async () => {
+      for (const id of ["two", "three", "four", "five"]) {
+        await watch(id);
+        await passes(1_900);
+      }
+    }, 30_000);
+
+    expect(before.asked).toEqual(["two", "three", "four", "five"]);
+    // Left before it was found silent, "two" teaches nothing: the wait after it lets "three" play.
+    expect(now.asked).toEqual(["two refused", "three", "four", "five"]);
+    expect(now.ended).toBe("playing");
+  });
+
   it("isn't taken as fast enough because a later try played", async () => {
     catalogue.channels.push({ ...catalogue.channels[3]!, id: "four-hd", name: "NL | FOUR HD" });
     onTestFinished(() => void catalogue.channels.pop());
@@ -637,13 +658,15 @@ describe("a playlist's channel", () => {
   const LINK = "https://lists.example/tv.m3u?token=list-token-1";
   let key = "key-1";
 
+  type Status = keyof typeof STATUS;
+
+  const STATUS = { broken: 503, limited: 429, refuses: 403, blocked: 451 } as const;
+
   /**
-   * What its host answers a read with from now on: the playlist, a 503 or 403, nothing, a web page, or a playlist
+   * What its host answers a read with from now on: the playlist, a status, nothing, a web page, or a playlist
    * without the channel or with it for adults. "busy", it refuses while the connection counts.
    */
-  let host:
-    "fine" | "broken" | "refuses" | "offline" | "hangs" | "without" | "adults" | "page" | "busy" =
-    "fine";
+  let host: Status | "fine" | "offline" | "hangs" | "without" | "adults" | "page" | "busy" = "fine";
 
   /** Signs in with a playlist whose addresses carry `key` as it is when read; it holds "two". */
   async function signInToPlaylist() {
@@ -667,8 +690,10 @@ describe("a playlist's channel", () => {
 
           if (host === "page") return new Response("<html>Sign in</html>");
 
-          if (host === "broken" || host === "refuses" || (host === "busy" && busy))
-            return new Response(null, { status: host === "broken" ? 503 : 403 });
+          const status =
+            host === "busy" && busy ? 403 : host in STATUS ? STATUS[host as Status] : 200;
+
+          if (status !== 200) return new Response(null, { status });
 
           const group = host === "adults" ? "XXX Adults" : "News";
           const name = host === "without" ? "Other" : "Two";
@@ -731,6 +756,7 @@ describe("a playlist's channel", () => {
 
   it.each([
     ["can't be read", "broken", 0],
+    ["is asked too often", "limited", 0],
     ["can't be reached", "offline", 0],
     ["isn't answered", "hangs", 10_000],
   ] as const)("still plays its loaded address when that playlist %s", async (_, answer, more) => {
@@ -749,6 +775,7 @@ describe("a playlist's channel", () => {
 
   it.each([
     ["refuses the link", "refuses", "Your provider refused this playlist link."],
+    ["may not be read", "blocked", "451"],
     ["no longer lists it", "without", "This channel is no longer in the provider's list."],
     ["lists it for adults", "adults", "This channel is no longer in the provider's list."],
     ["is a web page", "page", "not with a playlist"],

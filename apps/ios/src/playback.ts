@@ -466,8 +466,8 @@ interface Epoch {
    */
   until: number | null;
   /**
-   * Whether it began as a stream of its subscription ended that was open `SETTLED_MS`. Only then
-   * does it go out early, so changing channels fast asks the provider hardly more than waiting.
+   * Whether it began as a stream of its subscription ended that had played and was open
+   * `SETTLED_MS`. Only then does it go out early, so changing channels fast asks the provider hardly more than waiting.
    */
   readonly follows: boolean;
 }
@@ -1838,6 +1838,7 @@ async function start(choice: Choice, options: PlayOptions) {
 
   const follows =
     current !== null &&
+    current.loaded &&
     !current.resource.retired &&
     current.item.subscriptionId === choice.item.subscriptionId &&
     current.resource.submitted !== null &&
