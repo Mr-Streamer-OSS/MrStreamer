@@ -1206,6 +1206,36 @@ describe("shared playlist reads", () => {
     expect((await next).channels.map((channel) => channel.name)).toEqual(["fresh"]);
   });
 
+  it("keeps nothing of a read whose last caller leaves between the body's end and its import", async () => {
+    const { playlistProvider } = await import("../src/playlist.ts");
+    const leaving = new AbortController();
+    let onLetGo = () => {};
+
+    const provider = playlistProvider(
+      { link },
+      {
+        userAgent: "test",
+        fetch: async () => {
+          const body = new Response("#EXTM3U\n" + entries(["only"])).body!;
+          const reader = body.getReader();
+          // The reader is let go of once the text is read whole, past its last look at the signal.
+          reader.cancel = async () => onLetGo();
+
+          return streamed(Object.assign(body, { getReader: () => reader }));
+        },
+      },
+    );
+
+    const kept = await provider.liveCatalogue();
+    onLetGo = () => leaving.abort();
+    const abandoned = await provider.liveCatalogue(leaving.signal).catch((cause) => cause);
+    expect(leaving.signal.aborted).toBe(true);
+    expect(abandoned).toBe(leaving.signal.reason);
+    // Let the abandoned read finish before observing the cache.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(provider.currentLiveCatalogue!()).toBe(kept);
+  });
+
   /** The adapter over a host whose answers wait: each request takes the next one given. */
   async function heldHost() {
     const { playlistProvider } = await import("../src/playlist.ts");
@@ -1262,6 +1292,22 @@ describe("shared playlist reads", () => {
     read.answer(new Response("#EXTM3U\n" + entries(["only"])));
     await read.result;
     expect(provider.currentLiveRefusal!()).toBeUndefined();
+  });
+
+  it("counts no refusal that comes after its caller gave up, nor starts a newer read again", async () => {
+    const { provider, start } = await heldHost();
+    const leaving = new AbortController();
+    const check = await start(() => provider.authenticate(leaving.signal));
+    const read = await start(() => provider.liveCatalogue());
+    leaving.abort();
+    check.answer(new Response(null, { status: 403 }));
+    await expect(check.result).rejects.toBe(leaving.signal.reason);
+    expect(provider.currentLiveRefusal!()).toBeUndefined();
+
+    // The read under way is still the one a new caller joins: a second would never be answered.
+    const joining = provider.liveCatalogue();
+    read.answer(new Response("#EXTM3U\n" + entries(["only"])));
+    expect(await joining).toBe(await read.result);
   });
 
   it("cancels a header read mid-stream without reporting it as a non-playlist", async () => {

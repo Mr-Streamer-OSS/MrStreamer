@@ -7,6 +7,7 @@ import {
   playlistDetails,
   playlistGroupId,
   tmdbIdOf,
+  unmappedEntry,
 } from "../src/playlist/import.ts";
 import { m3uReader } from "../src/playlist/m3u.ts";
 
@@ -509,4 +510,23 @@ describe("a playlist title's details", () => {
       expect.objectContaining({ error: { kind: "title-not-found", titleId: movie } }),
     );
   });
+});
+
+it("cleans the addresses out of what an unmapped entry shows, each group on its own", () => {
+  const [entry] = entries(
+    '#EXTINF:-1 tvg-id="http://a.test/1" tvg-name="Named" tvg-logo="https://a.test/logo.png" group-title="http://a.test/x;News",One http://a.test/?token=abc\nhttps://a.test/live.ts?token=abc',
+  );
+
+  expect(unmappedEntry(entry!)).toEqual({
+    ...entry,
+    name: "One [address]",
+    attributes: {
+      "tvg-id": "[address]",
+      "tvg-name": "Named",
+      "tvg-logo": "https://a.test/logo.png",
+      "group-title": "[address];News",
+    },
+  });
+  expect(unmappedEntry({ ...entry!, group: "Kids;http://a.test/y" }).group).toBe("Kids;[address]");
+  expect(unmappedEntry({ ...entry!, attributes: {} }).attributes).toEqual({});
 });

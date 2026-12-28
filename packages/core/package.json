@@ -49,6 +49,7 @@
     "./playlist/catchup": "./src/playlist/catchup.ts",
     "./playlist/groups": "./src/playlist/groups.ts",
     "./playlist/import": "./src/playlist/import.ts",
+    "./playlist/login": "./src/playlist/login.ts",
     "./playlist/m3u": "./src/playlist/m3u.ts",
     "./provider": "./src/provider.ts",
     "./reminders/rules": "./src/reminders/rules.ts",

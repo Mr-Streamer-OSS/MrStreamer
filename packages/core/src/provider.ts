@@ -486,7 +486,7 @@ export function whole(text: string, value: string): boolean {
  * one for each character cut short or byte that starts none, and the characters beside them
  * still decode; a `%` that encodes nothing stays as it is.
  */
-function decoded(text: string, spaces: boolean): string {
+export function decoded(text: string, spaces = false): string {
   const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
 
   return (spaces ? text.replaceAll("+", " ") : text).replace(/(?:%[\da-f]{2})+/gi, (run) =>

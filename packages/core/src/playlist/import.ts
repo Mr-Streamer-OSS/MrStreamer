@@ -356,3 +356,27 @@ export function safeName(value: string): string {
     .replace(/\b[a-z][a-z\d+.-]*:\/\/[^\s"'<>]+/gi, "[address]")
     .slice(0, 512);
 }
+
+/**
+ * `entry` with no address in what Live shows and saves of it, as a mapping's import has it. The
+ * phones read an unmapped playlist this way. The desktop app doesn't: it keeps the names as they
+ * were for favourites saved before.
+ */
+export const unmappedEntry = (entry: PlaylistEntry): PlaylistEntry => ({
+  ...entry,
+  name: safeName(entry.name),
+  group: entry.group === null ? null : eachGroup(entry.group),
+  attributes: {
+    ...entry.attributes,
+    ...Object.fromEntries(
+      (["tvg-id", "tvg-name", "group-title"] as const).flatMap((name) => {
+        const value = entry.attributes[name];
+
+        return value === undefined ? [] : [[name, eachGroup(value)]];
+      }),
+    ),
+  },
+});
+
+/** `value` with each of several groups cleaned on its own, as a mapping's import reads them. */
+const eachGroup = (value: string) => value.split(";").map(safeName).join(";");

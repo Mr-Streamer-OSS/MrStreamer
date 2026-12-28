@@ -128,3 +128,36 @@ describe("shared playlist reads", () => {
     },
   );
 });
+
+it("keeps an unmapped entry's names as the playlist wrote them, for favourites saved before", async () => {
+  const name = "One http://site.test/one";
+  const { requests, provider } = slowHost();
+  const catalogue = provider.liveCatalogue();
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  requests[0]!.send(
+    `#EXTM3U\n#EXTINF:-1 group-title="http://site.test/news",${name}\nhttps://example.test/one\n`,
+  );
+  requests[0]!.end();
+
+  const { categories, channels } = await catalogue;
+  expect(channels).toMatchObject([{ id: name, name }]);
+  expect(categories).toMatchObject([{ name: "http://site.test/news" }]);
+});
+
+it("keeps a password with a broken escape off http, its whole escapes read", async () => {
+  const asked: string[] = [];
+
+  const fetch: typeof globalThis.fetch = async (input) => {
+    asked.push(String(input));
+
+    return new Response(null, {
+      status: 302,
+      headers: { location: "http://cdn.test/tv.m3u?k=p%40ss%25zz" },
+    });
+  };
+
+  const written = "https://viewer:p%40ss%zz@example.test/list";
+  const provider = playlistProvider({ link: written }, { userAgent: "test", fetch });
+  await expect(provider.liveCatalogue()).rejects.toMatchObject({ error: { kind: "unreachable" } });
+  expect(asked).toEqual([written]);
+});
