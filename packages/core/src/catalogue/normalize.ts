@@ -231,7 +231,7 @@ export function* normalizeSteps(catalogue: LiveCatalogue): Steps<NormalizedCatal
 }
 
 /** Decorative entries between channel groups: "##### UK SPORTS #####", "━━━ NL ━━━", "== NL ==". */
-function isSeparator(raw: string): boolean {
+export function isSeparator(raw: string): boolean {
   const text = raw.trim();
 
   return (

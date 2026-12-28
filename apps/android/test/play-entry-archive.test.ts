@@ -102,6 +102,10 @@ kept.credentials = credentials;
 
 /** Starts the app with what the phone keeps, as the sources every screen reads. */
 function launch() {
+  const lists = savedChannels();
+  /** How many saves are over. */
+  let saves = 0;
+
   const owner = sourcesOwner({
     credentials,
     readJson: (name, decode) => {
@@ -113,7 +117,7 @@ function launch() {
       return decode(parsed);
     },
     writeJson: (name, value) => void registry.set(name, JSON.stringify(value)),
-    saved: savedChannels(),
+    saved: { ...lists, save: (...given) => lists.save(...given).then(() => void saves++) },
     fetch: network(() => loading()),
     userAgent: "MrStreamer-Android/test",
   });
@@ -129,6 +133,7 @@ function launch() {
   return {
     ...owner,
     source,
+    saves: () => saves,
     rows: () => source() && shownRows(source()!.channels),
     settled: (kind: string) =>
       act(async () => expect.poll(() => source()?.channels.kind).toBe(kind)),
@@ -143,7 +148,9 @@ async function used(login: Login) {
   await app.restore();
   expect(await app.connect(login)).toMatchObject({ kind: "connected" });
   await app.settled("ready");
-  await expect.poll(() => phone.files.size).toBe(1);
+  // The file is there before its text is.
+  await expect.poll(() => app.saves()).toBe(1);
+  expect(phone.files.size).toBe(1);
 
   return app;
 }
@@ -340,6 +347,92 @@ function idOf(which: (channel: (typeof panel.catalogue.channels)[number]) => boo
   return String(panel.catalogue.channels.find(which)!.streamId);
 }
 
+describe("a lookup for the saved channels", () => {
+  const login = () => ({ server: panel.url, username: "viewer", password: "secret" });
+  const archived = () => panel.catalogue.channels.find((channel) => channel.archiveDays === 3)!;
+
+  it("answers as the loaded list does for a channel whose id a separator has too", async () => {
+    const channel = archived();
+
+    const separator = {
+      ...channel,
+      name: "##### NEWS #####",
+      archiveDays: 0,
+    };
+
+    panel.serveChannels((all) => [separator, ...all]);
+    await used(login());
+    let release = () => {};
+    const list = new Promise<void>((resolve) => (release = resolve));
+    loading = () => list;
+    const app = launch();
+    await app.restore();
+    await expect.poll(() => app.rows()?.length).toBeGreaterThan(0);
+    await using shown = await details(app, String(channel.streamId), past());
+    await shown.says("Catch-up");
+    expect(app.catchupDays(app.source()!.id, String(channel.streamId))).toBeUndefined();
+
+    release();
+    await app.settled("ready");
+    expect(app.catchupDays(app.source()!.id, String(channel.streamId))).toBe(3);
+    expect(shown.text()).toBe("Watch liveCatch-up");
+  });
+
+  it.each([
+    ["doesn't have it any more", 0],
+    ["has it twice", 2],
+  ])("can be tried again when the provider's list %s", async (_what, times) => {
+    const channel = archived();
+    await used(login());
+    loading = offline;
+    const app = launch();
+    await app.restore();
+    await app.settled("failed");
+    await expect.poll(() => app.rows()?.length).toBeGreaterThan(0);
+    panel.serveChannels((all) =>
+      all.flatMap((each) => (each === channel ? Array<typeof each>(times).fill(each) : [each])),
+    );
+    await using shown = await details(app, String(channel.streamId), past());
+    await shown.says("Couldn't check playback");
+    expect(shown.text()).toBe("Watch liveCouldn't check playbackTry again");
+
+    panel.serveChannels((all) => all);
+    await shown.click("Try again");
+    await shown.says("Catch-up");
+    expect(shown.text()).toBe("Watch liveCatch-up");
+  });
+
+  it("tells a channel from its other version and from a longer id, as the loaded list does", async () => {
+    const channel = { ...archived(), streamId: 7, name: "UK | News HD" };
+    const sibling = { ...channel, streamId: 70, name: "UK | News FHD", archiveDays: 0 };
+    panel.serveChannels((all) => [sibling, channel, ...all]);
+    await used(login());
+    let release = () => {};
+    const list = new Promise<void>((resolve) => (release = resolve));
+    loading = () => list;
+    const app = launch();
+    await app.restore();
+    await expect.poll(() => app.rows()?.length).toBeGreaterThan(0);
+
+    const says = async () => {
+      for (const [channelId, text] of [
+        ["7", "Watch liveCatch-up"],
+        ["70", "Watch liveNo archive for this channel"],
+      ] as const) {
+        await using shown = await details(app, channelId, past());
+        await shown.says(text);
+      }
+    };
+
+    await says();
+    release();
+    await app.settled("ready");
+    const before = asked.length;
+    await says();
+    expect(asked.slice(before)).toEqual([]);
+  });
+});
+
 it("keeps to the provider's last list while it is read again, and to the login that listed it", async () => {
   const login = { server: panel.url, username: "viewer", password: "secret" };
   const app = await used(login);
@@ -371,5 +464,11 @@ it("keeps to the provider's last list while it is read again, and to the login t
     await app.connect(login);
   });
 
+  expect(app.catchupDays(id, channelId)).toBeUndefined();
+  loading = online;
+  await act(async () => app.retry(id));
+  await app.settled("ready");
+  expect(app.catchupDays(id, channelId)).toBeNull();
+  await act(() => app.remove(id));
   expect(app.catchupDays(id, channelId)).toBeUndefined();
 });

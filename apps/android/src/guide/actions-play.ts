@@ -3,6 +3,7 @@ import { Fragment, createElement as h, useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import type { Programme } from "@mrstreamer/contracts/guide";
 import { t as sharedT } from "@mrstreamer/core/i18n";
+import { isSeparator } from "@mrstreamer/core/catalogue/normalize";
 import type { LiveCatalogue, ProviderChannel } from "@mrstreamer/core/provider";
 import { xtreamProvider } from "@mrstreamer/core/xtream";
 import { shownRows, type Channels } from "../connect/sources.ts";
@@ -122,15 +123,16 @@ export function ProgrammeActions({
     let active = true;
     void archiveCatalogue(key, identity.sourceId).then(
       (catalogue) => {
-        const channels = catalogue.channels.filter((c) => c.id === identity.channelId);
+        // As the loaded list has it, without the entries between channels.
+        const channels = catalogue.channels.filter(
+          (c) => c.id === identity.channelId && !isSeparator(c.name),
+        );
 
+        const channel = channels.length === 1 ? channels[0]! : null;
+
+        // A list without it, or with two, says nothing of its archive.
         if (active)
-          setAnswer({
-            key,
-            channelId: identity.channelId,
-            channel: channels.length === 1 ? channels[0]! : null,
-            failed: false,
-          });
+          setAnswer({ key, channelId: identity.channelId, channel, failed: channel === null });
       },
       // Promise rejections are untyped; narrow the external failure before using its message.
       // oxlint-disable-next-line anti-slop/no-unknown-parameters

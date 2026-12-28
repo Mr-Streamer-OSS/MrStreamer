@@ -31,5 +31,5 @@ channel's archive holds it. The days each channel keeps come with the provider's
 so opening one asks the provider for nothing, and neither does a programme still to come. Saved
 channels don't say how many days, so until the provider's list is in, or when it doesn't come, the
 details look the archive up themselves, with **Couldn't check playback** and **Try again** when that
-fails. `apps/android/test/play-entry-archive.test.ts` covers this for a subscription and a playlist
-through the real sources, and counts the requests.
+fails or finds no single channel of that id. `apps/android/test/play-entry-archive.test.ts` covers
+this for a subscription and a playlist through the real sources, and counts the requests.
