@@ -415,7 +415,8 @@ export function HomeScreen() {
   const state = useStore(viewing.state);
   const accounts = useStore(sources.state);
   const saved = useStore(lists.state);
-  const onNow = useOnNow(home.onNow);
+  // Each section reads its own channels, so On now and the Stage never wait for Favourites.
+  const onNow = useOnNow(home.onNow.slice(0, wide ? 5 : 3));
   const stageAir = useOnNow(home.stage ? [home.stage.row] : []);
   const favourites = useOnNow(home.favourites);
   const [held, setHeld] = useState<Continuing | null>(null);
@@ -489,11 +490,9 @@ export function HomeScreen() {
       {channelsWaiting && !home.onNow.length ? (
         <StillChannels />
       ) : (
-        onNow
-          .slice(0, wide ? 5 : 3)
-          .map(({ row, programme }) => (
-            <OnNowRow key={row.key} row={row} programme={programme} onHold={hold} />
-          ))
+        onNow.map(({ row, programme }) => (
+          <OnNowRow key={row.key} row={row} programme={programme} onHold={hold} />
+        ))
       )}
     </View>
   );
