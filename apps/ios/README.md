@@ -79,10 +79,11 @@ Categories and All, with the country filter preserved: a grid of the country's c
 side and an hour of a day across (45 minutes at accessibility text sizes, or where an hour would
 leave a quarter-hour programme too narrow for its title), moved with Previous day, Next day,
 Earlier and Later, half an hour at a time, and Now. It reads the first two day pages of at most 24 channels
-in view from the same guide owner, with no cache of its own: a row scrolled back into view, or
-whose provider's login or guide changed, is read again. A row whose detail tokens were evicted
-is read again straight away. An empty row, or one with a refused later page, is read again on
-the owner's next minute. The line at now, the programme on now, gaps, "Nothing in this window", "More in
+in view from the same guide owner. A complete row scrolled out of view is kept while it is among the
+last 1,536 programmes seen out of view, so scrolling back shows it without a read. A row whose
+provider's login or guide changed is read again, and one in view whose detail tokens were evicted
+straight away. An empty row, a failed one, or one with a refused later page, is read again on the
+owner's next minute, or once back in view. The line at now, the programme on now, gaps, "Nothing in this window", "More in
 Schedule" past the pages read and "No programme information" or "Guide unavailable" rows show
 what the owner holds. A channel's name opens its Schedule and a programme cell its
 programme; neither plays. Channel taps elsewhere still play in Watch. Home tiles still preview.

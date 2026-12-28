@@ -355,9 +355,10 @@ export function createGuide({
       }
   };
 
-  // The least recently minted or read goes first, withdrawn, once 8192 different programmes and
-  // pages are held: 32 Guide grid rows of 256 programmes, or about 170 of 48. The grid's 24 rows of
-  // two native pages of 128 (each phone's GuideIndex) mint fewer, so rows never evict each other.
+  // The least recently minted, read or renewed goes first, withdrawn, once 8192 different
+  // programmes and pages are held: 32 Guide grid rows of 256 programmes, or about 170 of 48. The
+  // grid's 24 rows of two native pages of 128 (each phone's GuideIndex) mint fewer, so rows never
+  // evict each other.
   const token = (value: Minted) => {
     const name = named(value);
     const known = minted.get(name);
@@ -853,6 +854,23 @@ export function createGuide({
      * channel days are; it never changes back.
      */
     withdrawn: (key: string, on: number) => withdrawals.get(read(key, on)) ?? floor,
+    /**
+     * Makes the tokens held for `keys`, each a channel's own (`Channel.key`), on the day from `on`
+     * the last to be evicted, page cursors too, as reading their days again would: a screen calls
+     * it for rows it goes on showing without a read.
+     */
+    renew(keys: readonly string[], on: number) {
+      const shown = new Set(keys);
+      const held: [string, Minted][] = [];
+
+      for (const entry of tokens)
+        if (entry[1].on === on && shown.has(entry[1].key)) held.push(entry);
+
+      for (const [key, value] of held) {
+        tokens.delete(key);
+        tokens.set(key, value);
+      }
+    },
     /** Notifies, once a run of them is over, that `withdrawn` changed. */
     withdrawals: { get: withdrawing.get, subscribe: withdrawing.subscribe },
     /** Whether the app is in the foreground: screens read, and show what they read, only then. */
