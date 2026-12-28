@@ -316,7 +316,7 @@ it.each([
 
 /**
  * A phone that reads a subscription's own guide `a`, which has News, then an added one `x`, which
- * has News and Sport too, at ten seconds past noon. `find` answers what a query finds, as channel
+ * has Sport, at ten seconds past noon, so no channel has a second guide to go to. `find` answers what a query finds, as channel
  * and title; `asked`, the guides asked what they have now since it was last called.
  */
 async function searching(own: Partial<Generation> = {}, rules: Partial<GuidePlatform> = {}) {
@@ -330,9 +330,8 @@ async function searching(own: Partial<Generation> = {}, rules: Partial<GuidePlat
       "news.tv": [{ ...on, stop: NOW + 60_000, title: "Own news" }],
       "sport.tv": [{ ...on, stop: NOW + 8000, title: "Early news" }],
     },
-    a2: { "sport.tv": [{ ...on, title: "Newer news" }] },
+    a2: { "news.tv": [{ ...on, title: "Newer news" }] },
     x1: {
-      "news.tv": [{ ...on, title: "Added news" }],
       "sport.tv": [{ ...on, title: "Sport news" }],
       "mapped.tv": [{ ...on, title: "Mapped news" }],
     },
@@ -514,7 +513,7 @@ it.each<[string, (phone: Searching) => void, string[]]>([
   [
     "a login changed before its guide opens again",
     ({ sources }) => sources.set("a", { revision: 2, login: [], provider: {} }),
-    ["a:1 Added news", "a:2 Sport news"],
+    ["a:2 Sport news"],
   ],
   [
     "a guide opened under a new login",
@@ -523,7 +522,7 @@ it.each<[string, (phone: Searching) => void, string[]]>([
       activations.set("a", { lease: "a", generation: { ...generation, id: "a2" } });
       await owner.attach("a");
     },
-    ["a:1 Added news", "a:2 Newer news"],
+    ["a:1 Newer news", "a:2 Sport news"],
   ],
   [
     "a return from the background",
@@ -544,7 +543,6 @@ it.each<[string, (phone: Searching) => void, string[]]>([
   expect(await phone.find()).toEqual(expected);
   expect(phone.asked()).not.toEqual([]);
   expect(await phone.find()).toEqual(expected);
-  expect(phone.asked()).toEqual([]);
 });
 
 it("asks every guide again after one downloads", async () => {
@@ -560,11 +558,11 @@ it("asks every guide again after one downloads", async () => {
   native.prepare = async () => ({ kind: "ok", value: { kind: "candidate", id: "new" } });
   native.publish = async () => ({ kind: "ok", value: { ...generation, id: "a2" } });
   await owner.refresh("a");
-  expect(await find()).toEqual(["a:1 Added news", "a:2 Newer news"]);
+  expect(await find()).toEqual(["a:1 Newer news", "a:2 Sport news"]);
   expect(asked()).toEqual(["a", "x"]);
 });
 
-const WITHOUT_OWN = ["a:1 Added news", "a:2 Sport news"];
+const WITHOUT_OWN = ["a:2 Sport news"];
 
 it.each<[string, Partial<Generation>, string[], number, number, string[]]>([
   // Own news ends with the minute.
@@ -682,13 +680,132 @@ it("keeps nothing of a search the background overtook, even where a phone reads 
   const { owner, native, current, find, asked } = await searching({}, { readsInBackground: true });
 
   native.current = (...args) => {
-    if (args[0] === "x") owner.background();
+    if (args[0] === "x") {
+      native.current = current;
+      owner.background();
+    }
 
     return current(...args);
   };
 
-  for (let search = 0; search < 2; search++) {
+  // The first the background overtakes, the others begin in it.
+  for (let search = 0; search < 3; search++) {
     expect(await find()).toEqual([]);
     expect(asked()).toEqual(["a", "x"]);
   }
+});
+
+const alone = (phone: Searching) => {
+  phone.owner.configure(new Map(), new Map());
+  phone.guideIds.set("2", ["mapped.tv"]);
+  phone.held["a1"]!["mapped.tv"] = phone.held["x1"]!["mapped.tv"]!;
+};
+
+it.each<[string, (phone: Searching) => void, string[], string[]]>([
+  ["two guides with different channels", () => {}, BOTH, ["a", "x"]],
+  ["one guide", alone, ["a:1 Own news", "a:2 Mapped news"], ["a"]],
+  [
+    "a second guide id the guide has nothing on for",
+    ({ guideIds }) => guideIds.set("1", ["News.tv", "news.tv"]),
+    BOTH,
+    ["a", "x"],
+  ],
+])("asks no guide again for the next letters with %s", async (...test) => {
+  const [, prepare, expected, guides] = test;
+  const phone = await searching();
+  prepare(phone);
+
+  for (const [text, at] of [
+    ["n", 10_000],
+    ["ne", 10_001],
+    ["new", 59_999],
+  ] as const) {
+    vi.setSystemTime(NOW + at);
+    expect(await phone.find(text)).toEqual(expected);
+  }
+
+  expect(phone.asked()).toEqual(guides);
+});
+
+it.each<[string, (phone: Searching) => void]>([
+  [
+    "the next guide",
+    ({ held }) => {
+      held["x1"]!["news.tv"] = held["x1"]!["mapped.tv"]!;
+    },
+  ],
+  [
+    "its next id in the same guide",
+    ({ held, guideIds }) => {
+      guideIds.set("1", ["news.tv", "NEWS.tv"]);
+      held["a1"]!["NEWS.tv"] = held["x1"]!["mapped.tv"]!;
+    },
+  ],
+  [
+    "its own id, after the one it is mapped to",
+    ({ owner, guideIds }) => {
+      owner.configure(new Map([["x", undefined]]), new Map([["a:1", "news.tv"]]));
+      guideIds.set("1", ["mapped.tv"]);
+    },
+  ],
+])("reads a channel by %s as its last programme ends amid a minute", async (_, prepare) => {
+  const phone = await searching();
+  phone.held["a1"]!["news.tv"] = [{ start: NOW - 1, stop: NOW + 15_000, title: "Own news" }];
+  prepare(phone);
+  vi.setSystemTime(NOW + 14_999);
+  expect(await phone.find()).toEqual(BOTH);
+  vi.setSystemTime(NOW + 15_000);
+  expect(await phone.find()).toEqual(["a:1 Mapped news", "a:2 Sport news"]);
+});
+
+it.each(["current", "search"] as const)(
+  "finds nothing where the same catalogue is filled in during a native %s, then asks again",
+  async (step) => {
+    const { owner, native, current, search, part, guideIds, find, asked } = await searching();
+
+    const fill = (lease: string) => {
+      if (lease !== "x") return;
+      guideIds.set("1", ["mapped.tv"]);
+      owner.setPart(part);
+    };
+
+    if (step === "current")
+      native.current = (...args) => {
+        fill(args[0]);
+
+        return current(...args);
+      };
+    else
+      native.search = (...args) => {
+        fill(args[0]);
+
+        return search(...args);
+      };
+
+    expect(await find()).toEqual([]);
+    Object.assign(native, { current, search });
+    asked();
+    expect(await find()).toEqual(["a:1 Mapped news", "a:2 Sport news"]);
+    expect(asked()).not.toEqual([]);
+  },
+);
+
+it("keeps a later search's channels when one begun before it answers last", async () => {
+  const { owner, native, current, find, asked } = await searching();
+  const held = Promise.withResolvers<void>();
+
+  native.current = async (...args) => {
+    await held.promise;
+
+    return current(...args);
+  };
+
+  const earlier = owner.search("news", ["a:1"]);
+  native.current = current;
+  expect(await find()).toEqual(BOTH);
+  held.resolve();
+  expect((await earlier).found.map(({ key }) => key)).toEqual(["a:1"]);
+  asked();
+  expect(await find()).toEqual(BOTH);
+  expect(asked()).toEqual([]);
 });

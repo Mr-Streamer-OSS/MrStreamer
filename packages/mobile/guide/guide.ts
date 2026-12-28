@@ -148,6 +148,8 @@ interface Minted extends Token {
 /** Which guide answers each of `keys`, by what every guide's `current` said at `at`. */
 interface Routing {
   readonly at: number;
+  /** Which search made it: a later one began later, whatever the clock says. */
+  readonly turn: number;
   readonly keys: readonly string[];
   /** The guides, sources, catalogues and mappings it was made from. */
   readonly ground: readonly unknown[];
@@ -334,7 +336,10 @@ export function createGuide({
     });
   };
 
-  /** What reads stand on changed: `search` lets go of the routing it kept, and screens hear. */
+  /**
+   * What reads stand on changed, which screens hear. The routing `search` kept no longer answers,
+   * and goes at once, as it holds the catalogues and logins it was made from.
+   */
   const revise = () => {
     routed = null;
     revision.set((value) => value + 1);
@@ -1074,12 +1079,14 @@ export function createGuide({
       const footing = () => [
         layout,
         foregroundCycle,
+        revision.get(),
         ...[...entries].flatMap(([key, entry]) => [key, entry, entry.generation, originOf(key)]),
         ...parts.values(),
       ];
 
       const before = footing();
       const at = now();
+      const turn = ++sequence;
       let unsearched = false;
 
       /** Runs `read` on `value`'s guide; `unsearched` where that guide stands but didn't answer. */
@@ -1132,7 +1139,12 @@ export function createGuide({
         const guides = new Map<string, { asking: Token; by: Map<string, Token> }>();
         const places = new Map<string, number>();
 
-        for (const [place, key] of listed.entries())
+        // Whether a channel has another guide or id to be read by once its first runs out.
+        let handsOver = false;
+
+        for (const [place, key] of listed.entries()) {
+          let answered = false;
+
           for (const value of candidates(key)) {
             const ids = current.get(value.owner);
 
@@ -1142,22 +1154,34 @@ export function createGuide({
 
             if (!guideId) continue;
 
+            if (answered) {
+              handsOver = true;
+              break;
+            }
+
             if (places.has(value.key)) break;
             places.set(value.key, place);
             const read = guides.get(value.owner) ?? { asking: value, by: new Map() };
             guides.set(value.owner, read);
 
             if (!read.by.has(guideId)) read.by.set(guideId, value);
-            break;
+            answered = true;
+            handsOver ||= value.ids.some((id) => id !== guideId && ids?.has(id));
+
+            if (handsOver) break;
           }
+        }
 
-        const made = { at, keys: listed, ground, guides, places };
+        const made = { at, turn, keys: listed, ground, guides, places };
 
-        // Kept only where every guide answered, so one that failed is asked again, and only while
-        // what it stands on does.
+        // Kept only where every guide answered, so one that failed is asked again, where no channel
+        // hands over, which can be at any moment, while what it stands on does, and never in place
+        // of a later search's.
         if (
           foreground &&
+          !handsOver &&
           ![...current.values()].includes(null) &&
+          (!routed || routed.turn < turn) &&
           same([...footing(), ...readable()], ground)
         )
           routed = made;
@@ -1165,8 +1189,8 @@ export function createGuide({
         return made;
       };
 
-      // One holds for the minute it was made in, as programmes end on the minute. Where a channel's
-      // last in a guide ends between two, its next guide answers from the later.
+      // Time alone only takes guide ids from what a guide has now, and no channel of one kept has
+      // another to go to, so it still answers as asking every guide again would.
       const kept =
         routed &&
         routed.at <= at &&
