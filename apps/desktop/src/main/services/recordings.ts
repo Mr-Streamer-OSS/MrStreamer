@@ -107,7 +107,12 @@ import {
   type FileIdentity,
 } from "../playback/file-source.ts";
 import { SavedSubtitles, subtitlesOfCopy } from "../platform/saved-subtitles.ts";
-import { CaptureFailure, startCapture, type CaptureEnd } from "../recordings/capture.ts";
+import {
+  CaptureFailure,
+  startCapture,
+  type Capture,
+  type CaptureEnd,
+} from "../recordings/capture.ts";
 import {
   comparePending,
   forecastCapacity,
@@ -1445,8 +1450,8 @@ function make(deps: RecordingsDeps) {
                 userAgent: deps.userAgent,
                 until: stop,
                 signal: controller.signal,
-                wrote: (bytes, at, file) => {
-                  indexed.wrote(bytes, at, file);
+                wrote: (bytes, at) => {
+                  indexed.wrote(bytes, at);
                   grew();
                 },
                 room: roomOf(folder),
@@ -1504,7 +1509,7 @@ function make(deps: RecordingsDeps) {
                 : { ...record, variants: [tried[capture.source]!.id] };
 
               records.set(id, started);
-              indexed.keep();
+              indexed.keep(capture);
               beginning.delete(id);
               savedStarts.delete(id);
               active.set(id, live);
@@ -3701,7 +3706,11 @@ function make(deps: RecordingsDeps) {
      * `record`'s index, which has read nothing of its file yet. A capture's knows which file it
      * writes, and takes that up `from` where it goes on after a gap.
      */
-    const indexOf = (record: StoredRecording, written?: FileIdentity, from?: number) => {
+    const indexOf = (
+      record: StoredRecording,
+      written?: () => FileIdentity | null,
+      from?: number,
+    ) => {
       const { id } = record;
       const path = fileOf(record);
       let previous: RecordingExtent | undefined;
@@ -3810,27 +3819,26 @@ function make(deps: RecordingsDeps) {
     /**
      * The index of one capture of `record`, given each piece as it is written, so opening the
      * recording while it runs reads nothing of its file for it. It never fails that capture: an
-     * index that throws goes, and whoever opens the recording reads its file. One let go of
-     * (`forget`) is given no more: what still plays from it reads on in the file.
+     * index that throws goes, and so does one opened before the system said which file it is of:
+     * whoever opens the recording then reads its file. One let go of (`forget`) is given no more:
+     * what still plays from it reads on in the file.
      */
     const indexing = (record: StoredRecording) => {
       const { id } = record;
       /** Null once it threw or was let go of. */
       let index: RecordingIndex | null | undefined;
       let end: number | undefined;
-      let kept = false;
+      let captured: Capture | undefined;
 
       return {
-        wrote: (bytes: Uint8Array, at: number, file: FileIdentity | null) => {
-          if (!file || index === null || (kept && recordingFiles.get(id) !== index)) {
-            index = null;
+        wrote: (bytes: Uint8Array, at: number) => {
+          if (captured && recordingFiles.get(id) !== index) index = null;
 
-            return;
-          }
+          if (index === null) return;
 
           try {
             // The first piece, or that of a source tried after one whose bytes were cut off again.
-            if (!index || at !== end) index = indexOf(record, file, at);
+            if (!index || at !== end) index = indexOf(record, () => captured?.file() ?? null, at);
             index.push(bytes);
             end = at + bytes.length;
           } catch {
@@ -3839,11 +3847,11 @@ function make(deps: RecordingsDeps) {
           }
         },
         /** Makes it the recording's, now that it captures. */
-        keep: () => {
+        keep: (capture: Capture) => {
           recordingFiles.delete(id);
 
           if (index) recordingFiles.set(id, index);
-          kept = true;
+          captured = capture;
         },
       };
     };

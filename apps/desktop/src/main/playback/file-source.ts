@@ -198,21 +198,22 @@ export type FileIdentity = Pick<RecordingExtent, "device" | "inode">;
 
 /**
  * Pins incarnation and rejects regressing extent/revision or disappearance for every consumer: that
- * of `written`, the file its index was given the bytes of, else the first it reads.
+ * of `written`, the file its index was given the bytes of, else the first it reads. While `written`
+ * can't tell, every read is rejected.
  */
 export function recordingFile(
   path: string,
   source: RecordingFile,
-  written?: FileIdentity,
+  written?: () => FileIdentity | null,
 ): RecordingFile {
   let previous: RecordingExtent | undefined;
 
   const verify = async (extent: RecordingExtent) => {
-    const pinned = previous ?? written;
-
     const found = await stat(path, { bigint: true }).catch(() => {
       throw new Error("Recording file cannot be read.");
     });
+
+    const pinned = previous ?? written?.();
 
     if (
       !found.isFile() ||
@@ -221,6 +222,7 @@ export function recordingFile(
       !Number.isSafeInteger(extent.bytes) ||
       extent.bytes < 0 ||
       found.size < extent.bytes ||
+      pinned === null ||
       (pinned && (pinned.device !== extent.device || pinned.inode !== extent.inode)) ||
       (previous &&
         (extent.bytes < previous.bytes ||

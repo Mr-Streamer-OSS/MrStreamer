@@ -21,6 +21,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join, sep } from "node:path";
+import * as nodeFs from "node:fs";
 import * as fs from "node:fs/promises";
 import type { Writable } from "node:stream";
 import type { Recording, RecordingPlan } from "@mrstreamer/contracts/recordings";
@@ -77,6 +78,10 @@ import {
 
 // Each export as it is, so a test can have one recording's index fail.
 vi.mock("../src/main/playback/file-source.ts", { spy: true });
+
+vi.mock("node:fs", async (original) => ({
+  ...(await original<typeof import("node:fs")>()),
+}));
 
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
@@ -9686,6 +9691,72 @@ describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () 
 
     return { asked, release };
   }
+
+  it.each(["never comes", "fails"] as const)(
+    "captures and opens all the same when what the system says of its new file %s",
+    async (how) => {
+      const never = new Promise<never>(() => {});
+      const error = Object.assign(new Error("EIO: i/o error, fstat"), { code: "EIO" });
+      const opening = fs.open;
+      let read = 0;
+
+      // Asked of the open file either way.
+      const opens = vi.spyOn(fs, "open").mockImplementation(async (path, flags, mode) => {
+        const file = await opening(path, flags, mode);
+
+        if (flags === "r" && String(path).endsWith(".ts")) read++;
+
+        if (flags !== "wx" || !String(path).endsWith(".ts")) return file;
+
+        return Object.assign(file, {
+          stat: () => (how === "fails" ? Promise.reject(error) : never),
+        });
+      });
+
+      const looks = vi.spyOn(nodeFs, "fstat").mockImplementation((_file, _options, done) => {
+        if (how === "fails") setImmediate(() => done(error, statSync(".", { bigint: true })));
+      });
+
+      onTestFinished(() => {
+        opens.mockRestore();
+        looks.mockRestore();
+      });
+
+      let asked = 0;
+
+      const { dataDir, recordings, channel } = await connected({
+        streams: (_source, out) => {
+          asked++;
+          out.write(bytes);
+        },
+      });
+
+      const starting = recordings.start(channel(TRACKS), Date.now() + 60_000, {});
+      // The stream isn't kept waiting.
+      expect(
+        await until(
+          async () => asked,
+          (count) => count > 0,
+          3000,
+        ),
+      ).toBe(1);
+      const answer = await starting;
+
+      if (answer.kind !== "started") throw new Error("Recording did not start");
+      const { id } = answer.recording;
+      await until(recordings.list, ([first]) => first?.bytes === bytes.length);
+      const file = await fileOf(dataDir, answer.recording);
+      expect(await readFile(file.path)).toEqual(bytes);
+      const opened = (await recordings.copy(id))!.recording!;
+      // Not told which file its index is of, it reads that.
+      expect(read).toBe(1);
+      expect(mediaOf(await opened.read())).toEqual(await readWhole(file.path));
+      await recordings.stop(id);
+      expect(await recordings.list()).toMatchObject([
+        { status: { kind: "stopped" }, bytes: bytes.length },
+      ]);
+    },
+  );
 
   it("gives out no more than the bytes it says it has, while more are written", async () => {
     const { recordings, id, holds, more, file } = await capturing([bytes.subarray(0, half)]);

@@ -9,6 +9,7 @@
 // meanwhile is read from what Watch reads (../playback/live-capture.ts), not asked of the provider
 // again: an MPEG-TS stream's request, and an HLS stream's playlist and segments. A recording that
 // reads too slowly to keep up with an MPEG-TS stream it shares ends as cut by the disk.
+import { fstat } from "node:fs";
 import { open, rm } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { StreamFailure, StreamFormat } from "@mrstreamer/contracts/playback";
@@ -86,6 +87,8 @@ export interface Capture {
   lastWrite(): number;
   /** Which of the sources it captures, by its place among them. */
   readonly source: number;
+  /** Which file it writes, or null while the system hasn't said. */
+  file(): FileIdentity | null;
   /** Settles once the provider's request has ended and the file is closed, never rejecting. */
   readonly ended: Promise<CaptureEnd>;
 }
@@ -106,11 +109,10 @@ export async function startCapture(
     readonly until: number;
     readonly signal: AbortSignal;
     /**
-     * Told each piece once it is on disk, with its place in `file`, before the next is asked for: a
-     * source tried after one that failed writes from where that began. `file` is null when the
-     * system doesn't say which it is. Must not throw.
+     * Told each piece once it is on disk, with its place in the file, before the next is asked
+     * for: a source tried after one that failed writes from where that began. Must not throw.
      */
-    readonly wrote: (bytes: Uint8Array, at: number, file: FileIdentity | null) => void;
+    readonly wrote: (bytes: Uint8Array, at: number) => void;
     readonly room: () => boolean;
     readonly append?: boolean;
     readonly captures?: Sharing;
@@ -131,14 +133,22 @@ export async function startCapture(
   });
 
   // Where an append begins, and where a failed one cuts back to: unknown, nothing is written.
-  const found = await file.stat({ bigint: true }).catch(async (cause: unknown) => {
-    if (!options.append) return null;
-    await file.close().catch(() => {});
-    throw diskFailure(cause);
-  });
+  const before = options.append
+    ? await file.stat().then(
+        ({ size }) => size,
+        async (cause: unknown) => {
+          await file.close().catch(() => {});
+          throw diskFailure(cause);
+        },
+      )
+    : 0;
 
-  const before = options.append && found ? Number(found.size) : 0;
-  const identity = found && { device: found.dev.toString(), inode: found.ino.toString() };
+  let identity: FileIdentity | null = null;
+  // Nothing waits for this, on a drive that may not answer. Not asked of `file` itself, whose close
+  // would wait for it.
+  fstat(file.fd, { bigint: true }, (error, found) => {
+    if (!error) identity = { device: found.dev.toString(), inode: found.ino.toString() };
+  });
 
   // The stop time also ends a start that takes that long.
   const deadline = AbortSignal.timeout(Math.max(0, options.until - Date.now()));
@@ -161,7 +171,7 @@ export async function startCapture(
       const at = written;
       written += bytesWritten;
       wroteAt = Date.now();
-      options.wrote(chunk.subarray(offset, offset + bytesWritten), at, identity);
+      options.wrote(chunk.subarray(offset, offset + bytesWritten), at);
       offset += bytesWritten;
     }
   };
@@ -183,6 +193,7 @@ export async function startCapture(
         bytes: () => written,
         lastWrite: () => wroteAt,
         source: index,
+        file: () => identity,
         ended: run(opened, write, file, stop, deadline, options),
       };
     } catch (cause) {
