@@ -94,6 +94,9 @@ let savedShows: Promise<void>;
 /** What was asked of the panel's channel list and of the playlist link, in order. */
 let asked: string[];
 
+/** What the playlist's answers wait for, as each is asked. */
+let playlistAnswers: Promise<void>;
+
 /** Answers a channel list request in the panel's place, or lets it through with null. */
 let answer: () => Promise<Response | null>;
 
@@ -113,6 +116,7 @@ beforeEach(() => {
   files = new Map();
   kept = null;
   savedShows = Promise.resolve();
+  playlistAnswers = Promise.resolve();
   asked = [];
   answer = async () => null;
   busy = () => false;
@@ -126,7 +130,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     const address = String(input);
 
-    if (address === playlist.link) asked.push("playlist");
+    if (address === playlist.link) {
+      asked.push("playlist");
+      await playlistAnswers;
+    }
 
     if (address.includes("get_live_streams")) {
       asked.push("channels");
@@ -724,6 +731,12 @@ async function openLoading(login = account()) {
       busy = () => true;
       await followed();
     },
+    async finishDownload() {
+      held.end({ kind: "ok", value: { kind: "candidate", id: "one" } });
+      await expect
+        .poll(() => app.guide.status(id))
+        .toMatchObject({ activity: "idle", availability: "available", error: null });
+    },
     async failDownload() {
       held.end({ kind: "failed", error: "network" });
       await expect.poll(() => app.guide.status(id)).toMatchObject(FAILED);
@@ -759,8 +772,7 @@ it.each([
   });
 
   // Nor again once it is in.
-  app.held.end({ kind: "ok", value: { kind: "candidate", id: "one" } });
-  await expect.poll(app.status).toMatchObject({ activity: "idle", availability: "available" });
+  await app.finishDownload();
   app.sources.retry(app.id);
   await app.followed();
   await app.showProviders();
@@ -804,6 +816,27 @@ function clock() {
   };
 }
 
+/** The minutes the guide keeps now: one while anything follows it. */
+function minutes() {
+  const { setInterval: start, clearInterval: stop } = globalThis;
+  const running = new Set<unknown>();
+
+  vi.stubGlobal("setInterval", (run: () => void, ms?: number) => {
+    const id = start(run, ms);
+
+    if (ms === 60_000) running.add(id);
+
+    return id;
+  });
+
+  vi.stubGlobal("clearInterval", (id?: ReturnType<typeof start>) => {
+    running.delete(id);
+    stop(id);
+  });
+
+  return running;
+}
+
 it.each(["before", "after"])(
   "downloads the guide again, once, when the one the viewer asked during fails %s the channels are in",
   async (order) => {
@@ -826,23 +859,38 @@ it.each(["before", "after"])(
   },
 );
 
-it("lets a later failure wait once the download the viewer asked during is in", async () => {
-  const time = clock();
-  const app = await openLoading();
-  await app.startGuide();
-  await app.followed();
-  await app.held.counts();
-  app.sources.retry(app.id);
-  await app.followed();
-  await app.showProviders();
-  app.held.end({ kind: "ok", value: { kind: "candidate", id: "one" } });
-  await expect.poll(app.status).toMatchObject({ activity: "idle", availability: "available" });
-  time.pass();
-  app.guide.foreground();
-  expect(await app.held.counts()).toEqual({ begun: 2, cancelled: 0 });
-  await app.failDownload();
-  expect(app.status()).toMatchObject({ ...FAILED, availability: "available" });
-});
+it.each([
+  ["ask", "channels", "guide", "failure"],
+  ["ask", "guide", "failure", "channels"],
+  ["guide", "ask", "failure", "channels"],
+] as const)(
+  "lets a failure hours after the guide was in wait, in the order %s, %s, %s, %s",
+  async (...order) => {
+    const time = clock();
+    const app = await openLoading();
+    await app.startGuide();
+    await app.followed();
+    await app.held.counts();
+
+    const steps = {
+      async ask() {
+        app.sources.retry(app.id);
+        await app.followed();
+      },
+      channels: app.showProviders,
+      guide: app.finishDownload,
+      async failure() {
+        time.pass();
+        app.guide.foreground();
+        expect(await app.held.counts()).toEqual({ begun: 2, cancelled: 0 });
+        await app.failDownload();
+      },
+    };
+
+    for (const step of order) await steps[step]();
+    expect(app.status()).toMatchObject({ ...FAILED, availability: "available" });
+  },
+);
 
 it("asks again for a guide that ran out of time though the phone hasn't ended it yet", async () => {
   const wait = globalThis.setTimeout;
@@ -868,6 +916,7 @@ it("asks again for a guide that ran out of time though the phone hasn't ended it
 
 it("goes on with the guide a provider newly has when the channels are read again", async () => {
   const time = clock();
+  const running = minutes();
   const app = await openLoading(link());
   playlist.nameGuide(false);
   await app.startGuide();
@@ -885,6 +934,37 @@ it("goes on with the guide a provider newly has when the channels are read again
   expect(await app.held.counts()).toEqual({ begun: 1, cancelled: 0 });
   await app.showProviders();
   expect(await app.held.counts()).toEqual({ begun: 1, cancelled: 0 });
+
+  // The guide is followed for what the viewer asked until it is in, and no longer.
+  expect(running.size).toBe(1);
+  await app.finishDownload();
+  expect(running.size).toBe(0);
+});
+
+it("takes an answer of no guide that comes after the viewer asked again, and asks no more", async () => {
+  const app = await openLoading(link());
+  playlist.nameGuide(false);
+  // The app's own check of the playlist, and its list.
+  await expect.poll(() => asked.length).toBe(2);
+  let release = () => {};
+
+  playlistAnswers = new Promise((resolve) => {
+    release = resolve;
+  });
+
+  await app.startGuide();
+  await app.followed();
+  await expect.poll(() => asked.length).toBe(3);
+  playlistAnswers = Promise.resolve();
+  app.sources.retry(app.id);
+  await app.followed();
+  expect(app.status()).toMatchObject({ activity: "loading" });
+  release();
+  await expect.poll(app.status).toMatchObject({ activity: "idle", availability: "none" });
+  await app.showProviders();
+  expect(app.status()).toMatchObject({ activity: "idle", availability: "none" });
+  // Those, the guide's once, and the app's two again.
+  expect(asked.length).toBe(5);
 });
 
 it("asks again on Reload channels for the guide a provider said it has none of", async () => {

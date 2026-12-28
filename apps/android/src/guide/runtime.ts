@@ -95,7 +95,7 @@ export function startGuide(): Promise<void> {
     const pending = new Map<string, AbortController>();
     const managed = new Set(initial);
     const observed = new Map<string, unknown>();
-    /** What each subscription's origin was made for: its login, and what the viewer had asked. */
+    /** The login each subscription's origin was made for, and which of the viewer's asks it met. */
     const made = new Map<string, { readonly login: string; readonly asks: number }>();
     /** How often the viewer pressed the guide's own Try again or came back to the app. */
     let again = 0;
@@ -119,17 +119,23 @@ export function startGuide(): Promise<void> {
     };
 
     /**
-     * Goes through `id` again if the download under way fails, as its channels may not change any
-     * more. It follows the guide no longer than that, which keeps the guide's minute meanwhile.
+     * Has the download under way meet `asks`, or goes through `id` again if it fails, as its
+     * channels may not change any more. It follows the guide no longer than that, which keeps the
+     * guide's minute meanwhile.
      */
-    const waitForDownload = (id: string) => {
+    const waitForDownload = (id: string, login: string, asks: number) => {
       const stop = guide.subscribe(() => {
         const { activity, error } = guide.status(id);
 
         if (error === null && activity === "loading") return;
         stopWaiting(id);
 
-        if (error === null) return;
+        if (error === null) {
+          if (made.get(id)?.login === login) made.set(id, { login, asks });
+
+          return;
+        }
+
         observed.delete(id);
         sync();
       });
@@ -209,8 +215,11 @@ export function startGuide(): Promise<void> {
           if (renew) {
             origins.set(source.id, { ...origin, revision: ++revision });
             made.set(source.id, { login, asks });
-          } else if (before.asks !== asks && guide.status(source.id).activity === "loading")
-            waitForDownload(source.id);
+          } else if (before.asks !== asks) {
+            if (guide.status(source.id).activity === "loading")
+              waitForDownload(source.id, login, asks);
+            else made.set(source.id, { login, asks });
+          }
 
           // With the same origin too: this tries again when attaching it failed before.
           await guide.attach(source.id);
