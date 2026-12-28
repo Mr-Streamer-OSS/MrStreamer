@@ -53,6 +53,12 @@ const PROGRESS_MS = 500;
 /** A clock that stands still this long while playing, with nothing buffered, counts as broken. */
 const STALL_TIMEOUT_MS = 20_000;
 
+/**
+ * Checks, a second apart, that find playback or a seek standing still with a full buffer. A slow
+ * computer can take ten seconds to decode from a keyframe up to the position asked for.
+ */
+const STUCK_CHECKS = { playing: 8, seeking: 20 } as const;
+
 /** The start of a run is read into memory until its codecs are known; more is not a movie. */
 const HEAD_LIMIT = 16 * 1024 * 1024;
 
@@ -440,27 +446,70 @@ export function titleEngine(video: HTMLVideoElement, run: TitleRun): TitleEngine
       );
     });
 
-  /** Appends a piece, making room behind the position when the element is full. */
+  /**
+   * Resolves true once playback moves on, the viewer seeks, what is here has played or the run
+   * ends, and false once it has stood still for `STUCK_CHECKS`. Only a pause with no seek under way
+   * has a reason to. Counting checks rather than time makes the computer's sleep one of them.
+   */
+  const moved = () =>
+    new Promise<boolean>((done) => {
+      if (abort.signal.aborted) return done(true);
+      const settled = new AbortController();
+      let still = 0;
+
+      const settle = (result: boolean) => {
+        settled.abort();
+        clearInterval(checking);
+        done(result);
+      };
+
+      const checking = setInterval(() => {
+        still = video.paused && !video.seeking ? 0 : still + 1;
+
+        if (still >= STUCK_CHECKS[video.seeking ? "seeking" : "playing"]) settle(false);
+      }, 1000);
+
+      for (const event of ["timeupdate", "seeking", "waiting"]) {
+        video.addEventListener(event, () => settle(true), { signal: settled.signal });
+      }
+
+      abort.signal.addEventListener("abort", () => settle(true), { signal: settled.signal });
+    });
+
+  /**
+   * Appends a piece, waiting while the element is full, as with a film above about 20 Mbit/s: it
+   * holds 150 MB, less than `AHEAD_S.stop`. Chromium drops what has played by itself, so there is
+   * room again once playback passes a keyframe. Rejects when it is full and playback can't go on,
+   * which no waiting ends: the picture's keyframes are further apart than it holds. Usually nothing
+   * is left to play then; a picture that needs later ones to decode can stop seconds before that,
+   * and a seek never finishes that asks for one past or near the end of what is here.
+   */
   async function append(target: SourceBuffer, data: Uint8Array): Promise<void> {
-    for (let tries = 0; ; tries++) {
+    for (;;) {
       try {
         target.appendBuffer(data as Uint8Array<ArrayBuffer>);
-        await updated(target);
 
-        return;
+        return await updated(target);
       } catch (error) {
-        if (!(error instanceof DOMException && error.name === "QuotaExceededError") || tries > 3) {
-          throw error;
+        if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+
+        // Chromium drops what it can before it says so: a position it doesn't reach comes no nearer.
+        const starved = video.seeking
+          ? ahead() === 0
+          : ahead() < 1 && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+
+        if (starved || !(await moved())) {
+          // A copied picture's keyframes are to blame; without one, sound has filled its own limit.
+          const picture = delivery.video === "copy" ? ("video" as const) : undefined;
+
+          throw {
+            kind: "media",
+            detail: error.message,
+            ...defined({ rejectedTrack: picture }),
+          } satisfies TitleError;
         }
 
-        const behind = video.currentTime - 20;
-
-        if (behind > 0) {
-          target.remove(0, behind);
-          await updated(target);
-        } else {
-          await room();
-        }
+        abort.signal.throwIfAborted();
       }
     }
   }
