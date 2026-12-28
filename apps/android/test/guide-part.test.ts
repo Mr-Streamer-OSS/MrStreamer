@@ -2,10 +2,11 @@ import type { Json } from "@mrstreamer/contracts/json";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { startFakePlaylist, type FakePlaylist } from "../../desktop/test/fake-playlist.ts";
 import { startFakeProvider, type FakeProvider } from "../../desktop/test/fake-provider.ts";
-import type { sourcesOwner, ConnectedSource } from "../src/connect/sources.ts";
+import { shownRows, type ConnectedSource, type sourcesOwner } from "../src/connect/sources.ts";
 import type * as Part from "../src/guide/part.ts";
 import type { Authority, Credentials } from "../src/platform/credentials.ts";
 import { guideFixture } from "./guide-fixture.ts";
+import { nothingSaved } from "./nothing-saved.ts";
 
 // A cold start as the guide meets it: the app's saved sources list their channels from the desktop
 // tests' fake panel and playlist host, and the guide opens before, during or after that, or never.
@@ -19,6 +20,8 @@ const phone = vi.hoisted(() => ({
   native: undefined as unknown,
   /** Told as the guide's channels of a source begin to be worked out; throws to fail that. */
   begin: (_id: string) => {},
+  /** Told each time a saved list is read whole. */
+  read: () => {},
 }));
 
 vi.mock("react-native", () => ({ AppState: { addEventListener: () => {} } }));
@@ -74,6 +77,9 @@ afterAll(async () => {
 let sealed: Map<string, Authority>;
 let files: Map<string, string>;
 
+/** The channel list the phone saved, which each launch finds. */
+let kept: Part.Listed | null;
+
 /** What was asked of the panel's channel list and of the playlist link, in order. */
 let asked: string[];
 
@@ -94,11 +100,14 @@ beforeEach(() => {
   vi.resetModules();
   sealed = new Map();
   files = new Map();
+  kept = null;
   asked = [];
   answer = async () => null;
   busy = () => false;
   waiting = [];
   phone.begin = () => {};
+
+  phone.read = () => {};
 
   const network = globalThis.fetch;
   vi.stubGlobal("requestIdleCallback", runIdle);
@@ -126,7 +135,8 @@ async function launch() {
 
   const credentials: Credentials = {
     read: async (id) => sealed.get(id) ?? null,
-    write: async (id, authority) => void sealed.set(id, authority),
+    mark: async () => "mark",
+    write: async (id, authority) => (sealed.set(id, authority), "mark"),
     remove: async (id) => void sealed.delete(id),
     retain: async () => {},
   };
@@ -135,6 +145,15 @@ async function launch() {
   const { sourcesOwner: owner } = await import("../src/connect/sources.ts");
 
   const sources: ReturnType<typeof sourcesOwner> = owner({
+    saved: {
+      ...nothingSaved,
+      read: async (_mark, begin) => {
+        if (kept) begin(kept.categories)(kept);
+
+        return kept !== null;
+      },
+      list: async () => (phone.read(), kept),
+    },
     credentials,
     readJson: (name, decode) => {
       const saved = files.get(name);
@@ -249,6 +268,41 @@ it("waits for the list on its way when it opens first, and starts its download a
   expectGuideOf(app);
   expect(asked).toEqual(["channels"]);
 });
+
+it.each(["is on its way", "fails"])(
+  "opens on the saved channels while the provider's list %s, and asks for none itself",
+  async (list) => {
+    const app = await coldStart();
+
+    kept = saved(1);
+
+    if (list === "fails")
+      answer = async () => {
+        throw new TypeError("Network request failed");
+      };
+
+    const release = list === "fails" ? () => {} : hold();
+    await app.sources.restore();
+    const now = () => listed(app)[0]!.channels;
+    await expect
+      .poll(() => [now().kind, shownRows(now())?.length])
+      .toEqual([list === "fails" ? "failed" : "loading", 1]);
+    await app.startGuide();
+    await guideKnows(app);
+
+    const [source] = listed(app);
+    expect(app.guide.channel(`${source!.id}:0`)?.title).toBe("Saved one");
+    expect(asked).toEqual(["channels"]);
+    expect(app.catalogueFailures.get().size).toBe(0);
+    answer = async () => null;
+    release();
+
+    if (list === "fails") app.sources.retry(source!.id);
+    await shown(app);
+    await expect.poll(() => app.guide.channel(`${source!.id}:0`)).toBeNull();
+    expectGuideOf(app);
+  },
+);
 
 it("reads no saved guide and downloads none for a viewer who never opens it", async () => {
   const app = await coldStart();
@@ -414,6 +468,67 @@ async function panelLast() {
   return { app, release, events };
 }
 
+/** A phone that saved `streams` channels of the panel, all of them for adults when `adult`. */
+const saved = (streams: number, adult = false): Part.Listed => {
+  const ids = Array.from({ length: streams }, (_, at) => String(at));
+
+  return {
+    categories: [],
+    adult: new Set(adult ? ids : []),
+    streams: ids.map((id) => ({
+      id,
+      name: "Saved one",
+      title: "Saved one",
+      number: 1,
+      logoUrl: null,
+      categoryIds: [],
+      guideId: "saved.uk",
+      catchupDays: null,
+      tags: [],
+      region: null,
+      language: null,
+      topics: [],
+    })),
+  };
+};
+
+it("works out no guide channels of a saved list while the guide stays closed", async () => {
+  const app = await coldStart();
+  kept = saved(1);
+  const read = vi.fn();
+  phone.read = read;
+  const release = hold();
+  const worked = vi.fn();
+  phone.begin = worked;
+  await app.sources.restore();
+  await expect.poll(() => shownRows(listed(app)[0]!.channels)?.length).toBe(1);
+  release();
+  await shown(app);
+  await expect.poll(() => worked.mock.calls.length).toBeGreaterThan(0);
+
+  // Those of the provider's list alone, which has others.
+  expect(read).not.toHaveBeenCalled();
+  expect((await app.sources.part(listed(app)[0]!.channels))?.byId.size).toBeGreaterThan(1);
+  expect(worked).toHaveBeenCalledTimes(1);
+});
+
+it("asks for no list of its own while one is on its way, when the saved one has nothing to show", async () => {
+  const app = await coldStart();
+  kept = saved(1, true);
+  const release = hold();
+  await app.sources.restore();
+  await expect.poll(() => shownRows(listed(app)[0]!.channels)).toEqual([]);
+  await app.startGuide();
+  await expect.poll(() => app.downloads.mock.calls.length).toBeGreaterThan(0);
+  const part = await app.sources.part(listed(app)[0]!.channels);
+  expect(part?.byId.size).toBe(0);
+  release();
+  await shown(app);
+  await guideKnows(app);
+  expectGuideOf(app);
+  expect(asked).toEqual(["channels"]);
+});
+
 it("works out the guide's channels once every subscription's list shows", async () => {
   const { release, events } = await panelLast();
   release();
@@ -468,7 +583,7 @@ it("keeps the channels it shows while the list is read again, then takes the new
 });
 
 it.each(["removed", "read again", "given another login"])(
-  "drops what it was working out of a source that is %s meanwhile",
+  "follows the rows a source shows when it is %s while their part is worked out",
   async (change) => {
     const app = await coldStart();
     // Nothing idle runs from the moment the rows show.
@@ -487,7 +602,10 @@ it.each(["removed", "read again", "given another login"])(
     else await app.sources.connect(link(), undefined, source!.id);
 
     waiting.forEach(runIdle);
-    expect(await part).toBeNull();
+
+    // Rows that are read again stay on screen until the new ones are in, and so does their part.
+    if (change === "read again") expect((await part)?.byId.size).toBeGreaterThan(0);
+    else expect(await part).toBeNull();
 
     if (change === "removed") {
       expect(app.guide.channels().size).toBe(0);

@@ -7,7 +7,7 @@ import {
   isBroadRegion,
 } from "@mrstreamer/core/catalogue/regions";
 import { normalize } from "@mrstreamer/core/text";
-import type { ChannelRow, Sources } from "../connect/sources.ts";
+import { shownRows, type ChannelRow, type Sources } from "../connect/sources.ts";
 
 export interface Group {
   readonly name: string;
@@ -16,7 +16,7 @@ export interface Group {
 
 const cache = new WeakMap<Sources, ReturnType<typeof collect>>();
 
-/** Only loaded rows contribute counts. Loading and failed providers remain separate, even with results. */
+/** Rows shown contribute counts. Loading and failed providers remain separate, even with results. */
 export function discover(sources: Sources) {
   if (preview.get())
     return {
@@ -73,25 +73,25 @@ function collect(sources: Sources) {
     for (const source of sources.sources) {
       if (source.channels.kind === "loading") loading.push(source.label);
       else if (source.channels.kind === "failed") failed.push(source.label);
-      else
-        for (const row of source.channels.rows) {
-          rows.push(row);
 
-          if (!row.category) continue;
-          let lists = joined.get(row.category);
+      for (const row of shownRows(source.channels) ?? []) {
+        rows.push(row);
 
-          if (!lists) {
-            // Read once from the name, which thousands of channels can share.
-            const country = countryOf(row.category);
-            lists = [
-              listOf(categories, row.category),
-              ...(country ? [listOf(countries, country)] : []),
-            ];
-            joined.set(row.category, lists);
-          }
+        if (!row.category) continue;
+        let lists = joined.get(row.category);
 
-          for (const list of lists) list.push(row);
+        if (!lists) {
+          // Read once from the name, which thousands of channels can share.
+          const country = countryOf(row.category);
+          lists = [
+            listOf(categories, row.category),
+            ...(country ? [listOf(countries, country)] : []),
+          ];
+          joined.set(row.category, lists);
         }
+
+        for (const list of lists) list.push(row);
+      }
     }
 
   const groups = (map: Map<string, ChannelRow[]>): Group[] =>

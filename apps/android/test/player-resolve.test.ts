@@ -14,7 +14,8 @@ const HOUR = 60 * 60 * 1000;
 function credentials(authorities: Record<string, Authority>): Credentials {
   return {
     read: async (id) => authorities[id] ?? null,
-    write: async () => {},
+    mark: async () => "mark",
+    write: async () => "mark",
     remove: async () => {},
     retain: async () => {},
   };
@@ -283,6 +284,35 @@ describe("player addresses", () => {
         signal,
       ),
     ).rejects.toMatchObject({ error: { kind: "catch-up", reason: "none" } });
+  });
+
+  it("plays no channel its playlist now lists for adults, live or recorded", async () => {
+    const link = "https://lists.example/tv.m3u";
+    const { fetchImpl } = serving(PLAYLIST.replaceAll('group-title="Kids"', 'group-title="XXX"'));
+    const resolve = resolveWith({ kind: "m3u", link }, fetchImpl);
+    const window = { start: NOW - HOUR, end: NOW };
+
+    const chosen = {
+      sourceId: "source",
+      channelId: "Cartoons|Cartoons",
+      title: "Cartoons",
+    } as const;
+
+    for (const intent of [
+      { kind: "live", ...chosen },
+      { kind: "catch-up", ...chosen, window, days: 3 },
+    ] as const)
+      await expect(resolve(intent, new AbortController().signal)).rejects.toMatchObject({
+        error: { kind: "channel-not-found", channelId: chosen.channelId },
+      });
+
+    // The one of the same name in another group still plays.
+    expect(
+      await resolve(
+        { kind: "live", ...chosen, channelId: "Cartoons" },
+        new AbortController().signal,
+      ),
+    ).toMatchObject({ url: "http://cdn.example/cartoons.ts" });
   });
 
   it("says a refused link and an address that isn't a playlist apart from a missing channel", async () => {

@@ -1,4 +1,5 @@
 import { AppFailure } from "@mrstreamer/contracts/errors";
+import { adultIn } from "@mrstreamer/core/adult";
 import { archiveHolds } from "@mrstreamer/core/catchup";
 import { archiveAddress } from "@mrstreamer/core/playlist/catchup";
 import {
@@ -27,6 +28,8 @@ export type StreamRequest = Omit<Admission, "attempt">;
 export type Resolve = ((intent: PlayIntent, signal: AbortSignal) => Promise<StreamRequest>) & {
   /** Fresh provider accounting before one extra bounded relay reader. Unknown budgets refuse. */
   readonly canOverlap?: (sourceId: string, signal: AbortSignal) => Promise<boolean>;
+  /** Whether `intent` is a channel its source by now lists for adults, which nothing plays. */
+  readonly refuses?: (intent: PlayIntent) => boolean;
 };
 
 export interface ResolvePlatform {
@@ -170,7 +173,15 @@ async function playlistStream(
         detail: "This playlist has more than 100,000 entries, more than the phone reads.",
       });
 
-    return more.some(couldName) ? playlistCatalogue(entries).streams.get(channelId) : undefined;
+    if (!more.some(couldName)) return;
+    const { categories, channels, streams } = playlistCatalogue(entries);
+    const channel = channels.find((each) => each.id === channelId);
+
+    // One for adults by now is not listed, whatever list it was chosen from.
+    if (channel && adultIn(categories)(channel))
+      throw new AppFailure({ kind: "channel-not-found", channelId });
+
+    return streams.get(channelId);
   };
 
   try {

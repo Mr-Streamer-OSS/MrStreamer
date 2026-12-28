@@ -25,6 +25,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,6 +100,33 @@ class CredentialsTest {
     assertNull(Credentials.read(context, "kept"))
     assertEquals("link kept", guideLinks.read(context, "kept"))
     assertEquals("link gone", guideLinks.read(context, "gone"))
+  }
+
+  @Test fun marksEverySealingApartAndNoOtherWay() {
+    assertNull(Credentials.mark(context, "a"))
+    installed("app.mrstreamer.credentials", logins, "61", "a", "login")
+    val installed = Credentials.mark(context, "a")
+    val first = Credentials.write(context, "a", "login")
+    assertEquals(first, Credentials.mark(context, "a"))
+    assertEquals(first, Credentials.mark(context, "a"))
+
+    // The same login sealed again has another mark.
+    val second = Credentials.write(context, "a", "login")
+    val other = Credentials.write(context, "b", "login")
+    assertEquals(4, setOf(installed, first, second, other).size)
+    assertEquals(second, Credentials.mark(context, "a"))
+    assertTrue(second.matches(Regex("[0-9a-f]{24}")))
+
+    // Nothing but the bytes a sealed file begins with, which a login that can't be unsealed has too.
+    assertEquals(second, File(logins, "61").readBytes().copyOf(12).joinToString("") { "%02x".format(it) })
+    keys.clear()
+    assertThrows(Exception::class.java) { Credentials.read(context, "a") }
+    assertEquals(second, Credentials.mark(context, "a"))
+
+    File(logins, "61").writeBytes(ByteArray(12))
+    assertThrows(IllegalArgumentException::class.java) { Credentials.mark(context, "a") }
+    Credentials.remove(context, "a")
+    assertNull(Credentials.mark(context, "a"))
   }
 
   /** `Transfers.admit` holds this lock while it checks a login and admits its download. */

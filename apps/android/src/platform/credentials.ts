@@ -21,7 +21,14 @@ export type Authority = typeof Authority.infer;
 export interface Credentials {
   /** The authority saved for `id`, null when none is or it isn't of a shape this build knows. */
   read(id: string): Promise<Authority | null>;
-  write(id: string, authority: Authority): Promise<void>;
+  /**
+   * What tells the authority saved for `id` from every other ever saved, null when none is. A new
+   * one each time one is saved, the same authority again included. It says nothing of the login:
+   * it is random (modules/credentials, SealedStore.kt), so it may stand outside the Keystore.
+   */
+  mark(id: string): Promise<string | null>;
+  /** Saves `authority` and answers its mark. */
+  write(id: string, authority: Authority): Promise<string>;
   remove(id: string): Promise<void>;
   /** Removes every authority whose id isn't in `ids`. */
   retain(ids: readonly string[]): Promise<void>;
@@ -29,7 +36,8 @@ export interface Credentials {
 
 interface NativeCredentials {
   read(id: string): Promise<string | null>;
-  write(id: string, secret: string): Promise<void>;
+  mark(id: string): Promise<string | null>;
+  write(id: string, secret: string): Promise<string>;
   remove(id: string): Promise<void>;
   retain(ids: readonly string[]): Promise<void>;
 }
@@ -56,6 +64,7 @@ export function nativeCredentials(
 
         return parsed instanceof type.errors ? null : parsed;
       }),
+    mark: (id) => refusedOnFailure(() => native.mark(id)),
     write: (id, authority) => refusedOnFailure(() => native.write(id, JSON.stringify(authority))),
     remove: (id) => refusedOnFailure(() => native.remove(id)),
     retain: (ids) => refusedOnFailure(() => native.retain(ids)),

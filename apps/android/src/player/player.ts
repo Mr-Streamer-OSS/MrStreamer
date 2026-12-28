@@ -186,7 +186,7 @@ export function playerOwner(
   persistence?: MediaPersistence,
   listed?: Listed,
 ): PlayerOwner {
-  const { native, cast } = playerOutput(local, resolve.canOverlap);
+  const { native, cast: output } = playerOutput(local, resolve.canOverlap);
   const state = store<PlayerState>({ kind: "idle" });
   const previewState = store<PreviewState>({ kind: "idle" });
   const settledListeners = new Set<(settled: Settled) => void>();
@@ -202,6 +202,18 @@ export function playerOwner(
     const now = state.get();
 
     return now.kind === "playing" ? now : null;
+  };
+
+  const cast: PlayerOwner["cast"] = {
+    ...output,
+    async select(tv) {
+      const now = playing();
+
+      if (!now || !resolve.refuses?.(now.intent)) return output.select(tv);
+      owner.media.refuseOutput();
+
+      return false;
+    },
   };
 
   const update = (attempt: string, change: (now: Playing) => Playing) =>

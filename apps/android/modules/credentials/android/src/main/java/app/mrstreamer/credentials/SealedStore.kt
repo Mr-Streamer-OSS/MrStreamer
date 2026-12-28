@@ -35,21 +35,25 @@ class SealedStore internal constructor(
 ) {
   /** The secret saved for [id], or null when none is. */
   fun read(context: Context, id: String): String? = synchronized(this) {
-    val sealed =
-      try {
-        fileOf(context, id).readFully()
-      } catch (_: FileNotFoundException) {
-        return null
-      }
-    require(sealed.size > IV_BYTES) { "A sealed credential is damaged." }
+    val sealed = sealed(context, id) ?: return null
     val cipher = Cipher.getInstance(TRANSFORMATION)
     cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
     cipher.updateAAD(id.toByteArray(Charsets.UTF_8))
     String(cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES), Charsets.UTF_8)
   }
 
-  /** Saves [secret] for [id], replacing any before it. */
-  fun write(context: Context, id: String, secret: String) = synchronized(this) {
+  /**
+   * What tells the secret saved for [id] from every other ever saved, or null when none is: the
+   * bytes its sealing began with, which the Keystore picks at random for each [write]. Every
+   * sealed file starts with them in the open. They are made from neither the secret nor the key,
+   * so a name outside this store may carry them.
+   */
+  fun mark(context: Context, id: String): String? = synchronized(this) {
+    sealed(context, id)?.let { hex(it.copyOf(IV_BYTES)) }
+  }
+
+  /** Saves [secret] for [id], replacing any before it, and answers its [mark]. */
+  fun write(context: Context, id: String, secret: String): String = synchronized(this) {
     val cipher = Cipher.getInstance(TRANSFORMATION)
     cipher.init(Cipher.ENCRYPT_MODE, key())
     cipher.updateAAD(id.toByteArray(Charsets.UTF_8))
@@ -64,6 +68,7 @@ class SealedStore internal constructor(
       file.failWrite(stream)
       throw cause
     }
+    hex(cipher.iv)
   }
 
   /** Removes [id]'s secret, with any write of it left halfway. */
@@ -78,8 +83,20 @@ class SealedStore internal constructor(
   internal fun files(context: Context): List<File> = folder(context).listFiles().orEmpty().toList()
 
   /** A file name for any id: its UTF-8 bytes in hex. */
-  internal fun nameOf(id: String): String =
-    id.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+  internal fun nameOf(id: String): String = hex(id.toByteArray(Charsets.UTF_8))
+
+  private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+
+  private fun sealed(context: Context, id: String): ByteArray? {
+    val sealed =
+      try {
+        fileOf(context, id).readFully()
+      } catch (_: FileNotFoundException) {
+        return null
+      }
+    require(sealed.size > IV_BYTES) { "A sealed credential is damaged." }
+    return sealed
+  }
 
   private fun folder(context: Context): File =
     File(context.noBackupFilesDir, folderName).apply { mkdirs() }

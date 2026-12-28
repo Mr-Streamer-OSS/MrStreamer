@@ -20,6 +20,7 @@ import { store, type Store } from "../platform/store.ts";
 import { inTasks } from "../platform/tasks.ts";
 import { describeRegistryFailure } from "./copy.ts";
 import { playlistReader } from "./playlist.ts";
+import type { Piece, SavedChannels } from "./saved-channels.ts";
 
 // The viewer's saved sources (Xtream logins and M3U links) and the channels each lists, all shown
 // together. A source's authority lives only in the protected credentials; the registry file holds
@@ -69,6 +70,10 @@ export type Channels =
       readonly channels?: readonly ChannelRow[];
     };
 
+/** The rows a source shows: its last list, while it is read again or after that failed too. */
+export const shownRows = (channels: Channels) =>
+  channels.kind === "ready" ? channels.rows : channels.channels;
+
 export interface SavedSource {
   readonly id: string;
   readonly kind: Authority["kind"];
@@ -105,6 +110,7 @@ export interface SourcesPlatform {
     unreadable: (cause: unknown) => E,
   ) => FileRead<A, E>;
   readonly writeJson: (name: string, value: Json) => void;
+  readonly saved: SavedChannels;
   readonly fetch: typeof fetch;
   readonly userAgent: string;
 }
@@ -163,18 +169,19 @@ function savedOf(authority: Authority): SavedSource {
  * Channels to show. Adults' are left out until a setting can show them: those the provider marks,
  * and those in a category named for adults, as the iOS app reads them (apps/ios/src/library.ts).
  */
-function rowsOf(sourceId: string, { categories, streams, adult }: Listed): readonly ChannelRow[] {
+function rowsOf(sourceId: string, categories: Listed["categories"]) {
   const names = new Map(categories.map((category) => [category.id, category.name]));
 
-  return streams
-    .filter((stream) => !adult.has(stream.id))
-    .map((stream) => ({
-      key: `${sourceId}:${stream.id}`,
-      sourceId,
-      title: stream.title,
-      number: stream.number,
-      category: names.get(stream.categoryIds[0] ?? "") ?? null,
-    }));
+  return ({ streams, adult }: Piece): ChannelRow[] =>
+    streams
+      .filter((stream) => !adult.has(stream.id))
+      .map((stream) => ({
+        key: `${sourceId}:${stream.id}`,
+        sourceId,
+        title: stream.title,
+        number: stream.number,
+        category: names.get(stream.categoryIds[0] ?? "") ?? null,
+      }));
 }
 
 export interface SourcesOwner {
@@ -195,14 +202,16 @@ export interface SourcesOwner {
 export interface PlaylistSources {
   /** The playlist `id`'s rows show, if it still has the sign-in that listed them. */
   playlist(id: string): LoadedPlaylist | null;
+  /** Whether source `id`'s list, as its provider last gave it, has `channelId` for adults. */
+  adult(id: string, channelId: string): boolean;
 }
 
 /** What the guide asks of the sources, and no screen does. */
 export interface GuideSources {
   /**
-   * The guide's channels of the list `channels` shows, worked out once it and every other source's
-   * show, or from the first time anything asks here: null when another read of the source ended
-   * that first, undefined for channels that aren't listed or whose working out failed.
+   * The guide's channels of the rows `channels` shows, worked out once no source's list is on its
+   * way any more, or from the first time anything asks here, and those of a saved list only then:
+   * null when others took their place first, undefined while none show or when it failed.
    */
   part(channels: Channels): Promise<Part | null> | undefined;
 }
@@ -226,9 +235,19 @@ export function sourcesOwner(
   };
 
   const authorities = new WeakMap<CatalogueReader, Authority>();
+  /** What the list saved of each login is named by (platform/credentials.ts). */
+  const marks = new WeakMap<CatalogueReader, string>();
   const playlists = new WeakMap<CatalogueReader, LoadedPlaylist>();
-  /** By the very channels a source shows, so none outlives its list or answers for another. */
-  const parts = new WeakMap<Channels, Promise<Part | null>>();
+  /** The channels for adults of the last list each login's provider gave. */
+  const adults = new WeakMap<CatalogueReader, ReadonlySet<string>>();
+  /** By the very rows a source shows, so none outlives its list or answers for another. */
+  const parts = new WeakMap<readonly ChannelRow[], Promise<Part | null>>();
+  /**
+   * The rows of a saved list, which stay when the provider's turns out the same, each with how the
+   * guide's channels of it are worked out once asked for. That reads the list again: until the
+   * provider's is in, which needs the memory, only the rows are kept.
+   */
+  const savedRows = new WeakMap<readonly ChannelRow[], () => Promise<Part | null>>();
   /** Whether the guide has asked for its channels, which it then waits for. */
   const guideOpen = store(false);
 
@@ -256,6 +275,82 @@ export function sourcesOwner(
           }
         : now,
     );
+  }
+
+  const channelsOf = (id: string) => listed().find((source) => source.id === id)?.channels;
+
+  const rowsShown = (id: string) => {
+    const channels = channelsOf(id);
+
+    return channels && shownRows(channels);
+  };
+
+  /**
+   * Works out the guide's channels of `rows`, which source `id` is about to show, from the list
+   * `given` once they do, and while they do.
+   */
+  function workOut(
+    id: string,
+    reader: CatalogueReader,
+    rows: readonly ChannelRow[],
+    given: (wanted: () => boolean) => Promise<Listed | null>,
+  ): Promise<Part | null> {
+    const wanted = () => readers.current(id) === reader && rowsShown(id) === rows;
+
+    const part = Promise.resolve()
+      .then(() => given(wanted))
+      .then((list) => list && inTasks(partSteps(id, list), wanted));
+
+    parts.set(rows, part);
+    // One that came to nothing isn't kept, so asking again can help.
+    const drop = () => void parts.delete(rows);
+    part.then((made) => made ?? drop(), drop);
+
+    return part;
+  }
+
+  /**
+   * At launch: shows the list saved of `id`'s login until its provider's is in, and with the
+   * failure of one that doesn't come. A row of it plays as any other, except that a playlist's
+   * channel is looked up in the playlist, as no address is saved.
+   */
+  async function showSaved(id: string) {
+    const reader = readers.current(id);
+    const mark = reader && marks.get(reader);
+
+    if (!mark) return;
+
+    const waiting = () => readers.current(id) === reader && !rowsShown(id);
+    let rows: ChannelRow[] = [];
+
+    // Only its rows are made: a whole list takes several times their memory.
+    const whole = await platform.saved.read(
+      mark,
+      (categories) => {
+        const rowsIn = rowsOf(id, categories);
+        rows = [];
+
+        return (piece) => void rows.push(...rowsIn(piece));
+      },
+      waiting,
+    );
+
+    const now = channelsOf(id);
+
+    if (!whole || !waiting() || !now || now.kind === "ready") return;
+
+    savedRows.set(rows, () =>
+      workOut(id, reader, rows, (wanted) => platform.saved.list(mark, wanted)),
+    );
+    setChannels(id, { ...now, channels: rows });
+  }
+
+  /** Deletes the list saved of source `id`'s login, before it signs out or in anew. */
+  function dropSaved(id: string) {
+    const reader = readers.current(id);
+    const mark = reader && marks.get(reader);
+
+    if (mark) void platform.saved.drop((each) => each === mark);
   }
 
   /**
@@ -286,33 +381,60 @@ export function sourcesOwner(
 
     if (!read) return;
     const { login: reader, signal, stands } = read;
-    const previous = listed().find((source) => source.id === id)?.channels;
-    const channels = previous?.kind === "ready" ? previous.rows : previous?.channels;
+    const channels = rowsShown(id);
     setChannels(id, channels ? { kind: "loading", channels } : { kind: "loading" });
     (checked ? Promise.resolve() : reader.authenticate(signal))
       .then(async () => {
         const playlist = await reader.playlist?.(signal);
-        const catalogue = playlist ?? (await reader.liveCatalogue(signal));
 
-        // Worked out a few slices per task so taps and Back go on.
-        return { playlist, list: await inTasks(listedSteps(catalogue), stands) };
+        // Worked out a few slices per task so taps and Back go on. The provider's own list isn't
+        // kept by name here, so its memory can go as soon as that is done.
+        const list = await inTasks(
+          listedSteps(playlist ?? (await reader.liveCatalogue(signal))),
+          stands,
+        );
+
+        const mark = marks.get(reader);
+        const shown = rowsShown(id);
+
+        // A saved list that still holds: its rows and the guide's channels stay as they are.
+        const kept =
+          list &&
+          mark &&
+          shown &&
+          savedRows.has(shown) &&
+          (await platform.saved.same(mark, list, stands))
+            ? shown
+            : undefined;
+
+        return { playlist, mark, list, kept };
       })
       .then(
-        ({ playlist, list }) => {
+        ({ playlist, mark, list, kept }) => {
           if (!list || !stands()) return;
           const authority = authorities.get(reader);
 
           // Together with the rows: a row never plays an address of another list.
           if (playlist && authority?.kind === "m3u")
             playlists.set(reader, { link: authority.link, streams: playlist.streams });
-          const channels: Channels = { kind: "ready", rows: rowsOf(id, list) };
+          adults.set(reader, list.adult);
+          const rows = kept ?? rowsOf(id, list.categories)(list);
 
-          // Its first task runs once these rows show.
-          const part = listsFirst(stands).then(() => inTasks(partSteps(id, list), stands));
-          parts.set(channels, part);
-          // One that failed isn't kept, so asking again can help.
-          part.catch(() => parts.delete(channels));
-          setChannels(id, channels);
+          // Those of a saved list that stays may be worked out already.
+          const part =
+            parts.get(rows) ??
+            workOut(id, reader, rows, async (wanted) => {
+              await listsFirst(wanted);
+
+              return list;
+            });
+
+          setChannels(id, { kind: "ready", rows });
+
+          if (!authority || !mark || kept) return;
+          // Last, so the rows and the guide's channels don't wait for it.
+          const save = () => void platform.saved.save(mark, authority, list, stands);
+          part.then(save, save);
         },
         (cause: unknown) => {
           if (stands()) {
@@ -320,6 +442,8 @@ export function sourcesOwner(
 
             // The link is refused: so may be every address it gave.
             if (error.kind === "incomplete-login") playlists.delete(reader);
+            // A saved list may have come since this began.
+            const channels = rowsShown(id);
             setChannels(
               id,
               channels ? { kind: "failed", error, channels } : { kind: "failed", error },
@@ -352,8 +476,20 @@ export function sourcesOwner(
     // Best effort: only an authoritative read (committed file or genuinely absent) cleans orphans.
     await platform.credentials.retain(saved.map((source) => source.id)).catch(() => {});
 
+    /** The marks of the logins saved, and whether one of them couldn't be read. */
+    const known = new Set<string | null>();
+    let unsure = false;
+
     const restoredSources = await Promise.all(
       saved.map(async (source): Promise<ConnectedSource> => {
+        // Without it nothing is shown or saved this time: the provider's list alone.
+        const mark = await platform.credentials.mark(source.id).catch(() => {
+          unsure = true;
+
+          return null;
+        });
+
+        if (mark) known.add(mark);
         // A missing, unknown or unreadable authority all ask for the login again.
         const authority = await platform.credentials.read(source.id).catch(() => null);
 
@@ -365,7 +501,10 @@ export function sourcesOwner(
               error: { kind: "needs-secret", subscriptionId: source.id },
             },
           };
-        readers.set(source.id, readerOf(authority));
+        const reader = readerOf(authority);
+
+        if (mark) marks.set(reader, mark);
+        readers.set(source.id, reader);
 
         return { ...source, channels: { kind: "loading" } };
       }),
@@ -374,7 +513,14 @@ export function sourcesOwner(
     state.set({ kind: "ready", sources: restoredSources });
     settledInitial();
 
-    for (const source of restoredSources) load(source.id);
+    // Lists no login is known to have, unless one may just not have said so.
+    if (!unsure) void platform.saved.drop((mark) => !known.has(mark));
+
+    for (const source of restoredSources) {
+      load(source.id);
+      // One that can't be shown is as good as none.
+      showSaved(source.id).catch(() => {});
+    }
   }
 
   return {
@@ -420,10 +566,17 @@ export function sourcesOwner(
       return (reader && playlists.get(reader)) ?? null;
     },
 
+    adult(id, channelId) {
+      const reader = readers.current(id);
+
+      return !!reader && !!adults.get(reader)?.has(channelId);
+    },
+
     part(channels) {
       guideOpen.set(true);
+      const rows = shownRows(channels);
 
-      return parts.get(channels);
+      return rows && (parts.get(rows) ?? savedRows.get(rows)?.());
     },
 
     async restore() {
@@ -510,7 +663,7 @@ export function sourcesOwner(
       if (signal?.aborted || !replacementStands()) return { kind: "cancelled" };
 
       try {
-        await platform.credentials.write(saved.id, authority);
+        marks.set(reader, await platform.credentials.write(saved.id, authority));
       } catch (cause) {
         return { kind: "failed", error: appError(cause), http: null };
       }
@@ -539,6 +692,7 @@ export function sourcesOwner(
         return { kind: "failed", error: appError(cause), http: null };
       }
 
+      dropSaved(saved.id);
       readers.set(saved.id, reader);
       state.set({
         kind: "ready",
@@ -560,6 +714,7 @@ export function sourcesOwner(
         );
 
       await platform.credentials.remove(id);
+      dropSaved(id);
       readers.drop(id);
       const others = listed().filter((source) => source.id !== id);
 

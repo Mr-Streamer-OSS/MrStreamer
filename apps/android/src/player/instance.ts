@@ -15,7 +15,12 @@ const streams = listedFirst(
     userAgent: USER_AGENT,
     now: Date.now,
   }),
-  { credentials: nativeCredentials(), playlist: sources.playlist, userAgent: USER_AGENT },
+  {
+    credentials: nativeCredentials(),
+    playlist: sources.playlist,
+    adult: sources.adult,
+    userAgent: USER_AGENT,
+  },
 );
 
 /** The app's one player, for every screen. */

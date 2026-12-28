@@ -13,9 +13,9 @@ named for them) until a setting can show them. Connect checks the login with the
 anything is saved; a refused or unreachable provider says why and saves nothing. An address typed without
 `http://` or `https://` is tried over https first, and plain http is offered only when https
 itself failed. Each source shows whether its channels are loading, failed (with Try again) or
-listed, and Remove erases its login after a confirmation. At launch every saved source signs in
-again from its protected login, checking it with the provider before listing its channels, as Try
-again does; one whose login can't be read stays listed and asks for it again through Add provider.
+listed, and Remove erases its login after a confirmation. At launch every saved source shows the
+channels it listed last and signs in again from its protected login, checking it with the provider
+before listing its channels anew, as Try again does; one whose login can't be read stays listed and asks for it again through Add provider.
 
 ## Its own install
 
@@ -169,11 +169,40 @@ the android-emulator skill's cleanup procedure.
   source's id, kind and host, and nothing of its login. Each source's `channels` is `ready`
   with `rows`, `loading` with optional `channels`, or `failed` with `error` and optional
   `channels`. The optional `channels` retains the last successful list during reloads and
-  repeated retries, while the loading status or failure remains visible. It lives only in memory
-  for that login: an accepted replacement login or an erased login drops it, including when the
+  repeated retries, while the loading status or failure remains visible. Screens show it as they
+  show a `ready` list (`shownRows`), and a channel it lacks counts as loading or failed, never as
+  missing. An accepted replacement login or an erased login drops it, including when the
   registry refuses removal; a refused credential erase keeps the login and its list. Late answers
   from replaced, removed or superseded reads cannot restore a list.
   Settings opens Licences on the current destination's stack through its `licences` route.
+- **Saved channels.** `src/connect/saved-channels.ts` keeps each source's last channels and
+  categories in the app's cache folder, `channels/`. A launch shows them while the provider is
+  asked, with its failure when it doesn't answer, and gives the guide its channels from them when it
+  opens. An answer that would be saved the same changes nothing and writes nothing; another takes
+  the rows' place, and is saved after the guide's channels are worked out, a hundred channels per
+  slice of an idle task. The file holds each channel's id, name, number, category and guide ids and
+  what `src/guide/part.ts` worked out of them, so a launch doesn't again: its title, quality,
+  region, language, topics and whether it is for adults. Those stay out of what shows, as do
+  channels in a category this build counts as one for adults. A channel an Xtream provider marked
+  for adults since then shows, and plays, until its list is in; a playlist's is looked up in the
+  playlist when tapped, up to its entry as after a failed address, and refused there.
+  Each list is named by the mark of the login it was listed with (Credentials, below), so none of an
+  earlier login can show under a later one, also when the app is killed as it is replaced or the
+  file can't be deleted. Logos, stream addresses and headers are never in it, and a list whose text
+  may hold any part of the login isn't saved: a username, a password, a value in a playlist link's
+  query other than a few known settings', or a part of its path that isn't one of the few public
+  words in `src/connect/login-in-text.ts`. It finds them in capitals, percent-encoded and, from six
+  bytes on, in Base64, but not in hex, as HTML entities, in full-width letters, backwards or split
+  over several texts. In doubt a list isn't saved: an account whose username is a common
+  word such as `News`, or part of one as `mark` is of `Denmark`, has none, nor does a playlist at
+  `/categories/news.m3u` with a channel of that name.
+  Every save writes a new file and deletes the others once it is whole. Android may empty the cache
+  folder, and a file that is missing, damaged or of another version means a launch without saved
+  channels. A file, a folder or a login's mark that can't be read now deletes and replaces nothing.
+  The log (`ReactNativeJS`) says when a list couldn't be read, saved or deleted.
+  The player asks `sources` for a channel's address in one place, `src/player/listed.ts`, which
+  refuses one its provider's last list has for adults, however it was chosen: tapped, tried again,
+  on Home or recorded. Play on TV asks it too.
 - **Credentials.** `modules/credentials` seals each source's authority with an AES-GCM key the
   Android Keystore holds, one file per source id under `noBackupFilesDir/credentials`. Native
   code reads it without JS through `app.mrstreamer.credentials.Credentials.read(context, id)`,
@@ -183,6 +212,10 @@ the android-emulator skill's cleanup procedure.
   { "kind": "xtream", "server": "http://tv.example:8080", "username": "…", "password": "…" }
   { "kind": "m3u", "link": "https://lists.example/tv.m3u?token=…" }
   ```
+
+  `Credentials.write` answers the login's mark, which `mark` reads again: the random bytes its
+  sealing began with, another set each time a login is saved, the same one again included. They
+  say nothing of the login or the key, so names outside this folder may carry them.
 
   The app never logs either. The player is the first native worker that holds a source: it stops
   playing a source the moment the source leaves the saved list. A Remove that should wait until

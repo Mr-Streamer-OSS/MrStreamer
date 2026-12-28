@@ -81,7 +81,8 @@ vi.mock("expo", () => ({
     if (name === "Credentials") {
       return {
         read: async (id: string) => sealed.entries.get(id) ?? null,
-        write: async (id: string, secret: string) => void sealed.entries.set(id, secret),
+        mark: async () => "mark",
+        write: async (id: string, secret: string) => (sealed.entries.set(id, secret), "mark"),
         remove: async (id: string) => void sealed.entries.delete(id),
         retain: async (ids: readonly string[]) => {
           sealed.retainCalls.push([...ids]);

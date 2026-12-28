@@ -18,6 +18,7 @@ import { listedFirst } from "../src/player/listed.ts";
 import type { MediaPreferences } from "../src/player/preferences.ts";
 import { sourceStreams } from "../src/player/resolve.ts";
 import { fixture } from "./library-fixture.ts";
+import { nothingSaved } from "./nothing-saved.ts";
 
 // A playlist's channel plays at the address its loaded list has (src/player/listed.ts), and is
 // resolved when that fails (src/player/player.ts): the saved sources, the resolver and the player
@@ -149,12 +150,14 @@ async function phone() {
 
   const credentials: Credentials = {
     read: async (id) => sealed.get(id) ?? null,
-    write: async (id, authority) => void sealed.set(id, authority),
+    mark: async () => "mark",
+    write: async (id, authority) => (sealed.set(id, authority), "mark"),
     remove: async (id) => void sealed.delete(id),
     retain: async () => {},
   };
 
   const sources = sourcesOwner({
+    saved: nothingSaved,
     credentials,
     readJson: () => ({ kind: "missing" }),
     writeJson: (_, value) => void files.push(JSON.stringify(value)),
@@ -323,7 +326,13 @@ async function playing(withList = true) {
 
   const { credentials, resolve, sources } = app;
 
-  const platform = { credentials, playlist: sources.playlist, userAgent: "test" };
+  const platform = {
+    credentials,
+    playlist: sources.playlist,
+    adult: sources.adult,
+    userAgent: "test",
+  };
+
   const streams = withList ? listedFirst(resolve, platform) : { resolve };
 
   const player = playerOwner(
