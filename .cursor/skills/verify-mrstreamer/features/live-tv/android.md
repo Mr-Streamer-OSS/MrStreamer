@@ -33,3 +33,25 @@ channels don't say how many days, so until the provider's list is in, or when it
 details look the archive up themselves, with **Couldn't check playback** and **Try again** when that
 fails or finds no single channel of that id. `apps/android/test/play-entry-archive.test.ts` covers
 this for a subscription and a playlist through the real sources, and counts the requests.
+
+## While something plays
+
+The native player tells its position every second. Only the seek bar on Watch shows it, so nothing
+else renders for it: not Watch, the mini player, a saved copy's screen or Home, whose Stage may be
+previewing. The Stage's programme bar moves by a clock of its own, every 30 seconds.
+`usePlayback` (`apps/android/src/player/playback.ts`) gives a screen what plays without that
+position, and Watch's 10 s jumps read the position at the press.
+`apps/android/test/playback-tick.test.ts` counts renders over a minute of playing on the real player
+model, and covers dragging the seek bar and what still shows at once. On the emulator, play a movie,
+let the controls hide and wait past a minute, then tap and press **Forward 10 seconds**: it goes on
+from the time the seek bar shows.
+
+## Find countries or categories
+
+**Find countries or categories**, in Live's shortcuts, opens with its field focused and lists every
+country, then every category, by name, mounting only the rows near the screen. A country goes back
+to Live showing it; a category opens its channels, and Back returns to the same text and results.
+The first tap opens a result while the keyboard is up. Providers still loading or failed are named
+under the results, also when there are none, and "No country or category is called …" shows only
+for typed text. `apps/android/test/live-find.test.ts` covers this with a stand-in list that draws
+its first rows only; scrolling and the keyboard need the emulator.

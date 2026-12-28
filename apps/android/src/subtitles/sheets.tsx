@@ -13,7 +13,7 @@ import { SheetRow, TextButton } from "../live/chrome.tsx";
 import { useStore } from "../platform/store.ts";
 import { t as playerT } from "../player/copy.ts";
 import { PlayerDialog } from "../player/dialog.tsx";
-import type { Playing } from "../player/player.ts";
+import type { Playback } from "../player/player.ts";
 import { useKeyboardFocus } from "../ui/focus.ts";
 import type { IconName } from "../ui/icon-button.tsx";
 import { colors } from "../ui/theme.ts";
@@ -111,7 +111,7 @@ export function SubtitleSheetContent({
   onClose,
 }: {
   open: SubtitleSheet;
-  now: Playing;
+  now: Playback;
   model: SubtitleModel;
   onOpen: (sheet: SubtitleSheet) => void;
   onClose: () => void;
@@ -141,7 +141,7 @@ function Online({
   model,
   onClose,
 }: {
-  now: Playing;
+  now: Playback;
   model: SubtitleModel;
   onClose: () => void;
 }) {

@@ -111,7 +111,11 @@ export function useOnNow(rows: readonly ChannelRow[]) {
     .join("\n");
 
   const wanted = useMemo(() => rows.slice(0, 20), [names]);
-  const [read, setRead] = useState<Awaited<ReturnType<typeof guide.listings>>>(new Map());
+
+  const [read, setRead] = useState<{
+    readonly revision: number;
+    readonly listings: Awaited<ReturnType<typeof guide.listings>>;
+  }>({ revision, listings: new Map() });
 
   useEffect(() => {
     if (!awake) return;
@@ -122,7 +126,21 @@ export function useOnNow(rows: readonly ChannelRow[]) {
         { signal: controller.signal },
       )
       .then((found) => {
-        if (!controller.signal.aborted && guide.awake.get()) setRead(found);
+        if (controller.signal.aborted || !guide.awake.get()) return;
+
+        // A channel whose read failed is left out, and keeps what it showed until the guide changes.
+        setRead((before) => {
+          const listings = new Map(found);
+
+          if (before.revision === revision)
+            for (const { key } of wanted) {
+              const kept = before.listings.get(key);
+
+              if (kept && !listings.has(key)) listings.set(key, kept);
+            }
+
+          return { revision, listings };
+        });
       })
       .catch(() => undefined);
 
@@ -130,7 +148,7 @@ export function useOnNow(rows: readonly ChannelRow[]) {
   }, [wanted, revision, awake]);
 
   return wanted.map((row) => {
-    const programme = read.get(row.key)?.now;
+    const programme = read.listings.get(row.key)?.now;
 
     return { row, programme: programme && programme.stop > Date.now() ? programme : null };
   });

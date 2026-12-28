@@ -21,7 +21,7 @@ import { Empty, heldBack, ListsSheet } from "../live/ui.tsx";
 import { layoutFor } from "../navigation/destinations.ts";
 import { Screen } from "../navigation/screen.tsx";
 import * as storage from "../platform/storage.ts";
-import { useStore } from "../platform/store.ts";
+import { useSelected, useStore } from "../platform/store.ts";
 import { player } from "../player/instance.ts";
 import { intentKey, watchHref, type PlayIntent } from "../player/intent.ts";
 import { PlayerSurface } from "../player/surface.ts";
@@ -51,13 +51,17 @@ import {
 
 type Home = ReturnType<typeof useHome>;
 
+/** How much of `programme` has passed at `now`, from 0 to 1 while it airs. */
+const passed = (programme: Programme, now: number) =>
+  (now - programme.start) / Math.max(1, programme.stop - programme.start);
+
 /** "13:30 Coastal Weekly" and how far it is, or Live's "No programme information". */
-function onAir(programme: Programme | null, now = Date.now()) {
+function onAir(programme: Programme | null) {
   if (!programme) return { text: live("No programme information"), done: null };
 
   return {
     text: `${formatDate(programme.start, "time")} ${programme.title}`,
-    done: (now - programme.start) / Math.max(1, programme.stop - programme.start),
+    done: passed(programme, Date.now()),
   };
 }
 
@@ -212,9 +216,8 @@ function Stage({
   const focused = useIsFocused();
   const stage = home.stage;
   const key = stage ? intentKey(stage.intent) : null;
-  const playback = useStore(player.state);
+  const idle = useSelected(player.state, (now) => now.kind === "idle");
   const previewState = useStore(player.previewState);
-  const idle = playback.kind === "idle";
   const handle = useRef<ReturnType<typeof player.preview>>(null);
   const [retry, setRetry] = useState(0);
   const [previewFailed, setPreviewFailed] = useState(false);
@@ -378,17 +381,29 @@ function Stage({
             .join(" · ")}
         </Text>
       </View>
-      {previewing && air?.done != null ? (
-        <View style={{ marginTop: 8, height: 2, backgroundColor: colors.raised }}>
-          <View
-            style={{
-              width: `${Math.round(Math.min(1, Math.max(0, air.done)) * 100)}%`,
-              height: 2,
-              backgroundColor: colors.text,
-            }}
-          />
-        </View>
-      ) : null}
+      {previewing && programme ? <StageBar programme={programme} /> : null}
+    </View>
+  );
+}
+
+/** How far the Stage's programme is, by a clock of its own: nothing else on the Stage moves. */
+function StageBar({ programme }: { programme: Programme }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <View style={{ marginTop: 8, height: 2, backgroundColor: colors.raised }}>
+      <View
+        style={{
+          width: `${Math.round(Math.min(1, Math.max(0, passed(programme, now))) * 100)}%`,
+          height: 2,
+          backgroundColor: colors.text,
+        }}
+      />
     </View>
   );
 }
@@ -415,7 +430,8 @@ export function HomeScreen() {
   const state = useStore(viewing.state);
   const accounts = useStore(sources.state);
   const saved = useStore(lists.state);
-  const onNow = useOnNow(home.onNow);
+  // Each section reads its own channels, so On now and the Stage never wait for Favourites.
+  const onNow = useOnNow(home.onNow.slice(0, wide ? 5 : 3));
   const stageAir = useOnNow(home.stage ? [home.stage.row] : []);
   const favourites = useOnNow(home.favourites);
   const [held, setHeld] = useState<Continuing | null>(null);
@@ -489,11 +505,9 @@ export function HomeScreen() {
       {channelsWaiting && !home.onNow.length ? (
         <StillChannels />
       ) : (
-        onNow
-          .slice(0, wide ? 5 : 3)
-          .map(({ row, programme }) => (
-            <OnNowRow key={row.key} row={row} programme={programme} onHold={hold} />
-          ))
+        onNow.map(({ row, programme }) => (
+          <OnNowRow key={row.key} row={row} programme={programme} onHold={hold} />
+        ))
       )}
     </View>
   );

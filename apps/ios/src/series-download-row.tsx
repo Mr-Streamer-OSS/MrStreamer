@@ -3,7 +3,7 @@ import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import type { Scope } from "@mrstreamer/mobile/series-download";
 import { useEffect, useRef, useState } from "react";
 import { ActionSheetIOS, Alert, Pressable, StyleSheet, Text, View } from "react-native";
-import { useDownloads } from "./downloads.ts";
+import { useDownloadsSelect } from "./downloads.ts";
 import { appError, describeError } from "./errors.ts";
 import { openOnTabs, useTabs, type TabsAt } from "./header.tsx";
 import { inLanguage, t } from "./i18n/downloads.ts";
@@ -87,6 +87,10 @@ function message(plan: Plan): string {
     .join(" ");
 }
 
+type Counts = ReturnType<typeof countDownload>;
+
+const sameCounts = (a: Counts, b: Counts) => a.total === b.total && a.held === b.held;
+
 const openDownloads = (tabs: TabsAt | null) => tabs && openOnTabs(tabs, "downloads");
 
 /**
@@ -111,8 +115,10 @@ export function SeriesDownloadRow({
   action: string;
   stands: () => { stands(): boolean };
 }) {
-  // Counted again as downloads change; the details around it draw it again in a new language.
-  useDownloads();
+  // A season row counts its own; the series row every episode of the version. Counted again as
+  // downloads change, drawn again only with another count; the details around it draw it again in
+  // a new language.
+  const counts = useDownloadsSelect(() => countDownload(details, version, scope), sameCounts);
   const run = useSeriesRun();
   const tabs = useTabs();
   // As they are when a sheet or an alert answers.
@@ -145,8 +151,6 @@ export function SeriesDownloadRow({
       { text: t("OK"), style: "cancel" as const },
     ]);
   }, [mine, started]);
-  // A season row counts its own; the series row every episode of the version.
-  const counts = countDownload(details, version, scope);
 
   /** Starts `plan` as just confirmed, saying why when it can't. */
   function begin(plan: Plan, replace: boolean, name: string, asked: { stands(): boolean }) {
