@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { downloadState, type TransferPort } from "../src/downloads/state.ts";
+import { downloadState, type DownloadRow, type TransferPort } from "../src/downloads/state.ts";
 
 /** A native port whose restore and snapshot both answer with `read`. */
 function port(read: () => Promise<string>): TransferPort {
@@ -191,4 +191,126 @@ it("is behind a change of native's until a read that began after it succeeds", a
   expect(model.stale()).toBe(true);
   await refresh((answer) => answer.resolve(saved));
   expect(model.stale()).toBe(false);
+});
+
+/** An episode with every field a row can have. */
+const full = {
+  id: "a",
+  key: "a",
+  sourceId: "source",
+  title: "Title",
+  sourceLabel: "Source",
+  kind: "episode",
+  mediaId: "one",
+  container: "mkv",
+  state: "queued",
+  bytes: 0,
+  total: 100,
+  reason: "",
+  year: 2026,
+  duration: 2700,
+  season: 1,
+  episode: 1,
+  episodeName: "Crossing",
+  seriesKey: "series",
+  seriesId: "7",
+  order: ["one", "two"],
+  blocked: false,
+  poster: "https://pictures.invalid/a.jpg",
+  artwork: "file:a.jpg",
+} satisfies Required<DownloadRow>;
+
+/** A state that has read `rows`, and reads each list given to `read`. */
+async function reading(rows: DownloadRow[]) {
+  let snapshot = { rows, free: 10 };
+  const model = downloadState(port(async () => JSON.stringify(snapshot)));
+  await model.refresh();
+
+  return {
+    first: model.state.get().rows,
+    async read(next: DownloadRow[], free = 10) {
+      snapshot = { rows: next, free };
+      await model.refresh();
+      expect(model.state.get()).toMatchObject(snapshot);
+
+      return model.state.get().rows;
+    },
+  };
+}
+
+const [a, b, c] = ["a", "b", "c"].map((id) => ({ ...full, id })) as [
+  DownloadRow,
+  DownloadRow,
+  DownloadRow,
+];
+
+it("keeps each row that reads the same as the object it was, in a list that is new once any changed", async () => {
+  const { first, read } = await reading([a, b, c]);
+  const moved = await read([a, { ...b, bytes: 40 }, c]);
+  expect(moved).not.toBe(first);
+  expect(moved[0]).toBe(first[0]);
+  expect(moved[1]).not.toBe(first[1]);
+  expect(moved[2]).toBe(first[2]);
+});
+
+it("keeps the list itself while only the free space changes", async () => {
+  const { first, read } = await reading([a, b, c]);
+  expect(await read([a, b, c], 5)).toBe(first);
+});
+
+it("lists rows anew when one comes, goes or moves, each still the object it was", async () => {
+  const { first, read } = await reading([a, b]);
+  const swapped = await read([b, a]);
+  expect(swapped).not.toBe(first);
+  expect(swapped[0]).toBe(first[1]);
+  expect(swapped[1]).toBe(first[0]);
+  const added = await read([b, a, c]);
+  expect(added.slice(0, 2)).toEqual(swapped);
+  expect(added[0]).toBe(swapped[0]);
+  const removed = await read([b, a]);
+  expect(removed).toHaveLength(2);
+  expect(removed[1]).toBe(first[0]);
+});
+
+/** Another value for every field but the id, which makes it another row. */
+const changed = {
+  key: "b",
+  sourceId: "other",
+  title: "Other title",
+  sourceLabel: "Other source",
+  kind: "movie",
+  mediaId: "two",
+  container: "mp4",
+  state: "paused",
+  bytes: 1,
+  total: 101,
+  reason: "changed",
+  year: 2025,
+  duration: null,
+  season: 2,
+  episode: 2,
+  episodeName: "Return",
+  seriesKey: "other",
+  seriesId: "8",
+  order: ["one", "three"],
+  blocked: true,
+  poster: "https://pictures.invalid/b.jpg",
+  artwork: "file:b.jpg",
+} satisfies Omit<Required<DownloadRow>, "id">;
+
+it.each(Object.entries(changed))("shows a row whose %s alone changed", async (field, value) => {
+  const next = { ...full, [field]: value };
+  const { read } = await reading([full, b]);
+  expect((await read([next, b]))[0]).toEqual(next);
+});
+
+it("shows a picture and a series order that come and go", async () => {
+  const { artwork, order, ...bare } = full;
+  const { read } = await reading([bare]);
+  expect(await read([{ ...bare, artwork }])).toEqual([{ ...bare, artwork }]);
+  expect(await read([{ ...bare, order }])).toEqual([{ ...bare, order }]);
+  expect(await read([{ ...bare, order: [...order, "three"] }])).toEqual([
+    { ...bare, order: [...order, "three"] },
+  ]);
+  expect(await read([bare])).toEqual([bare]);
 });
