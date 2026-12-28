@@ -609,7 +609,7 @@ export function GuidePage({ active }: { active: boolean }) {
         return;
 
       if (/^[0-9]$/.test(event.key)) {
-        numberEntry.type(event.key);
+        numberEntry.type(event.key, event.repeat);
         event.preventDefault();
 
         return;
