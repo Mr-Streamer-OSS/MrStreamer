@@ -69,7 +69,7 @@ import {
   type DownloadBulkResult,
 } from "@mrstreamer/contracts/downloads";
 import { AppFailure, type AppError } from "@mrstreamer/contracts/errors";
-import type { EpisodeDetails, RawTitleRef, TitleRef } from "@mrstreamer/contracts/ondemand";
+import type { EpisodeDetails, TitleRef } from "@mrstreamer/contracts/ondemand";
 import { Failed, failedWith } from "@mrstreamer/core/failure";
 import { seriesEpisodeSeasons } from "@mrstreamer/core/ondemand/details";
 import * as Context from "effect/Context";
@@ -1670,7 +1670,7 @@ function make(deps: DownloadsDeps) {
           if (known) return yield* answer(known);
           // Asked first: a title its provider doesn't list now isn't queued.
           const file = yield* onDemand.file(title);
-          const kept = yield* aboutOf(raw, subscriptionId);
+          const kept = yield* aboutOf(title, file);
           const owners = yield* accounts;
           const busy = yield* coordination.busy;
           const probedFolder = selectedFolder;
@@ -1975,12 +1975,13 @@ function make(deps: DownloadsDeps) {
     /**
      * What a download keeps of its title's details, and where its pictures are online, from the
      * details the viewer just opened: a movie's, or an episode's with its series', and what that
-     * series lists, so its copies are placed and go on offline. Nothing more is asked for that.
+     * series lists, so its copies are placed and go on offline. An episode's are those its `file`
+     * was found in; a movie's file is found without them, so they are read here.
      */
-    function aboutOf(title: RawTitleRef, subscriptionId: string) {
+    function aboutOf(title: TitleRef, file: TitleFile) {
       return Effect.gen(function* () {
-        if (title.kind === "movie") {
-          const details = yield* onDemand.details("movie", { subscriptionId, id: title.id });
+        if (!file.series) {
+          const details = yield* onDemand.details("movie", title);
 
           return {
             about: {
@@ -1997,11 +1998,12 @@ function make(deps: DownloadsDeps) {
           };
         }
 
-        const series = yield* onDemand.details("series", { subscriptionId, id: title.seriesId });
+        const season = yield* file.series.season.pipe(
+          Effect.orElseSucceed((): readonly EpisodeDetails[] => []),
+        );
 
-        const season = yield* onDemand
-          .season({ subscriptionId, id: title.seriesId }, title.season)
-          .pipe(Effect.orElseSucceed((): readonly EpisodeDetails[] => []));
+        // After the season, which can take a while: TMDB may have told of the series meanwhile.
+        const series = yield* file.series.details;
 
         const episode =
           season.find((each) => each.id === title.id) ??

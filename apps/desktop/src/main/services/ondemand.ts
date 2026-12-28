@@ -199,6 +199,16 @@ export interface TitleFile {
     readonly poster: string | null;
     readonly wide: string | null;
   }>;
+  /**
+   * An episode's series, of what finding its file read, so queuing it needn't read that again;
+   * a movie has none. Nothing is worked out or asked of TMDB until one of these runs.
+   */
+  readonly series?: {
+    /** The series' details, with what TMDB has said of it by the time this runs. */
+    readonly details: Effect.Effect<TitleDetails>;
+    /** The episode's season with TMDB's details, asked for as `season` does. */
+    readonly season: Effect.Effect<readonly EpisodeDetails[], Failed>;
+  };
 }
 
 export class OnDemand extends Context.Service<
@@ -1385,10 +1395,11 @@ function make(deps: OnDemandDeps) {
 
         if (metadata.flightKey && asking.has(metadata.flightKey)) late.add(metadata.flightKey);
 
-        const about = metadata.key
-          ? validAbout(metadata.key, yield* Clock.currentTimeMillis)
-          : metadata.value;
+        const aboutNow = Effect.map(Clock.currentTimeMillis, (now) =>
+          metadata.key ? validAbout(metadata.key, now) : metadata.value,
+        );
 
+        const about = yield* aboutNow;
         const { raw } = downloaded;
 
         const version = {
@@ -1400,6 +1411,13 @@ function make(deps: OnDemandDeps) {
               ?.tags ?? title.tags,
         };
 
+        const showing = (about: TitleAbout | null) =>
+          kind === "movie"
+            ? movieDetails(version, raw, about)
+            : seriesDetails(version, raw, about, viewer);
+
+        const shown = showing(about);
+
         return {
           raw,
           source,
@@ -1410,14 +1428,11 @@ function make(deps: OnDemandDeps) {
             if (metadata.flight)
               yield* joinFlight(metadata.flight, source, Effect.succeed(undefined));
 
-            return metadata.key
-              ? validAbout(metadata.key, yield* Clock.currentTimeMillis)
-              : metadata.value;
+            return yield* aboutNow;
           }),
-          shown:
-            kind === "movie"
-              ? movieDetails(version, raw, about)
-              : seriesDetails(version, raw, about, viewer),
+          shown,
+          /** `shown` with what TMDB has said by the time this runs. */
+          latest: Effect.map(aboutNow, (now) => (now === about ? shown : showing(now))),
         };
       });
 
@@ -2280,6 +2295,7 @@ function make(deps: OnDemandDeps) {
                 wide: listed ? (listed.stillUrl ?? (asking ? null : shown.backdropUrl)) : null,
               })),
             ),
+            series: { details: series.latest, season: episodesIn(series, title.season) },
           };
         }),
 
