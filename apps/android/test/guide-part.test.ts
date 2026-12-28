@@ -236,6 +236,8 @@ async function coldStart(logins = [account()]) {
   for (const login of logins)
     expect(await before.sources.connect(login)).toMatchObject({ kind: "connected" });
   await shown(before);
+  // That app ended before this one starts: what it works out of its lists is over, not mixed in.
+  await Promise.all(listed(before).map((source) => before.sources.part(source.channels)));
   asked = [];
 
   return launch();

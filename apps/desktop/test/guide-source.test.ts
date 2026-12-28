@@ -53,6 +53,7 @@ import {
   testSecrets,
   userAgent,
 } from "./support.ts";
+import "./quick-wait.ts";
 
 // Each guide download is indexed in a worker thread started from source, which strips the types
 // of what it imports anew: a few hundred milliseconds each on a busy machine.
@@ -2003,7 +2004,7 @@ describe("a source taking a channel over with time alone", () => {
     const services = await connected();
     const { run, guide, provider, host, id, first, advance } = services;
     provider.serveGuide(
-      tv(named("aac.test", "AAC"), programme("aac.test", "2000", "2030", "Ending")),
+      tv(named("aac.test", "AAC"), programme("aac.test", "2000", "2015", "Ending")),
     );
     await run(guide.refresh(id));
     host.serve(
@@ -2023,7 +2024,7 @@ describe("a source taking a channel over with time alone", () => {
       title: "Ending",
     });
 
-    // At 20:30 the own guide has nothing left on it: the window is told, with nothing else new.
+    // At 20:15 the own guide has nothing left on it: the window is told, with nothing else new.
     let told = 0;
 
     const counting = Effect.runFork(
@@ -2034,7 +2035,7 @@ describe("a source taking a channel over with time alone", () => {
     await settle();
 
     // A minute at a time, as the service checks the time each minute.
-    for (let minute = 0; minute < 19; minute++) {
+    for (let minute = 0; minute < 4; minute++) {
       await advance(MINUTE);
       await settle();
     }

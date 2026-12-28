@@ -1,5 +1,5 @@
 import { nativePlayer } from "./native-player.ts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defined } from "@mrstreamer/core/defined";
 import type { Payload, TvStatus } from "../src/cast.ts";
 
@@ -306,6 +306,19 @@ const relayCloses = async () => {
   for (const each of served) each.revoked?.resolve();
   await settle();
 };
+
+/** Has the phone's polls of the TV, each second, on a clock `tvIsAsked` moves, until the test ends. */
+const holdPolls = () => vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+
+/** Goes on a second, to where the phone asks the TV how it is. */
+const tvIsAsked = async () => {
+  const asked = () => sent.filter((each) => each.payload["type"] === "GET_STATUS").length;
+  const before = asked();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(asked()).toBeGreaterThan(before);
+};
+
+afterEach(() => void vi.useRealTimers());
 
 const loads = () => sent.filter((each) => each.payload["type"] === "LOAD");
 
@@ -631,19 +644,21 @@ describe("Play on TV", () => {
   });
 
   it("ends the route when the TV, asked, no longer names this load's media", async () => {
+    holdPolls();
     void play(title("m1"), file("mp4"), options);
     await settle();
     await playOnTv(tv);
     await relayCloses();
     // The fake TV answers this load's next poll with no media at all.
     tvState = "GONE";
-    await new Promise((done) => setTimeout(done, 1100));
+    await tvIsAsked();
     await relayCloses();
     expect(playbackState.get().tv).toEqual({ kind: "ended", tv, why: "stopped" });
     expect(events.some((each) => each.startsWith("release"))).toBe(true);
   });
 
   it("takes a TV with nothing to name after a title finished as finished, not stopped", async () => {
+    holdPolls();
     const ended = vi.fn();
     void play(title("m1"), file("mp4"), { ...options, ended });
     await settle();
@@ -654,7 +669,7 @@ describe("Play on TV", () => {
       status: [{ mediaSessionId: 1, playerState: "IDLE", idleReason: "FINISHED" }],
     });
     tvState = "GONE";
-    await new Promise((done) => setTimeout(done, 1100));
+    await tvIsAsked();
     await settle();
     expect(ended).toHaveBeenCalledOnce();
     expect(playbackState.get().tv).toEqual({ kind: "on", tv });
@@ -879,12 +894,13 @@ describe("Play on TV", () => {
   });
 
   it("Disconnect plays the title here again, from where the TV was", async () => {
+    holdPolls();
     void play(title("m1"), file("mp4"), options);
     await settle();
     await playOnTv(tv);
     await relayCloses();
     tvTime = 300;
-    await new Promise((done) => setTimeout(done, 1100));
+    await tvIsAsked();
     await settle();
     given.length = 0;
 

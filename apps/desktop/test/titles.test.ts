@@ -2087,7 +2087,7 @@ describe.skipIf(!hasTools)("movies and episodes", { timeout: 20_000 }, () => {
           async transform(chunk, out) {
             for (let at = 0; at < chunk.length; at += 4096) {
               // Slow the prefix, then let the first picture arrive within its own deadline.
-              if (read < position) await new Promise((resolve) => setTimeout(resolve, 25));
+              if (read < position) await new Promise((resolve) => setTimeout(resolve, 10));
               const part = chunk.subarray(at, at + 4096);
               read += part.length;
               out.enqueue(part);

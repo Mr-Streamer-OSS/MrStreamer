@@ -24,6 +24,7 @@ import {
   testConfig,
   type Promised,
 } from "./support.ts";
+import "./quick-wait.ts";
 
 let tmdb: FakeTmdb | null = null;
 

@@ -4,6 +4,7 @@
 // change again, and a title goes in a collection as the exact source version it was given. Then
 // the same, mounted: the Collections tab's grid and picks, and the menu in a title's details.
 import { ipc, SAVED, SUBSCRIPTION } from "./support.ts";
+import "../quick-wait.ts";
 import { defaultPreferences } from "@mrstreamer/contracts/preferences";
 import { syncViewing, syncOnDemand } from "../../src/renderer/src/lib/queries.ts";
 import { acceptPreferences } from "../../src/renderer/src/lib/preferences.ts";

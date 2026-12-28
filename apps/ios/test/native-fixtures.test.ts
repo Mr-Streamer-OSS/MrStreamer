@@ -356,11 +356,11 @@ describe("the native verification fixture", () => {
     expect(changed.headers["etag"]).not.toBe(etag);
     expect(changed.body.length).toBe(whole.body.length);
 
-    await post("/title-transfers?rate=262144");
+    await post("/title-transfers?rate=524288");
     const at = Date.now();
     const paced = await download(url, { Range: "bytes=0-524287" });
     expect(paced.body.length).toBe(524_288);
-    expect(Date.now() - at).toBeGreaterThanOrEqual(1_500);
+    expect(Date.now() - at).toBeGreaterThanOrEqual(750);
     // A range within one piece arrives at the pace too, rather than at once. Each check gets a
     // connection of its own, so it waits only for its own bytes.
     await post("/title-transfers?rate=65536");

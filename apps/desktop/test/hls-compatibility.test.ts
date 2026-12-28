@@ -7,6 +7,7 @@ import { Subscriptions } from "../src/main/services/subscription.ts";
 import { startFakeHls } from "./fake-hls.ts";
 import { promised, runtimeFor, tempDir, testSecrets, userAgent } from "./support.ts";
 import { crc32, fixture } from "./fake-provider.ts";
+import { quickClock } from "./quick-clock.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 const FFMPEG = process.env["MR_STREAMER_FFMPEG"] ?? "ffmpeg";
@@ -283,7 +284,7 @@ it("reports an initial one-byte HLS media stall as network, not a subset refusal
   const { host, playback, channel } = await app();
   host.stalls.set("/media/epochs-0.ts", 1);
   await expect(
-    playback.open(channel("epochs"), ["h264", "aac"], { repair: true }),
+    quickClock().hurry(() => playback.open(channel("epochs"), ["h264", "aac"], { repair: true })),
   ).rejects.toMatchObject({
     error: { kind: "stream", failure: { kind: "network" } },
   });
@@ -297,12 +298,15 @@ it("fails a post-open 188KB HLS media stall without treating the segment as comp
   host.stalls.set("/media/epochs-0.ts", 188_000);
   const session = await playback.open(channel("epochs"), ["h264", "aac"], { repair: true });
   expect(
-    await fetch(session.url)
-      .then((answer) => answer.arrayBuffer())
-      .then(
-        () => "complete",
-        () => "broken",
-      ),
+    // The provider's fifteen seconds to go on with the segment.
+    await quickClock().hurry(() =>
+      fetch(session.url)
+        .then((answer) => answer.arrayBuffer())
+        .then(
+          () => "complete",
+          () => "broken",
+        ),
+    ),
   ).toBe("broken");
   expect(await playback.failure(session.sessionId)).toMatchObject({ kind: "network" });
   expect(host.requests().filter((path) => /epochs-\d.ts/.test(path))).toEqual([
@@ -310,7 +314,7 @@ it("fails a post-open 188KB HLS media stall without treating the segment as comp
   ]);
   expect(host.stats().peak).toBe(1);
   await playback.close(session.sessionId);
-}, 20_000);
+});
 
 // Read public output PMTs across the entire stream, including descriptor changes after an epoch.
 function programTracks(bytes: Buffer) {
@@ -620,7 +624,7 @@ it.each(["ended", "archive"] as const)(
   "completes short per-segment discontinuities during %s playback",
   async (mode) => {
     const { host, playback, channel } = await app();
-    const count = mode === "archive" ? 40 : 24;
+    const count = mode === "archive" ? 40 : 18;
     host.overrides.set("/media/compatible.m3u8", {
       body: [
         "#EXTM3U",
@@ -641,7 +645,11 @@ it.each(["ended", "archive"] as const)(
       ...defined({ archive: mode === "archive" ? { start, end: start + 50_000 } : undefined }),
     });
 
-    const bytes = Buffer.from(await (await fetch(session.url)).arrayBuffer());
+    // A recording is held back to its playing time once the player has half a minute ahead.
+    const bytes = await quickClock().hurry(async () =>
+      Buffer.from(await (await fetch(session.url)).arrayBuffer()),
+    );
+
     const output = decoded(bytes);
     expect(await playback.failure(session.sessionId)).toBeNull();
     const requested = host.requests().filter((path) => /compatible-\d+.ts/.test(path));
@@ -650,7 +658,7 @@ it.each(["ended", "archive"] as const)(
     if (mode === "ended") {
       expect(requested).toHaveLength(count);
       expect(output.streams.find((stream) => stream.codec_type === "video")?.nb_read_frames).toBe(
-        "1800",
+        String(count * 75),
       );
     } else {
       const pictures = output.packets
@@ -725,12 +733,14 @@ it.each(['#EXT-X-KEY:METHOD=AES-128,URI="key.bin"'])(
     });
     const session = await playback.open(channel("compatible"), ["h264", "aac"], { repair: true });
     expect(
-      await fetch(session.url)
-        .then((answer) => answer.arrayBuffer())
-        .then(
-          () => "complete",
-          () => "broken",
-        ),
+      await quickClock().hurry(() =>
+        fetch(session.url)
+          .then((answer) => answer.arrayBuffer())
+          .then(
+            () => "complete",
+            () => "broken",
+          ),
+      ),
     ).toBe("broken");
     const plan = await playback.diagnostic(session.sessionId);
     expect(plan).toMatchObject({ diagnostic_delivery: "converted" });
@@ -760,7 +770,7 @@ it.each(['#EXT-X-KEY:METHOD=AES-128,URI="key.bin"'])(
       body: () =>
         [
           "#EXTM3U",
-          "#EXT-X-TARGETDURATION:4",
+          "#EXT-X-TARGETDURATION:1",
           ...[0, 1, 2].flatMap((index) => [
             ...(index ? ["#EXT-X-DISCONTINUITY"] : []),
             "#EXTINF:3.02,",
@@ -1042,6 +1052,9 @@ it("uses deterministic at-most-1080p master selection with exact provider header
   host.overrides.set("/media/epochs.m3u8", {
     body: "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100,RESOLUTION=3840x2160\nnever.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080\nnever2.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1920x1080\nepochs-selected.m3u8\n",
   });
+  host.overrides.set("/media/epochs-selected.m3u8", {
+    body: "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nepochs-0.ts\n#EXT-X-ENDLIST\n",
+  });
   const session = await playback.open(channel("epochs"), ["h264", "aac"], { repair: true });
   decoded(Buffer.from(await (await fetch(session.url)).arrayBuffer()));
   expect(host.requests().some((path) => path.includes("never"))).toBe(false);
@@ -1065,7 +1078,13 @@ it("polls one selected live playlist in sequence without a parallel adaptive rea
     },
   });
   const session = await playback.open(channel("epochs"), ["h264", "aac"], { repair: true });
-  decoded(Buffer.from(await (await fetch(session.url)).arrayBuffer()));
+
+  // The playlist is asked for again after half its target duration.
+  const bytes = await quickClock().hurry(async () =>
+    Buffer.from(await (await fetch(session.url)).arrayBuffer()),
+  );
+
+  decoded(bytes);
   expect(polls).toBe(2);
   expect(host.requests().filter((path) => /epochs-\d.ts/.test(path))).toEqual(
     [0, 1, 2, 3].map((index) => `/media/epochs-${index}.ts`),
@@ -1099,12 +1118,14 @@ it.each(["live", "ended", "archive"] as const)(
     });
 
     expect(
-      await fetch(session.url)
-        .then((answer) => answer.arrayBuffer())
-        .then(
-          () => "complete",
-          () => "broken",
-        ),
+      await quickClock().hurry(() =>
+        fetch(session.url)
+          .then((answer) => answer.arrayBuffer())
+          .then(
+            () => "complete",
+            () => "broken",
+          ),
+      ),
     ).toBe("broken");
     expect(await playback.failure(session.sessionId)).toMatchObject(
       mode === "live"
@@ -1156,6 +1177,9 @@ it("keeps picture and sound running when a declared subtitle stream supplies no 
   }
 
   host.overrides.set("/media/epochs-0.ts", { body: Buffer.concat(packets) });
+  host.overrides.set("/media/epochs-selected.m3u8", {
+    body: "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nepochs-0.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:6,\nepochs-1.ts\n#EXT-X-ENDLIST\n",
+  });
   const session = await playback.open(channel("epochs"), ["h264", "aac"], { repair: true });
   const output = decoded(Buffer.from(await (await fetch(session.url)).arrayBuffer()));
   expect(output.streams.some((stream) => stream.codec_type === "video")).toBe(true);
@@ -1165,6 +1189,7 @@ it("keeps picture and sound running when a declared subtitle stream supplies no 
 
 it("releases a stalled HLS inspection at its deadline before admitting the replacement", async () => {
   const { host, playback, channel } = await app();
+  const clock = quickClock();
   host.stalls.set("/media/epochs-0.ts", 1);
 
   const pending = playback.open(channel("epochs"), ["h264", "aac"], { repair: true }).then(
@@ -1177,7 +1202,12 @@ it("releases a stalled HLS inspection at its deadline before admitting the repla
   while (!host.requests().includes("/media/epochs-0.ts") && performance.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 5));
   expect(host.requests()).toContain("/media/epochs-0.ts");
-  const replacement = await playback.open(channel("compatible"), ["h264", "aac"]);
+
+  // It waits for the stalled one, which ends at its deadline.
+  const replacement = await clock.hurry(() =>
+    playback.open(channel("compatible"), ["h264", "aac"]),
+  );
+
   expect(await pending).toHaveProperty("error");
   // The OS delivers the provider's close notification after cancellation settles in main.
   const closed = performance.now() + 500;

@@ -1528,15 +1528,18 @@ async function live(channels: readonly LiveChannel[] = CHANNELS, list?: ChannelL
   return p;
 }
 
-/** Flushes React until `check` passes; the fake clock moves 10 ms between tries. */
-const ready = (check: () => void) =>
-  vi.waitFor(
-    async () => {
-      await act(async () => {});
-      check();
-    },
-    { interval: 10 },
-  );
+/** Moves the fake clock 10 ms and flushes React until `check` passes, for a second at most. */
+const ready = async (check: () => void) => {
+  for (let waited = 10; ; waited += 10) {
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+
+    try {
+      return check();
+    } catch (error) {
+      if (waited >= 1000) throw error;
+    }
+  }
+};
 
 /** Types a search and answers it with the programme matches, keyed by provider channel id. */
 async function searched(

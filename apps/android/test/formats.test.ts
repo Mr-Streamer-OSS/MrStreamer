@@ -1,10 +1,26 @@
-import { afterAll, beforeAll, expect, test } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { startFormats } from "./formats-server.ts";
+
+/** How long a server that isn't told otherwise keeps an idle connection here. Node's own is 6 s. */
+const IDLE_MS = 3000;
+
+vi.mock("node:http", async (original) => {
+  const http = await original<typeof import("node:http")>();
+
+  return {
+    ...http,
+    createServer: (...args: Parameters<typeof http.createServer>) =>
+      Object.assign(http.createServer(...args), {
+        keepAliveTimeout: IDLE_MS,
+        keepAliveTimeoutBuffer: 0,
+      }),
+  };
+});
 
 let fixture: Awaited<ReturnType<typeof startFormats>>;
 let out: string;
@@ -60,7 +76,16 @@ test("named titles use provider redirects and preserve range bytes; a held body 
 });
 
 test("a provider without byte ranges returns the complete title when the player asks for a part", async () => {
-  const whole = await startFormats({ out: resolve(out, "whole"), noRanges: true });
+  // The network title comes from what the first fixture encoded, and the clips go as they are:
+  // finding which need silencing takes longer than all the rest, and their sound isn't the test.
+  const folder = resolve(out, "whole");
+  mkdirSync(folder);
+  symlinkSync(resolve(out, "media"), resolve(folder, "media"), "junction");
+  vi.stubEnv("FIXTURE_SOUND", "1");
+  vi.resetModules();
+  const sounding = await import("./formats-server.ts");
+  vi.unstubAllEnvs();
+  const whole = await sounding.startFormats({ out: folder, noRanges: true });
 
   try {
     const movie = whole.files.find((file) => file.name === "native/h264-aac.mp4")!;
@@ -201,15 +226,16 @@ test("public series episodes and archives serve silent provenance bytes and reta
 }, 30000);
 
 test("a request right after this process stalls past the keep-alive idle window reaches the fixture", async () => {
-  // Reproduce the mechanism consistent with hosted shard 3 (#885): after a response body,
-  // block this thread, fixture included, for 6 s. On Node 24.22.2, fetch then reuses an idle
-  // connection before the fixture's overdue timer closes it, causing read ECONNRESET.
+  // Reproduce the mechanism consistent with hosted shard 3 (#885): after a response body, block
+  // this thread, fixture included, for as long as a server keeps an idle connection. On Node
+  // 24.22.2, fetch then reuses an idle connection before the fixture's overdue timer closes it,
+  // causing read ECONNRESET.
   // The hosted log records both idle closes, but not which connection fetch reused.
   const channels = `${fixture.url}/player_api.php?username=fixture&password=fixture-pass&action=get_live_streams`;
   await (await fetch(channels)).arrayBuffer();
   // Resume from an I/O callback, as after the hosted body, then block as its toEqual did.
   await stat(out);
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, IDLE_MS);
   const response = await fetch(channels);
   expect(response.status).toBe(200);
   await response.arrayBuffer();
@@ -286,7 +312,7 @@ test("advertised movie matrix equals public catalogue and documented named files
 
 test("network source continues beyond old exhaustion, stalls and resumes with correlated redacted events", async () => {
   const abort = new AbortController();
-  await conditions("startupMs=300&kbps=256&stalled=false");
+  await conditions("startupMs=300&kbps=512&stalled=false");
   const started = performance.now();
 
   try {
@@ -305,8 +331,8 @@ test("network source continues beyond old exhaustion, stalls and resumes with co
       received += chunk.value!.length;
     }
 
-    expect(performance.now() - started).toBeGreaterThan(3500);
-    await conditions("startupMs=0&kbps=256&stalled=true");
+    expect(performance.now() - started).toBeGreaterThan(1750);
+    await conditions("startupMs=0&kbps=512&stalled=true");
     await expect.poll(async () => (await state()).held).toBe(1);
     const snapshot = await state();
 
@@ -406,20 +432,20 @@ test("advancing EVENT adds continuous segments without declaring a finite end", 
     text.split("\n").filter((line) => line.startsWith("/advancing/"));
 
   const before = segments(first);
-  let after: string[] = [];
-  await expect
-    .poll(
-      async () => {
-        const response = await fetch(url);
-        const playlist = await response.text();
-        expect(playlist).not.toContain("#EXT-X-ENDLIST");
-        after = segments(playlist);
+  // The fixture adds a segment every two seconds of this clock.
+  const elapsed = performance.now.bind(performance);
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed() + 2000);
+  let playlist: string;
 
-        return after.length;
-      },
-      { timeout: 5000 },
-    )
-    .toBeGreaterThan(before.length);
+  try {
+    playlist = await (await fetch(url)).text();
+  } finally {
+    clock.mockRestore();
+  }
+
+  expect(playlist).not.toContain("#EXT-X-ENDLIST");
+  const after = segments(playlist);
+  expect(after.length).toBeGreaterThan(before.length);
   expect(after.slice(0, before.length)).toEqual(before);
   const oldSegment = await fetch(new URL(before.at(-1)!, fixture.url));
   const newSegment = await fetch(new URL(after.at(-1)!, fixture.url));
@@ -428,7 +454,7 @@ test("advancing EVENT adds continuous segments without declaring a finite end", 
   expect(
     Buffer.from(await newSegment.arrayBuffer()).equals(Buffer.from(await oldSegment.arrayBuffer())),
   ).toBe(false);
-}, 10000);
+});
 
 test("closing a stalled server settles active and held accounting before the retained log", async () => {
   const abort = new AbortController();

@@ -430,6 +430,9 @@ function installSources(catalogue: () => Promise<OnDemandCatalogue>) {
 }
 
 beforeEach(() => {
+  // The pauses between TMDB requests, retries and notices end as soon as nothing else is due.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.setTimerTickMode("nextTimerAsync");
   files.clear();
   opened.length = 0;
   savedVersionsJson.value = null;
@@ -443,6 +446,7 @@ afterEach(() => {
   root = undefined;
   window.document.body.innerHTML = "";
   resetLibraryMetadata();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   setLanguage({ locale: "en-US", formats: "en-US" });
 });
@@ -581,7 +585,12 @@ describe("Android Home TMDB movie recommendations", () => {
     try {
       let now = 1_793_700_100_000;
 
+      const asked = Promise.withResolvers<void>();
+
+      // Held until Home was seen asking.
       const failFetch: typeof fetch = async (input, init) => {
+        await asked.promise;
+
         if (String(input).includes("127.0.0.1")) return fetch(input, init);
         throw new Error("Unexpected host");
       };
@@ -611,6 +620,7 @@ describe("Android Home TMDB movie recommendations", () => {
         expect(port.lookupState?.()).toBe("fetching");
       });
       const before = model.made("movie");
+      asked.resolve();
 
       // Wait for metadataStore's retries to settle into failed state.
       await vi.waitFor(

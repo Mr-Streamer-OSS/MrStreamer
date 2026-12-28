@@ -36,6 +36,13 @@ const require = createRequire(import.meta.url);
 const APP_DIR = resolve(import.meta.dirname, "..");
 const REPO_ROOT = resolve(APP_DIR, "../..");
 
+/** Runs package.ts as its command, a process of its own: a test starts one, whatever else is running. */
+const runCli = (args: readonly string[], env?: NodeJS.ProcessEnv) =>
+  spawnSync(process.execPath, [resolve(APP_DIR, "scripts/release/package.ts"), ...args], {
+    encoding: "utf8",
+    env: env ?? process.env,
+  });
+
 /** Builds a minimal valid ELF64 little-endian binary with one PT_LOAD segment at `pAlign`. */
 function makeElf64(pAlign: number, offset = 0, vaddr = 0): Buffer {
   const headerSize = 64;
@@ -447,16 +454,13 @@ android {
     expect(plugin.applyReleasePackagingGradle(committed)).toBe(committed);
   });
 
-  it("parses CLI flags through the public commands and rejects unknown or empty options", () => {
-    const script = resolve(APP_DIR, "scripts/release/package.ts");
-
-    const runCli = (args: readonly string[]) =>
-      spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
-
+  it("rejects an unknown option of a public command", () => {
     const unknown = runCli(["build", "--mod", "release"]);
     expect(unknown.status).not.toBe(0);
     expect(unknown.stderr).toContain("Unknown option '--mod'");
+  });
 
+  it("rejects an empty option of a public command", () => {
     const emptyValue = runCli([
       "build",
       "--mode",
@@ -469,7 +473,9 @@ android {
 
     expect(emptyValue.status).not.toBe(0);
     expect(emptyValue.stderr).toContain("Missing value for --version-code");
+  });
 
+  it("parses CLI flags through a public command", () => {
     const scratch = mkdtempSync(join(tmpdir(), "mrstreamer-android-cli-test-"));
 
     try {
@@ -858,7 +864,20 @@ describe("manifest, signature and shipped-bytes audits", () => {
     }
   });
 
-  it("fails package.ts verify on an unsigned candidate when apksigner cannot run java, and passes on a genuine unsigned verdict", () => {
+  it.each([
+    {
+      // Tool failure (missing java on PATH): verify must fail instead of recording unsigned.
+      name: "fails package.ts verify on an unsigned candidate when apksigner cannot run java",
+      apksigner: "echo 'apksigner: line 84: exec: java: not found' >&2\nexit 127",
+      verified: false,
+    },
+    {
+      name: "passes package.ts verify on an unsigned candidate with a genuine unsigned verdict",
+      apksigner:
+        "echo 'DOES NOT VERIFY' >&2\necho 'ERROR: Missing META-INF/MANIFEST.MF' >&2\nexit 1",
+      verified: true,
+    },
+  ])("$name", ({ apksigner, verified }) => {
     const scratch = mkdtempSync(join(tmpdir(), "mrstreamer-verify-apksigner-"));
 
     try {
@@ -986,40 +1005,24 @@ esac
 
       writeFileSync(join(btDir, "zipalign"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
 
-      const apksignerPath = join(btDir, "apksigner");
-      const script = resolve(APP_DIR, "scripts/release/package.ts");
-      const env = { ...process.env, ANDROID_HOME: sdkDir, ANDROID_SDK_ROOT: sdkDir };
-
-      // Tool failure (missing java on PATH): verify must fail instead of recording unsigned.
-      writeFileSync(
-        apksignerPath,
-        "#!/usr/bin/env bash\necho 'apksigner: line 84: exec: java: not found' >&2\nexit 127\n",
-        { mode: 0o755 },
-      );
-
-      const brokenRun = spawnSync(process.execPath, [script, "verify", "--dir", candidateDir], {
-        encoding: "utf8",
-        env,
+      writeFileSync(join(btDir, "apksigner"), `#!/usr/bin/env bash\n${apksigner}\n`, {
+        mode: 0o755,
       });
 
-      expect(brokenRun.status).not.toBe(0);
-      expect(brokenRun.stdout).not.toContain('"status": "verified"');
-      expect(brokenRun.stderr).toMatch(/apksigner|java: not found/i);
-
-      // Genuine apksigner unsigned verdict: verify succeeds.
-      writeFileSync(
-        apksignerPath,
-        "#!/usr/bin/env bash\necho 'DOES NOT VERIFY' >&2\necho 'ERROR: Missing META-INF/MANIFEST.MF' >&2\nexit 1\n",
-        { mode: 0o755 },
-      );
-
-      const unsignedRun = spawnSync(process.execPath, [script, "verify", "--dir", candidateDir], {
-        encoding: "utf8",
-        env,
+      const run = runCli(["verify", "--dir", candidateDir], {
+        ...process.env,
+        ANDROID_HOME: sdkDir,
+        ANDROID_SDK_ROOT: sdkDir,
       });
 
-      expect(unsignedRun.status).toBe(0);
-      expect(unsignedRun.stdout).toContain('"status": "verified"');
+      if (verified) {
+        expect(run.status).toBe(0);
+        expect(run.stdout).toContain('"status": "verified"');
+      } else {
+        expect(run.status).not.toBe(0);
+        expect(run.stdout).not.toContain('"status": "verified"');
+        expect(run.stderr).toMatch(/apksigner|java: not found/i);
+      }
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

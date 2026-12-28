@@ -31,6 +31,9 @@ vi.mock("expo", () => ({
   },
 }));
 
+/** Waits for what `check` looks at, looking again at the end of each turn rather than every 50 ms. */
+const waitFor = <T>(check: () => T) => vi.waitFor(check, { interval: 0 });
+
 const NOW = Date.UTC(2026, 10, 3, 12);
 const HOUR = 60 * 60 * 1000;
 const LINK = "https://lists.example/tv.m3u?token=list-token-1";
@@ -184,7 +187,7 @@ async function phone() {
     return state.kind === "ready" ? state.sources[0]?.channels : undefined;
   };
 
-  const listed = () => vi.waitFor(() => expect(channels()?.kind).toBe("ready"));
+  const listed = () => waitFor(() => expect(channels()?.kind).toBe("ready"));
 
   await sources.restore();
   const connected = await sources.connect({ server: LINK, username: "", password: "" });
@@ -361,10 +364,9 @@ async function playing(withList = true) {
 
   player.onSettled((each) => settled.push(each));
   const urls = () => admitted.map((each) => each.url);
-  const given = (count: number) => vi.waitFor(() => expect(admitted.length).toBe(count));
+  const given = (count: number) => waitFor(() => expect(admitted.length).toBe(count));
 
-  const failed = () =>
-    vi.waitFor(() => expect(player.state.get()).toMatchObject({ phase: "failed" }));
+  const failed = () => waitFor(() => expect(player.state.get()).toMatchObject({ phase: "failed" }));
 
   return {
     ...app,
@@ -465,7 +467,7 @@ describe("a channel of a loaded playlist", () => {
     host.body = playlist("key-1", [WORLD, SPORTS]);
     host.rest = (read) => (read === 1 ? late.promise : undefined);
     sources.retry(id);
-    await vi.waitFor(() => expect(reads.length).toBe(1));
+    await waitFor(() => expect(reads.length).toBe(1));
     expect(await tap("Sports")).toBe("http://cdn.example/sports.ts");
     expect(channels()?.kind).toBe("loading");
     late.resolve();
@@ -480,13 +482,13 @@ describe("a channel of a loaded playlist", () => {
     host.hold = (read) => (read === 1 ? late.promise : undefined);
     host.body = playlist("key-late");
     sources.retry(id);
-    await vi.waitFor(() => expect(reads.length).toBe(1));
+    await waitFor(() => expect(reads.length).toBe(1));
     host.body = playlist("key-2");
     sources.retry(id);
     await listed();
     late.resolve();
     // Nobody waits for it any more: it is let go of, and says nothing of the list shown.
-    await vi.waitFor(() => expect(reads[0]).toMatchObject({ dropped: true, whole: false }));
+    await waitFor(() => expect(reads[0]).toMatchObject({ dropped: true, whole: false }));
     await settle();
     expect(channels()?.kind).toBe("ready");
     player.play(live("last", id));
@@ -685,7 +687,7 @@ describe("a listed address that fails before it played", () => {
       await given(1);
       fail({ status: 403 });
       await (moment === "while the playlist is read"
-        ? vi.waitFor(() => expect(reads.length).toBe(1))
+        ? waitFor(() => expect(reads.length).toBe(1))
         : settle());
       const attempt = player.play(live("news.uk", id));
       const released = player.release((hold) => hold.kind === "file");
@@ -713,7 +715,7 @@ describe("a listed address that fails before it played", () => {
       await given(1);
       fail({ status: 403 });
       await (moment === "while the playlist is read"
-        ? vi.waitFor(() => expect(reads.length).toBe(1))
+        ? waitFor(() => expect(reads.length).toBe(1))
         : settle());
       const released = player.release(() => true);
       held.resolve();
@@ -743,7 +745,7 @@ describe("a listed address that fails before it played", () => {
     fail({ status: 403 });
     close();
     reached.resolve();
-    await vi.waitFor(() => expect(player.state.get()).toEqual({ kind: "idle" }));
+    await waitFor(() => expect(player.state.get()).toEqual({ kind: "idle" }));
     await settle();
     expect([admitted.length, reads.length, settled.length]).toEqual([1, 0, 0]);
   });
@@ -897,7 +899,7 @@ describe("a listed address that fails before it played", () => {
       );
 
       fail({ status: 403 });
-      await vi.waitFor(() => expect(reads.length).toBe(1));
+      await waitFor(() => expect(reads.length).toBe(1));
       expect(player.state.get()).toMatchObject({ attempt, phase: "resolving" });
       late.resolve();
       await given(2);
@@ -1003,14 +1005,12 @@ describe("the list after an address of it failed", () => {
     const { id, sources, host, channels } = app;
     host.status = () => 503;
     sources.retry(id);
-    await vi.waitFor(() => expect(channels()?.kind).toBe("failed"));
+    await waitFor(() => expect(channels()?.kind).toBe("failed"));
     host.status = () => 200;
     expect(await taps(app, "last")).toBe("listed");
     host.status = () => 403;
     sources.retry(id);
-    await vi.waitFor(() =>
-      expect(channels()).toMatchObject({ error: { kind: "incomplete-login" } }),
-    );
+    await waitFor(() => expect(channels()).toMatchObject({ error: { kind: "incomplete-login" } }));
     host.status = () => 200;
     expect(await taps(app, "last")).toBe("reads");
   });

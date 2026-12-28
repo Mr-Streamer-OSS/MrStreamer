@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { ipc, owned, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { act, createElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AnalyticsPlaybackState } from "@mrstreamer/contracts/analytics";
 import type { OutputStatus, RemoteMedia } from "@mrstreamer/contracts/output";
 import { defaultPreferences, MultiviewLayout } from "@mrstreamer/contracts/preferences";
@@ -132,6 +132,10 @@ function unavailable(
 
   return null;
 }
+
+// The live engine loads hls.js as the first HLS channel opens. Reading that module takes real time,
+// which the tests' clock doesn't wait for: it is read before any test begins.
+beforeAll(() => import("hls.js"));
 
 beforeEach(async () => {
   vi.useFakeTimers();

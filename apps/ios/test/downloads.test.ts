@@ -254,7 +254,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     await install();
     let app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 1024, 10_000);
+    one.stallMovieFile(movie().id, 1024, 600_000);
     const unfinished = await app.addDownload(movieRef(a));
     await until(() => (receivedOf(app, unfinished.id) ?? 0) > 0, "the unfinished request");
     memory.restricted = { movies: [String(movie().id)], series: [], channel: "" };
@@ -334,7 +334,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     const watchlist = await import("../src/watchlist.ts");
     const film = app.titleOf(lists.index, "movie", movieRef(a))!;
     watchlist.saveTitle(film);
-    one.stallMovieFile(movie().id, 1024, 10_000);
+    one.stallMovieFile(movie().id, 1024, 600_000);
     const copy = await app.addDownload(movieRef(a));
     await until(() => (receivedOf(app, copy.id) ?? 0) > 0, "the partial download");
     native.sync = (operation, path) => {
@@ -774,7 +774,7 @@ describe("downloads", { timeout: 30_000 }, () => {
   it("answers a title asked for twice with one download, and keeps two providers' same id apart", async () => {
     const app = await installedApp();
     const { a, b } = await withProviders(app, true);
-    one.stallMovieFile(movie().id, 20_000, 30_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
 
     const [first, second] = await Promise.all([
       app.addDownload(movieRef(a)),
@@ -916,7 +916,7 @@ describe("downloads", { timeout: 30_000 }, () => {
   it("cancels a transfer under way: its request ends and nothing of it stays", async () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 30_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(
       () => (statusOf(app, film.id) as { received?: number } | undefined)?.received === 20_000,
@@ -936,7 +936,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     const app = await launch();
     const { a } = await withProviders(app);
     // Every connection the subscription allows is in use elsewhere.
-    one.stallMovieFile(otherMovie().id, 1, 60_000);
+    one.stallMovieFile(otherMovie().id, 1, 600_000);
     const held = new AbortController();
 
     try {
@@ -1065,7 +1065,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     expect(native.requests).toEqual([]);
     // A request the session has that no attempt names, holding the provider's one connection
     // until the next launch's reconcile ends it.
-    one.stallMovieFile(otherMovie().id, 1, 60_000);
+    one.stallMovieFile(otherMovie().id, 1, 600_000);
     const login = `${ONE.username}/${encodeURIComponent(ONE.password)}`;
     background.stray(`${one.url}/movie/${login}/${otherMovie().id}.mp4`);
     await until(() => one.activeStreams() === 1, "the stray request");
@@ -1106,7 +1106,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     await install();
     const app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     await background.breakConnection();
@@ -1117,7 +1117,7 @@ describe("downloads", { timeout: 30_000 }, () => {
       failure: { kind: "stream", failure: { kind: "network", detail: "" } },
     });
     expect(nativeSecrets()).toEqual([film.id]);
-    one.stallMovieFile(movie().id, 40_000, 60_000);
+    one.stallMovieFile(movie().id, 40_000, 600_000);
     await app.retryDownload(film.id);
     await until(() => receivedOf(app, film.id) === 40_000, "the resumed transfer to stall");
     appGoes("background");

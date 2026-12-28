@@ -921,7 +921,8 @@ describe("with no subscription saved", () => {
     expect(app.querySelector("form")).toBeNull();
     expect(app.textContent).toContain("Past Lives");
     expect(app.textContent).toContain("Subscription removed, copy kept");
-    // Only Downloads is a page here.
+    // Only Downloads is a page here, once the recording lists the page's bar reads say none is kept.
+    await until(() => button(app, "Recordings") === undefined);
     expect(
       [...app.querySelectorAll("header button")].map(
         (each) => each.getAttribute("aria-label") ?? each.textContent?.trim(),

@@ -1404,13 +1404,19 @@ it("expires rolling New collections as the clock advances", async () => {
   const model = libraryModel({ sources: () => [source], language: () => "en", now: () => now });
   await model.refresh();
   expect(model.made("movie").list("new-week")).toHaveLength(43);
-  now += 8 * 86400000;
-  await vi.waitFor(() => expect(model.made("movie").list("new-week")).toHaveLength(0));
-  expect(model.made("movie").list("new-month")).toHaveLength(43);
-  now += 31 * 86400000;
-  await vi.waitFor(() => expect(model.made("movie").list("new-month")).toHaveLength(0), {
-    timeout: 5000,
-  });
+  // Time alone has them made again at once at first, then only after a rest of three seconds.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+  try {
+    now += 8 * 86400000;
+    await vi.waitFor(() => expect(model.made("movie").list("new-week")).toHaveLength(0));
+    expect(model.made("movie").list("new-month")).toHaveLength(43);
+    now += 31 * 86400000;
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.waitFor(() => expect(model.made("movie").list("new-month")).toHaveLength(0));
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("lets two open details calls finish with their provider and TMDB facts", async () => {

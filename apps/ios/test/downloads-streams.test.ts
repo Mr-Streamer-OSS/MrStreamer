@@ -92,7 +92,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     const app = await launch();
     const { a } = await withProviders(app);
     const id = otherMovie().id;
-    one.stallMovieFile(id, 30_000, 60_000);
+    one.stallMovieFile(id, 30_000, 600_000);
     const film = await app.addDownload(movieRef(a, id));
     await until(() => receivedOf(app, film.id) === 30_000, "the transfer to stall");
     // Its provider's stream takes the connection: the transfer pauses, keeping its resume data.
@@ -122,7 +122,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     await install();
     let app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     // Quit by the viewer: iOS ends the request, with no resume data.
@@ -140,7 +140,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     await install();
     let app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 30_000, 60_000);
+    one.stallMovieFile(movie().id, 30_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 30_000, "the transfer to stall");
     // An earlier build paused it, keeping its resume data in its own Keychain item: its record
@@ -187,7 +187,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     await install();
     const app = await launch();
     const { a, b } = await withProviders(app, true);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => one.activeStreams() === 1, "the transfer");
     // Another provider's film: the transfer goes on.
@@ -197,7 +197,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     expect(one.activeStreams()).toBe(1);
     // Its own provider's film: the transfer's request ended before the stream asked, though
     // URLSession took a while to end it, and the panel, still freeing that connection, takes it.
-    one.stallMovieFile(otherMovie().id, 1, 60_000);
+    one.stallMovieFile(otherMovie().id, 1, 600_000);
     native.pauseMs = 200;
     playFilm(app, a, otherMovie().id);
     await until(() => memory.played[1]?.status != null, "the film");
@@ -279,7 +279,7 @@ describe("downloads", { timeout: 30_000 }, () => {
       const finishes = when === "just finished";
       native.pauseMs = 200;
 
-      if (!finishes) one.stallMovieFile(movie().id, 20_000, 60_000);
+      if (!finishes) one.stallMovieFile(movie().id, 20_000, 600_000);
       const film = await app.addDownload(movieRef(a));
       await until(
         () => (finishes ? isComplete(app, film.id) : receivedOf(app, film.id) === 20_000),
@@ -386,8 +386,8 @@ describe("downloads", { timeout: 30_000 }, () => {
     await install();
     const app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
-    one.stallMovieFile(otherMovie().id, 1, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
+    one.stallMovieFile(otherMovie().id, 1, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     // URLSession ends neither the request it is asked to pause nor, after, to cancel. Each of the
@@ -425,7 +425,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     await install();
     const app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     playFilm(app, a, otherMovie().id);

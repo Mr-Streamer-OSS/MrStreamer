@@ -1,6 +1,7 @@
 // Synthetic published releases exercise preparation, without claiming native package acceptance.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -591,8 +592,8 @@ syncBuiltinESMExports();
     },
   );
 
-  // Node starts for CLI validation and a template import, each awaited to exit, slow with the
-  // CPU the parallel suite leaves them.
+  // Node starts for CLI validation and a template import, slow with the CPU the parallel suite
+  // leaves them, so those that share nothing run side by side.
   it("rejects malformed CLI inputs and existing outputs before authentication or network, from any working directory", async () => {
     const root = await mkdtemp(join(tmpdir(), "package-updates-cli-"));
 
@@ -615,13 +616,18 @@ syncBuiltinESMExports();
         ["srcinfo", "--dir", "out", "--pkgrel", "1"],
       ];
 
-      for (const args of cases) {
-        const result = spawnSync(process.execPath, [CLI, ...args], {
-          cwd: root,
-          env: { PATH: root },
-          encoding: "utf8",
-        });
+      /** Runs Node to its end with nothing but `root` to find commands in, and `extra`. */
+      const node = async (args: readonly string[], extra: NodeJS.ProcessEnv = {}) => {
+        const child = spawn(process.execPath, args, { cwd: root, env: { PATH: root, ...extra } });
+        let [stdout, stderr] = ["", ""];
+        child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
+        child.stderr.setEncoding("utf8").on("data", (text: string) => (stderr += text));
+        const [status] = (await once(child, "close")) as [number | null];
 
+        return { status, stdout, stderr };
+      };
+
+      for (const result of await Promise.all(cases.map((args) => node([CLI, ...args])))) {
         expect(result.status, result.stdout + result.stderr).toBe(1);
         expect(result.stdout).toContain("::error::");
         expect(result.stdout + result.stderr).not.toMatch(/spawnSync gh|ENOENT|GitHub/);
@@ -647,35 +653,34 @@ syncBuiltinESMExports();
         'globalThis.fetch = () => { throw new Error("Network blocked by CLI test"); };\n',
       );
 
-      for (const populated of [false, true]) {
-        const dir = join(root, populated ? "populated" : "empty");
-        await mkdir(dir);
+      await Promise.all(
+        [false, true].map(async (populated) => {
+          const dir = join(root, populated ? "populated" : "empty");
+          await mkdir(dir);
 
-        if (populated) await writeFile(join(dir, "PKGBUILD"), "Existing recipe\n");
+          if (populated) await writeFile(join(dir, "PKGBUILD"), "Existing recipe\n");
+          const render = ["render", "--version", "0.0.18", "--out", dir];
 
-        for (const token of [undefined, "blocked-network-test"]) {
-          const result = spawnSync(
-            process.execPath,
-            ["--import", blockNetwork, CLI, "render", "--version", "0.0.18", "--out", dir],
-            {
-              cwd: root,
-              env: token === undefined ? { PATH: root } : { PATH: root, GH_TOKEN: token },
-              encoding: "utf8",
-            },
+          const results = await Promise.all(
+            [{}, { GH_TOKEN: "blocked-network-test" }].map((token) =>
+              node(["--import", blockNetwork, CLI, ...render], token),
+            ),
           );
 
-          expect(result.status, result.stdout + result.stderr).toBe(1);
-          expect(result.stdout).toMatch(/::error::Refused: Output directory already exists/);
-          expect(result.stdout + result.stderr).not.toMatch(
-            /spawnSync gh|ENOENT|GitHub|Network blocked/,
-          );
-        }
+          for (const result of results) {
+            expect(result.status, result.stdout + result.stderr).toBe(1);
+            expect(result.stdout).toMatch(/::error::Refused: Output directory already exists/);
+            expect(result.stdout + result.stderr).not.toMatch(
+              /spawnSync gh|ENOENT|GitHub|Network blocked/,
+            );
+          }
 
-        expect(await readdir(dir)).toEqual(populated ? ["PKGBUILD"] : []);
+          expect(await readdir(dir)).toEqual(populated ? ["PKGBUILD"] : []);
 
-        if (populated)
-          expect(await readFile(join(dir, "PKGBUILD"), "utf8")).toBe("Existing recipe\n");
-      }
+          if (populated)
+            expect(await readFile(join(dir, "PKGBUILD"), "utf8")).toBe("Existing recipe\n");
+        }),
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

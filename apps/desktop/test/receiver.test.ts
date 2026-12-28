@@ -12,6 +12,7 @@ import { Playback, type PlaybackDeps, type ReceiverTarget } from "../src/main/se
 import { Subscriptions } from "../src/main/services/subscription.ts";
 import { fixture, type FakeProviderOptions } from "./fake-provider.ts";
 import { withIndexEntries, withIndexEntryAt } from "./matroska-index.ts";
+import { quickClock } from "./quick-clock.ts";
 import {
   demoLogin,
   fakeProvider,
@@ -535,6 +536,7 @@ describe.skipIf(!hasTools)("a movie for a receiver", { timeout: 20_000 }, () => 
       const main = await playlist(loaded!.url);
       const video = await playlist(main.stream!);
       const subtitles = await playlist(main.subtitles!);
+      const clock = quickClock();
       const waiting = fetched(video.segments[0]!.url);
       let converter: { pid: number; url: string };
       await vi.waitFor(async () => {
@@ -553,7 +555,7 @@ describe.skipIf(!hasTools)("a movie for a receiver", { timeout: 20_000 }, () => 
       }
 
       // The stand-in sends no video. Completion must still release the waiting receiver.
-      expect(await waiting).toBe(503);
+      expect(await clock.hurry(() => waiting)).toBe(503);
       expect((await cues(subtitles.segments[0]!.url)).lines).toEqual(
         sent ? [[3, 4, "Late report"]] : [],
       );
