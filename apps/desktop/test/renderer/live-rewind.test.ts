@@ -42,6 +42,7 @@ const engines = vi.hoisted(() => ({
   started: Promise.resolve(),
   opened: 0,
   destroyed: 0,
+  played: 0,
   args: [] as unknown[][],
   waiting: (_waiting: boolean) => {},
   audioOnly: (_engineIndex: number) => {},
@@ -71,7 +72,7 @@ vi.mock("../../src/renderer/src/player/engine.ts", () => ({
       setSoundSupported(supported) {
         engines.soundSupported.push(supported);
       },
-      played: () => 0,
+      played: () => engines.played,
       info: () => {
         if (destroyed) throw new Error("Decoder was released");
 
@@ -107,6 +108,7 @@ afterEach(() => {
   });
   ipc.reset();
   engines.started = Promise.resolve();
+  engines.played = 0;
   engines.audioOnlyListeners.length = 0;
   engines.soundSupported.length = 0;
   hydratePlaybackAdjustments(defaultPreferences);
@@ -117,6 +119,7 @@ afterEach(() => {
 });
 
 it("pauses locally and resumes, seeks and goes live on the retained session without closing it", async () => {
+  engines.played = 1000;
   const end = Date.now();
   answer({ start: end - 60_000, end, cursor: end, expired: false });
   const pause = vi.spyOn(player.element, "pause");
@@ -137,7 +140,7 @@ it("pauses locally and resumes, seeks and goes live on the retained session with
   expect(ipc.argsOf("playback.open")).toHaveLength(1);
   expect(ipc.argsOf("playback.close")).toHaveLength(0);
   expect(engines.destroyed).toBe(3);
-  expect(ipc.argsOf("viewing.recordWatch")).toHaveLength(1);
+  await vi.waitFor(() => expect(ipc.argsOf("viewing.recordWatch")).toHaveLength(1), 3000);
   expect(engines.args.at(-1)?.[5]).toBe(false);
   player.stop();
   expect(ipc.argsOf("playback.close")).toEqual([{ sessionId: "watched" }]);

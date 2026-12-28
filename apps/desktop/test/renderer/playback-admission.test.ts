@@ -870,6 +870,39 @@ async function openPaneFixture() {
   await paneGroup.enter();
 }
 
+it("counts each channel a pane plays as watched on its own playing time", async () => {
+  await openPaneFixture();
+  paneGroup.add("2", { ...channel, id: "second", name: "Second" });
+  await settle();
+  const video = paneGroup.state().panes.find((p) => p.id === "2")!.video;
+
+  const plays = (seconds: number, ms = 1000) =>
+    act(async () => {
+      video.currentTime += seconds;
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+
+  const next = async (id: string) => {
+    player.play({ ...channel, id, name: id });
+    await settle();
+    video.currentTime = 0;
+  };
+
+  await plays(0.5);
+  await act(async () => paneGroup.select("2"));
+  expect(player.state()).toMatchObject({ channel: { id: "second" }, phase: { kind: "playing" } });
+  // Left just after its first second, which no look at the time played has seen yet.
+  await plays(0.4, 700);
+  await plays(0.2, 20);
+  await next("third");
+  await plays(0.5);
+  await next("fourth");
+  await plays(1);
+  await plays(1);
+  const watched = ipc.argsOf("viewing.recordWatch").map((each) => each.channel.id);
+  expect(watched.filter((id) => id !== channel.id)).toEqual(["second", "fourth"]);
+});
+
 it("closes only the guarded pane, releases its visible resources and keeps slot order on recreation", async () => {
   const { Picture } = await import("../../src/renderer/src/player/Picture.tsx");
 

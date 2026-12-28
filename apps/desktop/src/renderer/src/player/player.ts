@@ -125,6 +125,9 @@ import {
  * subscriptions that allow a single connection.
  */
 const ZAP_SETTLE_MS = 350;
+
+/** A channel that played this long counts as watched. */
+const WATCHED_MS = 1000;
 const VOLUME_SAVE_DELAY_MS = 400;
 
 export type PlaybackProblem =
@@ -682,12 +685,29 @@ function createLiveController(video: HTMLVideoElement) {
       : callForProfile(selectedOwner, "playback.failure", { sessionId, ...defined({ selector }) });
   }
 
+  /** Saves the channel as watched once its stream played long enough; null once it did. */
+  let saveWatched: (() => void) | null = null;
+  let watching: ReturnType<typeof setInterval> | undefined;
+  /** How long it played on the engines before this one, as before a pause or a rewind. */
+  let watchedBefore = 0;
+
+  function countWatched(ends = false): void {
+    const watched = current !== null && watchedBefore + current.engine.played() >= WATCHED_MS;
+
+    if (watched) saveWatched?.();
+
+    if (!watched && !ends) return;
+    clearInterval(watching);
+    saveWatched = null;
+  }
+
   /**
    * Stops the engine and closes the provider connection of the current stream. Its subtitles go
    * with it: their cues are on the clock of a stream that no longer plays.
    */
   function release(): void {
     if (!current) return;
+    countWatched(true);
     retainedInfo = null;
     rewindSelection++;
     cursorSettled = true;
@@ -989,6 +1009,7 @@ function createLiveController(video: HTMLVideoElement) {
     }
 
     if (pane && !retained) {
+      countWatched(true);
       current?.engine.destroy();
       clearSubtitles(video);
     }
@@ -1013,6 +1034,7 @@ function createLiveController(video: HTMLVideoElement) {
       packetAdvanceMs > 0 ? `${session.url}?advance=${packetAdvanceMs}` : session.url;
 
     store.setState({ soundAdvance: support });
+    watchedBefore = retained && current ? watchedBefore + current.engine.played() : 0;
 
     let engine = createEngine(
       session.format,
@@ -1124,10 +1146,15 @@ function createLiveController(video: HTMLVideoElement) {
     }
 
     if (!retained)
-      void callForProfile(owner, "viewing.recordWatch", {
-        commandId: crypto.randomUUID(),
-        channel: ownedId(channel),
-      }).catch(() => {});
+      saveWatched = () =>
+        void callForProfile(owner, "viewing.recordWatch", {
+          commandId: crypto.randomUUID(),
+          channel: ownedId(channel),
+        }).catch(() => {});
+    clearInterval(watching);
+
+    if (saveWatched) watching = setInterval(() => countWatched(), WATCHED_MS / 4);
+
     playing.onWaiting((waiting) => {
       if (mine === selection) store.setState({ waiting });
     });
@@ -2002,6 +2029,8 @@ function createLiveController(video: HTMLVideoElement) {
 
       // Pausing releases the decoder. Controls may still inspect this stream after Single view.
       retainedInfo = player.info() ?? retainedInfo;
+      countWatched();
+      clearInterval(watching);
       current?.engine.destroy();
       decoderReleased = true;
       store.setState({ paused: true, waiting: false, timeline: { ...timeline, cursor } });
@@ -2395,6 +2424,7 @@ function createLiveController(video: HTMLVideoElement) {
       flushVolumeSave(soundOwner);
       unsubscribeGroup();
       observation.end();
+      countWatched(true);
       current?.engine.destroy();
       current = null;
       retainedSession = null;
