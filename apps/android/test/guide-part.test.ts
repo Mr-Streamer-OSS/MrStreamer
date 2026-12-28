@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import { startFakePlaylist, type FakePlaylist } from "../../desktop/test/fake-playlist.ts";
 import { startFakeProvider, type FakeProvider } from "../../desktop/test/fake-provider.ts";
 import type { sourcesOwner, ConnectedSource } from "../src/connect/sources.ts";
+import type * as Part from "../src/guide/part.ts";
 import type { Authority, Credentials } from "../src/platform/credentials.ts";
 import { guideFixture } from "./guide-fixture.ts";
 
@@ -16,6 +17,8 @@ const phone = vi.hoisted(() => ({
   sources: undefined as unknown,
   credentials: undefined as unknown,
   native: undefined as unknown,
+  /** Told as the guide's channels of a source begin to be worked out; throws to fail that. */
+  begin: (_id: string) => {},
 }));
 
 vi.mock("react-native", () => ({ AppState: { addEventListener: () => {} } }));
@@ -31,6 +34,19 @@ vi.mock("../src/bootstrap/sources.ts", () => ({
     return phone.sources;
   },
 }));
+
+vi.mock("../src/guide/part.ts", async (original) => {
+  const real = await original<typeof Part>();
+
+  return {
+    ...real,
+    *partSteps(...[id, list]: Parameters<typeof real.partSteps>) {
+      phone.begin(id);
+
+      return yield* real.partSteps(id, list);
+    },
+  };
+});
 
 vi.mock("../src/guide/guide-sources.ts", () => ({
   guides: { load: () => ({ ids: [], kept: [] }), restore: async () => {}, erase: async () => {} },
@@ -82,6 +98,8 @@ beforeEach(() => {
   answer = async () => null;
   busy = () => false;
   waiting = [];
+  phone.begin = () => {};
+
   const network = globalThis.fetch;
   vi.stubGlobal("requestIdleCallback", runIdle);
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
@@ -133,13 +151,15 @@ async function launch() {
 
   Object.assign(phone, { sources, credentials, native });
   const { guide } = await import("../src/guide/guide.ts");
-  const { startGuide, catalogueFailures } = await import("../src/guide/runtime.ts");
+  const runtime = await import("../src/guide/runtime.ts");
 
   return {
     sources,
     guide,
-    startGuide,
-    catalogueFailures,
+    startGuide: runtime.startGuide,
+    catalogueFailures: runtime.catalogueFailures,
+    /** Try again, as the guide's screens offer it. */
+    retry: () => runtime.retryGuideChannels(),
     restored: vi.spyOn(native, "restore"),
     downloads: vi.spyOn(control, "prepare"),
   };
@@ -252,10 +272,10 @@ it("keeps each subscription's channels its own, a playlist's too", async () => {
 
   expectGuideOf(app, 0);
   expectGuideOf(app, 1);
-  expect(asked.filter((each) => each === "channels")).toHaveLength(1);
-  // The check at launch, the list, and the guide's address in its first line.
-  await expect.poll(() => app.downloads.mock.calls.length).toBeGreaterThan(0);
-  expect(asked.filter((each) => each === "playlist").length).toBeLessThanOrEqual(3);
+  // Of the playlist: its check at launch, its list, and the guide's address in its first line.
+  await expect
+    .poll(() => asked.toSorted())
+    .toEqual(["channels", "playlist", "playlist", "playlist"]);
 });
 
 it("leaves out a channel with a stream for adults", async () => {
@@ -287,6 +307,129 @@ it("asks for a list that failed once more itself", async () => {
 
   expect(asked).toEqual(["channels", "channels"]);
   expect(app.catalogueFailures.get().size).toBe(0);
+
+  // The login is the same: what the guide found stays while the app asks again.
+  const release = hold();
+  app.sources.retry(listed(app)[0]!.id);
+  await expect.poll(() => asked.length).toBe(3);
+  expect(app.guide.channels().size).toBe(1);
+  release();
+  await shown(app);
+});
+
+it("asks once more itself for a list that came empty", async () => {
+  const app = await coldStart();
+  let empty = true;
+
+  answer = async () => {
+    if (!empty) return null;
+    empty = false;
+
+    return Response.json([]);
+  };
+
+  await app.sources.restore();
+  await shown(app);
+  expect(rowsOf(listed(app)[0])).toEqual([]);
+  await app.startGuide();
+  await expect.poll(() => [...app.guide.channels().values()].flat().length).toBeGreaterThan(0);
+
+  expect(asked).toEqual(["channels", "channels"]);
+});
+
+it("lists none of a subscription that has none, after asking once more", async () => {
+  const app = await coldStart();
+  answer = async () => Response.json([]);
+  await app.sources.restore();
+  await shown(app);
+  await app.startGuide();
+  await guideKnows(app);
+
+  expect([...app.guide.channels().values()]).toEqual([[]]);
+  expect(asked).toEqual(["channels", "channels"]);
+});
+
+it("lists the channels on Try again after working them out failed", async () => {
+  const app = await coldStart();
+
+  phone.begin = () => {
+    phone.begin = () => {};
+
+    throw new RangeError("out of memory");
+  };
+
+  // The guide opens before they are worked out.
+  busy = () => kinds(app)[0] === "ready";
+  await app.sources.restore();
+  await shown(app);
+  await app.startGuide();
+  await expect.poll(() => waiting.length).toBe(1);
+  busy = () => false;
+  waiting.forEach(runIdle);
+  await expect.poll(() => app.catalogueFailures.get().size).toBe(1);
+  app.retry();
+  await guideKnows(app);
+
+  expectGuideOf(app);
+  expect(app.catalogueFailures.get().size).toBe(0);
+});
+
+it("lists none of a login's channels under another while that one's list is on its way", async () => {
+  const app = await coldStart();
+  await app.sources.restore();
+  await shown(app);
+  await app.startGuide();
+  await guideKnows(app);
+  const { id } = listed(app)[0]!;
+  const release = hold();
+  // The same panel under another address.
+  const other = { ...account(), server: panel.url.replace("127.0.0.1", "localhost") };
+  expect(await app.sources.connect(other, undefined, id)).toEqual({ kind: "connected", id });
+  await expect.poll(() => app.guide.channels().size).toBe(0);
+  expect(kinds(app)).toEqual(["loading"]);
+  release();
+  await shown(app);
+  await guideKnows(app);
+
+  expectGuideOf(app);
+});
+
+/** Two subscriptions at launch, the panel's list held back: what happens to each, in order. */
+async function panelLast() {
+  const app = await coldStart([account(), link()]);
+  const release = hold();
+  const events: string[] = [];
+  const kindOf = (id: string) => listed(app).find((source) => source.id === id)?.kind ?? id;
+  phone.begin = (id) => events.push(`guide ${kindOf(id)}`);
+
+  app.sources.state.subscribe(() => {
+    for (const source of listed(app))
+      if (source.channels.kind === "ready" && !events.includes(`rows ${source.kind}`))
+        events.push(`rows ${source.kind}`);
+  });
+
+  await app.sources.restore();
+  await expect.poll(() => events).toContain("rows m3u");
+
+  return { app, release, events };
+}
+
+it("works out the guide's channels once every subscription's list shows", async () => {
+  const { release, events } = await panelLast();
+  release();
+  await expect.poll(() => events.length).toBe(4);
+
+  expect(events.slice(0, 2)).toEqual(["rows m3u", "rows xtream"]);
+});
+
+it("works them out at once for an open guide, whatever another subscription's list does", async () => {
+  const { app, release } = await panelLast();
+  await app.startGuide();
+  await guideKnows(app);
+
+  expect(new Set(kinds(app))).toEqual(new Set(["loading", "ready"]));
+  release();
+  await guideKnows(app, 2);
 });
 
 it("keeps the channels it shows while the list is read again, then takes the new ones", async () => {

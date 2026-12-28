@@ -95,6 +95,8 @@ export function startGuide(): Promise<void> {
     const pending = new Map<string, AbortController>();
     const managed = new Set(initial);
     const observed = new Map<string, unknown>();
+    /** The login each subscription's channels were read with. */
+    const logins = new Map<string, string>();
 
     const sync = () => {
       const snapshot = sources.state.get();
@@ -108,6 +110,7 @@ export function startGuide(): Promise<void> {
           pending.delete(id);
           managed.delete(id);
           observed.delete(id);
+          logins.delete(id);
           origins.delete(id);
           void guide.forget(id);
           void guides.erase(id).catch(() => {
@@ -129,6 +132,11 @@ export function startGuide(): Promise<void> {
           if (!wanted()) return;
 
           if (!authority) throw new GuideFault("login");
+
+          const login = JSON.stringify(authority);
+
+          if (logins.has(source.id) && logins.get(source.id) !== login) guide.clearPart(source.id);
+          logins.set(source.id, login);
 
           let reader: CatalogueReader;
 
@@ -161,7 +169,6 @@ export function startGuide(): Promise<void> {
           // The list on its way comes with the state that shows it.
           if (source.channels.kind === "loading") return;
 
-          // One that failed is asked for here once more.
           const read = async () => {
             const catalogue = await reader.liveCatalogue(controller.signal);
             const list = await inTasks(listedSteps(catalogue), wanted);
@@ -169,7 +176,12 @@ export function startGuide(): Promise<void> {
             return list && inTasks(partSteps(source.id, list), wanted);
           };
 
-          const part = await (sources.part(source.channels) ?? read());
+          const kept = await sources.part(source.channels);
+
+          if (!wanted()) return;
+
+          // A list that failed or came empty is asked for here once more.
+          const part = kept?.byId.size ? kept : await read();
 
           if (part && wanted()) {
             guide.setPart(part);

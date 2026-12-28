@@ -200,8 +200,9 @@ export interface PlaylistSources {
 /** What the guide asks of the sources, and no screen does. */
 export interface GuideSources {
   /**
-   * The guide's channels of the list `channels` shows, worked out once it shows: null when another
-   * read of the source ended that first, undefined for channels that aren't listed.
+   * The guide's channels of the list `channels` shows, worked out once it and every other source's
+   * show, or from the first time anything asks here: null when another read of the source ended
+   * that first, undefined for channels that aren't listed or whose working out failed.
    */
   part(channels: Channels): Promise<Part | null> | undefined;
 }
@@ -228,6 +229,8 @@ export function sourcesOwner(
   const playlists = new WeakMap<CatalogueReader, LoadedPlaylist>();
   /** By the very channels a source shows, so none outlives its list or answers for another. */
   const parts = new WeakMap<Channels, Promise<Part | null>>();
+  /** Whether the guide has asked for its channels, which it then waits for. */
+  const guideOpen = store(false);
 
   function readerOf(authority: Authority): CatalogueReader & Partial<OnDemandReader> {
     const options = { userAgent: platform.userAgent, fetch: platform.fetch };
@@ -254,6 +257,25 @@ export function sourcesOwner(
         : now,
     );
   }
+
+  /**
+   * Resolves once no source's list is on its way, which working out the guide's channels would hold
+   * up, or once the guide is open or `wanted` fails.
+   */
+  const listsFirst = (wanted: () => boolean) =>
+    new Promise<void>((resolve) => {
+      const check = () => {
+        const waits = listed().some(({ channels }) => channels.kind === "loading");
+
+        if (waits && !guideOpen.get() && wanted()) return;
+
+        for (const stop of stops) stop();
+        resolve();
+      };
+
+      const stops = [state.subscribe(check), guideOpen.subscribe(check)];
+      check();
+    });
 
   /**
    * Lists `id`'s channels, checking its login first unless connect() just did, and dropping the
@@ -284,10 +306,12 @@ export function sourcesOwner(
           if (playlist && authority?.kind === "m3u")
             playlists.set(reader, { link: authority.link, streams: playlist.streams });
           const channels: Channels = { kind: "ready", rows: rowsOf(id, list) };
-          // Its first task runs once these rows show. The guide hears of a failure when it asks.
-          const part = inTasks(partSteps(id, list), stands);
-          part.catch(() => {});
+
+          // Its first task runs once these rows show.
+          const part = listsFirst(stands).then(() => inTasks(partSteps(id, list), stands));
           parts.set(channels, part);
+          // One that failed isn't kept, so asking again can help.
+          part.catch(() => parts.delete(channels));
           setChannels(id, channels);
         },
         (cause: unknown) => {
@@ -396,7 +420,11 @@ export function sourcesOwner(
       return (reader && playlists.get(reader)) ?? null;
     },
 
-    part: (channels) => parts.get(channels),
+    part(channels) {
+      guideOpen.set(true);
+
+      return parts.get(channels);
+    },
 
     async restore() {
       if (state.get().kind === "ready") return;
