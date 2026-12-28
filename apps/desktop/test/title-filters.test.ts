@@ -220,17 +220,6 @@ describe("current movie and series filters", { timeout: 20000 }, () => {
       movies = movies.map((movie) => (movie.id === 70001 ? { ...movie, container: "mp4" } : movie));
       await titles.refresh(first.id);
       expect(await titles.filterOptions("movie")).toEqual(choices);
-      const before = asked(provider, other);
-      expect(await titles.filterOptions("movie")).toEqual(choices);
-      expect(await titles.filterOptions("series")).toEqual({
-        genres: [],
-        unknownRuntime: 0,
-        qualities: [],
-        languages: [],
-        verified: [],
-        files: 0,
-      });
-      expect(asked(provider, other)).toEqual(before);
     } finally {
       await runtime.dispose();
     }

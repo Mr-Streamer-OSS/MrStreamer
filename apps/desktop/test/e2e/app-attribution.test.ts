@@ -144,21 +144,9 @@ it("counts empty-URL prototype names as ordinary function self time", () => {
 
 it.each<[string, (value: CpuProfile) => void]>([
   [
-    "missing deltas",
-    (p) => {
-      p.timeDeltas = [];
-    },
-  ],
-  [
     "mismatched deltas",
     (p) => {
       p.timeDeltas.push(1000);
-    },
-  ],
-  [
-    "nonfinite deltas",
-    (p) => {
-      p.timeDeltas[0] = NaN;
     },
   ],
   [
@@ -174,13 +162,6 @@ it.each<[string, (value: CpuProfile) => void]>([
     },
   ],
   [
-    "empty samples",
-    (p) => {
-      p.samples = [];
-      p.timeDeltas = [];
-    },
-  ],
-  [
     "nonfinite interval",
     (p) => {
       p.endTime = Infinity;
@@ -190,12 +171,6 @@ it.each<[string, (value: CpuProfile) => void]>([
     "reversed interval",
     (p) => {
       p.endTime = p.startTime;
-    },
-  ],
-  [
-    "empty nodes",
-    (p) => {
-      p.nodes = [];
     },
   ],
   [

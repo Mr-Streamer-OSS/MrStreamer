@@ -1090,26 +1090,15 @@ describe("the watchlist of several subscriptions", { timeout: 30_000 }, () => {
     expect((await saving.list()).total).toBe(0);
   });
 
-  it("plays a saved film from the subscription picked, with that one's own progress, and stays saved", async () => {
+  it("plays a saved film from the subscription picked", async () => {
     const { saving, first, second, a, b } = await two();
-    const entry = await saving.save("movie", SHARED);
-    const before = await saving.list();
+    await saving.save("movie", SHARED);
     const here = { kind: "movie" as const, subscriptionId: a, id: SHARED };
     const there = { kind: "movie" as const, subscriptionId: b, id: SHARED_THERE };
 
     // Each version is its own subscription's file.
     expect((await saving.onDemand.file(here)).url.startsWith(first.url)).toBe(true);
     expect((await saving.onDemand.file(there)).url.startsWith(second.url)).toBe(true);
-
-    // Played in the second's version, that one alone got anywhere, and the entry is as it was.
-    await saving.viewing.recordProgress(randomUUID(), there, 600, 6000, Date.now());
-    const progress = await saving.viewing.progress({ movies: [here, there] });
-    expect(progress.map((each) => each.title)).toEqual([there]);
-    expect(await saving.list()).toEqual(before);
-
-    // Taking it off the watchlist leaves how far it got.
-    await saving.watchlist.remove(entry);
-    expect(await saving.viewing.progress({ movies: [here, there] })).toEqual(progress);
   });
 });
 

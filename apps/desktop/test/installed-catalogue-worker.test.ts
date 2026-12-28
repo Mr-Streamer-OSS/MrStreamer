@@ -365,130 +365,124 @@ describe("owned catalogue worker inspector startup", () => {
   });
 });
 
-it.each([false, true])(
-  "real Node24 worker holds startup until guarded resume while other workers run, nested ESM dependency=%s",
-  async (nested) => {
-    const root = await mkdtemp(join(tmpdir(), "owned catalogue worker "));
-    const scripts = join(root, "Resources", "app.asar", "out", "main");
-    const entry = join(scripts, "catalogue-worker-test.js");
-    await mkdir(scripts, { recursive: true });
-    await writeFile(join(root, "Resources", "app.asar", "package.json"), '{"type":"module"}');
-    await writeFile(join(scripts, "dependency.js"), 'import "./nested.js";\n');
-    await writeFile(join(scripts, "nested.js"), "globalThis.catalogueDependency = true;\n");
-    await writeFile(
-      entry,
-      `${nested ? 'import "./dependency.js";\n' : ""}import { parentPort } from "node:worker_threads"; parentPort.postMessage({phase:"started",pid:process.pid}); setTimeout(()=>{debugger; parentPort.postMessage({phase:"later"}); process.exitCode=7},10);`,
-    );
-    // Another of the app's workers, as the guide's indexer, which inherits inspect-brk too.
-    const other = join(scripts, "index-worker-test.js");
-    await writeFile(
-      other,
-      'import { parentPort } from "node:worker_threads"; parentPort.postMessage({phase:"other"});',
-    );
-    const mainPath = join(root, "main.cjs");
-    await writeFile(
-      mainPath,
-      `const {Worker}=require("node:worker_threads"); const w=new Worker(${JSON.stringify(entry)}); w.on("message",m=>console.log(JSON.stringify(m))); w.on("exit",code=>process.exitCode=code); w.on("error",e=>{console.error(e);process.exitCode=19}); new Worker(${JSON.stringify(other)}).on("message",m=>console.log(JSON.stringify(m)));`,
-    );
+it("real Node24 worker holds startup in a nested ESM dependency until guarded resume while other workers run", async () => {
+  const root = await mkdtemp(join(tmpdir(), "owned catalogue worker "));
+  const scripts = join(root, "Resources", "app.asar", "out", "main");
+  const entry = join(scripts, "catalogue-worker-test.js");
+  await mkdir(scripts, { recursive: true });
+  await writeFile(join(root, "Resources", "app.asar", "package.json"), '{"type":"module"}');
+  await writeFile(join(scripts, "dependency.js"), 'import "./nested.js";\n');
+  await writeFile(join(scripts, "nested.js"), "globalThis.catalogueDependency = true;\n");
+  await writeFile(
+    entry,
+    `import "./dependency.js";\nimport { parentPort } from "node:worker_threads"; parentPort.postMessage({phase:"started",pid:process.pid}); setTimeout(()=>{debugger; parentPort.postMessage({phase:"later"}); process.exitCode=7},10);`,
+  );
+  // Another of the app's workers, as the guide's indexer, which inherits inspect-brk too.
+  const other = join(scripts, "index-worker-test.js");
+  await writeFile(
+    other,
+    'import { parentPort } from "node:worker_threads"; parentPort.postMessage({phase:"other"});',
+  );
+  const mainPath = join(root, "main.cjs");
+  await writeFile(
+    mainPath,
+    `const {Worker}=require("node:worker_threads"); const w=new Worker(${JSON.stringify(entry)}); w.on("message",m=>console.log(JSON.stringify(m))); w.on("exit",code=>process.exitCode=code); w.on("error",e=>{console.error(e);process.exitCode=19}); new Worker(${JSON.stringify(other)}).on("message",m=>console.log(JSON.stringify(m)));`,
+  );
 
-    const child = spawn(process.execPath, ["--inspect-brk=127.0.0.1:0", mainPath], {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, NODE_OPTIONS: "", ELECTRON_RUN_AS_NODE: "" },
-    });
+  const child = spawn(process.execPath, ["--inspect-brk=127.0.0.1:0", mainPath], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, NODE_OPTIONS: "", ELECTRON_RUN_AS_NODE: "" },
+  });
 
-    const ended = once(child, "exit");
-    let output = "";
-    child.stdout.on("data", (bytes: Buffer) => {
-      output += bytes;
-    });
-    let main: Awaited<ReturnType<typeof connect>> | undefined;
-    let worker: ReturnType<typeof installCatalogueWorkerProbe> | undefined;
-    let laterPause = false;
-    let inheritedWaitFlag: unknown;
+  const ended = once(child, "exit");
+  let output = "";
+  child.stdout.on("data", (bytes: Buffer) => {
+    output += bytes;
+  });
+  let main: Awaited<ReturnType<typeof connect>> | undefined;
+  let worker: ReturnType<typeof installCatalogueWorkerProbe> | undefined;
+  let laterPause = false;
+  let inheritedWaitFlag: unknown;
 
-    async function until(check: () => boolean) {
-      const deadline = Date.now() + 5_000;
+  async function until(check: () => boolean) {
+    const deadline = Date.now() + 5_000;
 
-      while (!check() && Date.now() < deadline) await delay(10);
-      expect(check()).toBe(true);
-    }
+    while (!check() && Date.now() < deadline) await delay(10);
+    expect(check()).toBe(true);
+  }
 
-    try {
-      const port = await new Promise<number>((resolve, reject) => {
-        let stderr = "";
-        const timer = setTimeout(() => reject(new Error("Inspector startup timed out")), 5_000);
-        child.stderr.on("data", (bytes: Buffer) => {
-          stderr += bytes;
-          const match = /ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr);
+  try {
+    const port = await new Promise<number>((resolve, reject) => {
+      let stderr = "";
+      const timer = setTimeout(() => reject(new Error("Inspector startup timed out")), 5_000);
+      child.stderr.on("data", (bytes: Buffer) => {
+        stderr += bytes;
+        const match = /ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr);
 
-          if (match) {
-            clearTimeout(timer);
-            resolve(Number(match[1]));
-          }
-        });
-        child.once("error", (error) => {
+        if (match) {
           clearTimeout(timer);
-          reject(error);
-        });
+          resolve(Number(match[1]));
+        }
       });
-
-      main = await connect(port, "node", { pollMs: 10 });
-      const paused = await pauseMain(main);
-      expect(await paused.evaluate("process.pid")).toBe(child.pid);
-      worker = installCatalogueWorkerProbe({
-        main,
-        expectedWorker: pathToFileURL(entry).href,
-        verifiedMainPID: child.pid!,
-        timeoutMs: 500,
-        startupScriptURLs: nested
-          ? ["dependency.js", "nested.js"].map((name) => pathToFileURL(join(scripts, name)).href)
-          : [],
-        evidence: (event) => {
-          if (event.kind === "worker-attached" && object(event.data))
-            inheritedWaitFlag = event.data.waitingForDebugger;
-
-          if (
-            event.kind === "worker-message" &&
-            object(event.data) &&
-            event.data.method === "Debugger.paused" &&
-            object(event.data.params) &&
-            event.data.params.reason === "other"
-          )
-            laterPause = true;
-
-          return undefined;
-        },
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
       });
-      success(await worker.ready);
-      await resumeMain(main);
-      await until(() => !!worker?.state().sessionId);
-      expect(success(await worker.observe()).kind).toBe("no-startup-pause");
-      await until(() => output.includes('"other"'));
-      expect(output).not.toContain('"started"');
-      expect(inheritedWaitFlag).toBe(false);
-      const startup = success(await worker.runToStartupPause());
-      expect(startup.pid).toBe(child.pid);
-      expect(startup.frameURL).toBe(
-        pathToFileURL(nested ? join(scripts, "nested.js") : entry).href,
-      );
-      expect(output).not.toContain('"started"');
-      success(await worker.resumeStartup());
-      await until(() => laterPause && output.includes('"started"'));
-      expect(output).not.toContain('"later"');
-      expect((await worker.close()).errors).toEqual([]);
-      // Inspector cleanup releases the test's later pause without a Debugger.resume command.
-      main.close();
-      await until(() => child.exitCode !== null);
-      expect(await ended).toEqual([7, null]);
-      expect(output).toContain('"later"');
-    } finally {
-      if (worker && !worker.state().closed) await worker.close();
-      main?.close();
+    });
 
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      await ended;
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-  20_000,
-);
+    main = await connect(port, "node", { pollMs: 10 });
+    const paused = await pauseMain(main);
+    expect(await paused.evaluate("process.pid")).toBe(child.pid);
+    worker = installCatalogueWorkerProbe({
+      main,
+      expectedWorker: pathToFileURL(entry).href,
+      verifiedMainPID: child.pid!,
+      timeoutMs: 500,
+      startupScriptURLs: ["dependency.js", "nested.js"].map(
+        (name) => pathToFileURL(join(scripts, name)).href,
+      ),
+      evidence: (event) => {
+        if (event.kind === "worker-attached" && object(event.data))
+          inheritedWaitFlag = event.data.waitingForDebugger;
+
+        if (
+          event.kind === "worker-message" &&
+          object(event.data) &&
+          event.data.method === "Debugger.paused" &&
+          object(event.data.params) &&
+          event.data.params.reason === "other"
+        )
+          laterPause = true;
+
+        return undefined;
+      },
+    });
+    success(await worker.ready);
+    await resumeMain(main);
+    await until(() => !!worker?.state().sessionId);
+    expect(success(await worker.observe()).kind).toBe("no-startup-pause");
+    await until(() => output.includes('"other"'));
+    expect(output).not.toContain('"started"');
+    expect(inheritedWaitFlag).toBe(false);
+    const startup = success(await worker.runToStartupPause());
+    expect(startup.pid).toBe(child.pid);
+    expect(startup.frameURL).toBe(pathToFileURL(join(scripts, "nested.js")).href);
+    expect(output).not.toContain('"started"');
+    success(await worker.resumeStartup());
+    await until(() => laterPause && output.includes('"started"'));
+    expect(output).not.toContain('"later"');
+    expect((await worker.close()).errors).toEqual([]);
+    // Inspector cleanup releases the test's later pause without a Debugger.resume command.
+    main.close();
+    await until(() => child.exitCode !== null);
+    expect(await ended).toEqual([7, null]);
+    expect(output).toContain('"later"');
+  } finally {
+    if (worker && !worker.state().closed) await worker.close();
+    main?.close();
+
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await ended;
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20_000);

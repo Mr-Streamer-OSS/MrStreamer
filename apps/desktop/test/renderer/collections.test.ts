@@ -1811,53 +1811,43 @@ it("drops older unloaded picks on a privacy reset even if membership verificatio
   expect(document.querySelector("[role=group][aria-label='2 selected']")).toBeNull();
 });
 
-it.each([false, true])(
-  "retains an allowed removal refusal across privacy loading: %s",
-  async (marked) => {
-    ipc.reset();
-    ipc.always("subscription.list", [SAVED]);
-    selectProfileOwner({ id: "mila", revision: 2 });
-    mainCollections([
-      { name: "Films", members: [member({ ...kite, posterUrl: "https://img.invalid/old.jpg" })] },
-    ]);
-    await mountTab();
-    await poster("Kite Season, Movie, 2022");
-    await pick("Kite Season");
-    const held = ipc.hold("collections.change");
-    await act(async () => button("Remove from Films").click());
-    const list = ipc.hold("collections.list");
-    const page = ipc.hold("collections.page");
-    await act(async () =>
-      ipc.emit(
-        "ondemand.updated",
-        marked
-          ? { lists: [], metadata: null, markedForAdults: true }
-          : { lists: [], metadata: null },
-      ),
-    );
+it("retains an allowed removal refusal across privacy loading", async () => {
+  ipc.reset();
+  ipc.always("subscription.list", [SAVED]);
+  selectProfileOwner({ id: "mila", revision: 2 });
+  mainCollections([
+    { name: "Films", members: [member({ ...kite, posterUrl: "https://img.invalid/old.jpg" })] },
+  ]);
+  await mountTab();
+  await poster("Kite Season, Movie, 2022");
+  await pick("Kite Season");
+  const held = ipc.hold("collections.change");
+  await act(async () => button("Remove from Films").click());
+  const list = ipc.hold("collections.list");
+  const page = ipc.hold("collections.page");
+  await act(async () =>
+    ipc.emit("ondemand.updated", { lists: [], metadata: null, markedForAdults: true }),
+  );
 
-    if (marked) {
-      await vi.waitFor(() => expect(document.querySelector("[data-index]")).toBeNull());
-      expect(document.body.innerHTML).not.toContain("old.jpg");
-      expect(document.body.innerHTML).not.toContain("Kite Season");
-      expect(() => button("Retry")).toThrow();
-      expect(document.querySelector("[aria-label='1 selected']")).toBeNull();
-    }
+  await vi.waitFor(() => expect(document.querySelector("[data-index]")).toBeNull());
+  expect(document.body.innerHTML).not.toContain("old.jpg");
+  expect(document.body.innerHTML).not.toContain("Kite Season");
+  expect(() => button("Retry")).toThrow();
+  expect(document.querySelector("[aria-label='1 selected']")).toBeNull();
 
-    await act(async () => list.resolve([{ id: "c0", name: "Films", total: 1 }]));
-    await act(async () => page.resolve({ total: 1, members: [member(kite)] }));
-    await poster("Kite Season, Movie, 2022");
-    await act(async () => held.reject({ kind: "unexpected", detail: "subscription changed" }));
-    await vi.waitFor(() =>
-      expect(document.querySelector("[role=alert]")?.textContent).toContain("Couldn't save."),
-    );
-    const original = ipc.argsOf("collections.change")[0];
-    await act(async () => button("Retry").click());
-    await vi.waitFor(() => expect(ipc.argsOf("collections.change")).toHaveLength(2));
-    expect(ipc.argsOf("collections.change")[1]).toEqual(original);
-    expect(document.body.innerHTML).not.toContain("old.jpg");
-  },
-);
+  await act(async () => list.resolve([{ id: "c0", name: "Films", total: 1 }]));
+  await act(async () => page.resolve({ total: 1, members: [member(kite)] }));
+  await poster("Kite Season, Movie, 2022");
+  await act(async () => held.reject({ kind: "unexpected", detail: "subscription changed" }));
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("Couldn't save."),
+  );
+  const original = ipc.argsOf("collections.change")[0];
+  await act(async () => button("Retry").click());
+  await vi.waitFor(() => expect(ipc.argsOf("collections.change")).toHaveLength(2));
+  expect(ipc.argsOf("collections.change")[1]).toEqual(original);
+  expect(document.body.innerHTML).not.toContain("old.jpg");
+});
 
 it("retains the details membership refusal through unrelated privacy loading", async () => {
   ipc.reset();

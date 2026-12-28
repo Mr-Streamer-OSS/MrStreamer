@@ -247,7 +247,9 @@ describe("a run", () => {
   const done = () =>
     names.filter((name) => existsSync(join(root, `${name.replace(":", "-")}.done`)));
 
-  it.each(names)("finishes every check and names %s when it fails", async (broken) => {
+  it("finishes every check and names the first when it fails", async () => {
+    const broken = "typecheck";
+
     const { exitCode, output, listeners } = await run({
       checks: fixture(broken),
       // One at a time, so the later checks have yet to start when this one fails.

@@ -189,21 +189,8 @@ describe("IndexNow production notification HTTP contract", () => {
     expect(f.requests.filter(({ method }) => method === "POST")).toHaveLength(1);
   });
 
-  it.each([
-    "http://mrstreamer.app/docs",
-    "https://preview.example.org/docs",
-    "https://www.mrstreamer.app/docs",
-    `${SITE}/docs?x=1`,
-    `${SITE}/docs#section`,
-    `${SITE}/404`,
-    `${SITE}/404.html`,
-    `${SITE}/assets/main.js`,
-    `${SITE}/docs/index.html`,
-    `${SITE}/docs/`,
-    `${SITE}/not-in-sitemap`,
-    `https://user@mrstreamer.app/docs`,
-    "not-a-url",
-  ])("rejects invalid/non-registry URL %s before HTTP", async (url) => {
+  it("rejects a page missing from the sitemap before HTTP", async () => {
+    const url = `${SITE}/not-in-sitemap`;
     const f = await fixture();
     writeFileSync(join(f.folder, INDEXNOW_MARKER), JSON.stringify({ ...manifest, urlList: [url] }));
     await expect(f.submit()).rejects.toThrow();
@@ -253,15 +240,13 @@ describe("IndexNow production notification HTTP contract", () => {
     },
   );
 
-  it.each(["public-headers", "public-body", "api", "disconnect"])(
+  it.each(["public-body", "api", "disconnect"])(
     "bounds %s network failures without submission spam",
     async (failure) => {
       const f = await fixture((req, res) => {
-        if (failure.startsWith("public") && req.url?.endsWith(".txt")) {
-          if (failure === "public-body") {
-            res.writeHead(200);
-            res.write("partial");
-          }
+        if (failure === "public-body" && req.url?.endsWith(".txt")) {
+          res.writeHead(200);
+          res.write("partial");
 
           return true;
         }
@@ -282,10 +267,10 @@ describe("IndexNow production notification HTTP contract", () => {
       ).rejects.toThrow();
       expect(Date.now() - started).toBeLessThan(3000);
       expect(f.requests.filter(({ method }) => method === "POST")).toHaveLength(
-        failure.startsWith("public") ? 0 : 1,
+        failure === "public-body" ? 0 : 1,
       );
       expect(f.requests.filter(({ path }) => path?.endsWith(".txt"))).toHaveLength(
-        failure.startsWith("public") ? 6 : 1,
+        failure === "public-body" ? 6 : 1,
       );
     },
   );

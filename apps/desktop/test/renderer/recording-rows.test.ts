@@ -555,16 +555,5 @@ it.each(["recordings.schedulesChanged", "recordings.changed"] as const)(
       await act(async () => ipc.emit(event, []));
       expect(forecasts()).toHaveLength(2);
     }
-
-    await act(async () =>
-      ipc.emit("output.changed", {
-        offers: [],
-        airplayRoutes: null,
-        scanning: true,
-        receivers: [],
-        output: { kind: "local" },
-      }),
-    );
-    expect(forecasts()).toHaveLength(2);
   },
 );

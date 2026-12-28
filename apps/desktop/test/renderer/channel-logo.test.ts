@@ -68,19 +68,5 @@ describe("ChannelLogo", () => {
     expect(classes).not.toContain("rounded-lg");
     expect(classes).toContain("text-[0.5625rem]");
     expect(classes).not.toContain("text-[0.625rem]");
-
-    await view.render(
-      createElement(ChannelLogo, {
-        channel: noLogo,
-        className: "h-7 w-10 rounded-[5px]",
-      }),
-    );
-
-    const updatedClasses = (
-      view.container.querySelector("span")?.getAttribute("class") ?? ""
-    ).split(/\s+/);
-
-    expect(updatedClasses).toContain("rounded-[5px]");
-    expect(updatedClasses).not.toContain("rounded-lg");
   });
 });

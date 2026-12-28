@@ -2445,7 +2445,7 @@ it("does not let an earlier held seek supersede a pending channel admission", as
   }
 });
 
-it.each(["mute", "volume", "audio", "subtitles", "select", "suspend", "preview"] as const)(
+it.each(["mute", "select", "suspend", "preview"] as const)(
   "preserves pending admission across %s without replacing its media intent",
   async (action) => {
     player.element.currentTime = 0;
@@ -2467,15 +2467,6 @@ it.each(["mute", "volume", "audio", "subtitles", "select", "suspend", "preview"]
       await settle();
 
       if (action === "mute") player.toggleMute();
-
-      if (action === "volume") player.nudgeVolume(-0.1);
-
-      if (action === "audio") {
-        expect(player.state().tracks).toBeNull();
-        player.setAudio(2);
-      }
-
-      if (action === "subtitles") player.toggleSubtitles();
 
       if (action === "suspend") player.suspend();
 

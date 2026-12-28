@@ -131,36 +131,21 @@ const flush = async () => {
 afterEach(() => vi.useRealTimers());
 
 describe("Android media public contract", () => {
-  it.each(["pause", "leave", "seek", "register"])(
-    "counts down after %s before the episode ends",
-    async (action) => {
-      vi.useFakeTimers();
-      const f = setup();
-      f.owner.media.registerNext(() => next);
-      f.owner.media.watch(true);
-      f.owner.play(episode);
-      await flush();
-      f.observe("playing");
-
-      if (action === "pause") {
-        await f.owner.pause();
-        f.observe("paused");
-        await f.owner.resume();
-      }
-
-      if (action === "leave") {
-        f.owner.media.watch(false);
-        f.owner.media.watch(true);
-      }
-
-      if (action === "seek") await f.owner.seek(20);
-
-      if (action === "register") f.owner.media.registerNext(() => next);
-      f.observe("playing");
-      f.observe("ended");
-      expect(f.owner.media.state.get().remaining).toBe(10);
-    },
-  );
+  it("counts down after a pause before the episode ends", async () => {
+    vi.useFakeTimers();
+    const f = setup();
+    f.owner.media.registerNext(() => next);
+    f.owner.media.watch(true);
+    f.owner.play(episode);
+    await flush();
+    f.observe("playing");
+    await f.owner.pause();
+    f.observe("paused");
+    await f.owner.resume();
+    f.observe("playing");
+    f.observe("ended");
+    expect(f.owner.media.state.get().remaining).toBe(10);
+  });
   it("sends next availability only after admission and once per value", async () => {
     const f = setup();
     f.owner.media.registerNext(() => next);

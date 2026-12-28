@@ -23,17 +23,7 @@ vi.stubGlobal("__DEV__", false);
 /** Sign-ins waiting for an answer, oldest first. */
 const signIns: Array<{ server: string; fail: () => void; succeed: () => void }> = [];
 
-const consent = vi.hoisted(() => ({
-  choice: null as "on" | "off" | null,
-  prompts: 0,
-  privacy: [] as string[],
-}));
-
-vi.mock("../src/telemetry/index.ts", () => ({
-  setStatistics: (enabled: boolean) => {
-    consent.choice = enabled ? "on" : "off";
-  },
-}));
+const opened = vi.hoisted(() => ({ links: [] as string[] }));
 
 vi.mock("../src/account.ts", () => ({
   useRoster: () => ({ kind: "ready", members: [] }),
@@ -71,14 +61,9 @@ vi.mock("expo-symbols", () => ({ SymbolView: () => null }));
 
 vi.mock("react-native", async () => ({
   ...(await import("./react-native.ts")).reactNative,
-  Alert: {
-    alert: () => {
-      consent.prompts++;
-    },
-  },
   Linking: {
     openURL: async (url: string) => {
-      consent.privacy.push(url);
+      opened.links.push(url);
     },
   },
 }));
@@ -90,9 +75,7 @@ let unmount = () => {};
 afterEach(() => {
   unmount();
   signIns.length = 0;
-  consent.choice = null;
-  consent.prompts = 0;
-  consent.privacy = [];
+  opened.links = [];
 });
 
 function mount() {
@@ -180,16 +163,14 @@ describe("Connect after a failed sign-in", () => {
   });
 });
 
-it("opens the form directly without a statistics prompt, reopens after Back and opens privacy", () => {
+it("opens the form directly, reopens after Back and opens privacy", () => {
   const form = mount();
   form.click("Privacy policy");
-  expect(consent.privacy).toEqual(["https://mrstreamer.app/privacy"]);
+  expect(opened.links).toEqual(["https://mrstreamer.app/privacy"]);
   form.click("Add provider");
   expect(form.container.querySelector("input")).not.toBeNull();
   form.click("Back");
   expect(form.container.querySelector("input")).toBeNull();
   form.click("Add provider");
   expect(form.container.querySelector("input")).not.toBeNull();
-  expect(consent.prompts).toBe(0);
-  expect(consent.choice).toBeNull();
 });

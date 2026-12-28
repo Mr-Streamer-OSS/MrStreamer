@@ -436,23 +436,17 @@ describe("mapping channels to a guide's by hand", () => {
       offset: 0,
     });
     await ready(() => expect(channels()).toEqual(["> 14Canal Nord HDno id match"]));
-    expect(channels()).toEqual(["> 14Canal Nord HDno id match"]);
 
     ipc
       .hold("guide.mapOptions")
       .resolve({ total: 1, listed: 1204, channels: OPTIONS.channels.slice(0, 1) });
     await type(fields()[1], "canalnord.ex");
-    expect(ipc.argsOf("guide.mapOptions").at(-1)).toMatchObject({ query: "canalnord.ex" });
     await ready(() =>
       expect(options()).toEqual([
         "> Automatic · no id matchCurrent",
         "Canal Nordguide.example.org · canalnord.exMap",
       ]),
     );
-    expect(options()).toEqual([
-      "> Automatic · no id matchCurrent",
-      "Canal Nordguide.example.org · canalnord.exMap",
-    ]);
 
     const select = dialog()?.querySelector("select");
     ipc.hold("guide.mapChannels").resolve({ total: 0, channels: [], revision: "7.2" });
@@ -464,8 +458,6 @@ describe("mapping channels to a guide's by hand", () => {
       expect(ipc.argsOf("guide.mapChannels").at(-1)).toMatchObject({ filter: "mapped" });
       expect(dialog()?.textContent).toContain("No channel matches.");
     });
-    expect(ipc.argsOf("guide.mapChannels").at(-1)).toMatchObject({ filter: "mapped" });
-    expect(dialog()?.textContent).toContain("No channel matches.");
   });
 
   it("says when the guide is another one than the lists were read from, and reads them again", async () => {

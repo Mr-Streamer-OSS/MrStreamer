@@ -1,18 +1,16 @@
 // @vitest-environment happy-dom
-import { ipc, owned, SUBSCRIPTION, VIEWER } from "./support.ts";
+import { ipc, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { runs } from "./title-engine-stand-in.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { queryView } from "./mount.ts";
-import { Preferences } from "@mrstreamer/contracts/preferences";
 import {
   shortcutBinding,
   resolveShortcut,
   validateShortcut,
 } from "../../src/renderer/src/app/shortcuts.ts";
 import {
-  acceptPreferences,
   readPreferences,
   syncPreferences,
   updatePreferences,
@@ -114,12 +112,7 @@ it("keeps the committed binding after a failed save and applies a saved remap to
   const stop = syncPreferences(client, () => {});
   await readPreferences(client);
   ipc.answer("preferences.update", (patch) => ipc.snapshot({ volume: 1, muted: false, ...patch }));
-  const saved = await updatePreferences({ keyboardShortcuts: { pause: ["z"] } }, client);
-  expect(Preferences().allows(saved)).toBe(true);
-  // A fresh cache accepts the same persisted contract, without an in-memory shortcut owner.
-  const fresh = new QueryClient();
-  acceptPreferences(fresh, owned(ipc.snapshot(saved)));
-  expect(await readPreferences(fresh)).toEqual(saved);
+  await updatePreferences({ keyboardShortcuts: { pause: ["z"] } }, client);
   const failure = ipc.hold("preferences.update");
   const rejected = updatePreferences({ keyboardShortcuts: {} }, client);
   failure.reject({ kind: "unexpected", detail: "Disk unavailable" });

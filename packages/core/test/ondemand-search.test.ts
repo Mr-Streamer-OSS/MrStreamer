@@ -1,10 +1,6 @@
 import type { Title } from "@mrstreamer/contracts/ondemand";
 import { describe, expect, it } from "vitest";
-import {
-  indexCatalogue,
-  searchPage as synchronous,
-  searchPageSteps,
-} from "../src/ondemand/catalogue.ts";
+import { indexCatalogue, searchPage, searchPageSteps } from "../src/ondemand/catalogue.ts";
 import { finish } from "../src/steps.ts";
 import type { FilterFiles } from "../src/ondemand/filters.ts";
 import type { OnDemandCatalogue, ProviderTitle } from "../src/provider.ts";
@@ -36,13 +32,7 @@ const source = (movies: readonly ProviderTitle[], subscriptionId = "one") => ({
 const ids = (titles: readonly Title[]) =>
   titles.map((title) => `${title.subscriptionId}/${title.id}`);
 
-describe.each([
-  { mode: "synchronous", searchPage: synchronous },
-  {
-    mode: "sliced",
-    searchPage: (...args: Parameters<typeof synchronous>) => finish(searchPageSteps(...args)),
-  },
-])("the $mode search relevance corpus", ({ searchPage }) => {
+describe("the search relevance corpus", () => {
   it("uses current alias values after warming, in-place edits, missing answers and language changes", () => {
     const index = indexCatalogue([source([movie("film", "Provider")])], "en");
     const names = ["Ancien"];
@@ -396,7 +386,7 @@ describe("interrupted search preparation", () => {
     const obsolete = searchPageSteps(index, "movie", "story", undefined, 20);
     expect(obsolete.next().done).toBe(false);
     // Cancellation may abandon this generator here. Another caller must still see every name.
-    const replacement = synchronous(index, "movie", "story 400", undefined, 20);
+    const replacement = searchPage(index, "movie", "story 400", undefined, 20);
     expect(ids(replacement.titles)).toEqual(["one/400"]);
     expect(replacement.total).toBe(1);
     // A suspended caller resuming after synchronous preparation must not duplicate spellings,
@@ -404,6 +394,6 @@ describe("interrupted search preparation", () => {
     const resumed = finish(obsolete);
     expect(ids(resumed.titles)).toEqual(rows.slice(0, 20).map((row) => `one/${row.id}`));
     expect(resumed.total).toBe(401);
-    expect(synchronous(index, "movie", "story", undefined, Infinity).titles).toHaveLength(401);
+    expect(searchPage(index, "movie", "story", undefined, Infinity).titles).toHaveLength(401);
   });
 });

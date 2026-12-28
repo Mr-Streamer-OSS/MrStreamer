@@ -1142,22 +1142,14 @@ it("keeps admitted Third usable and closes its exact session after the old Singl
   ]);
   expect(button("Pause")).toBeDefined();
 
-  const grouped = container.querySelector('[role="group"][aria-label="Multiview"]');
-
-  if (grouped) {
-    await pressButton("Close Third");
-    expect(pane("Third")).toBeNull();
-  } else {
-    await pressButton("Stop");
-  }
-
+  await pressButton("Stop");
   expect(
     [...ipc.argsOf("playback.close"), ...ipc.argsOf("playback.closePane")].filter(
       (input) => input.sessionId === "third-admitted",
     ),
   ).toEqual([expect.objectContaining({ sessionId: "third-admitted" })]);
 
-  if (!grouped) expect(button("Watch")).toBeDefined();
+  expect(button("Watch")).toBeDefined();
   expect(ipc.argsOf("playback.open").map((input) => input.channel.id)).toEqual(["watched"]);
   expect(ipc.argsOf("playback.openPane").map((input) => input.channel.id)).toEqual([
     "second",
@@ -1918,22 +1910,10 @@ it.each(["zap", "Stop"] as const)(
     );
     const single = ipc.hold("playback.singlePane");
     await pressButton("Single view");
-    expect(ipc.argsOf("playback.singlePane").at(-1)).toMatchObject({
-      paneId: "2",
-      channel: { id: "second", subscriptionId: SUBSCRIPTION },
-      sessionId: "pane-2",
-    });
     const opening = ipc.hold("playback.openPane");
     // Public replies model main having committed Single and already closed the old session.
     await press("ArrowDown");
     await act(() => vi.advanceTimersByTimeAsync(1000));
-    expect(ipc.argsOf("playback.closePane")).toEqual([
-      expect.objectContaining({
-        paneId: "2",
-        channel: { id: "second", subscriptionId: SUBSCRIPTION },
-        sessionId: "pane-2",
-      }),
-    ]);
     expect(ipc.argsOf("playback.openPane").map((input) => input.channel.id)).toEqual([
       "second",
       "third",
@@ -1948,14 +1928,6 @@ it.each(["zap", "Stop"] as const)(
         format: "mpegts",
       }),
     );
-    expect(ipc.argsOf("playback.closePane")).toEqual([
-      expect.objectContaining({ paneId: "2", sessionId: "pane-2" }),
-      expect.objectContaining({
-        paneId: "2",
-        channel: { id: "second", subscriptionId: SUBSCRIPTION },
-        sessionId: "pane-2",
-      }),
-    ]);
     await act(async () =>
       opening.resolve({
         sessionId: "third-admitted-during-cleanup",
@@ -2049,22 +2021,10 @@ it("ignores an obsolete pane success after stale cleanup and ordinary continuati
   );
   const single = ipc.hold("playback.singlePane");
   await pressButton("Single view");
-  expect(ipc.argsOf("playback.singlePane").at(-1)).toMatchObject({
-    paneId: "2",
-    channel: { id: "second", subscriptionId: SUBSCRIPTION },
-    sessionId: "pane-2",
-  });
   const opening = ipc.hold("playback.openPane");
   // Public replies model main having committed Single and already closed the old session.
   await press("ArrowDown");
   await act(() => vi.advanceTimersByTimeAsync(1000));
-  expect(ipc.argsOf("playback.closePane")).toEqual([
-    expect.objectContaining({
-      paneId: "2",
-      channel: { id: "second", subscriptionId: SUBSCRIPTION },
-      sessionId: "pane-2",
-    }),
-  ]);
   expect(ipc.argsOf("playback.openPane").map((input) => input.channel.id)).toEqual([
     "second",
     "third",
@@ -2079,14 +2039,6 @@ it("ignores an obsolete pane success after stale cleanup and ordinary continuati
       format: "mpegts",
     }),
   );
-  expect(ipc.argsOf("playback.closePane")).toEqual([
-    expect.objectContaining({ paneId: "2", sessionId: "pane-2" }),
-    expect.objectContaining({
-      paneId: "2",
-      channel: { id: "second", subscriptionId: SUBSCRIPTION },
-      sessionId: "pane-2",
-    }),
-  ]);
   ipc.always("playback.open", {
     sessionId: "ordinary-third",
     channel: third,

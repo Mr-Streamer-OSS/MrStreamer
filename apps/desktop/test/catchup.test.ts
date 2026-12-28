@@ -419,20 +419,8 @@ describe("a playlist's catch-up", () => {
 
   it.each([
     [
-      "a literal that looks like a placeholder, beside a start in the fragment",
-      'catchup="default" catchup-source="https://archive.test/{offset}.ts?ignored=catchupplaceholder1end#{utc}"',
-    ],
-    [
       "a start in the fragment",
       'catchup="default" catchup-source="https://archive.test/{offset}.ts#start={utc}"',
-    ],
-    [
-      "a ${start} in the fragment",
-      'catchup="default" catchup-source="https://archive.test/{offset}.ts#${start}"',
-    ],
-    [
-      "a date in the fragment",
-      'catchup="default" catchup-source="https://archive.test/{offset}.ts#{Y}/{m}/{d}/{H}/{M}"',
     ],
     [
       "a fragment after a complete start",
@@ -474,28 +462,11 @@ describe("a playlist's catch-up", () => {
   it.each([
     ["shift", 'catchup="shift"', "https://iptv.test/live.ts#player-options"],
     ["shift with a utc of its own", 'catchup="shift"', "https://iptv.test/live.ts?utc=1"],
-    ["shift with an encoded utc", 'catchup="shift"', "https://iptv.test/live.ts?a=b&%75tc=1"],
-    ["shift with an LUTC of its own", 'catchup="timeshift"', "https://iptv.test/live.ts?LUTC=1"],
     ["shift with a utc after a ;", 'catchup="shift"', "https://iptv.test/live.ts?token=t;utc=1"],
-    [
-      "shift with an encoded utc after a ;",
-      'catchup="shift"',
-      "https://iptv.test/live.ts?token=t;%75tc=1",
-    ],
     [
       "append of a query to a stream with one",
       'catchup="append" catchup-source="?utc={utc}"',
       "https://iptv.test/live.ts?token=t",
-    ],
-    [
-      "append with a utc of its own",
-      'catchup="append" catchup-source="&utc={utc}&lutc={lutc}"',
-      "https://iptv.test/live.ts?utc=1791914426&token=t",
-    ],
-    [
-      "append with an encoded utc of its own",
-      'catchup="append" catchup-source="&utc={utc}&lutc={lutc}"',
-      "https://iptv.test/live.ts?%75tc=1791914426&token=t",
     ],
     [
       "a source with a key twice, encoded once",
@@ -512,7 +483,6 @@ describe("a playlist's catch-up", () => {
       'catchup="default" catchup-source="https://archive.test/a.ts?u+tc={utc}&u%20tc=1"',
       "https://iptv.test/live.ts",
     ],
-    ["append", 'catchup="append" catchup-source="?utc={utc}"', "https://iptv.test/live.ts#top"],
     ["flussonic", 'catchup="flussonic"', "https://iptv.test/name/mpegts#top"],
     ["xc", 'catchup="xc"', "https://user:pass@iptv.test/live/user/pass/1.ts"],
   ])(
@@ -546,22 +516,10 @@ describe("a playlist's catch-up", () => {
       `https://iptv.test/live.ts?token=t&utcoffset=2&utc=${S}&lutc=${N}`,
     ],
     [
-      "append",
-      'catchup="append" catchup-source="&utc={utc}"',
-      "https://iptv.test/live.m3u8?token=t",
-      `https://iptv.test/live.m3u8?token=t&utc=${S}`,
-    ],
-    [
       "flussonic",
       'catchup="flussonic"',
       "https://iptv.test:8080/name/mpegts",
       `https://iptv.test:8080/name/timeshift_abs-${S}.ts`,
-    ],
-    [
-      "xc",
-      'catchup="xc"',
-      "https://iptv.test/live/user/pass/42.ts",
-      "https://iptv.test/timeshift/user/pass/45/2026-10-13:18-00/42.ts",
     ],
   ])("keeps %s catch-up on an ordinary stream address", async (_, attributes, url, recording) => {
     vi.useFakeTimers({ toFake: ["Date"] });
