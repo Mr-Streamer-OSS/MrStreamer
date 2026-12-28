@@ -206,7 +206,8 @@ final class GuideIndex {
     return result
   }
   /// The first `limit` programmes on `ids`, not ended at `at`, whose title `guideFold` folds to
-  /// hold each of `words`: on now first, then by start. Titles programmes repeat are folded once.
+  /// hold each of `words`: on now first, then by start. Titles programmes repeat are folded once,
+  /// and none of a programme that would come after a full list.
   func search(ids: [String], words: [String], at: Double, limit: Int) throws -> [String: Any] {
     let started = ProcessInfo.processInfo.systemUptime
     guard ids.count <= 65536, ids.allSatisfy({ $0.utf8.count <= 512 }), (1...160).contains(words.count), words.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 32768 }), (1...50).contains(limit), at.isFinite else { throw GuideFailure("reply") }
@@ -230,12 +231,14 @@ final class GuideIndex {
       guard let channel = sqlite3_column_text(statement, 0), let text = sqlite3_column_text(statement, 3) else { throw GuideFailure("disk") }
       let id = String(cString: channel)
       guard wanted.contains(id) else { continue }
+      var found: Found = (id, sqlite3_column_double(statement, 1), sqlite3_column_double(statement, 2), "")
+      // Rows come in no set order, so a later one can still come before the last.
+      if best.count == limit, let last = best.last, !before(found, last) { continue }
       let title = String(cString: text)
       let matches = folded[title] ?? { let value = Array(guideFold(title).unicodeScalars); return needles.allSatisfy { guideHolds(value, $0) } }()
       folded[title] = matches
       guard matches else { continue }
-      let found: Found = (id, sqlite3_column_double(statement, 1), sqlite3_column_double(statement, 2), title)
-      if best.count == limit, let last = best.last, !before(found, last) { continue }
+      found.title = title
       best.insert(found, at: best.firstIndex(where: { before(found, $0) }) ?? best.count)
       if best.count > limit { best.removeLast() }
     }
@@ -247,8 +250,27 @@ final class GuideIndex {
 
 /// `text` as core text.ts `normalize` folds it for search: compatibility-decomposed without
 /// marks, lowercase, and each run of what is no letter or digit one space, none at either end.
-/// Foundation's contextual lowercase keeps a word-final sigma, as JavaScript does.
 func guideFold(_ text: String) -> String {
+  // Plain ASCII, as most titles are, has no marks or compatibility forms to take apart.
+  var folded = [UInt8]()
+  folded.reserveCapacity(text.utf8.count)
+  var gap = false
+  for byte in text.utf8 {
+    switch byte {
+    case 0x80...: return guideFoldUnicode(text)
+    case 0x30...0x39, 0x41...0x5A, 0x61...0x7A: // 0-9, A-Z, a-z
+      if gap && !folded.isEmpty { folded.append(0x20) }
+      gap = false
+      folded.append(byte < 0x41 ? byte : byte | 0x20)
+    default: gap = true
+    }
+  }
+  return String(decoding: folded, as: UTF8.self)
+}
+
+/// `guideFold` for any text. Foundation's contextual lowercase keeps a word-final sigma, as
+/// JavaScript does.
+func guideFoldUnicode(_ text: String) -> String {
   var bare = String.UnicodeScalarView()
   for scalar in text.decomposedStringWithCompatibilityMapping.unicodeScalars {
     switch scalar.properties.generalCategory {
