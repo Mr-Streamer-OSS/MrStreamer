@@ -36,6 +36,57 @@ export const Snapshot = type({
 
 export type DownloadRow = typeof Row.infer;
 
+type Field = keyof DownloadRow;
+
+/** Every field of a row. One the schema gains and this leaves out doesn't compile. */
+const FIELDS = Object.keys({
+  id: true,
+  key: true,
+  sourceId: true,
+  title: true,
+  sourceLabel: true,
+  kind: true,
+  mediaId: true,
+  container: true,
+  state: true,
+  bytes: true,
+  total: true,
+  reason: true,
+  year: true,
+  duration: true,
+  season: true,
+  episode: true,
+  episodeName: true,
+  seriesKey: true,
+  seriesId: true,
+  order: true,
+  blocked: true,
+  poster: true,
+  artwork: true,
+} satisfies Record<Field, true>) as Field[];
+
+function sameValue(a: DownloadRow[Field], b: DownloadRow[Field]) {
+  if (!Array.isArray(a) || !Array.isArray(b)) return a === b;
+
+  return a.length === b.length && a.every((value, at) => value === b[at]);
+}
+
+/**
+ * `next`, with each row that says what it said before as the object it was, so only a changed row
+ * draws again. The list itself is the old one only when no row changed, came, went or moved.
+ */
+function keepRows(old: readonly DownloadRow[], next: readonly DownloadRow[]) {
+  const before = new Map(old.map((row) => [row.id, row]));
+
+  const rows = next.map((row) => {
+    const known = before.get(row.id);
+
+    return known && FIELDS.every((field) => sameValue(known[field], row[field])) ? known : row;
+  });
+
+  return rows.length === old.length && rows.every((row, at) => row === old[at]) ? old : rows;
+}
+
 /** Works `make` out once for each list of rows, however many views ask about the same one. */
 export function perRows<T extends object>(make: (rows: readonly DownloadRow[]) => T) {
   const made = new WeakMap<readonly DownloadRow[], T>();
@@ -102,8 +153,18 @@ export function downloadState(port: TransferPort, onRead: () => void = () => {})
   let changes = 0;
   let included = 0;
 
-  function publish(next: DownloadState) {
-    if (JSON.stringify(state.get()) !== JSON.stringify(next)) state.set(next);
+  function publish(read: DownloadState) {
+    const old = state.get();
+    const next = { ...read, rows: keepRows(old.rows, read.rows) };
+
+    if (
+      next.rows !== old.rows ||
+      next.free !== old.free ||
+      next.loading !== old.loading ||
+      next.notifications !== old.notifications ||
+      next.error !== old.error
+    )
+      state.set(next);
   }
 
   function run(operation: () => Promise<void>) {
