@@ -144,3 +144,27 @@ export function yearQuery(
     ),
   };
 }
+
+/**
+ * Whether every name `after` matches, `before` matches too, so that what `before` found is all
+ * `after` has to look through. Each word asked before must be part of a word asked now. A title
+ * of the year asked for matches without that year in its names, so there the other words must
+ * hold those asked before: "night 201" found no Night Watch, which "night 2015" does.
+ */
+export function narrows(before: string, after: string): boolean {
+  const words = searchWords(before);
+
+  if (!withinWords(words, searchWords(after))) return false;
+  const next = yearQuery(after);
+
+  if (!next) return true;
+  const last = yearQuery(before);
+
+  return last
+    ? last.year === next.year && withinWords(last.query.words, next.query.words)
+    : withinWords(words, next.query.words);
+}
+
+/** Whether each word is part of one of `others`; no words match nothing, so they never are. */
+const withinWords = (words: readonly string[], others: readonly string[]) =>
+  words.length > 0 && words.every((word) => others.some((other) => other.includes(word)));

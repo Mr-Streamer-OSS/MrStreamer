@@ -5,9 +5,10 @@ import {
   indexCatalogue,
   indexSteps,
   kindOf,
-  searchPageSteps,
+  narrowingPageSteps,
   type CatalogueSource,
   type IndexedCatalogue,
+  type SearchMatches,
 } from "@mrstreamer/core/ondemand/catalogue";
 import {
   collections,
@@ -35,6 +36,9 @@ export interface LibrarySource {
   catalogue(): Promise<OnDemandCatalogue>;
   details(kind: TitleKind, id: string): Promise<ProviderDetails>;
 }
+
+/** What one Search screen's last finished search of each kind matched. */
+export type KeptSearches = Map<TitleKind, SearchMatches>;
 
 export type MetadataLookupState = "idle" | "fetching" | "ready" | "failed" | "refused";
 
@@ -430,8 +434,30 @@ export function libraryModel(options: {
   const catalogue = () => showing().index;
   const made = (kind: TitleKind) => showing()[kind].value;
 
-  const searchSteps = (kind: TitleKind, query: string, pages = 1) =>
-    searchPageSteps(catalogue(), kind, query, undefined, Math.max(1, pages) * 20);
+  /**
+   * What `search` finds, in steps a newer query can stop. A search that only narrows the one in
+   * `kept` looks through its matches alone, while the lists are the same; one stopped leaves
+   * `kept` as it was. Search reads no TMDB names here, so metadata changes nothing it matches.
+   */
+  function* searchSteps(
+    kind: TitleKind,
+    query: string,
+    pages = 1,
+    kept: KeptSearches = new Map(),
+  ): Steps<{ readonly titles: Title[]; readonly total: number }> {
+    const { matches, ...page } = yield* narrowingPageSteps(
+      catalogue(),
+      kind,
+      query,
+      kept.get(kind),
+      undefined,
+      Math.max(1, pages) * 20,
+    );
+
+    kept.set(kind, matches);
+
+    return page;
+  }
 
   return {
     state,
@@ -573,7 +599,6 @@ export function libraryModel(options: {
       return kindOf(catalogue(), kind).titles.find((t) => t.key === key);
     },
     search: (kind: TitleKind, query: string, pages = 1) => finish(searchSteps(kind, query, pages)),
-    /** What `search` finds, in steps a newer query can stop. */
     searchSteps,
     /** Reads the names a first search needs, which that search goes on from where this stopped. */
     *searchNamesSteps(): Steps<void> {

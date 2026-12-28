@@ -23,8 +23,9 @@ import {
   byIds,
   indexSteps,
   kindOf,
-  searchPageSteps,
+  narrowingPageSteps,
   type IndexedCatalogue,
+  type SearchMatches,
 } from "@mrstreamer/core/ondemand/catalogue";
 import {
   collectionSteps,
@@ -893,25 +894,56 @@ export function tilesOf(made: Collections, of: "genres" | "services"): readonly 
 export const titleCount = (index: IndexedCatalogue, kind: TitleKind) =>
   kindOf(index, kind).titles.length;
 
+/** Which of TMDB's names a search reads. */
+const namesNow = () => ({
+  store: metadata,
+  revision: metadata.revision(),
+  language,
+  at: Date.now(),
+});
+
+type Names = ReturnType<typeof namesNow>;
+
+/**
+ * Whether no title has a name at `now` that it lacked at `then`. Names that grow too old only go,
+ * unless the clock is set back.
+ */
+const noNewNames = (then: Names, now: Names) =>
+  then.store === now.store &&
+  then.revision === now.revision &&
+  then.language === now.language &&
+  then.at <= now.at;
+
+/** What one Search screen's last finished search of each kind matched, and by which names. */
+export type KeptSearches = Map<
+  TitleKind,
+  { readonly matches: SearchMatches; readonly names: Names }
+>;
+
 /**
  * Titles of `kind` whose names hold every word of `query`, by any name TMDB gave them too: the
  * best `limit` of them, best first, and how many match in all. A larger `limit` over the same
- * index and metadata gives the same titles first, then the next best.
- * Works in slices that Search can cancel.
+ * index and metadata gives the same titles first, then the next best. A search that only narrows
+ * the one in `kept` looks through its matches alone, while the lists and names are the same.
+ * Works in slices that Search can cancel; one cancelled leaves `kept` as it was.
  */
 export function* searchTitlesSteps(
   index: IndexedCatalogue,
   kind: TitleKind,
   query: string,
   limit: number,
+  kept: KeptSearches = new Map(),
 ): Steps<{ readonly titles: Title[]; readonly total: number }> {
-  const viewerLanguage = language;
+  const names = namesNow();
+  const { language: viewerLanguage } = names;
   const tk = tmdbKind(kind);
+  const last = kept.get(kind);
 
-  const page = yield* searchPageSteps(
+  const { matches, ...page } = yield* narrowingPageSteps(
     index,
     kind,
     query,
+    last && noNewNames(last.names, names) ? last.matches : undefined,
     (title) => {
       if (!title.tmdbId) return "";
       const shown = metadata.name(tk, title.tmdbId, viewerLanguage);
@@ -923,6 +955,12 @@ export function* searchTitlesSteps(
     },
     limit,
   );
+
+  const after = namesNow();
+
+  // A name that came meanwhile may be of a title the search had passed.
+  if (noNewNames(names, after)) kept.set(kind, { matches, names: after });
+  else kept.delete(kind);
 
   const titles: Title[] = [];
   const due = pacer();

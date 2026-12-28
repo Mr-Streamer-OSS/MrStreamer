@@ -304,6 +304,74 @@ it("keeps Search's last results while newer text is searched, and never shows ol
   expect(shown.textContent).toBe(empty);
 });
 
+it("looks through every title for new text, and through what matched as it is typed on", async () => {
+  const { source } = fixture(undefined, true);
+  const lists = await source.catalogue();
+  const [row] = lists.movies;
+  const names = [...Array(30).fill("Ocean"), ...Array(70).fill("Other"), ...Array(500).fill("Zee")];
+
+  const movies = names.map((name, at) => ({
+    ...row!,
+    id: String(at),
+    name: `${name} ${at}`,
+    tmdbId: null,
+  }));
+
+  const real = libraryModel({
+    sources: () => [{ ...source, catalogue: async () => ({ ...lists, movies, series: [] }) }],
+    language: () => "en",
+  });
+
+  await real.refresh();
+  /** How often each search paused: once for each 100 titles looked at. */
+  const pauses: [query: string, pauses: number][] = [];
+
+  const model = {
+    ...real,
+    *searchSteps(...asked: Parameters<typeof real.searchSteps>) {
+      const steps = real.searchSteps(...asked);
+
+      for (let paused = 0; ; paused++) {
+        const next = steps.next();
+
+        if (next.done) {
+          if (asked[0] === "movie") pauses.push([asked[1], paused]);
+
+          return next.value;
+        }
+
+        yield;
+      }
+    },
+  };
+
+  route.params = { query: "" };
+  const shown = show(createElement(SearchScreen, { model }));
+  // The names a first search needs are read while the field is empty.
+  await turn();
+
+  const type = async (query: string, count: number) => {
+    route.params.query = query;
+    act(() => root?.render(createElement(SearchScreen, { model })));
+    await until(() => expect(shown.textContent).toContain(`${Math.min(count, 20)} of ${count}`));
+  };
+
+  await type("o", 100);
+  await type("oc", 30);
+  await type("ocean 2", 12);
+  await type("oc", 30);
+  route.params.query = "";
+  act(() => root?.render(createElement(SearchScreen, { model })));
+  await type("ocean", 30);
+  expect(pauses).toEqual([
+    ["o", 6],
+    ["oc", 1],
+    ["ocean 2", 0],
+    ["oc", 6],
+    ["ocean", 6],
+  ]);
+});
+
 it("says a search found nothing only once it has looked", async () => {
   const f = fixture(undefined, true);
   await f.model.refresh();

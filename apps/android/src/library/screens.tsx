@@ -56,7 +56,7 @@ import {
   type MediaIdentity,
   type ViewingPresentationAdapter,
 } from "./intents.ts";
-import type { DetailState, LibraryModel } from "./model.ts";
+import type { DetailState, KeptSearches, LibraryModel } from "./model.ts";
 import {
   Artwork,
   CountRow,
@@ -1640,7 +1640,7 @@ interface Found {
  * What the last finished search found, worked out in tasks so typing never waits for it: newer
  * text, pages or lists stop a search under way, and what it would replace shows until then. Null
  * without text, or before the first search of the lists there are. Without text, the names every
- * search reads are prepared.
+ * search reads are prepared. Each letter typed on looks through what the text before it matched.
  */
 function useFound(
   model: LibraryModel,
@@ -1650,6 +1650,8 @@ function useFound(
 ): Found | null {
   const { revision } = useStore(model.state);
   const [found, setFound] = useState<Found | null>(null);
+  const [narrowed] = useState((): KeptSearches => new Map());
+  useEffect(() => () => narrowed.clear(), [narrowed]);
   useEffect(() => {
     let wanted = true;
 
@@ -1661,7 +1663,7 @@ function useFound(
         ["movie", movie],
         ["series", series],
       ] as const)
-        results.push({ kind, pages, ...(yield* model.searchSteps(kind, query, pages)) });
+        results.push({ kind, pages, ...(yield* model.searchSteps(kind, query, pages, narrowed)) });
 
       return { query, results };
     }
@@ -1671,6 +1673,7 @@ function useFound(
         if (next && wanted) setFound(next);
       });
     else {
+      narrowed.clear();
       setFound(null);
 
       if (listed) void inTasks(model.searchNamesSteps(), () => wanted);

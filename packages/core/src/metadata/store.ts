@@ -150,6 +150,7 @@ export function metadataStore(deps: MetadataDeps) {
       // would say so when the cache needs no fetching: that is content, told once.
       if (shows(found)) {
         untold = true;
+        revision++;
         notify(true);
       }
 
@@ -180,6 +181,8 @@ export function metadataStore(deps: MetadataDeps) {
   let contentGap = CONTENT_FIRST_MS;
   /** Content that arrived and the UI hasn't been told of yet. */
   let untold = false;
+  /** How often content arrived, told or not. */
+  let revision = 0;
   /** When TMDB asked to wait until, for every request. */
   let pausedUntil = 0;
   /** Reserved title starts survive replacement, so churn cannot reset the request rate. */
@@ -224,7 +227,11 @@ export function metadataStore(deps: MetadataDeps) {
   function changed(change: "content" | "status" | "same", force = false): void {
     dirty = true;
 
-    if (change === "content") untold = true;
+    if (change === "content") {
+      untold = true;
+      revision++;
+    }
+
     const at = now();
     const content = untold && (force || at - lastContent > contentGap);
 
@@ -660,6 +667,12 @@ export function metadataStore(deps: MetadataDeps) {
         (name): name is string => name != null && name !== "",
       );
     },
+
+    /**
+     * Rises with every answer that changes what lists show, as it arrives: `onChange` tells of it
+     * up to CONTENT_LAST_MS later. While it stands a title gains no name, but loses one too old.
+     */
+    revision: () => revision,
 
     /** The streaming services of the region, each with what it streams. */
     services(kind: TmdbKind): readonly ServiceTitles[] {

@@ -16,7 +16,14 @@ import { ownedKey, type OwnedId } from "@mrstreamer/contracts/subscription";
 import { adultIn } from "../adult.ts";
 import type { OnDemandCatalogue, ProviderTitle } from "../provider.ts";
 import { finish, pacer, type Steps } from "../steps.ts";
-import { indexNames, nameQuery, scoreNames, yearQuery, type SearchNames } from "../search/names.ts";
+import {
+  indexNames,
+  nameQuery,
+  narrows,
+  scoreNames,
+  yearQuery,
+  type SearchNames,
+} from "../search/names.ts";
 import { suitability } from "./languages.ts";
 import { titleName, type TitleName } from "./names.ts";
 import { filterTitles, type FilterFiles } from "./filters.ts";
@@ -455,13 +462,69 @@ export function searchPage(
 }
 
 /** The exact `searchPage` scan and name preparation, yielding between slices for input. */
-export function* searchPageSteps(
+export function searchPageSteps(
+  catalogue: IndexedCatalogue,
+  kind: TitleKind,
+  query: string,
+  aliases?: (title: Title) => string | TitleSearchAliases,
+  limit?: number,
+  selection?: { readonly filters: TitleFilters; readonly files: FilterFiles },
+): Steps<{ readonly titles: Title[]; readonly total: number; readonly unfiltered?: number }> {
+  return scanSteps(catalogue, kind, query, aliases, limit, { selection });
+}
+
+/** Every title a finished search matched, not only the page of them it answered with. */
+export interface SearchMatches {
+  readonly query: string;
+  /** The titles it looked through: a kind's, of one index. */
+  readonly titles: readonly Title[];
+  /** Where in `titles` each match is, in catalogue order, which ties keep. */
+  readonly at: readonly number[];
+}
+
+/**
+ * What `searchPageSteps` finds, looking only through what `last` matched where `query` can match
+ * nothing else, as when a letter is typed after it; every match is scored again. The caller keeps
+ * the `matches` for its next search, and gives `last` only while no title has gained an alias
+ * since that search began.
+ */
+export function* narrowingPageSteps(
+  catalogue: IndexedCatalogue,
+  kind: TitleKind,
+  query: string,
+  last: SearchMatches | undefined,
+  aliases?: (title: Title) => string | TitleSearchAliases,
+  limit?: number,
+): Steps<{
+  readonly titles: Title[];
+  readonly total: number;
+  readonly matches: SearchMatches;
+}> {
+  const { titles } = kindOf(catalogue, kind);
+  const among = last?.titles === titles && narrows(last.query, query) ? last.at : undefined;
+  const at: number[] = [];
+  const page = yield* scanSteps(catalogue, kind, query, aliases, limit, { among, matched: at });
+
+  return { titles: page.titles, total: page.total, matches: { query, titles, at } };
+}
+
+/** The scan of a kind's titles, or of those `among` names alone; `matched` gets every match. */
+function* scanSteps(
   catalogue: IndexedCatalogue,
   kind: TitleKind,
   query: string,
   aliases: (title: Title) => string | TitleSearchAliases = () => "",
   limit = SEARCH_LIMIT,
-  selection?: { readonly filters: TitleFilters; readonly files: FilterFiles },
+  {
+    selection,
+    among,
+    matched,
+  }: {
+    readonly selection?:
+      { readonly filters: TitleFilters; readonly files: FilterFiles } | undefined;
+    readonly among?: readonly number[] | undefined;
+    readonly matched?: number[];
+  },
 ): Steps<{ readonly titles: Title[]; readonly total: number; readonly unfiltered?: number }> {
   const due = pacer();
   const asked = nameQuery(query);
@@ -480,10 +543,11 @@ export function* searchPageSteps(
   let total = 0;
   let unfiltered = 0;
 
-  for (const [index, title] of titles.entries()) {
+  for (const index of among ?? titles.keys()) {
     if (due()) yield;
+    const title = titles[index];
 
-    if (title.adult) continue;
+    if (!title || title.adult) continue;
     const extra = aliasNames(title, aliases(title));
     const names = searchNames[index];
 
@@ -498,6 +562,7 @@ export function* searchPageSteps(
 
     if (rank === undefined) continue;
     unfiltered++;
+    matched?.push(index);
 
     const selected = selection
       ? filterTitles([title], selection.filters, selection.files)[0]
