@@ -7,9 +7,9 @@ import type { Authority } from "../platform/credentials.ts";
 //
 // A secret is found in any capitals, whatever stands beside it, and as percent or form encoding
 // ("+" a space) spells it, up to `LAYERS` times over. One of six bytes or more is found in Base64
-// too, in either alphabet and anywhere in what was encoded. It isn't found in another spelling:
-// percent encoded within Base64, hexadecimal, HTML entities, full-width letters, backwards, or with
-// something between its characters.
+// too, with the capitals the login has, in either alphabet and anywhere in what was encoded. It
+// isn't found in another spelling: percent encoded within Base64, hexadecimal, HTML entities,
+// full-width letters, backwards, or with something between its characters.
 //
 // The host isn't looked for, as sources.json and the screens name each source by it.
 
@@ -44,8 +44,14 @@ const SETTINGS: ReadonlyMap<string, readonly string[]> = new Map<string, readonl
 /** How many layers of encoding are looked through. */
 const LAYERS = 4;
 
-/** Shorter names and link parts count only as a word of their own: "tv1" isn't in "RTV10". */
+/**
+ * Names and link parts of fewer bytes count only as a word of their own: "tv1" isn't in "RTV10".
+ * Bytes, as two characters of many a script say as much as six letters.
+ */
 const WORD = 4;
+
+/** Fewer bytes than this aren't looked for in Base64, which shows too little of them for sure. */
+const BASE64 = 6;
 
 export interface Secrets {
   /** Found anywhere in a text. */
@@ -55,6 +61,8 @@ export interface Secrets {
 }
 
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
+
+const bytesOf = (text: string) => new TextEncoder().encode(text);
 
 const unescaped = (text: string) =>
   text.replace(/(?:%[\da-f]{2})+/gi, (run) =>
@@ -90,24 +98,30 @@ function readings(text: string): ReadonlySet<string> | null {
 function linkSecrets(link: string): readonly string[] {
   const { pathname, search, hash } = new URL(link);
 
-  const secretsIn = (part: string, open: (word: string) => boolean = () => false) => {
-    const forms = [...(readings(part) ?? [part])];
+  const formsOf = (part: string) =>
+    // An end of Base64 and spaces say nothing.
+    [...(readings(part) ?? [part])].filter((form) => /[^=\s]/.test(form));
 
-    const words = forms
-      .flatMap((form) => form.split(/[^\p{L}\p{N}_-]+/u))
-      .filter((word) => word && !open(word));
+  const secretsIn = (part: string) => {
+    const forms = formsOf(part);
 
-    // Whole too, with and without a file's ending: Base64 shows no shorter words by themselves.
-    return words.length
-      ? [...forms, ...forms.map((form) => form.replace(/\.[^.]*$/, "")), ...words]
-      : [];
+    return [
+      // Whole, with and without a file's ending: Base64 shows no shorter words by themselves.
+      ...forms.flatMap((form) => [form, form.replace(/\.[^.]*$/, "")]),
+      // And what stands between ASCII's punctuation, but "_" and "-".
+      ...forms.flatMap((form) => form.split(/[^\w\u0080-\uffff-]+/)),
+    ];
   };
+
+  const open = (word: string) => PATHS.has(plain(word)) || regionForCode(word) !== null;
 
   return [
     ...pathname
       .split("/")
       .flatMap((part) =>
-        secretsIn(part, (word) => PATHS.has(plain(word)) || regionForCode(word) !== null),
+        formsOf(part).some((form) => form.split(".").every(open))
+          ? []
+          : secretsIn(part).filter((word) => !open(word)),
       ),
     ...search
       .slice(1)
@@ -115,11 +129,11 @@ function linkSecrets(link: string): readonly string[] {
       .flatMap((part) => {
         const [name = ""] = part.split("=");
         const value = part.slice(name.length + 1);
-        const open = SETTINGS.get(plain(name));
+        const values = SETTINGS.get(plain(name));
 
-        if (!open) return [part, name, value].flatMap((each) => secretsIn(each));
+        if (!values) return [part, name, value].flatMap(secretsIn);
 
-        return open.includes(plain(value)) ? [] : secretsIn(value);
+        return values.includes(plain(value)) ? [] : secretsIn(value);
       }),
     ...secretsIn(hash.slice(1)),
   ];
@@ -127,7 +141,9 @@ function linkSecrets(link: string): readonly string[] {
 
 /** What Base64 makes of `secret`, wherever it stood in what was encoded, in both its alphabets. */
 function inBase64(secret: string): readonly string[] {
-  const bytes = new TextEncoder().encode(secret);
+  const bytes = bytesOf(secret);
+
+  if (bytes.length < BASE64) return [];
 
   return [0, 1, 2].flatMap((before) => {
     const text = btoa(String.fromCharCode(...new Uint8Array(before), ...bytes));
@@ -138,7 +154,7 @@ function inBase64(secret: string): readonly string[] {
       Math.floor(((before + bytes.length) * 8) / 6),
     );
 
-    return own.length < 7 ? [] : [own, own.replaceAll("+", "-").replaceAll("/", "_")];
+    return [own, own.replaceAll("+", "-").replaceAll("/", "_")];
   });
 }
 
@@ -151,22 +167,26 @@ export function secretsOf(authority: Authority): Secrets {
 
   const parts = authority.kind === "xtream" ? [] : linkSecrets(authority.link);
   const unsure = [name, ...parts].filter(Boolean);
+  const short = unsure.filter((text) => bytesOf(text).length < WORD);
 
-  const spelled = (texts: readonly string[]) => [
-    // As JSON writes them too, with its own escapes.
-    ...new Set(
-      texts
-        .flatMap((text) => [text, JSON.stringify(text).slice(1, -1), ...inBase64(text)])
-        .map(plain),
-    ),
+  const long = [
+    ...passwords.filter(Boolean),
+    ...unsure.filter((text) => bytesOf(text).length >= WORD),
   ];
 
+  // As JSON writes them too, with its own escapes.
+  const written = (text: string) => [text, JSON.stringify(text).slice(1, -1)];
+  const each = (texts: readonly string[]) => [...new Set(texts.map(plain))];
+
   return {
-    anywhere: spelled([
-      ...passwords.filter(Boolean),
-      ...unsure.filter((text) => text.length >= WORD),
+    anywhere: each([
+      ...long.flatMap(written),
+      // With its accents either way, as those are other bytes.
+      ...[...long, ...short]
+        .flatMap((text) => [text, text.normalize("NFC"), text.normalize("NFD")])
+        .flatMap(inBase64),
     ]),
-    words: spelled(unsure.filter((text) => text.length < WORD)),
+    words: each(short.flatMap(written)),
   };
 }
 

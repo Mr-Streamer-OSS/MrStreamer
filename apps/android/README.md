@@ -191,11 +191,13 @@ the android-emulator skill's cleanup procedure.
   file can't be deleted. Logos, stream addresses and headers are never in it, and a list whose text
   may hold any part of the login isn't saved: a username, a password, or any part of a playlist
   link's path, query or fragment but the few public words and settings in
-  `src/connect/login-in-text.ts`. It finds them in capitals, percent-encoded and, from six bytes on,
-  in Base64, but not percent-encoded within Base64, in hex, as HTML entities, in full-width letters,
-  backwards or split over several texts. In doubt a list isn't saved: an account whose username is a common
-  word such as `News`, or part of one as `mark` is of `Denmark`, has none, nor does a playlist at
-  `/categories/news.m3u` with a channel of that name.
+  `src/connect/login-in-text.ts`. It finds them in capitals, percent-encoded and in Base64. One
+  length limit is left: a secret of fewer than six bytes isn't found inside Base64. Nor is one found
+  percent-encoded within Base64, in hex, as HTML entities, in full-width letters, backwards or split
+  over several texts, and a name or link part of fewer than four bytes counts only as a word of its
+  own. In doubt a list isn't saved: an account whose username is a common word such as `News`, or part
+  of one as `mark` is of `Denmark`, has none, nor does a playlist at `/categories/news.m3u` with a
+  channel of that name.
   Every save writes a new file and deletes the others once it is whole. Android may empty the cache
   folder, and a file that is missing, damaged or of another version means a launch without saved
   channels. A file, a folder or a login's mark that can't be read now deletes and replaces nothing.

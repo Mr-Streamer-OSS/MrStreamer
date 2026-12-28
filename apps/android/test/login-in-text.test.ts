@@ -36,7 +36,8 @@ describe("a playlist link", () => {
   ])("gives away its token as %s", (_where, link) => {
     for (const text of [TOKEN, `VIP ${TOKEN}`, `${TOKEN}.tv`, `a_${TOKEN}_b`, `x${TOKEN}x`])
       expect([text, found(playlist(link), text)]).toEqual([text, true]);
-    expect(found(playlist(link), "UK | BBC One HD")).toBe(false);
+    // The "=" behind a token says nothing.
+    expect(found(playlist(link), "UK | BBC One = HD")).toBe(false);
   });
 
   it("knows a setting's value only as that setting's", () => {
@@ -44,6 +45,15 @@ describe("a playlist link", () => {
 
     for (const text of ["HLS One", "TS", "m3u_plus"])
       expect([text, found(playlist(link), text)]).toEqual([text, true]);
+  });
+
+  it("gives away a token of anything but letters and digits", () => {
+    for (const token of ["$!*;", "live!*;$", "ab😀", "😀"])
+      for (const link of [`${token}/tv.m3u`, `tv?p=${token}`, `tv?${token}`, `tv#${token}`])
+        expect([link, found(playlist(`https://tv.example/${link}`), `BBC ${token}`)]).toEqual([
+          link,
+          true,
+        ]);
   });
 
   it("gives away a token of short words in Base64", () => {
@@ -79,6 +89,7 @@ describe("a playlist link", () => {
     "https://iptv.example/get.php?type=m3u_plus&output=ts",
     "https://iptv.example/get.php?TYPE=M3U_PLUS&output=",
     "https://iptv.example/get.php?token=&u=",
+    "https://iptv.example/%69ptv/index%2Em3u?token=",
   ])("says nothing of anybody as %s", (link) => {
     expect(secretsOf(playlist(link))).toEqual({ anywhere: [], words: [] });
   });
@@ -157,6 +168,36 @@ describe("an account", () => {
     const text = Buffer.from(`${before}s3cret:`).toString("base64");
     expect(found(account("viewer-7f3k", "s3cret"), text)).toBe(true);
   });
+
+  it.each(["王伟", "علي", "éàü", "😀😀", "王é1"])(
+    "gives away the short login %s, whose bytes count and not its characters",
+    (name) => {
+      const logins = {
+        username: account(name),
+        password: account("viewer-7f3k", name),
+        "path part": playlist(`https://tv.example/${name}/tv.m3u`),
+        "file name": playlist(`https://tv.example/${name}.m3u`),
+        "query name": playlist(`https://tv.example/get.php?${name}=`),
+        "query value": playlist(`https://tv.example/get.php?u=${name}`),
+      };
+
+      const texts = [
+        ...["", "a", "ab"].flatMap((before) =>
+          ["NFC", "NFD"].map((form) =>
+            Buffer.from(`${before}${name.normalize(form)}/`).toString("base64"),
+          ),
+        ),
+        encodeURIComponent(name),
+        `BBC ${name} One`,
+        // Within a word, as not every script has spaces.
+        `体${name}育`,
+      ];
+
+      for (const [what, login] of Object.entries(logins))
+        for (const text of texts)
+          expect([what, text, found(login, text)]).toEqual([what, text, true]);
+    },
+  );
 
   it.each(["", "a", "ab", "http://tv.example/live/viewer/"])(
     "gives away a login in Base64 behind “%s”, in either alphabet",
