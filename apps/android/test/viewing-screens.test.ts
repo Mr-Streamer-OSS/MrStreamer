@@ -771,6 +771,171 @@ it("shows the Stage programme even when its channel is beyond the first twenty O
   }
 });
 
+/** Home over 45 channels, the 30th on the Stage, with every guide read it asks for. */
+async function manyChannels(favourites: readonly number[]) {
+  const { sources } = await import("../src/bootstrap/sources.ts");
+  const { lists } = await import("../src/live/runtime.ts");
+  const { guide } = await import("../src/guide/guide.ts");
+  const accounts = sources.state.get();
+  const saved = lists.state.get();
+
+  if (accounts.kind !== "ready" || saved.kind !== "ready") throw new Error("not ready");
+
+  const rows = Array.from({ length: 45 }, (_, i) => ({
+    key: `source:${i + 1}`,
+    sourceId: "source",
+    title: `Channel ${i + 1}`,
+    number: i + 1,
+    category: null,
+  }));
+
+  /** Stars these channels, in this order. */
+  const star = (channels: readonly number[]) =>
+    lists.state.set({
+      ...saved,
+      lists: saved.lists.map((list) => ({
+        ...list,
+        entries: channels.map((n) => ({
+          sourceId: "source",
+          channelId: String(n),
+          title: `Channel ${n}`,
+        })),
+      })),
+    });
+
+  const answer = (keys: readonly string[]) =>
+    new Map(
+      keys.map((key) => [
+        key,
+        {
+          now: {
+            title: `Programme ${key}`,
+            start: Date.now() - 10_000,
+            stop: Date.now() + 3600_000,
+            description: null,
+          },
+          next: null,
+        },
+      ]),
+    );
+
+  const read = vi.spyOn(guide, "listings").mockImplementation(async (keys) => answer(keys));
+
+  sources.state.set({
+    kind: "ready",
+    sources: [{ ...accounts.sources[0]!, channels: { kind: "ready", rows } }],
+  });
+  star(favourites);
+  await viewing.recordWatch({ sourceId: "source", channelId: "30" });
+
+  return {
+    read,
+    answer,
+    star,
+    /** The channels each guide read asked for since the last call. */
+    reads() {
+      const asked = read.mock.calls.map(([keys]) => keys.map((key) => Number(key.split(":")[1])));
+      read.mockClear();
+
+      return asked;
+    },
+    restore() {
+      read.mockRestore();
+      act(() => {
+        sources.state.set(accounts);
+        lists.state.set(saved);
+      });
+    },
+  };
+}
+
+const channelNumbers = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+/** On now's rows as TalkBack reads them, without the start time: Favourites' tiles have no star. */
+const onNowRows = (container: HTMLElement) =>
+  buttons(container)
+    .filter((b) => b.getAttribute("data-actions")?.includes("Favourites"))
+    .map((b) => b.getAttribute("aria-label") ?? "")
+    .map((label) => label.replace(/, .*(?=Programme )/, ", "));
+
+it.each([
+  { size: "phone", width: 412, shown: 3 },
+  { size: "tablet", width: 1200, shown: 5 },
+])(
+  "reads the guide on a $size for the $shown On now rows it shows, and up to 20 Favourites",
+  async ({ width, shown: count }) => {
+    const home = await manyChannels(channelNumbers(16, 40));
+    scenario.width = width;
+
+    try {
+      const shown = show(createElement(HomeScreen));
+      await settle();
+      expect(onNowRows(shown)).toEqual(
+        channelNumbers(1, count).map((n) => `Channel ${n}, Programme source:${n}`),
+      );
+      expect(home.reads()).toEqual([channelNumbers(1, count), [30], channelNumbers(16, 35)]);
+
+      // The same channels again, from a render that has nothing to do with them.
+      act(() => root?.render(createElement(HomeScreen)));
+      await settle();
+      expect(home.reads()).toEqual([]);
+    } finally {
+      home.restore();
+    }
+  },
+);
+
+it("keeps the first three programmes while a rotation to wide reads the guide for five", async () => {
+  const home = await manyChannels([40]);
+
+  try {
+    const shown = show(createElement(HomeScreen));
+    await settle();
+    const three = channelNumbers(1, 3).map((n) => `Channel ${n}, Programme source:${n}`);
+    expect(onNowRows(shown)).toEqual(three);
+    home.reads();
+
+    const held = Promise.withResolvers<ReturnType<typeof home.answer>>();
+    home.read.mockReturnValueOnce(held.promise);
+    scenario.width = 1200;
+    act(() => root?.render(createElement(HomeScreen)));
+    await settle();
+    expect(home.reads()).toEqual([channelNumbers(1, 5)]);
+    expect(onNowRows(shown)).toEqual([
+      ...three,
+      "Channel 4, No programme information",
+      "Channel 5, No programme information",
+    ]);
+
+    await act(async () =>
+      held.resolve(home.answer(channelNumbers(1, 5).map((n) => `source:${n}`))),
+    );
+    expect(onNowRows(shown)).toEqual(
+      channelNumbers(1, 5).map((n) => `Channel ${n}, Programme source:${n}`),
+    );
+  } finally {
+    home.restore();
+  }
+});
+
+it("reads the guide for Favourites alone when a channel is starred", async () => {
+  const home = await manyChannels([40]);
+
+  try {
+    const shown = show(createElement(HomeScreen));
+    await settle();
+    expect(home.reads()).toEqual([channelNumbers(1, 3), [30], [40]]);
+
+    act(() => home.star([40, 41]));
+    await settle();
+    expect(home.reads()).toEqual([[40, 41]]);
+    expect(shown.textContent).toContain("Programme source:41");
+  } finally {
+    home.restore();
+  }
+});
+
 it("refreshes Home recommendations when metadata arrives after first render", async () => {
   const { store } = await import("../src/platform/store.ts");
   const signal = store(0);
