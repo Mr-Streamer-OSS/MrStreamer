@@ -314,12 +314,20 @@ export function playerOwner(
     const stopped = await native.stop(attempt).catch(() => null);
     const release = stopped ? await entry.released : null;
 
-    if (playing()?.attempt !== attempt) return;
+    const now = playing();
+
+    if (now?.attempt !== attempt) return;
 
     // Closed meanwhile from elsewhere, as its notification: that is a stop like any other.
     if (stopped === false) state.set({ kind: "idle" });
-    else if (release && release.outcome !== "unconfirmed") owner.play(entry.intent, attempt);
-    else {
+    else if (release && release.outcome !== "unconfirmed") {
+      // From where the viewer moved a recording meanwhile, its start included. One that can't be
+      // moved is at 0 wherever it was asked from.
+      owner.play(
+        now.seekable ? continued(entry.intent, now.positionMs, entry.startMs) : entry.intent,
+        attempt,
+      );
+    } else {
       // Not let go of, as far as is known: what the native player tells of it counts again.
       entry.over = false;
       update(attempt, (now) => ({

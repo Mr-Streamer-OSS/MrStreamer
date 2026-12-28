@@ -20,12 +20,18 @@ import type { Admission, PlaybackMode, StreamFormat } from "./native.ts";
 // From an intent to the address the native player opens, read from the source's protected login
 // each time. Xtream addresses are core's; a playlist's channel is found by reading the playlist
 // again until its entry, under the limits the app's playlist reader keeps
-// (packages/mobile/accounts/playlist.ts).
+// (packages/mobile/accounts/playlist.ts). ./listed.ts asks for the channels of a loaded list the
+// same way.
 
 /** An admission without its attempt: what an intent plays. */
 export type StreamRequest = Omit<Admission, "attempt">;
 
-export type Resolve = ((intent: PlayIntent, signal: AbortSignal) => Promise<StreamRequest>) & {
+export type Resolve = ((
+  intent: PlayIntent,
+  signal: AbortSignal,
+  /** Told the channel's stream once a playlist was read for it. */
+  read?: (stream: PlaylistStream) => void,
+) => Promise<StreamRequest>) & {
   /** Fresh provider accounting before one extra bounded relay reader. Unknown budgets refuse. */
   readonly canOverlap?: (sourceId: string, signal: AbortSignal) => Promise<boolean>;
   /** Whether `intent` is a channel its source by now lists for adults, which nothing plays. */
@@ -102,9 +108,73 @@ async function playlistStream(
   return stream;
 }
 
+function requestOf(
+  { sourceId }: { readonly sourceId: string },
+  userAgent: string,
+  stream: Pick<LiveStream, "url" | "headers">,
+  format: StreamFormat,
+  mode: PlaybackMode,
+  startMs = 0,
+): StreamRequest {
+  return {
+    url: stream.url,
+    headers: { "User-Agent": userAgent, ...stream.headers },
+    format,
+    mode,
+    startMs,
+    sourceId,
+  };
+}
+
+/**
+ * A recording starting at `start` plays from the intent's `from`, else its window's start.
+ * It ends with the window only when every bound is a safe integer and they are in order.
+ */
+function recordingOf(
+  intent: Extract<PlayIntent, { kind: "catch-up" }>,
+  userAgent: string,
+  stream: Pick<LiveStream, "url" | "headers">,
+  format: StreamFormat,
+  start: number,
+): StreamRequest {
+  const { window } = intent;
+  const startMs = Math.max(0, (intent.from ?? window.start) - start);
+  const archiveDurationMs = window.end - start;
+
+  const trusted =
+    [start, window.start, window.end, archiveDurationMs].every(Number.isSafeInteger) &&
+    start <= window.start &&
+    window.start < window.end;
+
+  return {
+    ...requestOf(intent, userAgent, stream, format, "archive", startMs),
+    ...(trusted && { archiveDurationMs }),
+  };
+}
+
+/** What a playlist's `stream` plays for `intent`, or null for a recording it has no address for. */
+export function playlistRequest(
+  intent: Extract<PlayIntent, { kind: "live" | "catch-up" }>,
+  stream: PlaylistStream,
+  { userAgent, now }: Pick<ResolvePlatform, "userAgent" | "now">,
+): StreamRequest | null {
+  if (intent.kind === "live") return requestOf(intent, userAgent, stream, stream.format, "live");
+  const archive = stream.catchup && archiveAddress(stream.catchup, intent.window, now());
+
+  return archive
+    ? recordingOf(
+        intent,
+        userAgent,
+        { url: archive.url, headers: stream.headers },
+        streamFormat(archive.url) ?? stream.format,
+        archive.start,
+      )
+    : null;
+}
+
 /** Resolves intents for the sources whose logins `platform.credentials` holds. */
 export function sourceStreams(platform: ResolvePlatform): Resolve {
-  const resolve: Resolve = async (intent, signal) => {
+  const resolve: Resolve = async (intent, signal, read) => {
     if (intent.kind === "file") {
       return {
         url: `file://${intent.path.split("/").map(encodeURIComponent).join("/")}`,
@@ -128,68 +198,27 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
 
     if (!authority) throw new AppFailure({ kind: "needs-secret", subscriptionId: sourceId });
 
-    const request = (
-      stream: Pick<LiveStream, "url" | "headers">,
-      format: StreamFormat,
-      mode: PlaybackMode,
-      startMs = 0,
-    ): StreamRequest => ({
-      url: stream.url,
-      headers: { "User-Agent": platform.userAgent, ...stream.headers },
-      format,
-      mode,
-      startMs,
-      sourceId,
-    });
-
-    /**
-     * A recording starting at `start` plays from the intent's `from`, else its window's start.
-     * It ends with the window only when every bound is a safe integer and they are in order.
-     */
-    const recording = (
-      stream: Pick<LiveStream, "url" | "headers">,
-      format: StreamFormat,
-      start: number,
-    ): StreamRequest => {
-      if (intent.kind !== "catch-up") return request(stream, format, "archive");
-
-      const { window } = intent;
-      const archiveDurationMs = window.end - start;
-
-      const trusted =
-        [start, window.start, window.end, archiveDurationMs].every(Number.isSafeInteger) &&
-        start <= window.start &&
-        window.start < window.end;
-
-      return {
-        ...request(stream, format, "archive", Math.max(0, (intent.from ?? window.start) - start)),
-        ...(trusted && { archiveDurationMs }),
-      };
-    };
-
     if (authority.kind === "xtream") {
-      const provider = xtreamProvider(authority, {
-        userAgent: platform.userAgent,
-        fetch: platform.fetch,
-      });
+      const { userAgent } = platform;
+      const provider = xtreamProvider(authority, { userAgent, fetch: platform.fetch });
 
       switch (intent.kind) {
         case "live": {
           const stream = await provider.liveStream(intent.channelId, signal);
 
-          return request(stream, stream.format, "live");
+          return requestOf(intent, userAgent, stream, stream.format, "live");
         }
 
         case "catch-up": {
           const stream = await provider.archiveStream(intent.channelId, intent.window, signal);
 
-          return recording(stream, stream.format, stream.start);
+          return recordingOf(intent, userAgent, stream, stream.format, stream.start);
         }
 
         case "title": {
           const file = await provider.titleFile(intent.media, intent.id, intent.container, signal);
 
-          return request(file, "progressive", "title", intent.resumeAt);
+          return requestOf(intent, userAgent, file, "progressive", "title", intent.resumeAt);
         }
       }
     }
@@ -199,19 +228,12 @@ export function sourceStreams(platform: ResolvePlatform): Resolve {
       throw new AppFailure({ kind: "title-not-found", titleId: intent.id });
     const stream = await playlistStream(authority.link, intent.channelId, platform, signal);
 
-    if (intent.kind === "live") return request(stream, stream.format, "live");
+    read?.(stream);
+    const request = playlistRequest(intent, stream, platform);
 
-    const archive = stream.catchup
-      ? archiveAddress(stream.catchup, intent.window, platform.now())
-      : null;
+    if (!request) throw new AppFailure({ kind: "catch-up", reason: "none" });
 
-    if (!archive) throw new AppFailure({ kind: "catch-up", reason: "none" });
-
-    return recording(
-      { url: archive.url, headers: stream.headers },
-      streamFormat(archive.url) ?? stream.format,
-      archive.start,
-    );
+    return request;
   };
 
   return Object.assign(resolve, {
