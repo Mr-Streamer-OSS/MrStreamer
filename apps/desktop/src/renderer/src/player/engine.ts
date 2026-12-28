@@ -25,6 +25,25 @@ const LIVE_KEEP_BUFFER_S = 3;
 /** A clock that stands still this long while it should move is worth a word to the viewer. */
 const WAITING_MS = 3000;
 
+/** How often a stream that has not started yet is looked at, besides the watchdog's own look. */
+const START_LOOK_MS = 25;
+
+/**
+ * A stream that played this much started. A sound output takes its first 20 to 40 ms at once and
+ * may only then begin to play, so less says nothing.
+ */
+const START_PLAYED_S = 0.05;
+
+/** This much has to wait beyond what played, so a stream of a few pictures is no start. */
+const START_AHEAD_S = 0.25;
+
+/**
+ * The opening burst is over once this many looks brought no more than this beyond real time.
+ * mpegts.js hands on what arrives in pieces an eighth of a second apart, which the looks outlast.
+ */
+const BURST_LOOKS = 8;
+const BURST_S = 0.25;
+
 /** This much buffered media without the clock starting means the stream cannot be decoded. */
 const UNPLAYABLE_BUFFER_S = 4;
 
@@ -750,7 +769,9 @@ function failedEngine(name: EngineName, video: HTMLVideoElement, error: EngineEr
  *
  * A stream counts as started once its clock moves. A first frame alone is not enough: a decoder
  * that cannot handle the audio shows one frame and then freezes. A watchdog tells the cases apart:
- * data piling up without playback means the format is unplayable, no data means the network.
+ * data piling up without playback means the format is unplayable, no data means the network. It
+ * looks once a second, so a closer look finds a start as soon as the stream plays, and leaves
+ * everything it can't be sure of to the watchdog.
  *
  * A stream that `ends` is over once it played that many milliseconds, or when the element reaches
  * the end of what arrived, which no watchdog counts as a stall: the engine says it ended instead.
@@ -796,6 +817,25 @@ function lifecycle(
   };
 
   if (!rebased) video.addEventListener("loadeddata", onLoadedData);
+
+  // The element counts only what it played through: a jump, to live or over a gap, starts a new
+  // range. While the opening burst still comes in this waits: a provider's "not available" clip
+  // sent at once has not ended yet, and the jump to live may still come.
+  const looks: { at: number; end: number }[] = [];
+
+  const opening = setInterval(() => {
+    const ahead = bufferedAhead(video);
+    const look = { at: performance.now(), end: video.currentTime + ahead };
+    const since = looks.length < BURST_LOOKS ? (looks[0] ?? look) : looks.shift()!;
+    looks.push(look);
+
+    if (
+      playedThrough(video) >= START_PLAYED_S &&
+      ahead >= START_AHEAD_S &&
+      look.end - since.end <= (look.at - since.at) / 1000 + BURST_S
+    )
+      begin();
+  }, START_LOOK_MS);
 
   const watchdog = setInterval(() => {
     const now = Date.now();
@@ -857,6 +897,9 @@ function lifecycle(
   function begin(): void {
     if (settled || finished) return;
     settled = true;
+    clearInterval(opening);
+    // What came before the start is no standstill of a stream that plays.
+    lastProgressAt = Date.now();
     resolve();
   }
 
@@ -921,6 +964,7 @@ function lifecycle(
 
   function detach(): void {
     observation.stop();
+    clearInterval(opening);
     clearInterval(watchdog);
     video.removeEventListener("loadeddata", onLoadedData);
     video.removeEventListener("error", onError);
@@ -981,6 +1025,14 @@ function bufferedAhead(video: HTMLVideoElement): number {
   const { buffered, currentTime } = video;
 
   return buffered.length > 0 ? buffered.end(buffered.length - 1) - currentTime : 0;
+}
+
+/** Seconds played without a jump up to the current position. */
+function playedThrough(video: HTMLVideoElement): number {
+  const { played } = video;
+  const last = played.length - 1;
+
+  return last < 0 ? 0 : played.end(last) - played.start(last);
 }
 
 /** What the video element itself knows: only the picture size. */
