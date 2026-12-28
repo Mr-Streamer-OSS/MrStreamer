@@ -265,7 +265,8 @@ the android-emulator skill's cleanup procedure.
   the viewer moved a recording meanwhile. What failed last is resolved straight away, as are Home's
   preview and a recording whose loaded list has no archive address. When that finds another address or
   other headers, or the link is refused, every channel of the source is resolved until its list is
-  loaded anew. A recording's address can hold the moment it is asked, so its template is compared.
+  loaded anew. The live address and the archive's template are compared, whichever was asked for:
+  a recording's own address can hold the moment it is asked.
 
 - **Long work.** `src/platform/tasks.ts` runs core's paced steps a few slices per idle task, so
   catalogue mapping and naming leave taps and Back responsive. The iOS app waits for a screen frame

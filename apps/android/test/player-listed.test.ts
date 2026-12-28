@@ -308,7 +308,7 @@ async function playing(withList = true) {
   };
 
   /** One failure, which PlayerOwner.kt reports twice: as the error, then with the player's state. */
-  const fail = (failure: Partial<NativeFailure>, positionMs = 0) => {
+  const fail = (failure: Partial<NativeFailure>, positionMs = 0, seekable = false) => {
     const { attempt } = admitted.at(-1)!;
 
     for (let report = 0; report < 2; report++)
@@ -316,6 +316,7 @@ async function playing(withList = true) {
         attempt,
         phase: "failed",
         positionMs,
+        seekable,
         failure: { kind: "http", code: "ERROR_CODE_IO_BAD_HTTP_STATUS", status: null, ...failure },
       });
   };
@@ -1140,7 +1141,7 @@ describe("a recording of a loaded playlist's channel", () => {
     expect(await taps(app, "Archive", other)).toBe("listed");
   });
 
-  it("gives way to the one the playlist has now, in the same attempt and where it was moved to", async () => {
+  it("gives way to the one the playlist has now, in the same attempt", async () => {
     const app = await playing();
     const { id, player, sources, reads, host, files, admitted, given, observe, fail } = app;
     const { settled, speeds, listed } = app;
@@ -1148,13 +1149,13 @@ describe("a recording of a loaded playlist's channel", () => {
     const attempt = player.play(recording("Archive HLS", id));
     await given(1);
     observe({ phase: "buffering", positionMs: HOUR / 2, seekable: true });
-    fail({ status: 403 }, HOUR / 2 + 60_000);
+    fail({ status: 403 }, HOUR / 2);
     expect(player.state.get()).toMatchObject({ attempt, phase: "preparing", failure: null });
     await given(2);
     expect(admitted[1]).toMatchObject({
       attempt,
       url: `http://cdn.example/key-2/hls/index-${(NOW - HOUR) / 1000}-3600.m3u8`,
-      startMs: HOUR / 2 + 60_000,
+      startMs: HOUR / 2,
     });
     expect(admitted.map((each) => each.listed)).toEqual([true, undefined]);
     expect(reads.length).toBe(1);
@@ -1174,6 +1175,41 @@ describe("a recording of a loaded playlist's channel", () => {
     await listed();
     expect(await taps(app, "Archive", recording)).toBe("listed");
   });
+
+  it.each([
+    ["on from where it was moved to", true, HOUR / 2 + 60_000, HOUR / 2 + 60_000],
+    ["from its start once moved there", true, 0, 0],
+    ["from where it was asked when it can't be moved, at 0 as it is", false, 0, HOUR / 2],
+  ])("gives way before it played %s", async (_, seekable, positionMs, startMs) => {
+    const { id, player, admitted, given, observe, fail } = await playing();
+    player.play(recording("Archive HLS", id));
+    await given(1);
+    expect(admitted[0]).toMatchObject({ startMs: HOUR / 2 });
+    observe({ phase: "buffering", positionMs: HOUR / 2, seekable });
+    observe({ phase: "buffering", positionMs, seekable });
+    fail({ status: 403 }, positionMs, seekable);
+    await given(2);
+    expect(admitted[1]).toMatchObject({ url: admitted[0]!.url, startMs });
+  });
+
+  it.each([
+    ["recording", "live address", "key-1/file.ts", "key-2/file.ts", recording, live],
+    ["channel", "archive", "key-1/{utc}", "key-2/{utc}", live, recording],
+  ] as const)(
+    "leaves its list once a failed %s finds its channel's other %s, its own the same",
+    async (_, _other, before, now, failing, other) => {
+      const app = await playing();
+      const { id, player, host, urls, given, fail } = app;
+      host.body = host.body.replace(before, now);
+      player.play(failing("Archive file", id));
+      await given(1);
+      fail({ status: 404 });
+      await given(2);
+      expect(urls()[1]).toBe(urls()[0]);
+      expect(await taps(app, "Archive file", other)).toBe("reads");
+      expect(urls()[2]).toContain("/key-2/");
+    },
+  );
 
   it.each([
     ["a stream without an archive", 'catchup="append" ', "", 1],

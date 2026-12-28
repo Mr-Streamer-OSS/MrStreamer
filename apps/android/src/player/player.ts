@@ -167,11 +167,8 @@ function admittedOf(intent: PlayIntent, startMs: number, preview = false): Admit
 /**
  * `intent` again from `positionMs` into the media an attempt of it played, which started at
  * `startMs` into the intent: a recording's media can begin before the moment it was asked from.
- * At 0 nothing played, so it starts as it was asked.
  */
 function continued(intent: PlayIntent, positionMs: number, startMs: number): PlayIntent {
-  if (positionMs <= 0) return intent;
-
   switch (intent.kind) {
     case "live":
       return intent;
@@ -240,7 +237,7 @@ export function playerOwner(
 
       if (firstTry === "open" && now?.attempt === observation.attempt && now.phase !== "paused") {
         entry.over = true;
-        void playResolved(observation.attempt, entry, observation.failure, observation.positionMs);
+        void playResolved(observation.attempt, entry, observation.failure);
 
         return;
       }
@@ -309,28 +306,27 @@ export function playerOwner(
     admitted.delete(attempt);
   }
 
-  /**
-   * Lets go of a listed address that failed before it played, then resolves its channel: from
-   * `positionMs`, where the viewer may have moved a recording meanwhile.
-   */
-  async function playResolved(
-    attempt: string,
-    entry: Admitted,
-    failure: NativeFailure,
-    positionMs: number,
-  ) {
+  /** Lets go of a listed address that failed before it played, then resolves its channel. */
+  async function playResolved(attempt: string, entry: Admitted, failure: NativeFailure) {
     // To the viewer it prepares still.
     update(attempt, (now) => ({ ...now, phase: "preparing" }));
     const stopped = await native.stop(attempt).catch(() => null);
     const release = stopped ? await entry.released : null;
 
-    if (playing()?.attempt !== attempt) return;
+    const now = playing();
+
+    if (now?.attempt !== attempt) return;
 
     // Closed meanwhile from elsewhere, as its notification: that is a stop like any other.
     if (stopped === false) state.set({ kind: "idle" });
-    else if (release && release.outcome !== "unconfirmed")
-      owner.play(continued(entry.intent, positionMs, entry.startMs), attempt);
-    else {
+    else if (release && release.outcome !== "unconfirmed") {
+      // From where the viewer moved a recording meanwhile, its start included. One that can't be
+      // moved is at 0 wherever it was asked from.
+      owner.play(
+        now.seekable ? continued(entry.intent, now.positionMs, entry.startMs) : entry.intent,
+        attempt,
+      );
+    } else {
       // Not let go of, as far as is known: what the native player tells of it counts again.
       entry.over = false;
       update(attempt, (now) => ({
@@ -538,7 +534,12 @@ export function playerOwner(
       if (!now?.failure) return;
       const entry = admitted.get(now.attempt);
 
-      owner.play(entry ? continued(now.intent, now.positionMs, entry.startMs) : now.intent);
+      // A failure before anything played starts the intent as it was asked.
+      owner.play(
+        entry && now.positionMs > 0
+          ? continued(now.intent, now.positionMs, entry.startMs)
+          : now.intent,
+      );
     },
 
     onSettled(listener) {

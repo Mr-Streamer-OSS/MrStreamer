@@ -21,6 +21,13 @@ export type Listed = (
   signal: AbortSignal,
 ) => Promise<StreamRequest | null> | null;
 
+/**
+ * What a playlist's channel plays by, live and recorded: the archive's template, as an address made
+ * of it can name the moment it is asked.
+ */
+const playsBy = ({ url, catchup, headers, format }: PlaylistStream) =>
+  JSON.stringify([url, catchup?.template, headers, format]);
+
 export function listedFirst(
   resolve: Resolve,
   platform: Pick<ResolvePlatform, "credentials" | "userAgent" | "now"> & {
@@ -52,10 +59,6 @@ export function listedFirst(
     if (intent.kind !== "live" && intent.kind !== "catch-up") return allowed(intent, signal);
     const list = platform.playlist(intent.sourceId);
     const stream = list?.streams.get(intent.channelId);
-
-    /** What `stream` plays by: no recording's address, which can name the moment it is asked. */
-    const playsBy = ({ url, catchup, headers, format }: PlaylistStream) =>
-      JSON.stringify([intent.kind === "live" ? url : catchup?.template, headers, format]);
 
     try {
       return await allowed(intent, signal, (read) => {
