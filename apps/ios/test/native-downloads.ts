@@ -28,7 +28,8 @@ import { native } from "./native-files.ts";
 //   being admitted until let go, durably. Arranging deals the listed authorizations' places out
 //   again in the order given.
 // - A stream's lease pauses its source's task, cancels it after five seconds, and is refused
-//   after five more; then the provider's second of grace passes. Memory only.
+//   after five more; then the provider's second of grace passes, but for a lease that asks to go
+//   soon, not after another stream. Memory only.
 // - The first foreground reconcile of a process installs the barrier; until it is finished, no
 //   new task is admitted.
 //
@@ -149,10 +150,14 @@ function initial() {
     /** Sources whose request items went for want of a ledger write. */
     fenced: new Set<string>(),
     closes: new Map<string, number>(),
+    /** When a stream of each source last gave its lease back. */
+    streamCloses: new Map<string, number>(),
     unknownClose: 0,
     launchedAt: Date.now(),
     /** The slot claimed by an admission whose task isn't made yet. */
     admitting: null as string | null,
+    /** How long an admission's Keychain reads take, before its task is made. */
+    admissionMs: 0,
     /** Launch recovery still to run: strays are cancelled first. */
     recovering: false,
     /** Force quit: nothing runs until the app is opened again. */
@@ -188,6 +193,7 @@ function initial() {
       background.removed.clear();
       background.fenced.clear();
       background.closes.clear();
+      background.streamCloses.clear();
       background.launchedAt = Date.now();
       background.recovering = true;
       background.admitting = null;
@@ -390,13 +396,25 @@ function authorized(
 const held = (sourceId: string) =>
   [...background.leases.values()].some((lease) => lease.sourceId === sourceId);
 
-/** When a request of `sourceId` may go out: a second after the last one of ours ended. */
-function earliest(sourceId: string) {
+/**
+ * When a request of `sourceId` may go out: a second after the last one of ours ended, a stream's
+ * left out when `soon`.
+ */
+function earliest(sourceId: string, soon = false) {
   return (
-    Math.max(background.closes.get(sourceId) ?? background.launchedAt, background.unknownClose) +
-    1000
+    Math.max(
+      background.closes.get(sourceId) ?? background.launchedAt,
+      background.unknownClose,
+      soon ? 0 : (background.streamCloses.get(sourceId) ?? 0),
+    ) + 1000
   );
 }
+
+const granted = (lease: string, sourceId: string) => ({
+  lease,
+  early: earliest(sourceId) > Date.now(),
+  providerDisconnect: "unobservable",
+});
 
 /** Launch recovery, run before anything else after `die`: every stray is cancelled and waited for. */
 function recover() {
@@ -450,7 +468,9 @@ function pump() {
   if (!next) return;
   const [id, grant] = next;
   b.admitting = id;
-  queueMicrotask(() => admit(id, grant));
+
+  if (b.admissionMs > 0) setTimeout(() => admit(id, grant), b.admissionMs);
+  else queueMicrotask(() => admit(id, grant));
 }
 
 function admit(id: string, grant: Grant) {
@@ -1216,15 +1236,15 @@ export const nativeDownloads = {
     }
   },
 
-  async acquirePlayback(request: { sourceId: string; lease: string }) {
-    const { sourceId, lease } = request;
+  async acquirePlayback(request: { sourceId: string; lease: string; soon: boolean }) {
+    const { sourceId, lease, soon } = request;
 
     if (background.retired.has(lease)) throw refused("ERR_DOWNLOADS_OBSOLETE");
     const known = background.leases.get(lease);
 
     if (known && known.sourceId !== sourceId) throw refused("ERR_DOWNLOADS_INVALID");
 
-    if (known?.state === "granted") return { lease, providerDisconnect: "unobservable" };
+    if (known?.state === "granted") return granted(lease, sourceId);
     background.leases.set(lease, { sourceId, state: "acquiring" });
 
     if (
@@ -1253,7 +1273,7 @@ export const nativeDownloads = {
     }
 
     while (background.strays.size > 0) await new Promise((done) => setTimeout(done, 5));
-    const begin = earliest(sourceId);
+    const begin = earliest(sourceId, soon);
 
     while (Date.now() < begin) {
       await new Promise((done) => setTimeout(done, begin - Date.now()));
@@ -1264,7 +1284,7 @@ export const nativeDownloads = {
     if (!now || background.retired.has(lease)) throw refused("ERR_DOWNLOADS_OBSOLETE");
     now.state = "granted";
 
-    return { lease, providerDisconnect: "unobservable" };
+    return granted(lease, sourceId);
   },
 
   async releasePlayback(lease: string) {
@@ -1272,7 +1292,7 @@ export const nativeDownloads = {
     const known = background.leases.get(lease);
     background.leases.delete(lease);
 
-    if (known?.state === "granted") background.closes.set(known.sourceId, Date.now());
+    if (known?.state === "granted") background.streamCloses.set(known.sourceId, Date.now());
     pump();
   },
 

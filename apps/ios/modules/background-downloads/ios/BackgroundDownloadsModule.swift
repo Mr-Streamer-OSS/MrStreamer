@@ -65,9 +65,9 @@ public class BackgroundDownloadsModule: Module {
     }
 
     AsyncFunction("acquirePlayback") { (request: PlaybackHold, promise: Promise) in
-      TransferOwner.shared.acquirePlayback(source: request.sourceId, lease: request.lease) {
-        answer(promise, $0)
-      }
+      TransferOwner.shared.acquirePlayback(
+        source: request.sourceId, lease: request.lease, soon: request.soon
+      ) { answer(promise, $0) }
     }
 
     AsyncFunction("releasePlayback") { (lease: String, promise: Promise) in
@@ -124,6 +124,7 @@ struct ArmRequest: Record {
 struct PlaybackHold: Record {
   @Field var sourceId: String = ""
   @Field var lease: String = ""
+  @Field var soon: Bool = false
 }
 
 struct ResetScope: Record {

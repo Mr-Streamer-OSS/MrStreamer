@@ -631,10 +631,20 @@ Each responsibility has one owner, a plain module with a store the screens read:
   A stream of the same subscription takes the connection first with a lease of this process
   (`onAdmission` in `playback.ts`): the transfer pauses, then is cancelled, and the stream waits for
   its request's actual end and a second of grace, or fails rather than ask for a second
-  connection; damaged download storage alone never holds it back. A paused stream keeps its lease
-  until Stop. Removing a download writes its intent on its record, fences its authorization, then
-  drops the record; its folder goes once its task and every player reader of the copy actually
-  closed (`playbackReaders`), and otherwise stays until they do or the next launch. A copy is
+  connection; damaged download storage alone never holds it back. A stream also waits a second
+  after the stream before it, except a live channel whose address is known, after a stream that
+  played and was open for at least a second: it starts at once. When that is refused, or the
+  player couldn't prepare it within 5 seconds, its playlists and tracks read, it is tried once
+  more a second after it closed, then goes on as any other start. A playlist's channel reads the
+  playlist again for that try, and uses its loaded address only when the playlist's host can't be
+  reached, has a server error, was asked too often (HTTP 429) or takes over 10 seconds: any other
+  refusal, a web page, or a playlist that has the channel no more, or only for adults, ends the
+  start. Its login's channels then wait the second again for as long as the app runs, unless that
+  try was refused too: then until another channel waited and played on its first try (`waits` in
+  `playback.ts`). Films, catch-up and a TV always wait. A paused stream keeps its lease until
+  Stop. Removing a download writes its intent on its record, fences its authorization, then drops
+  the record; its folder goes once its task and every player reader of the copy actually closed
+  (`playbackReaders`), and otherwise stays until they do or the next launch. A copy is
   complete only once the native side moved it into place at the whole size the server announced,
   under authority read again just before; a file beside an unfinished download is deleted before
   it is authorized again. A removed subscription's unfinished downloads end, with their files and

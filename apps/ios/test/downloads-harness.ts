@@ -150,7 +150,9 @@ vi.mock("expo-video", () => ({
       const controller = new AbortController();
       stream = controller;
       const identity = player.identity();
-      request = fetch(source.uri, { signal: controller.signal }).then(
+      // The panel streams a channel only as MPEG-TS, where the app asks for HLS.
+      const uri = source.uri.replace(/\.m3u8$/, ".ts");
+      request = fetch(uri, { signal: controller.signal }).then(
         async (response) => {
           played.status = response.status;
 
@@ -413,6 +415,7 @@ async function install() {
   native.held = null;
   native.leaseDeadlines = null;
   native.sync = null;
+  background.admissionMs = 0;
   memory.keychain.clear();
   memory.keychainMs = 0;
   memory.removal = null;

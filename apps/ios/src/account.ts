@@ -30,7 +30,7 @@ import { dropTitles, pruneDetails } from "./details-cache.ts";
 import { DEMO_ID, demoEntry, demoProvider, type DemoEntry } from "./demo.ts";
 import { transfers } from "./download-task.ts";
 import type { Erased } from "./downloads.ts";
-import { appError, hostOf } from "./errors.ts";
+import { appError, hostOf, NOT_A_PLAYLIST } from "./errors.ts";
 import { guide } from "./guide.ts";
 import { guides } from "./guide-sources.ts";
 import {
@@ -53,9 +53,9 @@ import {
   request,
   recheckPlayback,
   stop,
+  type LiveStart,
   type Plan,
 } from "./playback.ts";
-import type { ListUse } from "./media-policy.ts";
 import {
   channelPicks,
   forgetChannelPicks,
@@ -1729,17 +1729,32 @@ async function eraseHistory(id: string): Promise<void> {
 /** The last channel chosen to watch while a channel played: another one changes the channel. */
 let chosen: string | null = null;
 
+/** How long a start that went out early reads its playlist before it uses the loaded address. */
+const REREAD_MS = 10_000;
+
+/**
+ * Whether a playlist's host gave no answer, or one that passes: a server's error, or asked too
+ * often (429). Any other status says something of the playlist, or of who asks for it.
+ */
+const unanswered = (cause: unknown) =>
+  cause instanceof AppFailure &&
+  ((cause.error.kind === "provider-error" &&
+    (cause.error.status >= 500 || cause.error.status === 429)) ||
+    (cause.error.kind === "unreachable" && cause.error.detail !== NOT_A_PLAYLIST));
+
 /**
  * A live channel's stream. A playlist's is its loaded list's while that address didn't fail; then
- * the playlist is read again, at most once in a `start`, however many streams it goes through. The
- * channels it then has show in place of those before, so a channel that is for adults by now is
- * refused as any other. `next` are the streams the start would go on to after this one.
+ * the playlist is read again, at most once in a `start`, however many streams it goes through. One
+ * that may have failed only for going out early has its one more try at the loaded address when
+ * that read got no answer; what it did answer stands. The channels it then has show in place of
+ * those before, so a channel that is for adults by now is refused as any other. `next` are the
+ * streams the start would go on to after this one.
  */
 async function liveStreamOf(
   subscriptionId: string,
   id: string,
   next: readonly string[],
-  start: { list: ListUse },
+  start: LiveStart,
   signal: AbortSignal,
 ): Promise<LiveStream> {
   const source = sourceOf(subscriptionId);
@@ -1758,14 +1773,27 @@ async function liveStreamOf(
   }
 
   if (start.list !== "read" && start.list !== "reread") {
+    const limit = start.list === "failed" && start.early ? AbortSignal.timeout(REREAD_MS) : null;
+
     start.list = start.list === "failed" ? "reread" : "read";
 
     try {
-      showChannels(subscriptionId, source, await provider.liveCatalogue(signal));
+      showChannels(
+        subscriptionId,
+        source,
+        await provider.liveCatalogue(limit ? AbortSignal.any([signal, limit]) : signal),
+      );
     } catch (cause) {
       // With no address left to go on with, the start ends saying why the playlist can't be read.
       if (!next.some((each) => provider.currentLiveStream?.(each))) start.list = "read";
-      throw cause;
+      const listed = limit && !signal.aborted ? provider.currentLiveStream(id) : undefined;
+
+      if (!listed || !(limit?.aborted || unanswered(cause))) throw cause;
+
+      // Out of time says nothing to end with: then the stream's own failure stands.
+      if (cause instanceof AppFailure) start.unread = cause.error;
+
+      return listed;
     }
   }
 
@@ -1845,7 +1873,16 @@ function livePlan(channel: Channel, asked?: string, past?: ArchiveWindow): Plan 
     (variant, at, all) => ({
       variantId: variant.id,
       quality: variant.quality,
-      open: async (signal: AbortSignal, start: { list: ListUse }) => {
+      atHand: () => {
+        const provider = currentSource(channel.subscriptionId)?.provider;
+
+        return (
+          !past &&
+          provider !== undefined &&
+          (!provider.currentLiveStream || provider.currentLiveStream(variant.id) !== undefined)
+        );
+      },
+      open: async (signal: AbortSignal, start: LiveStart) => {
         if (!permitted())
           throw new AppFailure({ kind: "channel-not-found", channelId: channel.id });
         const { provider } = sourceOf(channel.subscriptionId);

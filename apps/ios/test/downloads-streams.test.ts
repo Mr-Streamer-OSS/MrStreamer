@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { FixtureModules } from "./native-downloads.ts";
 import {
   memory,
@@ -23,6 +24,7 @@ import {
   folder,
   mediaFile,
   playFilm,
+  type App,
 } from "./downloads-harness.ts";
 import { guideFixture } from "./native-guide.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -209,6 +211,104 @@ describe("downloads", { timeout: 30_000 }, () => {
     await until(() => isComplete(app, film.id), "the copy");
     expect(native.requests[0]?.range).toBe("bytes=20000-");
   });
+
+  /** Whether the film's copy is the provider's file, byte for byte. */
+  const isWhole = (id: string) =>
+    readFileSync(mediaFile(id)!.path).equals(fixture(movie().fixture!));
+
+  /** The panel's first two channels, both on air. */
+  async function channels(app: App) {
+    const find = (id: string) => {
+      const lists = app.currentCatalogue();
+      const all = lists.kind === "ready" ? [...lists.library.byKey.values()] : [];
+
+      return all.find((channel) => channel.variants.some((variant) => variant.id === id));
+    };
+
+    await until(() => find("1000") !== undefined && find("1001") !== undefined, "the channels");
+
+    return [find("1000")!, find("1001")!] as const;
+  }
+
+  it.each([
+    // Never handed to the system, it holds no connection.
+    ["being admitted", 100, "at once"],
+    // Handed over the moment a channel closed, it counts as a transfer.
+    ["with the system", 0, "after the provider's second"],
+  ])("keeps a waiting download's place, %s, as channels change", async (_, ms, when) => {
+    await install();
+    const app = await launch();
+    background.admissionMs = ms;
+    const { a } = await withProviders(app);
+    const [first, second] = await channels(app);
+    app.playChannel(first, "News", { watch: true });
+    await until(() => memory.played[0]?.status === 200, "the first channel");
+    const film = await app.addDownload(movieRef(a));
+    // Only a stream that played and was open this long is followed at once.
+    memory.player!.state(true);
+    await sleep(1_000);
+    native.requests.length = 0;
+    const waited: number[] = [];
+
+    for (const channel of [second, first, second]) {
+      const asked = memory.played.length;
+      const from = Date.now();
+      app.playChannel(channel, "News", { watch: true });
+      await until(() => memory.played.length > asked, "the next channel");
+      waited.push(Date.now() - from);
+      await until(() => memory.played.at(-1)?.status === 200, "its stream");
+      expect(statusOf(app, film.id)?.kind).toBe("waiting");
+    }
+
+    // The two that follow a stream just opened wait either way.
+    expect(waited.map((each) => each >= 990)).toEqual([when !== "at once", true, true]);
+    expect(memory.played.every(({ downloading }) => downloading === 0)).toBe(true);
+    expect(native.requests).toEqual([]);
+    app.stop();
+    await until(() => isComplete(app, film.id), "the copy");
+    expect(isWhole(film.id)).toBe(true);
+  });
+
+  it.each(["runs", "is being paused", "just finished", "is about to go on"])(
+    "gives the provider its whole second when a download %s as the channel changes",
+    async (when) => {
+      await install();
+      const app = await launch();
+      const { a } = await withProviders(app);
+      const [first, second] = await channels(app);
+      const finishes = when === "just finished";
+      native.pauseMs = 200;
+
+      if (!finishes) one.stallMovieFile(movie().id, 20_000, 60_000);
+      const film = await app.addDownload(movieRef(a));
+      await until(
+        () => (finishes ? isComplete(app, film.id) : receivedOf(app, film.id) === 20_000),
+        "the transfer",
+      );
+
+      if (when === "is being paused") void app.pauseDownload(film.id);
+
+      if (when === "is about to go on") {
+        // Its next request is with the system already, for a second after this channel closes.
+        app.playChannel(first, "News", { watch: true });
+        await until(() => memory.played[0]?.status === 200, "the first channel");
+        app.stop();
+        await until(() => background.task !== null, "the transfer to be handed over");
+      }
+
+      memory.played.length = 0;
+      app.playChannel(second, "News", { watch: true });
+      await until(() => memory.played[0]?.status != null, "the channel");
+      expect(memory.played).toMatchObject([{ downloading: 0, status: 200 }]);
+      expect(Date.now() - background.closes.get(a)!).toBeGreaterThanOrEqual(990);
+      one.stallMovieFile(movie().id, 0, 0);
+      app.stop();
+
+      if (when === "is being paused") void app.resumeDownload(film.id);
+      await until(() => isComplete(app, film.id), "the copy");
+      expect(isWhole(film.id)).toBe(true);
+    },
+  );
 
   it("waits while its provider's closing format session holds the connection, whatever plays next", async () => {
     await install();

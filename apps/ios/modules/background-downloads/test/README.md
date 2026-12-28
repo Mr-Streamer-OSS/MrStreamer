@@ -1,14 +1,22 @@
 # Native checks for the background download queue
 
-Nothing here runs on Linux, and nothing here has run. `apps/ios/test/native-downloads.ts` models the
-queue's contract for the JavaScript tests over real HTTP and files; it proves no Swift, URLSession,
-wake, Keychain or file-protection behavior. These files sit outside `ios/`, so the podspec's
+Nothing here runs on Linux. `apps/ios/test/native-downloads.ts` models the queue's contract for the
+JavaScript tests over real HTTP and files; it proves no Swift, URLSession, wake, Keychain or
+file-protection behavior. These files sit outside `ios/`, so the podspec's
 `**/*.swift` never builds them into the app.
+
+## playback-grace
+
+`python3 test/playback-grace/run.py` on a Mac with Xcode compiles the real owner and queue for that
+Mac, with the Keychain replaced by memory, and runs them against a provider with one connection. It
+checks how long a stream waits after launch, another stream, a running, finished or queued transfer
+and a request nothing accounts for, and that every copy is whole. iOS may still schedule its own
+background transfers later than a Mac does.
 
 ## LedgerSalvageTests.swift
 
-Add it to a disposable XCTest target, hosted by the isolated app, that builds this module with
-testability enabled; keep Podfile.lock unchanged. It writes damaged `queue-v2.json` files into the
+Not run yet. Add it to a disposable XCTest target, hosted by the isolated app, that builds this
+module with testability enabled; keep Podfile.lock unchanged. It writes damaged `queue-v2.json` files into the
 host's Application Support and checks that a wrong-typed `sources`, `authorizations` or legacy
 `attempts` field, or one bad receipt entry, hides no readable v2 or build-14 receipt, and that the
 damage is always reported unreadable.

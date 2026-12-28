@@ -7,7 +7,7 @@ import { t as failure } from "./i18n/failures.ts";
 
 export { appError } from "@mrstreamer/contracts/errors";
 
-const NOT_A_PLAYLIST = "The address answered, but not with a playlist.";
+export const NOT_A_PLAYLIST = "The address answered, but not with a playlist.";
 
 /** `detail` in the interface language when it is one of playlist.ts's reasons; else as it came. */
 function said(detail: string): string {
