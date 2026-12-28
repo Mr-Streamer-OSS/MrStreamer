@@ -40,6 +40,11 @@ export const CODECS = [
   "hevc",
   "hevc-10bit",
   "mpeg2",
+  /** VP9 and AV1 in 4:2:0, up to 1080p at 60 frames a second or 4K at 30. */
+  "vp9",
+  "vp9-10bit",
+  "av1",
+  "av1-10bit",
   "aac",
   /** AAC whose channel layout is only described in the stream, which browsers do not read. */
   "aac-pce",

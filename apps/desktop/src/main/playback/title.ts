@@ -34,6 +34,8 @@ export interface TitleProbe {
     readonly profile: string | null;
     readonly depth: number | null;
     readonly chroma: "420" | "422" | "444" | null;
+    /** What a copied VP9 or AV1 picture says its colours are; see `pictureColours`. */
+    readonly colours: ReturnType<typeof pictureColours>;
     /** When the first picture shows, on the file's clock. */
     readonly start: number;
     /** The file stores its pictures out of the order they show in, as with B-frames. */
@@ -66,6 +68,13 @@ function defineProbe() {
     "pix_fmt?": "string",
     "profile?": "string",
     "bits_per_raw_sample?": "string",
+    "width?": "number",
+    "height?": "number",
+    "avg_frame_rate?": "string",
+    "r_frame_rate?": "string",
+    "color_primaries?": "string",
+    "color_transfer?": "string",
+    "color_space?": "string",
     "channels?": "number",
     "start_time?": "string",
     "has_b_frames?": "number",
@@ -151,6 +160,7 @@ export function readProbe(json: Json | undefined): TitleProbe | null {
           profile: video.profile ?? null,
           depth: pixelDepth(video),
           chroma: pixelChroma(video.pix_fmt),
+          colours: pictureColours(video),
           start: Number.isFinite(Number(video.start_time))
             ? Number(video.start_time)
             : Number.isFinite(origin)
@@ -294,6 +304,54 @@ function pixelChroma(format: string | undefined): "420" | "422" | "444" | null {
   return chroma === "420" || chroma === "422" || chroma === "444" ? chroma : null;
 }
 
+/**
+ * Where a copied VP9 or AV1 picture has its colours from: the file, when it names them all, or else
+ * the ones Chromium takes a converted picture without any to have, since it takes a copied one of
+ * these two to have others. Null when the file names only some and they aren't those, or names one
+ * that means nothing.
+ */
+function pictureColours(stream: Stream): "file" | "bt709" | "smpte170m" | null {
+  if (stream.codec_name !== "vp9" && stream.codec_name !== "av1") return null;
+
+  const named = [stream.color_primaries, stream.color_transfer, stream.color_space].filter(
+    (name) => name !== undefined && name !== "unknown",
+  );
+
+  if (named.includes("reserved")) return null;
+
+  if (named.length === 3) return "file";
+  const assumed = (stream.height ?? 0) < 720 ? "smpte170m" : "bt709";
+
+  return named.every((name) => name === assumed) ? assumed : null;
+}
+
+/**
+ * Whether a picture is known to be one a hardware decoder for 4K at 60 frames a second, which the
+ * window asks for, plays and skips through well: up to 1080p at 60, or up to 4K at 30, since above
+ * both a skip can take seconds. The highest rate the file states counts: one that varies can have a
+ * far lower average.
+ */
+function suitsHardware(stream: Stream): boolean {
+  const { width = 0, height = 0, avg_frame_rate = "", r_frame_rate = "" } = stream;
+
+  const rate = Math.max(
+    ...[avg_frame_rate, r_frame_rate].map((each) => {
+      const [frames = 0, seconds = 0] = each.split("/").map(Number);
+
+      return frames / seconds || 0;
+    }),
+  );
+
+  const limit = width > 1920 || height > 1080 ? 31 : 61;
+
+  return width > 0 && width <= 4096 && height > 0 && height <= 2160 && rate > 0 && rate < limit;
+}
+
+/**
+ * VP9 and AV1 are named only when a copy looks like the conversion does: in 4:2:0 at 8 or 10 bits,
+ * which is what films come in, with known colours. MP4 has no place for VP9's 4:4:0, and its RGB
+ * plays in the wrong colours.
+ */
 function videoCodec(stream: Stream): Codec | null {
   switch (stream.codec_name) {
     case "h264":
@@ -302,6 +360,16 @@ function videoCodec(stream: Stream): Codec | null {
       return pixelDepth(stream) === 10 ? "hevc-10bit" : "hevc";
     case "mpeg2video":
       return "mpeg2";
+    case "vp9":
+    case "av1": {
+      if (pixelChroma(stream.pix_fmt) !== "420") return null;
+
+      if (!pictureColours(stream) || !suitsHardware(stream)) return null;
+      const depth = pixelDepth(stream);
+
+      return depth === 8 ? stream.codec_name : depth === 10 ? `${stream.codec_name}-10bit` : null;
+    }
+
     default:
       return null;
   }
@@ -442,6 +510,11 @@ export function titlePlan(
     args.push("-c:v", "copy");
 
     if (video.codec === "hevc" || video.codec === "hevc-10bit") args.push("-tag:v", "hvc1");
+    else if (video.colours !== null && video.colours !== "file") {
+      for (const option of ["-color_primaries:v", "-color_trc:v", "-colorspace:v"]) {
+        args.push(option, video.colours);
+      }
+    }
   } else if (video) {
     args.push(
       ...["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-g", "50"],

@@ -2,8 +2,8 @@
 
 Most channels and files play directly. Mr. Streamer converts only what the player can't handle, on your computer, while you watch.
 
-- **Plays directly.** Channels in H.264 with AAC or MP3 sound, MPEG-TS or HLS, and MP3 and AAC radio. Files in H.264 with AAC, Opus or FLAC sound. HEVC on macOS, 10-bit and 4K too.
-- **Converted.** Dolby Digital, DTS, MP2 and other sound to stereo AAC. MPEG-2, Xvid, VP8, VP9, AV1, and HEVC without a decoder, to H.264. A converted channel starts about a second later.
+- **Plays directly.** Channels in H.264 with AAC or MP3 sound, MPEG-TS or HLS, and MP3 and AAC radio. Files in H.264 with AAC, Opus or FLAC sound. HEVC on macOS, 10-bit and 4K too. From 0.0.25 files in VP9 or AV1 where your computer has a hardware decoder for them.
+- **Converted.** Dolby Digital, DTS, MP2 and other sound to stereo AAC. MPEG-2, Xvid, VP8, and HEVC, VP9 and AV1 without a decoder, to H.264. A converted channel starts about a second later.
 - **On a TV.** AirPlay on macOS, Google Cast on Windows. Linux plays on the computer only. Keep the computer on while the TV plays.
 - **Left out.** Playlist entries it can't play at all: DASH (`.mpd`) and addresses that don't start with `http` or `https`, such as `rtmp`.
 
@@ -50,20 +50,21 @@ _MKV, MP4 and a few AVI. One starts about a second after you choose it._
 
 Providers keep movies and episodes as files, mostly MKV and MP4 and a few AVI. Mr. Streamer reads which picture, sound and subtitle tracks a file holds when you open it, then plays it from where you ask with the tracks you pick. As with channels, only what the player can't handle is converted:
 
-| The file carries                                         | What happens                                                              |
-| -------------------------------------------------------- | ------------------------------------------------------------------------- |
-| H.264 video with AAC, Opus or FLAC sound                 | Plays as it is                                                            |
-| Dolby Digital (AC-3 or E-AC-3), DTS, TrueHD or MP3 sound | Converted to stereo AAC, unless your system plays it as it is             |
-| HEVC (H.265) video                                       | Plays as it is on macOS; converted to H.264 where there's no HEVC decoder |
-| VP8, VP9 or AV1 video                                    | Converted to H.264, including 10-bit VP9 and AV1                          |
-| MPEG-4 Part 2 (Xvid) or MPEG-2 video                     | Converted to H.264                                                        |
-| SubRip, ASS or MP4 text subtitles                        | Shown under the picture                                                   |
-| Subtitles stored as pictures (Blu-ray, DVD, DVB)         | Drawn over the picture                                                    |
-| Teletext subtitles and closed captions                   | Shown under the picture, like text subtitles                              |
+| The file carries                                         | What happens                                                                       |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| H.264 video with AAC, Opus or FLAC sound                 | Plays as it is                                                                     |
+| Dolby Digital (AC-3 or E-AC-3), DTS, TrueHD or MP3 sound | Converted to stereo AAC, unless your system plays it as it is                      |
+| HEVC (H.265) video                                       | Plays as it is on macOS; converted to H.264 where there's no HEVC decoder          |
+| VP9 or AV1 video, 10-bit too                             | From 0.0.25 plays as it is with a hardware decoder for it; else converted to H.264 |
+| VP8 video                                                | Converted to H.264                                                                 |
+| MPEG-4 Part 2 (Xvid) or MPEG-2 video                     | Converted to H.264                                                                 |
+| SubRip, ASS or MP4 text subtitles                        | Shown under the picture                                                            |
+| Subtitles stored as pictures (Blu-ray, DVD, DVB)         | Drawn over the picture                                                             |
+| Teletext subtitles and closed captions                   | Shown under the picture, like text subtitles                                       |
 
-VP8 conversion supports WebM and MKV files; VP9 and AV1 also support MP4. Converted video uses 8-bit SDR output; HDR preservation is not supported.
+VP8 is supported in WebM and MKV files; VP9 and AV1 also in MP4. VP9 and AV1 play as they are up to 1080p at 60 frames a second and up to 4K at 30, in 4:2:0 at 8 or 10 bits, when the computer decodes that kind in hardware. All others are converted, as before 0.0.25, and so is every one for a TV. Converted video uses 8-bit SDR output; HDR preservation is not supported.
 
-A movie starts about a second after you choose it. Skipping into what's already loaded is instant; skipping further away starts it again from there, which takes about a second too. With subtitles on, the picture starts as soon as without them, and the subtitles already on screen at that moment follow as soon as Mr. Streamer has read them. While Mr. Streamer is still reading and no line shows, "Subtitles loading" shows at the top right and **CC** says "Loading" beside the track. Text that shows is never called loading, also while an earlier line is still being looked for or right after you move the timing.
+A movie starts about a second after you choose it. Skipping into what's already loaded is instant, or takes up to about a second in a VP9 or AV1 film that plays as it is; skipping further away starts it again from there, which takes about a second too. With subtitles on, the picture starts as soon as without them, and the subtitles already on screen at that moment follow as soon as Mr. Streamer has read them. While Mr. Streamer is still reading and no line shows, "Subtitles loading" shows at the top right and **CC** says "Loading" beside the track. Text that shows is never called loading, also while an earlier line is still being looked for or right after you move the timing.
 
 From 0.0.24 the time before the scrubber is a button: click it, or reach it with Tab and press Enter, and type a time such as `1:02:13`, `24:51` or `45` for seconds. Enter goes there, as far as the title reaches, or a recording so far; Escape puts the time back. A time it can't read stays in the field, marked, with an example.
 
