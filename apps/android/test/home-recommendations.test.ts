@@ -5,8 +5,10 @@ import { act, createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json } from "@mrstreamer/contracts/json";
 import { setLanguage } from "@mrstreamer/core/i18n";
+import type { MetadataFile } from "@mrstreamer/core/metadata/store";
 import type { OnDemandCatalogue, ProviderDetails } from "@mrstreamer/core/provider";
 import type { Sources } from "../src/connect/sources.ts";
+import type { MetadataPort } from "../src/library/model.ts";
 import type { NativePlayer } from "../src/player/native.ts";
 import { store } from "../src/platform/store.ts";
 
@@ -1281,6 +1283,72 @@ describe("Android Home TMDB movie recommendations", () => {
       await tmdb.close();
     }
   }, 20_000);
+
+  it.each([
+    { when: "the next run", again: (port: MetadataPort) => port.retry?.() },
+    { when: "closing", again: (port: MetadataPort) => port.close?.() },
+  ])(
+    "saves a recovered cache at $when after the write that merged it failed",
+    async ({ again }) => {
+      const tmdb = await startTestTmdb([{ id: "101", name: "Fresh Film", popularity: 90 }]);
+
+      try {
+        const now = 1_793_700_100_000;
+        const disk = { unreadable: true, full: true, failed: 0 };
+
+        let file: MetadataFile = {
+          version: 1,
+          entries: { "movie:202": { at: now - 10_000, names: { en: "Earlier Saved Film" } } },
+          services: { region: "NL", at: now - 10_000, movie: [], tv: [] },
+        };
+
+        const port = createAndroidMetadata({
+          key: "test-key",
+          api: tmdb.url,
+          region: "NL",
+          now: () => now,
+          read: async () => {
+            if (disk.unreadable) throw new Error("EIO transient");
+
+            return structuredClone(file);
+          },
+          write: async (next) => {
+            if (disk.full) {
+              disk.failed += 1;
+              throw new Error("ENOSPC");
+            }
+
+            file = structuredClone(next);
+          },
+        })!;
+
+        port.want?.([{ kind: "movie", tmdbId: "101", addedAt: 2000 }], "en");
+        await vi.waitFor(() => expect(port.facts?.get("movie", "101")).not.toBeNull());
+        const asked = tmdb.requested.length;
+
+        // The cache can be read again, but there is no room to write what it lacks.
+        disk.unreadable = false;
+        port.retry?.();
+        await vi.waitFor(() => {
+          expect(disk.failed).toBeGreaterThan(0);
+          expect(port.facts?.get("movie", "202")).not.toBeNull();
+          expect(port.lookupState?.()).toBe("ready");
+        });
+        expect(Object.keys(file.entries)).toEqual(["movie:202"]);
+
+        disk.full = false;
+        await again(port);
+        await vi.waitFor(() =>
+          expect(Object.keys(file.entries).toSorted()).toEqual(["movie:101", "movie:202"]),
+        );
+        // Kept from before, not asked again.
+        expect(tmdb.requested).toHaveLength(asked);
+        await port.close?.();
+      } finally {
+        await tmdb.close();
+      }
+    },
+  );
 
   it("opens a readable version from the expanded Movies For you browse shelf when the default provider lost login", async () => {
     const tmdb = await startTestTmdb([
