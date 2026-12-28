@@ -434,7 +434,7 @@ describe("a launch", () => {
 
     const streams = listedFirst(
       sourceStreams({ credentials, fetch: platformFetch, userAgent: "test", now: Date.now }),
-      { credentials, playlist: app.playlist, adult: app.adult, userAgent: "test" },
+      { credentials, playlist: app.playlist, adult: app.adult, userAgent: "test", now: Date.now },
     );
 
     const { signal } = new AbortController();
@@ -475,7 +475,7 @@ describe("a launch", () => {
 
     const streams = listedFirst(
       sourceStreams({ credentials, fetch: platformFetch, userAgent: "test", now: Date.now }),
-      { credentials, playlist: app.playlist, adult: app.adult, userAgent: "test" },
+      { credentials, playlist: app.playlist, adult: app.adult, userAgent: "test", now: Date.now },
     );
 
     await expect(streams.resolve(intent, new AbortController().signal)).rejects.toMatchObject({
@@ -546,7 +546,7 @@ describe("a launch", () => {
 
       const streams = listedFirst(
         sourceStreams({ credentials, fetch: platformFetch, userAgent: "test", now: Date.now }),
-        { credentials, playlist: app.playlist, adult: app.adult, userAgent: "test" },
+        { credentials, playlist: app.playlist, adult: app.adult, userAgent: "test", now: Date.now },
       );
 
       const owner = playerOwner(native, streams.resolve, undefined, streams.listed);

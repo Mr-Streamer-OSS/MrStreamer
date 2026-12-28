@@ -8,20 +8,18 @@ import { playerOwner, type PlayerOwner } from "./player.ts";
 import { mediaPersistence } from "./preferences.ts";
 import { sourceStreams } from "./resolve.ts";
 
-const streams = listedFirst(
-  sourceStreams({
-    credentials: nativeCredentials(),
-    fetch: safeFetch,
-    userAgent: USER_AGENT,
-    now: Date.now,
-  }),
-  {
-    credentials: nativeCredentials(),
-    playlist: sources.playlist,
-    adult: sources.adult,
-    userAgent: USER_AGENT,
-  },
-);
+const platform = {
+  credentials: nativeCredentials(),
+  fetch: safeFetch,
+  userAgent: USER_AGENT,
+  now: Date.now,
+};
+
+const streams = listedFirst(sourceStreams(platform), {
+  ...platform,
+  playlist: sources.playlist,
+  adult: sources.adult,
+});
 
 /** The app's one player, for every screen. */
 export const player: PlayerOwner = playerOwner(

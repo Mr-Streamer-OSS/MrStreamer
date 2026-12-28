@@ -20,9 +20,10 @@ import { sourceStreams } from "../src/player/resolve.ts";
 import { fixture } from "./library-fixture.ts";
 import { nothingSaved } from "./nothing-saved.ts";
 
-// A playlist's channel plays at the address its loaded list has (src/player/listed.ts), and is
-// resolved when that fails (src/player/player.ts): the saved sources, the resolver and the player
-// together, against a playlist host and a native player that only record what they are asked.
+// A playlist's channel plays, live or recorded, at the address its loaded list has
+// (src/player/listed.ts), and is resolved when that fails (src/player/player.ts): the saved
+// sources, the resolver and the player together, against a playlist host and a native player that
+// only record what they are asked.
 
 vi.mock("expo", () => ({
   requireNativeModule: () => {
@@ -58,8 +59,12 @@ const playlist = (key: string, shared = [SPORTS, WORLD]) =>
     `http://cdn.example/${key}/dash.mpd`,
     '#EXTINF:-1 catchup="append" catchup-days="3" catchup-source="?utc={utc}&lutc={lutc}",Archive',
     `http://cdn.example/${key}/archive.ts`,
-    '#EXTINF:-1 catchup="flussonic",Archive HLS',
+    '#EXTINF:-1 catchup="flussonic" http-user-agent="Box/2",Archive HLS',
     `http://cdn.example/${key}/hls/index.m3u8`,
+    '#EXTINF:-1 catchup="xc",Archive XC',
+    `http://cdn.example/live/viewer/${key}/7.ts`,
+    `#EXTINF:-1 catchup="default" catchup-source="https://cdn.example/${key}/{utc}-{duration}.m3u8",Archive file`,
+    `http://cdn.example/${key}/file.ts`,
     "#EXTINF:-1,",
     `http://cdn.example/${key}/unnamed.ts`,
     "#EXTINF:-1,Seen at https://user:pass@cdn.example/named",
@@ -80,20 +85,28 @@ const live = (channelId: string, sourceId: string): PlayIntent => ({
   title: channelId,
 });
 
-const recording = (channelId: string, sourceId: string): PlayIntent => ({
+const recording = (
+  channelId: string,
+  sourceId: string,
+  window = { start: NOW - HOUR, end: NOW },
+  from = NOW - HOUR / 2,
+): PlayIntent => ({
   kind: "catch-up",
   sourceId,
   channelId,
   title: channelId,
-  window: { start: NOW - HOUR, end: NOW },
+  window,
   days: 2,
-  from: NOW - HOUR / 2,
+  from,
 });
 
 /** A phone signed in to a playlist whose host answers `host.body`, or `host.status`. */
 async function phone() {
   const sealed = new Map<string, Authority>();
   const files: string[] = [];
+  /** Every look at it moves it on by `step`. */
+  const clock = { now: NOW, step: 0 };
+  const now = () => (clock.now += clock.step);
 
   const host = {
     body: playlist("key-1"),
@@ -190,8 +203,10 @@ async function phone() {
     channels,
     listed,
     credentials,
+    clock,
+    now,
     /** Reads the playlist for every tap, as the app does without a loaded list. */
-    resolve: sourceStreams({ credentials, fetch: fetchImpl, userAgent: "test", now: () => NOW }),
+    resolve: sourceStreams({ credentials, fetch: fetchImpl, userAgent: "test", now }),
   };
 }
 
@@ -324,13 +339,14 @@ async function playing(withList = true) {
 
   const settled: Settled[] = [];
 
-  const { credentials, resolve, sources } = app;
+  const { credentials, now, resolve, sources } = app;
 
   const platform = {
     credentials,
     playlist: sources.playlist,
     adult: sources.adult,
     userAgent: "test",
+    now,
   };
 
   const streams = withList ? listedFirst(resolve, platform) : { resolve };
@@ -391,6 +407,23 @@ const FAILURES: [string, Partial<NativeFailure>][] = [
 
 const LAST = "http://cdn.example/key-1/last.ts";
 
+/** An admission but for its attempt, and whether it is a first try from a loaded list. */
+const played = (each: Admission) => ({ ...each, attempt: null, listed: null });
+
+/** Whether a tap on `channelId`, live unless `intent` is another, reads the playlist. */
+async function taps(
+  app: Awaited<ReturnType<typeof playing>>,
+  channelId: string,
+  intent: (channelId: string, sourceId: string) => PlayIntent = live,
+) {
+  const { id, player, reads, admitted, given } = app;
+  const [count, before] = [admitted.length, reads.length];
+  player.play(intent(channelId, id));
+  await given(count + 1);
+
+  return reads.length > before ? "reads" : "listed";
+}
+
 describe("a channel of a loaded playlist", () => {
   it("plays with nothing read, exactly as when the playlist is read for it", async () => {
     const { id, player, reads, admitted, given, channels } = await playing();
@@ -406,7 +439,6 @@ describe("a channel of a loaded playlist", () => {
       await Promise.all([given(index + 1), main.given(index + 1)]);
     }
 
-    const played = (each: Admission) => ({ ...each, attempt: null, listed: null });
     expect(admitted.map(played)).toEqual(main.admitted.map(played));
     expect(admitted[1]).toMatchObject({ headers: { "User-Agent": "Box/1" } });
     expect(reads).toEqual([]);
@@ -473,15 +505,6 @@ describe("a channel of a loaded playlist", () => {
     await failed();
     expect(player.state.get()).toMatchObject({ failure: { error: { kind: "needs-secret" } } });
     expect(urls().length).toBe(1);
-  });
-
-  it("leaves recordings to the playlist, at the viewer's speed", async () => {
-    const { id, player, reads, given, observe, speeds } = await playing();
-    player.play(recording("Archive", id));
-    await given(1);
-    expect(reads.length).toBe(1);
-    observe({ phase: "playing" });
-    expect(speeds).toEqual([1.5]);
   });
 
   it("shows a failure once it played, and Try again resolves it", async () => {
@@ -891,45 +914,41 @@ describe("a listed address that fails before it played", () => {
     expect(admitted[0]).not.toHaveProperty("listed");
   });
 
-  it("leaves a second failure, Try again and history exactly as without a list", async () => {
-    const outcome = async (withList: boolean) => {
-      const { id, player, admitted, given, failed, fail, settled } = await playing(withList);
-      player.play(live("last", id));
-      await given(1);
-      fail({ status: 404 });
-
-      if (withList) {
-        await given(2);
+  it.each([
+    ["channel", live, "last"],
+    ["recording", recording, "Archive"],
+  ] as const)(
+    "leaves a %s's second failure, Try again and history as without a list",
+    async (_, intent, channelId) => {
+      const outcome = async (withList: boolean) => {
+        const { id, player, admitted, given, failed, fail, settled } = await playing(withList);
+        player.play(intent(channelId, id));
+        await given(1);
         fail({ status: 404 });
-      }
 
-      await failed();
-      const shown = { ...player.state.get(), attempt: null };
-      const count = admitted.length;
-      player.retry();
-      await given(count + 1);
-      fail({ status: 404 });
-      await failed();
-      await player.stop();
+        if (withList) {
+          await given(2);
+          fail({ status: 404 });
+        }
 
-      return { shown, settled };
-    };
+        await failed();
+        const shown = { ...player.state.get(), attempt: null };
+        const count = admitted.length;
+        player.retry();
+        await given(count + 1);
+        fail({ status: 404 });
+        await failed();
+        await player.stop();
 
-    expect(await outcome(true)).toEqual(await outcome(false));
-  });
+        return { shown, settled };
+      };
+
+      expect(await outcome(true)).toEqual(await outcome(false));
+    },
+  );
 });
 
 describe("the list after an address of it failed", () => {
-  /** Whether a tap on `channelId` reads the playlist. */
-  const taps = async (app: Awaited<ReturnType<typeof playing>>, channelId: string) => {
-    const { id, player, reads, admitted, given } = app;
-    const [count, before] = [admitted.length, reads.length];
-    player.play(live(channelId, id));
-    await given(count + 1);
-
-    return reads.length > before ? "reads" : "listed";
-  };
-
   it("is used as before but for the last channel that failed, with the same address still", async () => {
     const app = await playing();
     const { id, player, given, fail } = app;
@@ -1028,5 +1047,221 @@ describe("the list after an address of it failed", () => {
     await failed();
     host.status = () => 200;
     expect(await taps(app, "news.uk")).toBe("listed");
+  });
+});
+
+describe("a recording of a loaded playlist's channel", () => {
+  it("plays with nothing read, exactly as when the playlist is read for it", async () => {
+    const { id, player, reads, admitted, given } = await playing();
+    const main = await playing(false);
+    // Off the minute, which an Xtream Codes archive starts on.
+    const start = NOW - HOUR + 30_000;
+
+    const intents = (sourceId: string) =>
+      ["Archive", "Archive HLS", "Archive XC", "Archive file"].flatMap((channelId) => [
+        recording(channelId, sourceId),
+        recording(channelId, sourceId, { start, end: NOW }, start),
+        // No window to trust the end of.
+        recording(channelId, sourceId, { start, end: start - 1 }),
+      ]);
+
+    for (const [index, intent] of intents(id).entries()) {
+      player.play(intent);
+      main.player.play(intents(main.id)[index]!);
+      await Promise.all([given(index + 1), main.given(index + 1)]);
+    }
+
+    expect(admitted.map(played)).toEqual(main.admitted.map(played));
+    expect(reads).toEqual([]);
+    expect(main.reads.length).toBe(admitted.length);
+
+    const [first, last] = [(NOW - HOUR) / 1000, NOW / 1000];
+    const shared = { attempt: expect.any(String), mode: "archive", sourceId: id, listed: true };
+
+    expect([admitted[0], admitted[3], admitted[7], admitted[9]]).toEqual([
+      {
+        ...shared,
+        url: `http://cdn.example/key-1/archive.ts?utc=${first}&lutc=${last}`,
+        headers: { "User-Agent": "test" },
+        format: "mpegts",
+        startMs: HOUR / 2,
+        archiveDurationMs: HOUR,
+        title: "Archive",
+      },
+      {
+        ...shared,
+        url: `http://cdn.example/key-1/hls/index-${first}-3600.m3u8`,
+        headers: { "User-Agent": "Box/2" },
+        format: "hls",
+        startMs: HOUR / 2,
+        archiveDurationMs: HOUR,
+        title: "Archive HLS",
+      },
+      {
+        ...shared,
+        url: "http://cdn.example/timeshift/viewer/key-1/60/2026-11-03:11-00/7.ts",
+        headers: { "User-Agent": "test" },
+        format: "mpegts",
+        startMs: 30_000,
+        archiveDurationMs: HOUR,
+        title: "Archive XC",
+      },
+      {
+        ...shared,
+        url: `https://cdn.example/key-1/${first}-3600.m3u8`,
+        headers: { "User-Agent": "test" },
+        format: "hls",
+        startMs: HOUR / 2,
+        archiveDurationMs: HOUR,
+        title: "Archive file",
+      },
+    ]);
+  });
+
+  it("keeps its list when one fails and is resolved, though each address names its moment", async () => {
+    const app = await playing();
+    const { id, player, reads, clock, urls, given, fail } = app;
+    clock.step = 1_000;
+    player.play(recording("Archive", id));
+    await given(1);
+    fail({ status: 404 });
+    await given(2);
+    const [first, second] = urls().map((url) => url.split("&lutc="));
+    expect(second![0]).toBe(first![0]);
+    expect(Number(second![1])).toBeGreaterThan(Number(first![1]));
+    expect(reads.length).toBe(1);
+    expect(await taps(app, "news.uk")).toBe("listed");
+
+    const other = (...ids: [string, string]) =>
+      recording(...ids, { start: NOW - 2 * HOUR, end: NOW - HOUR });
+
+    // The one that failed last is resolved, another of its channel isn't.
+    expect(await taps(app, "Archive", recording)).toBe("reads");
+    expect(await taps(app, "Archive", other)).toBe("listed");
+  });
+
+  it("gives way to the one the playlist has now, in the same attempt and where it was moved to", async () => {
+    const app = await playing();
+    const { id, player, sources, reads, host, files, admitted, given, observe, fail } = app;
+    const { settled, speeds, listed } = app;
+    host.body = playlist("key-2");
+    const attempt = player.play(recording("Archive HLS", id));
+    await given(1);
+    observe({ phase: "buffering", positionMs: HOUR / 2, seekable: true });
+    fail({ status: 403 }, HOUR / 2 + 60_000);
+    expect(player.state.get()).toMatchObject({ attempt, phase: "preparing", failure: null });
+    await given(2);
+    expect(admitted[1]).toMatchObject({
+      attempt,
+      url: `http://cdn.example/key-2/hls/index-${(NOW - HOUR) / 1000}-3600.m3u8`,
+      startMs: HOUR / 2 + 60_000,
+    });
+    expect(admitted.map((each) => each.listed)).toEqual([true, undefined]);
+    expect(reads.length).toBe(1);
+    expect(settled).toEqual([]);
+    observe({ phase: "playing" });
+    // Set again for the one that plays.
+    expect(speeds).toEqual([1.5, 1.5]);
+
+    const kept = JSON.stringify([player.state.get(), sources.state.get(), files]);
+
+    for (const secret of ["list-token", "key-", "cdn.example/", "{utc}"])
+      expect(kept).not.toContain(secret);
+
+    // The playlist moved on from its list.
+    expect(await taps(app, "news.uk")).toBe("reads");
+    sources.retry(id);
+    await listed();
+    expect(await taps(app, "Archive", recording)).toBe("listed");
+  });
+
+  it.each([
+    ["a stream without an archive", 'catchup="append" ', "", 1],
+    ["another archive", "&lutc={lutc}", "", 0],
+    ["other headers", 'catchup="append" ', 'catchup="append" http-user-agent="Box/3" ', 0],
+  ])("isn't played from a list the playlist moved on from: %s", async (_, now, before, reads) => {
+    const app = await playing();
+    const { id, sources, host, admitted, fail, given, listed } = app;
+    const { body } = host;
+    host.body = body.replace(now, before);
+    sources.retry(id);
+    await listed();
+    app.reads.length = 0;
+    host.body = body;
+    app.player.play(recording("Archive", id));
+    await given(1);
+    // Without an address to try, it is resolved at once.
+    expect(app.reads.length).toBe(reads);
+
+    if (reads === 0) {
+      fail({ status: 404 });
+      await given(2);
+    }
+
+    expect(admitted.at(-1)).toMatchObject({
+      url: `http://cdn.example/key-1/archive.ts?utc=${(NOW - HOUR) / 1000}&lutc=${NOW / 1000}`,
+      headers: { "User-Agent": "test" },
+    });
+    expect(admitted.at(-1)).not.toHaveProperty("listed");
+    expect(await taps(app, "news.uk")).toBe("reads");
+  });
+
+  it("says why it doesn't play when its channel keeps none, or no longer that long ago", async () => {
+    const { id, player, reads, admitted, failed } = await playing();
+    player.play(recording("last", id));
+    await failed();
+    expect(player.state.get()).toMatchObject({ failure: { error: { reason: "none" } } });
+    expect(reads.length).toBe(1);
+    const start = NOW - 49 * HOUR;
+    player.play(recording("Archive", id, { start, end: start + HOUR }));
+    await failed();
+    expect(player.state.get()).toMatchObject({ failure: { error: { reason: "outside" } } });
+    expect(reads.length).toBe(1);
+    expect(admitted).toEqual([]);
+  });
+
+  it("is looked for in the playlist of a link saved since, and not at all once removed", async () => {
+    const { id, sources, sealed, player, reads, host, urls, given, failed } = await playing();
+    host.body = playlist("key-other");
+    // The new login is saved before the source signs in with it.
+    sealed.set(id, { kind: "m3u", link: OTHER_LINK });
+    player.play(recording("Archive HLS", id));
+    await given(1);
+    expect(urls()).toEqual([
+      `http://cdn.example/key-other/hls/index-${(NOW - HOUR) / 1000}-3600.m3u8`,
+    ]);
+    expect(reads.map((read) => read.url)).toEqual([OTHER_LINK]);
+    await sources.remove(id);
+    player.play(recording("Archive HLS", id));
+    await failed();
+    expect(player.state.get()).toMatchObject({ failure: { error: { kind: "needs-secret" } } });
+    expect(urls().length).toBe(1);
+  });
+
+  it("isn't played from a list that is loaded anew while its login is read", async () => {
+    const { id, sources, player, host, reads, urls, given, credentials, listed } = await playing();
+    const { read } = credentials;
+    const reached = Promise.withResolvers<void>();
+    credentials.read = async (source) => reached.promise.then(() => read(source));
+    host.body = playlist("key-2");
+    player.play(recording("Archive HLS", id));
+    sources.retry(id);
+    await listed();
+    reads.length = 0;
+    reached.resolve();
+    await given(1);
+    expect(urls()[0]).toContain("/key-2/");
+    expect(reads.length).toBe(1);
+  });
+
+  it("isn't played once its channel is listed for adults", async () => {
+    const { id, sources, player, host, admitted, failed, listed } = await playing();
+    host.body = host.body.replace('catchup="append"', 'group-title="XXX" $&');
+    sources.retry(id);
+    await listed();
+    player.play(recording("Archive", id));
+    await failed();
+    expect(player.state.get()).toMatchObject({ failure: { error: { kind: "channel-not-found" } } });
+    expect(admitted).toEqual([]);
   });
 });
