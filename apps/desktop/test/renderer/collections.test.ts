@@ -2700,7 +2700,10 @@ describe("a smart collection in the Collections tab", () => {
     await poster("Dune Road, Movie, 2021");
     await act(async () => ipc.emit("profiles.viewingChanged", { owner, sequence: 1 }));
     await vi.waitFor(() => expect(document.querySelector("[data-index] button")).toBeNull());
-    expect((await row("Short films")).textContent).toContain("0");
+    // The column's count is read apart from the page.
+    await vi.waitFor(async () =>
+      expect((await row("Short films")).textContent).toBe("Short filmsSmart collection0"),
+    );
   });
 
   it("keeps runtime-only saved matches without reading them again on this owner's viewing event", async () => {
