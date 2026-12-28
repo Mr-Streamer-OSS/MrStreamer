@@ -295,6 +295,12 @@ export class Subscriptions extends Context.Service<
      * so a write it allows lands before that erase, and none lands after it.
      */
     standsNow(subscription: SavedSubscription): boolean;
+    /**
+     * How many times a subscription joined or left `saved` in this run, at once, one that a refused
+     * removal put back included. The same before and after a read, no subscription came or went
+     * during it; comparing `saved` alone misses one that did both.
+     */
+    changesNow(): number;
   }
 >()("mrstreamer/Subscriptions") {
   static readonly layer = (deps: SubscriptionDeps) => Layer.effect(Subscriptions, make(deps));
@@ -308,9 +314,13 @@ function make(deps: SubscriptionDeps) {
     let current: Promise<readonly Saved[]> | null = null;
     /** What `current` holds once read, changed with it: the roster `standsNow` answers from. */
     let latest: readonly Saved[] = [];
+    /** What `changesNow` answers. */
+    let changes = 0;
 
     /** Makes `roster` the subscriptions services see, from now on. */
     const use = (roster: readonly Saved[]) => {
+      // One subscription at a time joins or leaves; storing one anew keeps its place.
+      if (roster.length !== latest.length) changes++;
       latest = roster;
       current = Promise.resolve(roster);
     };
@@ -972,6 +982,8 @@ function make(deps: SubscriptionDeps) {
         Effect.map(load, (roster) => standsIn(roster, subscription)),
 
       standsNow: (subscription: SavedSubscription) => standsIn(latest, subscription),
+
+      changesNow: () => changes,
     };
   });
 }
