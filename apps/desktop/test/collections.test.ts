@@ -2,7 +2,8 @@ import { mainLayer } from "../src/main/runtime.ts";
 import { ProfileSessions } from "../src/main/services/profiles.ts";
 import { OnDemand } from "../src/main/services/ondemand.ts";
 import { Subscriptions } from "../src/main/services/subscription.ts";
-import { CollectionCurrent } from "../src/main/services/collections.ts";
+import { CollectionCurrent, Collections } from "../src/main/services/collections.ts";
+import { Settings } from "../src/main/services/preferences.ts";
 import { demoLogin, fakeProvider, promised, runtimeFor, tempDir, testConfig } from "./support.ts";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -19,6 +20,7 @@ import { Database } from "../src/main/platform/database.ts";
 import { profileDirectory } from "../src/main/platform/profile-store.ts";
 import { makeCollections, type CollectionVisibility } from "../src/main/services/collections.ts";
 import type { CollectionTitle } from "@mrstreamer/contracts/collections";
+import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import { ipcInputs } from "@mrstreamer/contracts/ipc";
 import { type } from "arktype";
 
@@ -48,6 +50,9 @@ const visibility: CollectionVisibility = {
 };
 
 const run = Effect.runPromise;
+
+/** What a smart collection's rules found, all of it on the page asked for. */
+const matching = (...titles: readonly CollectionTitle[]) => ({ total: titles.length, titles });
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "collections-"));
@@ -491,10 +496,16 @@ it("persists smart rules, refreshes exact admitted membership and preserves manu
   await seed(a.service, a.context);
   const rules = { kind: "movie" as const, filters: { quality: "4k" as const } };
   await run(a.service.change(a.context, { kind: "create", id: "smart", name: "Smart", rules }));
-  const admitted = { ...a.context, catalogue: [movie], smart: new Map([["smart", [movie]]]) };
+
+  const admitted = {
+    ...a.context,
+    catalogue: [movie],
+    smart: new Map([["smart", matching(movie)]]),
+  };
+
   expect(await run(a.service.page(admitted, "smart"))).toMatchObject({ total: 1 });
   expect(
-    await run(a.service.page({ ...admitted, smart: new Map([["smart", []]]) }, "smart")),
+    await run(a.service.page({ ...admitted, smart: new Map([["smart", matching()]]) }, "smart")),
   ).toEqual({ total: 0, members: [] });
   expect(await run(a.service.page(a.context, "one"))).toMatchObject({ total: 3 });
   const privateContext = { ...admitted, approved: [] };
@@ -564,8 +575,8 @@ it.each([
     a.db.prepare("update collection_rules set rules = ? where collection_id = 'newer'").run(stored);
 
     const smart = new Map([
-      ["smart", [movie]],
-      ["newer", [movie, other]],
+      ["smart", matching(movie)],
+      ["newer", matching(movie, other)],
     ]);
 
     const admitted = { ...a.context, catalogue: [movie, other], smart };
@@ -733,6 +744,310 @@ it("re-evaluates saved smart rules through admitted catalogue reads after refres
   expect(await run(collections.page("smart", 0, 48))).toEqual({ total: 0, members: [] });
   await run(collections.change({ kind: "delete", id: "smart" }));
   expect(await run(collections.list)).toMatchObject([{ id: "manual", total: 0 }]);
+});
+
+describe("what personal collections read of a loaded catalogue", () => {
+  const rules = { kind: "movie" as const, filters: { quality: "4k" as const } };
+  /** The 4K movies a smart collection with `rules` holds, newest first. */
+  const matches = [1, 2, 3, 4, 5, 6, 7].map((at) => String(90000 + at));
+
+  /**
+   * Two subscriptions: the first lists `matches`, "90008" in HD and "90009" in 4K for adults, the
+   * second only "90101". `viewer` has the collections of whoever is viewing and what each reads.
+   */
+  async function app() {
+    const runtime = runtimeFor(
+      mainLayer({
+        ...testConfig(await tempDir()),
+        profiles: {
+          consent: { read: Effect.succeed(true), write: () => Effect.void },
+          stopInteractive: () => Effect.void,
+        },
+      }),
+    );
+
+    const subscriptions = await runtime.runPromise(Subscriptions);
+    const onDemand = await runtime.runPromise(OnDemand);
+    const sessions = await runtime.runPromise(ProfileSessions);
+    /** Subscriptions whose lists count as not loaded, and those saved only after a read began. */
+    const unloaded = new Set<string>();
+    const late = new Set<string>();
+
+    const listing = async (second: boolean, movies: readonly (readonly [number, string])[]) => {
+      const provider = await fakeProvider({ titles: 1, second });
+      const seed = provider.titles.movies.find((movie) => !movie.adult)!;
+      provider.serveTitles((all) => ({
+        ...all,
+        movies: movies.map(([id, name], at) => ({
+          ...seed,
+          id,
+          name,
+          tmdb: "",
+          added: seed.added - at,
+          ...(name.startsWith("Adult") && { adult: true, categoryId: "505" }),
+        })),
+        series: [],
+      }));
+      const { id } = await runtime.runPromise(subscriptions.add(demoLogin(provider)));
+      await runtime.runPromise(onDemand.refresh(id));
+
+      return id;
+    };
+
+    const near = await listing(false, [
+      ...matches.map((id) => [Number(id), `Movie ${id} 4K (EN)`] as const),
+      [90008, "Movie 90008 HD (EN)"],
+      [90009, "Adult 90009 4K (EN)"],
+    ]);
+
+    const far = await listing(true, [[90101, "Movie 90101 HD (EN)"]]);
+
+    const title = (sourceId: string, titleId: string) => ({
+      sourceId,
+      kind: "movie" as const,
+      titleId,
+      name: "Named by the command",
+      year: null,
+    });
+
+    const viewer = async () => {
+      const admission = await runtime.runPromise(sessions.admit);
+      let saved = 0;
+      let pages: { readonly offset: number; readonly limit: number }[] = [];
+      let titles: string[] = [];
+
+      const noted = Effect.gen(function* () {
+        const store = yield* CollectionsStore;
+
+        return yield* Effect.provide(
+          Collections,
+          // The app has built its own already, which an unfresh layer would give back.
+          Layer.fresh(Collections.layer).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(Subscriptions, {
+                  ...subscriptions,
+                  saved: Effect.map(subscriptions.saved, (all) =>
+                    all.filter((source) => !late.has(source.id)),
+                  ),
+                }),
+                Layer.succeed(Settings, admission.services.settings),
+                Layer.succeed(CollectionsStore, {
+                  ...store,
+                  read: Effect.suspend(() => {
+                    saved++;
+
+                    return store.read;
+                  }),
+                }),
+                Layer.succeed(OnDemand, {
+                  ...onDemand,
+                  status: Effect.map(onDemand.status, (status) => ({
+                    ...status,
+                    lists: status.lists.map((list) =>
+                      unloaded.has(list.subscriptionId) ? { ...list, fetchedAt: null } : list,
+                    ),
+                  })),
+                  titles: (kind, versions: readonly OwnedId[], alone) => {
+                    titles.push(...versions.map((version) => version.id));
+
+                    return onDemand.titles(kind, versions, alone);
+                  },
+                  collection: (query, ...rest) => {
+                    pages.push({ offset: query.offset, limit: query.limit });
+
+                    return onDemand.collection(query, ...rest);
+                  },
+                }),
+              ),
+            ),
+          ),
+        );
+      });
+
+      const collections = await runtime.runPromise(admission.run(noted));
+
+      const run = <A>(effect: Effect.Effect<A, unknown>) =>
+        runtime.runPromise(
+          admission.run(
+            effect.pipe(Effect.provideService(CollectionCurrent, { check: admission.current })),
+          ),
+        );
+
+      /** An answer, with how often it read the saved collections and what it asked of the lists. */
+      const reading = async <A>(effect: Effect.Effect<A, unknown>) => {
+        saved = 0;
+        pages = [];
+        titles = [];
+        const answer = await run(effect);
+
+        return { answer, saved, pages, titles: [...new Set(titles)].sort() };
+      };
+
+      return { collections, settings: admission.services.settings, run, reading };
+    };
+
+    return { runtime, sessions, unloaded, late, near, far, title, viewer };
+  }
+
+  /** `app` with a smart collection, "one" holding two of the first subscription's movies and "two" the second's. */
+  async function saved() {
+    const opened = await app();
+    const { near, far, title } = opened;
+    const viewer = await opened.viewer();
+    const { change } = viewer.collections;
+    await viewer.run(change({ kind: "create", id: "smart", name: "Smart", rules }));
+
+    for (const [id, members] of [
+      ["one", [title(near, "90002"), title(near, "90008")]],
+      ["two", [title(far, "90101")]],
+    ] as const) {
+      await viewer.run(change({ kind: "create", id, name: id }));
+
+      for (const member of members)
+        await viewer.run(change({ kind: "member", id, title: member, present: true }));
+    }
+
+    return { ...opened, ...viewer };
+  }
+
+  const ids = (page: { readonly members: readonly { readonly titleId: string }[] }) =>
+    page.members.map((member) => member.titleId);
+
+  it("counts a smart collection without fetching its titles, and fetches only the page it shows", async () => {
+    const { collections, run, reading, settings } = await saved();
+    const { page } = collections;
+
+    const lists = [
+      { id: "smart", name: "Smart", rules, total: 7 },
+      { id: "one", name: "one", total: 2 },
+      { id: "two", name: "two", total: 1 },
+    ];
+
+    expect(await reading(collections.list)).toEqual({
+      answer: lists,
+      saved: 1,
+      pages: [{ offset: 0, limit: 0 }],
+      titles: ["90002", "90008", "90101"],
+    });
+
+    for (const [offset, limit] of [
+      [0, 48],
+      [0, 3],
+      [3, 3],
+      [6, 3],
+      [7, 3],
+      [2, 1],
+    ] as const) {
+      const { answer, ...read } = await reading(page("smart", offset, limit));
+      expect(ids(answer)).toEqual(matches.slice(offset, offset + limit));
+      expect(answer.total).toBe(7);
+      expect(read).toEqual({ saved: 1, pages: [{ offset, limit }], titles: [] });
+    }
+
+    expect((await run(page("smart", 6, 3))).members).toMatchObject([
+      { name: "Movie 90007", adult: false, available: true, title: { id: "90007" } },
+    ]);
+    // Movies for adults have their own list, also once the viewer shows them.
+    await run(settings.update({ adultTitles: true }));
+    expect(await run(collections.list)).toEqual(lists);
+    expect(ids(await run(page("smart", 0, 48)))).toEqual(matches);
+  });
+
+  it("looks up only the titles a page or a membership is about, whatever other collections hold", async () => {
+    const { collections, run, reading, unloaded, near, far, title } = await saved();
+    const one = await reading(collections.page("one", 1, 1));
+    expect(one).toMatchObject({ saved: 1, pages: [], titles: ["90002", "90008"] });
+    expect(one.answer).toMatchObject({
+      total: 2,
+      members: [{ titleId: "90008", available: true }],
+    });
+    const held = collections.memberships(title(near, "90002"));
+    const only = { answer: ["one"], saved: 1, pages: [], titles: ["90002"] };
+    expect(await reading(held)).toEqual(only);
+
+    // Only what needs the second subscription's movie refuses while its lists aren't loaded.
+    unloaded.add(far);
+    expect(await reading(held)).toEqual(only);
+    expect(await run(collections.page("one", 1, 1))).toEqual(one.answer);
+    expect((await run(collections.page("smart", 0, 48))).total).toBe(7);
+
+    for (const refused of [
+      collections.list,
+      collections.page("two", 0, 48),
+      collections.memberships(title(far, "90101")),
+    ])
+      await expect(run<unknown>(refused)).rejects.toMatchObject({ error: { kind: "unexpected" } });
+
+    unloaded.clear();
+    expect(ids(await run(collections.page("two", 0, 48)))).toEqual(["90101"]);
+  });
+
+  it("refuses a page no list has and an unknown collection without asking for titles", async () => {
+    const { collections, reading } = await saved();
+    const refusal = <A>(effect: Effect.Effect<A, unknown>) => reading(Effect.flip(effect));
+
+    for (const id of ["smart", "one"])
+      for (const [offset, limit] of [
+        [-1, 48],
+        [0.5, 48],
+        [Number.MAX_SAFE_INTEGER + 1, 48],
+        [0, 0],
+        [0, 1.5],
+        [0, 201],
+        [0, Number.MAX_SAFE_INTEGER],
+      ] as const)
+        expect(await refusal(collections.page(id, offset, limit))).toMatchObject({
+          answer: { error: { kind: "list-changed" } },
+          pages: [],
+        });
+
+    expect(await refusal(collections.page("missing", 0, 48))).toMatchObject({
+      answer: { error: { kind: "no-list" } },
+      pages: [],
+      titles: [],
+    });
+  });
+
+  it("leaves a subscription saved during the read out of a smart collection's count", async () => {
+    const { late, far, viewer } = await app();
+    const { collections, run } = await viewer();
+    const hd = { kind: "movie" as const, filters: { quality: "hd" as const } };
+    await run(collections.change({ kind: "create", id: "hd", name: "HD", rules: hd }));
+    late.add(far);
+    expect(await run(collections.list)).toMatchObject([{ total: 1 }]);
+    expect(ids(await run(collections.page("hd", 0, 48)))).toEqual(["90008"]);
+    late.clear();
+    expect(await run(collections.list)).toMatchObject([{ total: 2 }]);
+  });
+
+  it("counts and pages only a kids profile's approved movies in a smart collection", async () => {
+    const { runtime, sessions, near, viewer } = await app();
+    const adult = await runtime.runPromise(sessions.active);
+    const kid = await runtime.runPromise(sessions.create("Kids", adult));
+    await runtime.runPromise(
+      sessions.setPolicy({
+        current: adult,
+        newPin: "1234",
+        profiles: [
+          {
+            id: kid.id,
+            approved: ["90002", "90005", "90008", "90009"].map((id) => ({
+              kind: "movie" as const,
+              subscriptionId: near,
+              id,
+            })),
+          },
+        ],
+      }),
+    );
+    await runtime.runPromise(sessions.switch(kid.id, adult));
+    const { collections, run } = await viewer();
+    await run(collections.change({ kind: "create", id: "smart", name: "Smart", rules }));
+    expect(await run(collections.list)).toMatchObject([{ id: "smart", total: 2 }]);
+    const page = await run(collections.page("smart", 1, 1));
+    expect({ total: page.total, ids: ids(page) }).toEqual({ total: 2, ids: ["90005"] });
+  });
 });
 
 it.each([

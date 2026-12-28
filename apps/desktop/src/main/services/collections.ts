@@ -21,6 +21,7 @@ import {
   type CollectionPage,
   type CollectionSummary,
   type CollectionTitle,
+  type PersonalCollection,
 } from "@mrstreamer/contracts/collections";
 import { CollectionsStore, type StoredTitle } from "../platform/collections-store.ts";
 import { OnDemand } from "./ondemand.ts";
@@ -41,8 +42,24 @@ export interface CollectionVisibility {
    */
   readonly catalogue: readonly (CollectionTitle & { readonly title?: Title })[];
   /** Current rule results from the admitted catalogue; never persisted as manual members. */
-  readonly smart?: ReadonlyMap<string, readonly CollectionTitle[]>;
+  readonly smart?: ReadonlyMap<string, SmartPage>;
 }
+
+/** What a smart collection's rules match now: how many titles, with only those of the page asked for. */
+interface SmartPage {
+  readonly total: number;
+  readonly titles: readonly CollectionTitle[];
+}
+
+/** Refuses a page no collection has, before anything is read for it. */
+const checkPage = (offset: number, limit: number) =>
+  Number.isSafeInteger(offset) &&
+  offset >= 0 &&
+  Number.isSafeInteger(limit) &&
+  limit >= 1 &&
+  limit <= 200
+    ? Effect.void
+    : Effect.fail(new Failed({ error: { kind: "list-changed" } }));
 
 /**
  * Bind once to an admitted profile store and lifecycle guard. Each request supplies its captured
@@ -122,16 +139,17 @@ export function makeCollections(
     };
 
     const smart = new Map(
-      [...(visibility.smart ?? [])].map(([id, titles]) => [
-        id,
-        titles
+      [...(visibility.smart ?? [])].map(([id, { total, titles }]) => {
+        const members = titles
           .filter((title) => allows(title) && (adult || title.adult === false))
           .map((title) => ({
             ...title,
             available: true,
             ...defined({ title: catalogue.get(collectionKey(title))?.title }),
-          })),
-      ]),
+          }));
+
+        return [id, { total: total - (titles.length - members.length), members }];
+      }),
     );
 
     return { allows, catalogue, stored, visible, adult, smart };
@@ -148,26 +166,29 @@ export function makeCollections(
         if (!current()) throw refused();
       });
 
-      return lists.map((list) => ({
-        ...list,
-        members: list.rules
-          ? (captured.smart.get(list.id) ?? [])
-          : list.members.flatMap((saved) => {
-              const member = captured.visible(saved);
+      return lists.map((list) => {
+        // A smart collection's members are the page asked for already, not all it holds.
+        if (list.rules)
+          return { ...list, ...(captured.smart.get(list.id) ?? { total: 0, members: [] }) };
 
-              return member ? [member] : [];
-            }),
-      }));
+        const members = list.members.flatMap((saved) => {
+          const member = captured.visible(saved);
+
+          return member ? [member] : [];
+        });
+
+        return { ...list, total: members.length, members };
+      });
     });
 
   return {
     list: (visibility: CollectionVisibility) =>
       Effect.map(read(visibility), (lists) =>
-        lists.map(({ id, name, members, rules, withheld }) => ({
+        lists.map(({ id, name, total, rules, withheld }) => ({
           id,
           name,
           ...defined({ rules, withheld }),
-          total: members.length,
+          total,
         })),
       ),
     page: (
@@ -177,20 +198,16 @@ export function makeCollections(
       limit = 48,
     ): Effect.Effect<CollectionPage, Failed> =>
       Effect.gen(function* () {
-        if (
-          !Number.isSafeInteger(offset) ||
-          offset < 0 ||
-          !Number.isSafeInteger(limit) ||
-          limit < 1 ||
-          limit > 200
-        )
-          return yield* new Failed({ error: { kind: "list-changed" } });
+        yield* checkPage(offset, limit);
         const lists = yield* read(visibility);
         const list = lists.find((list) => list.id === id);
 
         if (!list) return yield* new Failed({ error: { kind: "no-list" } });
 
-        return { total: list.members.length, members: list.members.slice(offset, offset + limit) };
+        return {
+          total: list.total,
+          members: list.rules ? list.members : list.members.slice(offset, offset + limit),
+        };
       }),
     /** The manual lists that hold `title`. */
     memberships: (visibility: CollectionVisibility, title: CollectionIdentity) =>
@@ -295,7 +312,21 @@ export class Collections extends Context.Service<
           },
         });
 
-      const request = (extra: readonly CollectionIdentity[] = [], smartId?: string | false) =>
+      /**
+       * What a request may see of the lists: the `extra` titles, and for the collections it `reads`
+       * each manual one's members and a `page` of each smart one's matches, which by default counts
+       * them without any. Nothing is looked up for the other collections.
+       */
+      const request = (
+        reads: (list: PersonalCollection) => boolean,
+        {
+          extra = [],
+          page = { offset: 0, limit: 0 },
+        }: {
+          readonly extra?: readonly CollectionIdentity[];
+          readonly page?: { readonly offset: number; readonly limit: number };
+        } = {},
+      ) =>
         Effect.gen(function* () {
           const policy = yield* Effect.serviceOption(CollectionCurrent);
 
@@ -325,10 +356,11 @@ export class Collections extends Context.Service<
 
           if (!stands()) return yield* unavailable();
           const saved = yield* store.read;
+          const read = saved.filter(reads);
 
           const identities = [
             ...extra,
-            ...saved.flatMap((list) =>
+            ...read.flatMap((list) =>
               list.members.flatMap((member) => {
                 const source = sources.find((source) => source.key === member.account);
 
@@ -354,14 +386,14 @@ export class Collections extends Context.Service<
           // grouping and artwork; a sibling version must never become this member's primary.
           const statuses = yield* onDemand.status;
 
+          // A source first saved or accepted during this read belongs to the next snapshot: a smart
+          // collection's count is the lists' own, so it must never reach them.
           const loadedSources = statuses.lists
             .filter((list) => list.fetchedAt !== null)
-            .map((list) => list.subscriptionId);
+            .map((list) => list.subscriptionId)
+            .filter((id) => sources.some((source) => source.id === id));
 
-          const evaluating = saved.filter(
-            (list) =>
-              list.rules && smartId !== false && (smartId === undefined || list.id === smartId),
-          );
+          const evaluating = read.filter((list) => list.rules);
 
           const snapshot = yield* onDemand.catalogueSnapshot(
             evaluating.length > 0
@@ -416,32 +448,26 @@ export class Collections extends Context.Service<
             }
           }
 
-          const smart = new Map<string, CollectionTitle[]>();
-          const ruleCacheSize = saved.filter((collection) => collection.rules).length + 2;
+          const smart = new Map<string, SmartPage>();
 
           for (const list of evaluating) {
             if (!list.rules) continue;
             const matches: CollectionTitle[] = [];
 
-            const page = yield* onDemand.collection(
-              {
-                kind: list.rules.kind,
-                id: "all",
-                offset: 0,
-                limit: Number.MAX_SAFE_INTEGER,
-                // A source first accepted during this read belongs to the next snapshot.
-                filters: {
-                  ...list.rules.filters,
-                  sourceIds: loadedSources.filter(
-                    (id) =>
-                      !list.rules?.filters.sourceIds || list.rules.filters.sourceIds.includes(id),
-                  ),
-                },
+            const found = yield* onDemand.collection({
+              kind: list.rules.kind,
+              id: "all",
+              ...page,
+              filters: {
+                ...list.rules.filters,
+                sourceIds: loadedSources.filter(
+                  (id) =>
+                    !list.rules?.filters.sourceIds || list.rules.filters.sourceIds.includes(id),
+                ),
               },
-              ruleCacheSize,
-            );
+            });
 
-            for (const title of page.titles) {
+            for (const title of found.titles) {
               const member = {
                 sourceId: title.subscriptionId,
                 kind: title.kind,
@@ -456,7 +482,7 @@ export class Collections extends Context.Service<
               matches.push(member);
             }
 
-            smart.set(list.id, matches);
+            smart.set(list.id, { total: found.total, titles: matches });
           }
 
           if (!stands()) return yield* unavailable();
@@ -474,18 +500,30 @@ export class Collections extends Context.Service<
 
           yield* policy.value.check;
 
-          return { module: makeCollections(store, owner, stands), visibility, owner };
+          // The module answers from the collections read above, rather than reading them again.
+          const module = makeCollections({ ...store, read: Effect.succeed(saved) }, owner, stands);
+
+          return { module, visibility, owner };
         });
 
       return {
-        list: Effect.flatMap(request(), ({ module, visibility }) => module.list(visibility)),
+        list: Effect.flatMap(
+          request(() => true),
+          ({ module, visibility }) => module.list(visibility),
+        ),
         page: (id, offset, limit) =>
-          Effect.flatMap(request([], id), ({ module, visibility }) =>
-            module.page(visibility, id, offset, limit),
-          ),
+          Effect.gen(function* () {
+            yield* checkPage(offset, limit);
+
+            const { module, visibility } = yield* request((list) => list.id === id, {
+              page: { offset, limit },
+            });
+
+            return yield* module.page(visibility, id, offset, limit);
+          }),
         memberships: (title) =>
           Effect.gen(function* () {
-            const { module, visibility } = yield* request([title], false);
+            const { module, visibility } = yield* request(() => false, { extra: [title] });
 
             return yield* module.memberships(visibility, title);
           }),
@@ -493,7 +531,11 @@ export class Collections extends Context.Service<
           Effect.gen(function* () {
             // Copied before the first await, like the module's other caller-owned input.
             const change = structuredClone(input);
-            const { module, visibility, owner } = yield* request(changedTitles(change), false);
+
+            const { module, visibility, owner } = yield* request(isManual, {
+              extra: changedTitles(change),
+            });
+
             yield* module.change(visibility, change);
             yield* PubSub.publish(changes, owner);
           }),
