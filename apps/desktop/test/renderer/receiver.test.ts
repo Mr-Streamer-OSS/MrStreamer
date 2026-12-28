@@ -1452,9 +1452,11 @@ describe("a channel that plays here", () => {
 
     expect(player.state().phase).toEqual({ kind: "playing", engine: "native" });
     expect(text()).not.toContain("Playing");
-    expect(ipc.argsOf("viewing.recordWatch")).toMatchObject([
-      { channel: { subscriptionId: SUBSCRIPTION, id: "a" } },
-    ]);
+    await vi.waitFor(() =>
+      expect(ipc.argsOf("viewing.recordWatch")).toMatchObject([
+        { channel: { subscriptionId: SUBSCRIPTION, id: "a" } },
+      ]),
+    );
     expect(ipc.methods()).not.toContain("output.playChannel");
   });
 });
