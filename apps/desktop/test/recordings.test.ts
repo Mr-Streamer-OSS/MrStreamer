@@ -9367,6 +9367,16 @@ describe.runIf(hasTools)("a running recording's index", { timeout: 20_000 }, () 
     },
   );
 
+  it("knows the program but no time of a file it takes up partway", async () => {
+    const path = join(await tempDir(), "partway.ts");
+    await writeFile(path, bytes);
+    const index = indexRecording(path, await wholeFile(path), half);
+    give(index, bytes.subarray(half), 1316);
+    const { layout, ...rest } = mediaOf(await index.read());
+    expect(layout).toEqual((await readWhole(path)).layout);
+    expect(rest).toEqual({ duration: null });
+  });
+
   it("keeps no more of a stream whose program table never stops changing", async () => {
     const path = join(await tempDir(), "tables.ts");
 
