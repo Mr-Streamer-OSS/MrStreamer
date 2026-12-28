@@ -1,6 +1,7 @@
 import type { Title, TitleKind, TitleDetails } from "@mrstreamer/contracts/ondemand";
+import { ownedKey, sameOwned, type OwnedId } from "@mrstreamer/contracts/subscription";
 import { adultIn } from "@mrstreamer/core/adult";
-import type { OnDemandCatalogue, ProviderDetails } from "@mrstreamer/core/provider";
+import type { OnDemandCatalogue, ProviderDetails, ProviderTitle } from "@mrstreamer/core/provider";
 import {
   indexCatalogue,
   indexSteps,
@@ -195,6 +196,9 @@ export function libraryModel(options: {
     string,
     { reader: object | undefined; value: Promise<ProviderDetails> }
   >();
+
+  /** Each source's lists as the refresh under way reads them, null once that failed. */
+  const reads = new Map<string, Promise<OnDemandCatalogue | null>>();
 
   const now = options.now ?? Date.now;
   let generation = 0;
@@ -465,13 +469,19 @@ export function libraryModel(options: {
       }
 
       if (gone) ask(true);
+      reads.clear();
 
       const read = await Promise.all(
         active.map(async (source) => {
           const { id, reader } = source;
 
           try {
-            const next = await source.catalogue();
+            const asked = source.catalogue();
+            reads.set(
+              id,
+              asked.catch(() => null),
+            );
+            const next = await asked;
 
             // Refreshes that follow each other can have lists newer than those that show.
             const before = [...shown.lists, ...kept.values()].flatMap((each) =>
@@ -518,6 +528,7 @@ export function libraryModel(options: {
         }
       }
 
+      reads.clear();
       state.set((s) => ({
         loading: false,
         failures: active
@@ -569,6 +580,20 @@ export function libraryModel(options: {
 
       return null;
     },
+    /**
+     * What its provider calls version `owned`, and its TMDB id, in the lists that show. It starts no
+     * work, and still answers while another source's removal or new login has screens show nothing.
+     */
+    listing(kind: TitleKind, owned: OwnedId): Pick<ProviderTitle, "name" | "tmdbId"> | null {
+      if (!allowed().some((each) => each.subscriptionId === owned.subscriptionId)) return null;
+      const title = kindOf(shown.index, kind).byId.get(ownedKey(owned));
+      // The title's own name can be another version's.
+      const name = title?.versions.find((version) => sameOwned(version, owned))?.name;
+
+      return title && name !== undefined ? { name, tmdbId: title.tmdbId } : null;
+    },
+    /** Source `id`'s lists as the refresh under way reads them, null once that failed. */
+    reading: (id: string) => reads.get(id),
     title(kind: TitleKind, key: string) {
       return kindOf(catalogue(), kind).titles.find((t) => t.key === key);
     },

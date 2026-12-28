@@ -2,6 +2,7 @@ import { preview } from "../preview/session.ts";
 import { exampleLibrary } from "../preview/library.ts";
 import { useEffect, useSyncExternalStore } from "react";
 import { store } from "../platform/store.ts";
+import type { OwnedId } from "@mrstreamer/contracts/subscription";
 import { currentLanguage, onLanguageChange } from "@mrstreamer/core/i18n";
 import { sources } from "../bootstrap/sources.ts";
 import { createAndroidMetadata } from "./metadata.ts";
@@ -198,6 +199,33 @@ export function library() {
   void made.refresh();
 
   return made;
+}
+
+/** The library once something started it, for what reads from it but must not start its reads. */
+export const startedLibrary = () => model;
+
+/**
+ * Movie version `owned` as its provider lists it: in the lists that show, else in those a refresh
+ * is reading now, which asking the provider ourselves would stop. Null when neither has it.
+ */
+export async function listedMovie(owned: OwnedId) {
+  let read: ReturnType<ReturnType<typeof libraryModel>["reading"]>;
+
+  // Another refresh, or another library, can take over while this waits.
+  while (model) {
+    const shown = model.listing("movie", owned);
+
+    if (shown) return shown;
+    const next = model.reading(owned.subscriptionId);
+
+    if (!next || next === read) return null;
+    read = next;
+    const movie = (await read)?.movies.find(({ id }) => id === owned.id);
+
+    if (movie) return movie;
+  }
+
+  return null;
 }
 
 /** Rebind mounted screens after Settings changes metadata access. */

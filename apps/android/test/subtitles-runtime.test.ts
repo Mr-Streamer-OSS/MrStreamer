@@ -176,7 +176,7 @@ vi.mock("../src/library/runtime.ts", async () => {
   await real.model.details(title);
 
   return {
-    library: () => {
+    startedLibrary: () => {
       if (fixture.fail) throw new Error("read");
 
       return real.model;

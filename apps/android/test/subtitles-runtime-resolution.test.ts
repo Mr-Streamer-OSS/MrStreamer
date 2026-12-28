@@ -3,7 +3,6 @@ import { store } from "../src/platform/store.ts";
 import type { PlayerState } from "../src/player/player.ts";
 
 const fixture = vi.hoisted(() => ({
-  fail: false,
   sizeFail: false,
   files: new Map<string, string>(),
   changed: () => {},
@@ -85,10 +84,6 @@ vi.mock("../src/bootstrap/sources.ts", () => ({
     onDemand: () => ({
       onDemandCatalogue: async () => ({
         movies: [{ id: "movie", name: "Catalogue film (2020)", tmdbId: "42" }],
-        series: [{ id: "series", name: "Catalogue series", episodeFiles: ["fallback"] }],
-      }),
-      seriesDetails: async () => ({
-        episodes: [{ id: "fallback", container: "mp4", season: 3, number: 4 }],
       }),
     }),
   },
@@ -101,13 +96,7 @@ vi.mock("../src/library/runtime.ts", async () => {
   const title = real.model.search("series", "Movie").titles[0]!;
   await real.model.details(title);
 
-  return {
-    library: () => {
-      if (fixture.fail) throw new Error("read");
-
-      return real.model;
-    },
-  };
+  return { startedLibrary: () => real.model, listedMovie: async () => null };
 });
 
 vi.mock("../src/guide/secrets.ts", () => ({ sealedLinks: { read: async () => "fixture-key" } }));
@@ -133,7 +122,7 @@ vi.mock("../src/platform/preferences.ts", () => ({
 
 afterEach(() => vi.unstubAllGlobals());
 
-it.each(["movie", "fallback", "persisted", "handoff"] as const)(
+it.each(["movie", "persisted", "handoff"] as const)(
   "resolves %s through playback and keeps another version separate",
   async (kind) => {
     vi.resetModules();
@@ -158,11 +147,9 @@ it.each(["movie", "fallback", "persisted", "handoff"] as const)(
     const query =
       kind === "movie"
         ? { kind: "movie", tmdbId: 42, year: 2020 }
-        : kind === "fallback"
-          ? { kind: "episode", title: "Catalogue series", season: 3, episode: 4 }
-          : kind === "persisted"
-            ? { kind: "movie", title: "Retained original", year: 1999 }
-            : { kind: "episode", tmdbId: 10, season: 1, episode: 1 };
+        : kind === "persisted"
+          ? { kind: "movie", title: "Retained original", year: 1999 }
+          : { kind: "episode", tmdbId: 10, season: 1, episode: 1 };
 
     if (kind === "persisted")
       fixture.files.set(encodeURIComponent(key) + ".json", JSON.stringify({ query }));
