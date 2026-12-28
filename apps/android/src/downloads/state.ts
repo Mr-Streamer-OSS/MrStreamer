@@ -79,8 +79,12 @@ export type DownloadState = {
   readonly error: "read" | "write" | null;
 };
 
-/** Native state is authoritative. A failed read retains the last observed rows and stays retryable. */
-export function downloadState(port: TransferPort) {
+/**
+ * Native state is authoritative. A failed read retains the last observed rows and stays retryable.
+ * `onRead` hears of each read that succeeds, also one that changed nothing, before its rows show.
+ * Reads and changes take turns, so every change before it has settled.
+ */
+export function downloadState(port: TransferPort, onRead: () => void = () => {}) {
   const state = store<DownloadState>({
     rows: [],
     free: 0,
@@ -122,6 +126,7 @@ export function downloadState(port: TransferPort) {
 
       if (restore) restored = true;
       included = before;
+      onRead();
       publish({
         ...parsed,
         notifications: parsed.notifications ?? false,

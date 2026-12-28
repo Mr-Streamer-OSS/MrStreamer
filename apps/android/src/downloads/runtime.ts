@@ -30,7 +30,9 @@ let owner: ReturnType<typeof createRuntime> | undefined;
 
 function createRuntime() {
   const native = requireNativeModule<BulkTransferPort>("Transfers");
-  const model = downloadState(native);
+  /** Copies native was told to cancel or remove, until a read says whether it did. */
+  const leaving = new Set<string>();
+  const model = downloadState(native, () => leaving.clear());
 
   /** A library row's failed change. Its serial tells it from the one before, already on screen. */
   type Failure = {
@@ -50,8 +52,6 @@ function createRuntime() {
   const identity = (media: DownloadIntent["media"]) => JSON.stringify(media);
   const presentation = store(0);
   const prompt = store<ReplacePrompt | null>(null);
-  /** Copies native was told to cancel or remove, until a read no longer lists them. */
-  const leaving = new Set<string>();
 
   /** Drop stale row and enqueue errors once durable state moves past the failed snapshot. */
   model.state.subscribe(() => {
@@ -66,10 +66,6 @@ function createRuntime() {
 
     for (const [key, error] of tapErrors) {
       if (libraryDownloadRow(rows, error.media)) tapErrors.delete(key);
-    }
-
-    for (const id of leaving) {
-      if (!rows.some((entry) => entry.id === id)) leaving.delete(id);
     }
   });
 

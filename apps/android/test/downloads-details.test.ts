@@ -590,15 +590,19 @@ it("does so too when the read after its cancellation failed", async () => {
   expect(fetchedFor()).toEqual(["first", "second", "special"]);
 });
 
-it.each(["a pause under way", "a cancellation native refused"])(
+it.each(["a pause under way", "a cancellation native refused", "a cancellation native ignored"])(
   "asks a dead address once despite %s for its copy",
   async (command) => {
     const { fetched, owner } = await addedWithPosters("dead");
     const paused = Promise.withResolvers<void>();
     const pausing = command === "a pause under way";
-    native.command.mockImplementationOnce(() =>
-      pausing ? paused.promise : Promise.reject(new Error("write")),
-    );
+
+    if (command === "a cancellation native refused")
+      native.command.mockRejectedValueOnce(new Error("write"));
+    else if (pausing) native.command.mockReturnValueOnce(paused.promise);
+    // Native leaves a copy that finished meanwhile as it is, without an error.
+    else native.rows = native.rows.with(0, { ...native.rows[0]!, state: "complete" });
+
     const commanded = owner.command(owner.state.get().rows[0]!, pausing ? "pause" : "cancel");
 
     try {
