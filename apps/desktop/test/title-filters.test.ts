@@ -1179,7 +1179,7 @@ describe("watched series filter", () => {
             if (event === "message" && "id" in (args[0] as object) && --answers === 0) {
               // Node drops these listeners before "exit".
               const listeners = worker.listeners("message");
-              deliver = () => listeners.forEach((listen) => listen.apply(worker, args));
+              deliver = () => listeners.forEach((listen) => listen.call(worker, args[0]));
               void worker.terminate();
 
               return true;
