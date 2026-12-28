@@ -1,4 +1,4 @@
-package app.mrstreamer.guide
+package app.mrstreamer.credentials
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
@@ -12,16 +12,28 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Custom guide links sealed with an Android Keystore AES-GCM key in noBackupFilesDir.
- * Atomic writes preserve the previous link when saving fails. */
-object GuideCredentials {
-  private const val KEY_ALIAS = "app.mrstreamer.guide.links"
-  private const val TRANSFORMATION = "AES/GCM/NoPadding"
-  private const val IV_BYTES = 12
-  private const val TAG_BITS = 128
+private const val TRANSFORMATION = "AES/GCM/NoPadding"
+private const val IV_BYTES = 12
+private const val TAG_BITS = 128
 
-  /** The guide link saved for [id], or null when none is. */
-  @JvmStatic
+/**
+ * Custom guide links, one per source id. The guide module owns their removal: [Credentials.retain]
+ * never reaches them. Changing the alias or folder loses every link saved before.
+ */
+val guideLinks = SealedStore(keyAlias = "app.mrstreamer.guide.links", folderName = "guide-links")
+
+/**
+ * Secrets sealed with an AES-GCM key the Android Keystore holds under [keyAlias] and never exports,
+ * one file per id under `noBackupFilesDir/`[folderName]. Nothing here is backed up or moved to
+ * another device, and Android deletes it with the app. A sealed file names its id inside the seal,
+ * so one id's file can't stand in for another's. Writes go through [AtomicFile]: a failed write
+ * keeps the secret before it. Every failure throws.
+ */
+class SealedStore internal constructor(
+  private val keyAlias: String,
+  private val folderName: String,
+) {
+  /** The secret saved for [id], or null when none is. */
   fun read(context: Context, id: String): String? = synchronized(this) {
     val sealed =
       try {
@@ -37,7 +49,6 @@ object GuideCredentials {
   }
 
   /** Saves [secret] for [id], replacing any before it. */
-  @JvmStatic
   fun write(context: Context, id: String, secret: String) = synchronized(this) {
     val cipher = Cipher.getInstance(TRANSFORMATION)
     cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -55,33 +66,33 @@ object GuideCredentials {
     }
   }
 
-  /** Removes [id]'s authority, with any write of it left halfway. */
-  @JvmStatic
+  /** Removes [id]'s secret, with any write of it left halfway. */
   fun remove(context: Context, id: String) = synchronized(this) {
     fileOf(context, id).delete()
-    check(filesOf(context, setOf(nameOf(id))).isEmpty()) { "A credential could not be removed." }
+    check(files(context).none { it.name.substringBefore('.') == nameOf(id) }) {
+      "A credential could not be removed."
+    }
   }
 
-  /** The files of the ids named [names], with any AtomicFile side files of theirs. */
-  private fun filesOf(context: Context, names: Set<String>): List<File> =
-    folder(context).listFiles().orEmpty().filter { it.name.substringBefore('.') in names }
-
-  private fun folder(context: Context): File =
-    File(context.noBackupFilesDir, "guide-links").apply { mkdirs() }
+  /** Every file here, with any AtomicFile side files. */
+  internal fun files(context: Context): List<File> = folder(context).listFiles().orEmpty().toList()
 
   /** A file name for any id: its UTF-8 bytes in hex. */
-  private fun nameOf(id: String): String =
+  internal fun nameOf(id: String): String =
     id.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+
+  private fun folder(context: Context): File =
+    File(context.noBackupFilesDir, folderName).apply { mkdirs() }
 
   private fun fileOf(context: Context, id: String) = AtomicFile(File(folder(context), nameOf(id)))
 
   private fun key(): SecretKey {
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    (store.getKey(KEY_ALIAS, null) as SecretKey?)?.let { return it }
+    (store.getKey(keyAlias, null) as SecretKey?)?.let { return it }
     val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
     generator.init(
       KeyGenParameterSpec.Builder(
-        KEY_ALIAS,
+        keyAlias,
         KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
       )
         .setBlockModes(KeyProperties.BLOCK_MODE_GCM)

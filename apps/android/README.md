@@ -188,6 +188,9 @@ the android-emulator skill's cleanup procedure.
   playing a source the moment the source leaves the saved list. A Remove that should wait until
   the player has let go first calls `player.release` (below) before `remove`.
 
+  Custom guide links use the same sealed format through the module's `guideLinks`, with their own
+  key and the folder `noBackupFilesDir/guide-links`. `Credentials.retain` never touches them.
+
 - **Player.** `modules/player` is the app's one Media3 ExoPlayer and MediaSession (`PlayerHost`),
   and `src/player/instance.ts` its one JS owner, `player`. Screens play a `PlayIntent`
   (`src/player/intent.ts`: live, catch-up, title or file), never an address:

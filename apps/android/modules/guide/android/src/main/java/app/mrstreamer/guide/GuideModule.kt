@@ -1,5 +1,6 @@
 package app.mrstreamer.guide
 
+import app.mrstreamer.credentials.guideLinks
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -52,9 +53,9 @@ class GuideModule : Module() {
     AsyncFunction("search") { lease: String, generation: String, job: String, ids: List<String>, words: List<String>, at: Double, limit: Int, promise: Promise ->
       dispatch(promise) { owner.read(lease, generation, job) { it.search(ids, words, at.toLong(), limit) } }
     }
-    AsyncFunction("readLink") { id: String -> GuideCredentials.read(context, id) }
-    AsyncFunction("writeLink") { id: String, link: String -> GuideCredentials.write(context, id, link) }
-    AsyncFunction("removeLink") { id: String -> GuideCredentials.remove(context, id) }
+    AsyncFunction("readLink") { id: String -> guideLinks.read(context, id) }
+    AsyncFunction("writeLink") { id: String, link: String -> guideLinks.write(context, id, link) }
+    AsyncFunction("removeLink") { id: String -> guideLinks.remove(context, id) }
   }
 }
 private fun Map<String, Any?>.text(key: String) = this[key] as? String ?: throw GuideFailure("reply")

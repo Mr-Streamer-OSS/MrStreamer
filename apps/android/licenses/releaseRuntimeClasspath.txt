@@ -465,6 +465,7 @@ releaseRuntimeClasspath - Runtime classpath of '/release'.
 |    +--- project :guide
 |    |    +--- org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.2.10 (*)
 |    |    +--- org.jetbrains:annotations:23.0.0
+|    |    +--- project :credentials (*)
 |    |    +--- com.squareup.okhttp3:okhttp:4.12.0 (*)
 |    |    \--- io.github.expo.pika:pika-api:1.1.0 (*)
 |    +--- project :player

@@ -181,8 +181,9 @@ The packaging audit holds shipped bytes to the privacy and licensing guarantees 
 - **No Mr. Streamer account, ads or third-party ad/crash SDKs:** `releaseRuntimeClasspath.txt` is
   checked for absence of proprietary Google Cast SDK (`play-services-cast`), Firebase, Crashlytics
   and ad SDKs.
-- **Local-only sensitive data:** provider logins are sealed with Android Keystore AES-GCM under
-  `noBackupFilesDir/credentials` and excluded from cloud backup and device transfer.
+- **Local-only sensitive data:** provider logins and custom guide links are sealed with Android
+  Keystore AES-GCM under `noBackupFilesDir/credentials` and `noBackupFilesDir/guide-links`, and
+  excluded from cloud backup and device transfer.
 - **Optional statistics:** only active in release builds compiled with
   `EXPO_PUBLIC_MR_STREAMER_ANALYTICS_RELEASE_BUILD=1`, an approved PostHog host
   (`https://eu.i.posthog.com` or `https://us.i.posthog.com`) and a public write-only `phc_*` token;
