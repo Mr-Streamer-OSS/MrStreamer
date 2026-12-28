@@ -4,6 +4,7 @@ import { startFakePlaylist, type FakePlaylist } from "../../desktop/test/fake-pl
 import { startFakeProvider, type FakeProvider } from "../../desktop/test/fake-provider.ts";
 import { sourcesOwner, type ConnectedSource, type SourcesOwner } from "../src/connect/sources.ts";
 import type { Authority, Credentials } from "../src/platform/credentials.ts";
+import { nothingSaved } from "./nothing-saved.ts";
 
 // The Android app's saved sources, through their owner: connecting Xtream and M3U providers,
 // listing their channels, launching again, and removing one, against the desktop tests' fake
@@ -47,11 +48,14 @@ function launch(phone: Phone, fetchImpl: typeof fetch = fetch): SourcesOwner {
 
       return phone.sealed.get(id) ?? null;
     },
+    mark: async () => "mark",
     write: async (id, authority) => {
       guard();
       phone.hold?.started();
       await phone.hold?.until;
       phone.sealed.set(id, authority);
+
+      return "mark";
     },
     remove: async (id) => void (guard(), phone.sealed.delete(id)),
     retain: async (ids) => {
@@ -63,6 +67,7 @@ function launch(phone: Phone, fetchImpl: typeof fetch = fetch): SourcesOwner {
   };
 
   return sourcesOwner({
+    saved: nothingSaved,
     credentials,
     // As storage.ts `readJsonResult` reads: committed file only, never falling back to `.next`.
     readJson: (name, decode, unreadable) => {

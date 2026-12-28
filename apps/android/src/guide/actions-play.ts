@@ -5,7 +5,7 @@ import type { Programme } from "@mrstreamer/contracts/guide";
 import { t as sharedT } from "@mrstreamer/core/i18n";
 import type { LiveCatalogue, ProviderChannel } from "@mrstreamer/core/provider";
 import { xtreamProvider } from "@mrstreamer/core/xtream";
-import type { Channels } from "../connect/sources.ts";
+import { shownRows, type Channels } from "../connect/sources.ts";
 import { sources } from "../bootstrap/sources.ts";
 import { playlistReader } from "../connect/playlist.ts";
 import { libraryIntents } from "../library/intents.ts";
@@ -75,9 +75,10 @@ function listedSource(state: ReturnType<typeof sources.state.get>, identity: Cha
   const key = source?.kind === "xtream" ? sources.onDemand(source.id) : source?.channels;
 
   const listed =
-    source?.channels.kind === "ready" &&
-    source.channels.rows.filter((r) => r.key === `${identity.sourceId}:${identity.channelId}`)
-      .length === 1;
+    !!source &&
+    shownRows(source.channels)?.filter(
+      (r) => r.key === `${identity.sourceId}:${identity.channelId}`,
+    ).length === 1;
 
   return { source, key, listed };
 }

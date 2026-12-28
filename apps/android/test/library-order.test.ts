@@ -3,6 +3,7 @@ import { act, createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sourcesOwner, type SourcesOwner } from "../src/connect/sources.ts";
 import { fixture } from "./library-fixture.ts";
+import { nothingSaved } from "./nothing-saved.ts";
 
 // In what order the app asks its subscriptions for their lists after a launch: the channels Live
 // opens on, then movies and series, unless somebody already looks at those. The real owner of
@@ -41,6 +42,7 @@ async function launch(live: Readonly<Record<string, () => Promise<Response>>>) {
   const saved = Object.keys(live).map((id) => ({ id, kind: "xtream" as const, label: id }));
 
   const owner = sourcesOwner({
+    saved: nothingSaved,
     credentials: {
       read: async (id) => ({
         kind: "xtream",
@@ -48,7 +50,8 @@ async function launch(live: Readonly<Record<string, () => Promise<Response>>>) {
         username: "u",
         password: "p",
       }),
-      write: async () => {},
+      mark: async () => "mark",
+      write: async () => "mark",
       remove: async () => {},
       retain: async () => {},
     },

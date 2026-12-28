@@ -12,6 +12,7 @@ class CredentialsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("Credentials")
     AsyncFunction("read") { id: String -> Credentials.read(context, id) }
+    AsyncFunction("mark") { id: String -> Credentials.mark(context, id) }
     AsyncFunction("write") { id: String, secret: String -> Credentials.write(context, id, secret) }
     AsyncFunction("remove") { id: String -> Credentials.remove(context, id) }
     AsyncFunction("retain") { ids: List<String> -> Credentials.retain(context, ids) }

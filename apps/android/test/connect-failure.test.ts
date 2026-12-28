@@ -5,6 +5,7 @@ import { startFakeProvider } from "../../desktop/test/fake-provider.ts";
 import { describeFailure } from "../src/connect/failure.ts";
 import { sourcesOwner } from "../src/connect/sources.ts";
 import type { Authority, Credentials } from "../src/platform/credentials.ts";
+import { nothingSaved } from "./nothing-saved.ts";
 
 // Focused provider failure tests: raw Android/Java networking exceptions never reach the UI,
 // safe diagnostic categories and specific refusal/recovery reasons stay intact, and Retry
@@ -298,12 +299,14 @@ describe("disconnected saved provider through sourcesOwner", () => {
 
     const credentials: Credentials = {
       read: async (id) => sealed.get(id) ?? null,
-      write: async (id, value) => void sealed.set(id, value),
+      mark: async () => "mark",
+      write: async (id, value) => (sealed.set(id, value), "mark"),
       remove: async (id) => void sealed.delete(id),
       retain: async () => {},
     };
 
     const owner = sourcesOwner({
+      saved: nothingSaved,
       credentials,
       readJson: (_name, decode) => decode(registry),
       writeJson: () => {},
@@ -403,9 +406,11 @@ describe("schemeless connect DNS handling through sourcesOwner", () => {
       const files = new Map<string, Json>();
 
       const owner = sourcesOwner({
+        saved: nothingSaved,
         credentials: {
           read: async (id) => sealed.get(id) ?? null,
-          write: async (id, value) => void sealed.set(id, value),
+          mark: async () => "mark",
+          write: async (id, value) => (sealed.set(id, value), "mark"),
           remove: async (id) => void sealed.delete(id),
           retain: async () => {},
         },
@@ -525,9 +530,11 @@ describe("schemeless connect DNS handling through sourcesOwner", () => {
       };
 
       const owner = sourcesOwner({
+        saved: nothingSaved,
         credentials: {
           read: async (id) => sealed.get(id) ?? null,
-          write: async (id, value) => void sealed.set(id, value),
+          mark: async () => "mark",
+          write: async (id, value) => (sealed.set(id, value), "mark"),
           remove: async (id) => void sealed.delete(id),
           retain: async () => {},
         },

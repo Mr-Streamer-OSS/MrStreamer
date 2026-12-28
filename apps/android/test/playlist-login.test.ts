@@ -47,7 +47,8 @@ it.each(spellings)("keeps %s off http as a channel is looked for", async (...log
 
   const credentials: Credentials = {
     read: async () => ({ kind: "m3u", link }),
-    write: async () => {},
+    mark: async () => "mark",
+    write: async () => "mark",
     remove: async () => {},
     retain: async () => {},
   };

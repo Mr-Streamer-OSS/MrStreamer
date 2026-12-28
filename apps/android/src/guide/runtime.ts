@@ -166,8 +166,10 @@ export function startGuide(): Promise<void> {
 
           await guide.attach(source.id);
 
-          // The list on its way comes with the state that shows it.
-          if (source.channels.kind === "loading") return;
+          const listed = sources.part(source.channels);
+
+          // A list on its way comes with the state that shows it.
+          if (!listed && source.channels.kind === "loading") return;
 
           const read = async () => {
             const catalogue = await reader.liveCatalogue(controller.signal);
@@ -176,12 +178,12 @@ export function startGuide(): Promise<void> {
             return list && inTasks(partSteps(source.id, list), wanted);
           };
 
-          const kept = await sources.part(source.channels);
+          const kept = await listed;
 
           if (!wanted()) return;
 
-          // A list that failed or came empty is asked for here once more.
-          const part = kept?.byId.size ? kept : await read();
+          // A list that failed or came empty is asked for here once more, unless it is on its way.
+          const part = kept?.byId.size || source.channels.kind === "loading" ? kept : await read();
 
           if (part && wanted()) {
             guide.setPart(part);

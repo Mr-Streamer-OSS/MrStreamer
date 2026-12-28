@@ -1,7 +1,7 @@
 import { preview, exampleId } from "../preview/session.ts";
 import { channels } from "../preview/catalogue.ts";
 import type { PlayIntent } from "../player/intent.ts";
-import type { ChannelRow, Sources } from "../connect/sources.ts";
+import { shownRows, type ChannelRow, type Sources } from "../connect/sources.ts";
 
 export interface Identity {
   readonly sourceId: string;
@@ -67,13 +67,13 @@ function resolutions(sources: Extract<Sources, { kind: "ready" }>) {
 
     const rows = new Map<string, Resolution>();
 
-    if (source.channels.kind === "ready")
-      for (const row of source.channels.rows) {
-        if (row.sourceId !== source.id) continue;
+    for (const row of shownRows(source.channels) ?? []) {
+      if (row.sourceId !== source.id) continue;
 
-        rows.set(row.key, rows.has(row.key) ? { kind: "ambiguous" } : { kind: "listed", row });
-      }
+      rows.set(row.key, rows.has(row.key) ? { kind: "ambiguous" } : { kind: "listed", row });
+    }
 
+    // A channel missing from rows that are read again, or that failed to be, may still be listed.
     index.set(source.id, {
       fallback: { kind: source.channels.kind === "ready" ? "missing" : source.channels.kind },
       rows,

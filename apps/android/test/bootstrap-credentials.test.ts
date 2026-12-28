@@ -23,7 +23,12 @@ function native() {
     refuse: () => void (refuse = true),
     module: {
       read: async (id: string) => (guard(), sealed.get(id) ?? null),
-      write: async (id: string, secret: string) => void (guard(), sealed.set(id, secret)),
+      mark: async (id: string) => (guard(), sealed.has(id) ? `mark of ${id}` : null),
+      write: async (id: string, secret: string) => (
+        guard(),
+        sealed.set(id, secret),
+        `mark of ${id}`
+      ),
       remove: async (id: string) => void (guard(), sealed.delete(id)),
       retain: async (ids: readonly string[]) => {
         guard();
@@ -46,7 +51,9 @@ describe("Android credentials", () => {
       password: "p",
     } as const;
 
-    await credentials.write("xtream:1", authority);
+    expect(await credentials.mark("xtream:1")).toBeNull();
+    expect(await credentials.write("xtream:1", authority)).toBe("mark of xtream:1");
+    expect(await credentials.mark("xtream:1")).toBe("mark of xtream:1");
 
     expect(JSON.parse(phone.sealed.get("xtream:1") ?? "")).toEqual(authority);
     expect(await credentials.read("xtream:1")).toEqual(authority);
@@ -61,6 +68,7 @@ describe("Android credentials", () => {
 
     for (const attempt of [
       credentials.read("a"),
+      credentials.mark("a"),
       credentials.write("a", { kind: "m3u", link: "http://x.example/list.m3u" }),
       credentials.remove("a"),
       credentials.retain(["a"]),

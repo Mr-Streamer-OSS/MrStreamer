@@ -14,7 +14,8 @@ it("requires fresh spare provider capacity and refuses unknown, exhausted and fa
       username: "fixture",
       password: "fixture",
     }),
-    write: async () => {},
+    mark: async () => "mark",
+    write: async () => "mark",
     remove: async () => {},
     retain: async () => {},
   };

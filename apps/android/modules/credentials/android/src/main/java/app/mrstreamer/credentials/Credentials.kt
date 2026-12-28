@@ -23,9 +23,12 @@ object Credentials {
   @JvmStatic
   fun read(context: Context, id: String): String? = synchronized(this) { store.read(context, id) }
 
-  /** Saves [secret] for [id], replacing any before it. */
+  /** What tells the authority saved for [id] from any before it ([SealedStore.mark]). */
+  fun mark(context: Context, id: String): String? = synchronized(this) { store.mark(context, id) }
+
+  /** Saves [secret] for [id], replacing any before it, and answers its [mark]. */
   @JvmStatic
-  fun write(context: Context, id: String, secret: String) =
+  fun write(context: Context, id: String, secret: String): String =
     synchronized(this) { store.write(context, id, secret) }
 
   /** Removes [id]'s authority, with any write of it left halfway. */

@@ -3,6 +3,7 @@ import { defined } from "@mrstreamer/core/defined";
 import type { Programme } from "@mrstreamer/contracts/guide";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { sources } from "../bootstrap/sources.ts";
+import { shownRows } from "../connect/sources.ts";
 import { useStore } from "../platform/store.ts";
 import { guide, type Day, type ScheduleItem } from "./guide.ts";
 import { guides } from "./guide-sources.ts";
@@ -52,9 +53,7 @@ export function useMapInput(): MapInput {
       providers: new Map(ready.map((source) => [source.id, source.label])),
       categories: new Map(
         ready.flatMap((source) =>
-          source.channels.kind === "ready"
-            ? source.channels.rows.map((row) => [row.key, row.category] as const)
-            : [],
+          (shownRows(source.channels) ?? []).map((row) => [row.key, row.category] as const),
         ),
       ),
     };

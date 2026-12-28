@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { sourcesOwner } from "../src/connect/sources.ts";
 import type { Authority } from "../src/platform/credentials.ts";
 import { fixture } from "./library-fixture.ts";
+import { nothingSaved } from "./nothing-saved.ts";
 
 it.each(["removed", "replaced", "read again"])(
   "drops an on-demand answer for a source %s during its read",
@@ -24,10 +25,14 @@ it.each(["removed", "replaced", "read again"])(
     const authorities = new Map<string, Authority>();
 
     const owner = sourcesOwner({
+      saved: nothingSaved,
       credentials: {
         read: async (id) => authorities.get(id) ?? null,
+        mark: async () => "mark",
         write: async (id, value) => {
           authorities.set(id, value);
+
+          return "mark";
         },
         remove: async (id) => {
           authorities.delete(id);
@@ -83,10 +88,14 @@ it("keeps the on-demand reader across channel updates but replaces it with the l
   const authorities = new Map<string, Authority>();
 
   const owner = sourcesOwner({
+    saved: nothingSaved,
     credentials: {
       read: async (id) => authorities.get(id) ?? null,
+      mark: async () => "mark",
       write: async (id, value) => {
         authorities.set(id, value);
+
+        return "mark";
       },
       remove: async (id) => {
         authorities.delete(id);

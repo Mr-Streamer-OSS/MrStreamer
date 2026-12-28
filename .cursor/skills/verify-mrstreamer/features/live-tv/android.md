@@ -12,3 +12,14 @@ or process restart restores the source gate without clearing personal data. Sour
 rendered library/reminder actions are covered by `apps/android/test/preview.test.ts` and
 `apps/android/test/preview-screens.test.ts`. Installed phone/tablet navigation, Back, TalkBack,
 large text, provider transition and native effect absence remain separate Android acceptance.
+
+## Saved channels at a launch
+
+A launch shows the channels each subscription and playlist listed last, with **Loading channels
+from …** under them until the provider's list is in, or **Couldn't load channels from …** and
+**Retry** when it doesn't come. They play, star and open their schedule as the provider's do, and
+the Guide opens on them. `apps/android/test/saved-channels.test.ts` covers this through the real
+sources and file module: a slow, absent or changed provider, two subscriptions, adults' channels,
+removal and a new login, a damaged file, a full disk and an app killed during a save. On the
+emulator, the file is `cache/channels/` in the app's data; start once online and let it save, then
+start again with the provider stopped.
