@@ -37,20 +37,26 @@ object Transfers {
     if (blocked) blockedSources.add(source) else blockedSources.remove(source)
     val ledger = Ledger(context)
     val rows = ledger.read()
-    if (blocked) rows.filter { it.getString("sourceId") == source && it.optString("state") == "running" }.forEach {
+    val held = if (blocked) rows.filter { it.getString("sourceId") == source && it.optString("state") == "running" } else emptyList()
+    held.forEach {
       it.put("state", "queued")
       Ledger.attempt(it)
     }
-    ledger.save(rows)
-    kick(context)
+    if (held.isNotEmpty()) ledger.save(rows)
+    // The worker exits once only blocked rows remain, so an unblocked source needs a new one.
+    if (rows.any { it.optString("state") in listOf("queued", "running") && !isBlocked(it.getString("sourceId")) }) kick(context)
   }
 
+  /** Call after the save it schedules: a waiting successor reads the ledger when the running worker ends. */
   fun kick(context: Context) {
+    val manager = WorkManager.getInstance(context)
+    val states = manager.getWorkInfosForUniqueWork("downloads").get().map { it.state }
+    val running = WorkInfo.State.RUNNING in states
+    if (running && (WorkInfo.State.BLOCKED in states || WorkInfo.State.ENQUEUED in states)) return
     val work = OneTimeWorkRequestBuilder<TransferWorker>()
       .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, java.util.concurrent.TimeUnit.SECONDS)
       .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
-    WorkManager.getInstance(context).enqueueUniqueWork("downloads", if (WorkManager.getInstance(context).getWorkInfosForUniqueWork("downloads").get()
-      .any { it.state == WorkInfo.State.RUNNING }) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE, work)
+    manager.enqueueUniqueWork("downloads", if (running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE, work)
   }
 
   /** Restore process authority, reconcile orphaned work and schedule its continuation. */
@@ -112,8 +118,10 @@ object Transfers {
     val binding = fingerprint(Credentials.read(context, source) ?: error("credentials"))
     val ledger = Ledger(context)
     val rows = ledger.read()
-    rows.filter { it.optString("state") == "complete" }.forEach { ledger.recover(it) }
-    ledger.save(rows)
+    val complete = rows.filter { it.optString("state") == "complete" }
+    complete.forEach { ledger.recover(it) }
+    // Saved before the checks below, which can refuse the review.
+    if (complete.any { it.optString("state") != "complete" }) ledger.save(rows)
     val entries = (0 until requested.length()).map { requested.getJSONObject(it) }.associateBy { row ->
       check(row.getString("sourceId") == source)
       val key = org.json.JSONArray(row.getString("key"))
@@ -122,13 +130,16 @@ object Transfers {
       row.getString("key")
     }
     // Attach the reviewed series order to exact files already on this device, including legacy copies.
+    var attached = false
     for ((key, request) in entries) {
       val kept = rows.find { it.getString("key") == key } ?: continue
+      val before = kept.toString()
       for (field in listOf("seriesKey", "seriesId", "order")) {
         if (request.has(field)) kept.put(field, request.get(field))
       }
+      if (kept.toString() != before) attached = true
     }
-    ledger.save(rows)
+    if (attached) ledger.save(rows)
     val token = UUID.randomUUID().toString()
     reviews[token] = Review(source, binding, entries, rows.associate { it.getString("key") to it.toString() })
     JSONObject().put("token", token).put("snapshot", JSONObject(snapshot(context, false))).toString()
@@ -163,7 +174,8 @@ object Transfers {
     if (status != expected) return@admission "skipped"
     if (status == "missing" && row != null && ledger.media(row.getString("id")).exists()) return@admission "skipped"
     if (row == null) {
-      committed(context, key) { add(context, request.toString()); Unit }
+      // Both locks are still held, so the login and rows read above are current.
+      committed(context, key) { append(context, ledger, rows, JSONObject(request.toString()), review.binding); Unit }
       return@admission "added"
     }
     // A replacement receives a new transfer identity.
@@ -207,15 +219,20 @@ object Transfers {
       return@synchronized it.getString("id")
     }
     val secret = Credentials.read(context, row.getString("sourceId")) ?: error("credentials")
+    append(context, ledger, rows, row, fingerprint(secret))
+  }
+
+  /** Queue a new row behind [rows]. The caller read both under the locks it still holds. */
+  private fun append(context: Context, ledger: Ledger, rows: MutableList<JSONObject>, row: JSONObject, binding: String): String {
     row.remove("artwork")
     row.remove("blocked")
     row.put("id", UUID.randomUUID().toString()).put("state", "queued")
-      .put("binding", fingerprint(secret)).put("bytes", 0).put("total", 0).put("reason", "")
+      .put("binding", binding).put("bytes", 0).put("total", 0).put("reason", "")
     Ledger.attempt(row)
     rows.add(row)
     ledger.save(rows)
     kick(context)
-    row.getString("id")
+    return row.getString("id")
   }
 
   fun command(context: Context, id: String, action: String, schedule: Boolean = true) = synchronized(Ledger.lock) { app.mrstreamer.player.LocalFiles.unused(Ledger(context).media(id).absolutePath) command@ {
