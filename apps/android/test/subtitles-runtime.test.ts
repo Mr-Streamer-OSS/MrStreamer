@@ -162,9 +162,11 @@ vi.mock("../src/bootstrap/sources.ts", () => ({
       },
       get: () => ({ kind: "ready", sources: fixture.sourcePresent ? [{ id: "source" }] : [] }),
     },
-    onDemand() {
-      throw new Error("Unexpected provider read");
-    },
+    onDemand: () => ({
+      onDemandCatalogue() {
+        throw new Error("Unexpected provider read");
+      },
+    }),
   },
 }));
 

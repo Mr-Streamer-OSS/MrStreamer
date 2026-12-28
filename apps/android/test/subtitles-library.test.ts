@@ -336,6 +336,28 @@ it("never names a playing movie by the lists of a login that replaced its own", 
   await vi.waitFor(() => expect(subtitles.get().title?.query).toMatchObject({ tmdbId: 949 }));
 });
 
+it("keeps to that login when Try again gets past a saved record it couldn't read", async () => {
+  const give = held();
+  give([FILM]);
+  const { library, listed, model, signInAgain, start, subtitles } = await launch({ home: [OTHER] });
+  await listed();
+  const record = `${encodeURIComponent(JSON.stringify(["home", "movie", "1", "mp4"]))}.json`;
+  saved.set(record, "cut short");
+  start("movie", "1");
+  await vi.waitFor(() => expect(subtitles.get().error).toBe("read"));
+
+  await signInAgain();
+  await vi.waitFor(() => expect(asked).toHaveLength(4));
+  await vi.waitFor(() => expect(library().state.get().loading).toBe(false));
+  saved.delete(record);
+  await model.retry();
+  expect(subtitles.get()).toMatchObject({ title: null, error: "read" });
+  expect(asked).toHaveLength(4);
+
+  start("movie", "1");
+  await vi.waitFor(() => expect(subtitles.get().title?.query).toMatchObject({ tmdbId: 949 }));
+});
+
 it("names a movie of a new login by its own lists, though the old ones came first", async () => {
   const { library, listed, signInAgain, start, subtitles } = await launch({ home: [FILM] });
   await listed();

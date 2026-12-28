@@ -183,6 +183,11 @@ export function startSubtitles(
       }
 
       if (intent.kind !== "title") return null;
+
+      // First, as Try again starts over from here whatever failed below.
+      if (intent.media === "movie" && !logins.has(signal))
+        logins.set(signal, sources.onDemand(intent.sourceId));
+
       const key = versionKey(intent.sourceId, intent.media, intent.id, intent.container);
       const known = knownSubtitleTitle(key);
 
@@ -232,7 +237,6 @@ export function startSubtitles(
           : null;
       }
 
-      if (!logins.has(signal)) logins.set(signal, sources.onDemand(intent.sourceId));
       const reader = logins.get(signal);
 
       if (!reader) throw new Error("read");
