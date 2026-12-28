@@ -347,7 +347,7 @@ final class GuideOwner {
       let plain = dir.appendingPathComponent(key + ".xml")
       let part = try file(owner, key, part: true)
       defer { try? FileManager.default.removeItem(at: spool); try? FileManager.default.removeItem(at: closed); try? FileManager.default.removeItem(at: plain) }
-      if let location = try GuideDownload(job: job, file: spool, disk: disk).run(url, headers) { return ["kind": "redirect", "location": location] }
+      if let location = try GuideDownload.fetch(job: job, file: spool, disk: disk, url, headers) { return ["kind": "redirect", "location": location] }
       do {
         let handle = try FileHandle(forReadingFrom: closed); let magic = try handle.read(upToCount: 2); try handle.close()
         let xml: URL

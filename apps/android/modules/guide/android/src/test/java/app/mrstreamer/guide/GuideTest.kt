@@ -96,6 +96,76 @@ class GuideTest {
       return (answer["value"] as Map<*, *>)["id"] as String
     } finally { server.close(); thread.join(2000); source.delete() }
   }
+  private fun gzip(bytes: ByteArray) = java.io.ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(bytes) } }.toByteArray()
+  /** What [owner] makes of one answer of [headers] and [body], after which its server hangs up, and the request it sent. */
+  private fun answered(owner: GuideOwner, lease: String, job: String, headers: String, body: ByteArray): Pair<Map<String, Any?>, List<String>> {
+    val request = mutableListOf<String>()
+    val server = java.net.ServerSocket(0)
+    val thread = Thread {
+      server.accept().use { socket ->
+        val reader = socket.getInputStream().bufferedReader()
+        while (true) request.add(reader.readLine()?.ifEmpty { null } ?: break)
+        // The app may hang up first, on an answer it refuses.
+        try { socket.getOutputStream().apply { write("HTTP/1.1 200 OK\r\n${headers}Connection: close\r\n\r\n".toByteArray()); write(body); flush() } }
+        catch (_: java.io.IOException) { }
+      }
+    }.apply { start() }
+    try {
+      assertTrue(owner.begin(lease, job))
+      val at = guideTime("20261103120000 +0000")!!
+      val answer = owner.prepare(lease, job, "http://127.0.0.1:${server.localPort}", emptyMap(), emptyList(), emptyList(), at, at - 86400000, at + 86400000).get(60, java.util.concurrent.TimeUnit.SECONDS)
+      return answer to request
+    } finally { server.close(); thread.join(5000) }
+  }
+  @Test fun asksForGzipAndReadsTheSameGuideHoweverItIsSent() = fixture { root ->
+    val owner = GuideOwner(root); val lease = owner.attach("source", 1)["lease"] as String
+    val at = guideTime("20261103120000 +0000")!!
+    val plain = xml.toByteArray(); val packed = gzip(plain); val twice = gzip(packed); val label = "Content-Encoding: gzip\r\n"
+    val answers = mapOf(
+      "packed to send" to (label + "Content-Length: ${packed.size}\r\n" to packed),
+      "packed without a length" to (label to packed),
+      "a .gz file" to ("Content-Length: ${packed.size}\r\n" to packed),
+      "a .gz file packed again" to (label + "Content-Length: ${twice.size}\r\n" to twice),
+      "gzip refused" to ("Content-Length: ${plain.size}\r\n" to plain),
+      "plain called gzip" to (label + "Content-Length: ${plain.size}\r\n" to plain),
+    )
+    for ((name, sent) in answers) {
+      val (answer, request) = answered(owner, lease, name, sent.first, sent.second)
+      assertEquals(name, "ok", answer["kind"])
+      assertEquals(name, listOf("Accept-Encoding: gzip"), request.filter { it.startsWith("Accept-Encoding", true) })
+      val id = (answer["value"] as Map<*, *>)["id"] as String
+      assertEquals(name, "ok", owner.publish(lease, name, id)["kind"])
+      val read = owner.read(lease, id, name) { it.query(listOf("BBCOne.uk"), at, "listing", 0, 0, -1) }.get(5, java.util.concurrent.TimeUnit.SECONDS)
+      assertEquals(name, listOf("News"), titles(read["value"] as Map<String, Any?>))
+      owner.cancel(name)
+    }
+  }
+  @Test fun cutOffAndOversizedAnswersKeepTheLastGuide() = fixture { root ->
+    val owner = GuideOwner(root); val lease = owner.attach("source", 1)["lease"] as String
+    val good = prepared(owner, lease, "good", root)
+    assertEquals("ok", owner.publish(lease, "good", good)["kind"])
+    owner.cancel("good")
+    val folder = root.listFiles()!!.single()
+    val kept = folder.list()!!.toSet()
+    val packed = gzip(xml.toByteArray()); val label = "Content-Encoding: gzip\r\n"
+    val tooLong = gzip(ByteArray(GuideBudget.PLAIN.toInt() + 1) { 32 })
+    val answers = mapOf(
+      "ends early" to Triple(label, packed.copyOf(packed.size / 2), "gzip"),
+      "ends before its trailer" to Triple(label, packed.copyOf(packed.size - 8), "gzip"),
+      "dropped" to Triple(label + "Content-Length: ${packed.size}\r\n", packed.copyOf(packed.size / 2), "network"),
+      "too long to send" to Triple(label + "Content-Length: ${GuideBudget.BODY + 1}\r\n", packed, "body"),
+      "too long without saying" to Triple(label, ByteArray(GuideBudget.BODY.toInt() + 1), "body"),
+      "unpacks too far" to Triple(label, tooLong, "body"),
+      "unpacks too far the second time" to Triple(label, gzip(tooLong), "body"),
+    )
+    for ((name, sent) in answers) {
+      val answer = answered(owner, lease, name, sent.first, sent.second).first
+      assertEquals(name, "failed", answer["kind"]); assertEquals(name, sent.third, answer["error"])
+      owner.cancel(name)
+      assertEquals(name, kept, folder.list()!!.toSet())
+    }
+    assertEquals(good, (owner.attach("source", 1)["generation"] as Map<*, *>)["id"])
+  }
   @Test fun externalHeadersAndBomAreAcceptedWithoutResolvingIdentifiers() = fixture { root ->
     for (header in listOf("<!DOCTYPE tv SYSTEM 'file:///forbidden'>", "<!DOCTYPE tv PUBLIC 'xmltv' 'https://invalid.test/xmltv.dtd'>", "\uFEFF")) {
       val file = File(root, "guide.xml").apply { writeText(header + xml) }
