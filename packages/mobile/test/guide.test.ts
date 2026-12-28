@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createGuide, localDay, type GuideOrigin, type GuidePlatform } from "../guide/guide.ts";
+import {
+  createGuide,
+  localDay,
+  type GuideChannel,
+  type GuideOrigin,
+  type GuidePlatform,
+} from "../guide/guide.ts";
 import type { Generation, Match, Query, Result } from "../guide/native.ts";
 
 // The guide owner both mobile apps build over their own native module. Each app's own suite proves
@@ -861,3 +867,78 @@ it("keeps a later search's channels when one begun before it answers last", asyn
   expect(await find()).toEqual(BOTH);
   expect(asked()).toEqual([]);
 });
+
+/** Subscription `id`'s catalogue of `titles`, the first channel under a variant's id too. */
+function catalogue(id: string, titles: readonly string[]) {
+  const rows = titles.map((title, n) => ({ id: `${n}`, key: `${id}:${n}`, title }));
+  const byId = new Map<string, GuideChannel>(rows.map((row) => [row.id, row]));
+
+  if (rows[0]) byId.set("variant", rows[0]);
+
+  return { rows, byId, part: { subscriptionId: id, guideIds: new Map<string, string[]>(), byId } };
+}
+
+it("answers each subscription's channels with the same list until its catalogue is set", async () => {
+  const { owner } = phone();
+  const [a, b] = [catalogue("a", ["One", "Two"]), catalogue("b", ["Three"])];
+  owner.setPart(a.part);
+  owner.setPart(b.part);
+  const first = owner.channels();
+  expect([...first]).toEqual([
+    ["a", a.rows],
+    ["b", b.rows],
+  ]);
+
+  // Nothing of a guide's own, nor the app leaving and returning, reads a catalogue again.
+  await owner.attach("a");
+  owner.configure(new Map(), new Map([["a:0", "mapped.tv"]]));
+  owner.background();
+  owner.foreground();
+  const again = owner.channels();
+  expect(again.get("a")).toBe(first.get("a"));
+  expect(again.get("b")).toBe(first.get("b"));
+  expect([...again]).toEqual([...first]);
+
+  const replaced = catalogue("a", ["One", "Two", "Four"]);
+  owner.setPart(replaced.part);
+  const after = owner.channels();
+  expect(after.get("a")).toEqual(replaced.rows);
+  expect(after.get("b")).toBe(first.get("b"));
+  expect(first.get("a")).toEqual(a.rows);
+});
+
+it("lists a catalogue filled in and set again, already as screens hear of it", () => {
+  const { owner } = phone();
+  const { part, byId, rows } = catalogue("a", ["One"]);
+  owner.setPart(part);
+  expect(owner.channels().get("a")).toEqual(rows);
+  const added = { id: "9", key: "a:9", title: "Nine" };
+  byId.set("9", added);
+  const heard: unknown[] = [];
+
+  const stop = owner.listingRevision.subscribe(() => heard.push(owner.channels().get("a")));
+
+  owner.setPart(part);
+  stop();
+  expect(heard).toEqual([[...rows, added]]);
+  expect(owner.channels().get("a")).toEqual([...rows, added]);
+});
+
+it.each(["clearPart", "forget"] as const)(
+  "lists no channels after %s, and what the same catalogue has once set again",
+  async (withdraw) => {
+    const { owner } = phone();
+    const { part, byId, rows } = catalogue("a", ["One", "Two"]);
+    const other = catalogue("b", ["Three"]);
+    owner.setPart(part);
+    owner.setPart(other.part);
+    const before = owner.channels();
+    await owner[withdraw]("a");
+    expect([...owner.channels()]).toEqual([["b", other.rows]]);
+    expect(owner.channels().get("b")).toBe(before.get("b"));
+
+    byId.delete("1");
+    owner.setPart(part);
+    expect(owner.channels().get("a")).toEqual(rows.slice(0, 1));
+  },
+);
