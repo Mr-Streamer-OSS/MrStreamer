@@ -39,12 +39,13 @@ const LOGIN_NAMES: ReadonlySet<string> = new Set([
   "secret",
 ]);
 
+/** `text` with its percent escapes read as core's login checks read them: a broken one stays. */
 function decoded(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
+  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
+
+  return text.replace(/(?:%[\da-f]{2})+/gi, (run) =>
+    utf8.decode(Uint8Array.from(run.slice(1).split("%"), (hex) => Number.parseInt(hex, 16))),
+  );
 }
 
 /** What of a playlist link is a login: its user info and `LOGIN_NAMES` values for certain. */

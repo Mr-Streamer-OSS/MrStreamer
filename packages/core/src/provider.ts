@@ -1,3 +1,4 @@
+import type { AppFailure } from "@mrstreamer/contracts/errors";
 import type { ArchiveWindow, StreamFormat } from "@mrstreamer/contracts/playback";
 import type { AccountStatus } from "@mrstreamer/contracts/subscription";
 import { t } from "./i18n.ts";
@@ -174,6 +175,13 @@ export interface Provider {
    * Contains credentials and stays in the main process, as liveStream does.
    */
   currentLiveStream?(channelId: string): LiveStream | undefined;
+  /** Set once the link was refused, until a read begun after that: `currentLiveStream` has none. */
+  currentLiveRefusal?(): AppFailure | undefined;
+  /**
+   * The channels of the snapshot `liveStream`, `currentLiveStream` and `archiveStream` answer
+   * from, which a read of the movies and series can make newer than the last `liveCatalogue`.
+   */
+  currentLiveCatalogue?(): LiveCatalogue | undefined;
   /**
    * Upstream location of a channel's recorded past in `window`, from the provider's catch-up
    * archive. Some addresses name no end, and the provider then sends on past the window: playback

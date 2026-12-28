@@ -287,6 +287,15 @@ quality below it; a lower one that fails before playing steps lower again or goe
 (`nextStep` in `src/media-policy.ts`). Thirty seconds of actual
 playing on one attempt earns those four reconnects back. This permits at most seven opens in the
 first unstable stretch and four after a stable reset, with no cross-provider fallback.
+A playlist's channel plays the address its loaded list has. When that fails before it played, a
+refusal included, the failed stream and its connection lease are let go of, the playlist is read
+again and the channel plays the address it has now, which adds one open. A start reads the playlist
+once at most, and its other candidates use that read. The channels it read then show in Live TV,
+and one that is for adults by now doesn't play, also when a read of the movies and series alone
+found that. The channel that failed last in Watch, Picture in Picture or AirPlay reads the playlist
+straight away on its next such start, until it plays there or on a TV. A refused link's addresses
+aren't used live until a read begun after the refusal; its recordings still play. Home's preview,
+recordings and a TV don't read it again because a stream failed.
 
 Only Watch, Picture in Picture or AirPlay, without viewer Pause, arms Live's deadlines: twenty
 seconds from native attach to first playing, suspended while the channel shows Paused, then
@@ -516,7 +525,9 @@ Each responsibility has one owner, a plain module with a store the screens read:
   token, are the login the failures and saved copies keep out, as written or encoded. Every other
   query value but `type` and `output` is uncertain: saved copies hold none where no name's
   character runs on from it (core's `whole`), however short, so a list or file whose text holds
-  one, as `en` from `lang=en`, isn't saved. The native guide reader and its redirects get both.
+  one, as `en` from `lang=en`, isn't saved. The native guide reader and its redirects get both, and
+  an https link's guide address is held to both before it is asked over http. Why a playlist didn't
+  load is kept in English and said in the interface language by `src/errors.ts`.
 - `src/playlist-groups.tsx`: a playlist's groups from Settings: what it holds, each group's pick of
   Live TV, Movies, Series or Skip, and the entries left out with why.
 - `src/sources.ts`: each subscription's provider adapter and login, apart from every store, so no

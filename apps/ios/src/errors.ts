@@ -7,6 +7,23 @@ import { t as failure } from "./i18n/failures.ts";
 
 export { appError } from "@mrstreamer/contracts/errors";
 
+const NOT_A_PLAYLIST = "The address answered, but not with a playlist.";
+
+/** `detail` in the interface language when it is one of playlist.ts's reasons; else as it came. */
+function said(detail: string): string {
+  switch (detail) {
+    case NOT_A_PLAYLIST:
+    case "This address isn't a playlist. A server address needs a username and password.":
+      return t(detail);
+    case "Your provider refused this playlist link. Check it, or get a new one from your provider.":
+    case "This playlist is larger than 64 MB, more than iPhone reads.":
+    case "This playlist has more than 100,000 entries, more than iPhone reads.":
+      return failure(detail);
+    default:
+      return detail;
+  }
+}
+
 /**
  * One sentence for the errors the iOS app meets so far: core's where the desktop says the same,
  * else its own.
@@ -14,8 +31,13 @@ export { appError } from "@mrstreamer/contracts/errors";
 export function describeError(error: AppError): string {
   switch (error.kind) {
     case "invalid-input":
-    case "unexpected":
       return error.detail;
+    case "incomplete-login":
+    case "unexpected":
+      return said(error.detail);
+    case "unreachable":
+      // It was reached, so nothing says it can't be.
+      return error.detail === NOT_A_PLAYLIST ? said(error.detail) : describeCommonError(error);
     case "keychain-refused":
       return t("Your system's keychain would not store your password.");
     case "mark-changed":
@@ -65,6 +87,9 @@ export function failureOf(error: AppError, server: string): Failure {
 
   switch (error.kind) {
     case "unreachable":
+      // It was reached: its address is what to look at, not the connection.
+      if (error.detail === NOT_A_PLAYLIST) return { headline: said(error.detail), advice: null };
+
       return {
         headline: failure("Couldn't reach {host}", { host }),
         advice: failure("Check the address and that your iPhone is online."),

@@ -19,6 +19,7 @@ import {
   nextProviderRedirect,
   providerFetch,
   type GuideRequest,
+  type LiveCatalogue,
   type Provider,
   type ProviderLogin,
 } from "@mrstreamer/core/provider";
@@ -56,6 +57,10 @@ const LINES = /[^\r\n]*(?:\r\n|\r|\n|$)/g;
 /** The last read: its import, and its entries until Settings inspects an unmapped one. */
 interface Read {
   readonly snapshot: ImportedPlaylist;
+  /** The snapshot's channels, without their addresses. */
+  readonly channels: LiveCatalogue;
+  /** How often the link had been refused when this read began. */
+  readonly refusals: number;
   entries: readonly PlaylistEntry[] | null;
   inspected: ImportedPlaylist | null;
 }
@@ -65,20 +70,30 @@ export function playlistProvider(
   options: { readonly userAgent: string; readonly fetch: typeof fetch },
 ): Provider {
   const get = providerFetch(options.fetch, playlistLogin(account.link));
+  const guideLogin = playlistGuideLogin(account.link);
+  const getGuide = providerFetch(options.fetch, guideLogin);
   const origin = new URL(account.link).origin;
   let last: Read | null = null;
+  /** How often the link was refused: so may be every live address read before the last time. */
+  let refusals = 0;
   let titleAddresses = new Set<string>();
   /** The read under way, shared by every call that needs one. */
   let reading: PlaylistReading<Read> | null = null;
 
   /** `url`'s answer, its network and HTTP failures typed, its redirects held to `from`. */
-  async function open(url: string, timeoutMs: number, signal?: AbortSignal, from = url) {
+  async function open(
+    url: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    from = url,
+    request = get,
+  ) {
     signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
 
     try {
-      response = await get(
+      response = await request(
         url,
         {
           headers: { "User-Agent": options.userAgent },
@@ -100,12 +115,13 @@ export function playlistProvider(
       void response.body?.cancel().catch(() => {});
 
       // The link refused or gone, as a revoked or expired token is: no later try helps.
-      if (url === account.link && REFUSED.has(response.status))
-        throw new AppFailure({
-          kind: "incomplete-login",
-          detail:
-            "Your provider refused this playlist link. Check it, or get a new one from your provider.",
-        });
+      if (url === account.link && REFUSED.has(response.status)) {
+        refusals++;
+        // A read under way began before this: the next call reads afresh.
+        reading = null;
+        throw linkRefused();
+      }
+
       throw new AppFailure({ kind: "provider-error", status: response.status });
     }
 
@@ -129,9 +145,20 @@ export function playlistProvider(
   const wait = (read: PlaylistReading<Read>, signal: AbortSignal | undefined) =>
     waitForPlaylist(read, signal, () => releaseRead(read.stop));
 
+  /** Whether the link was refused and no read begun after that has succeeded. */
+  const linkIsRefused = () => refusals > 0 && last?.refusals !== refusals;
+
+  /** What a read the link was refused during answers: the read begun after that, or the refusal. */
+  function sinceRefusal(): Read {
+    if (!last || linkIsRefused()) throw linkRefused();
+
+    return last;
+  }
+
   /**
    * The playlist, read again, until `signal` gives up waiting. Calls while a read runs share it,
-   * and it stops once every one of them has given up, so the next call reads afresh.
+   * and it stops once every one of them has given up, so the next call reads afresh. One the link
+   * was refused during answers neither its list nor its failure (`sinceRefusal`).
    */
   function fresh(signal?: AbortSignal): Promise<Read> {
     signal?.throwIfAborted();
@@ -139,6 +166,7 @@ export function playlistProvider(
     if (reading) return wait(reading, signal);
 
     const stop = new AbortController();
+    const refusalsBefore = refusals;
 
     const promise = (async () => {
       try {
@@ -193,20 +221,30 @@ export function playlistProvider(
 
         if (!reader.playlist) throw notAPlaylist(origin);
 
+        if (refusalsBefore !== refusals) return sinceRefusal();
+
         const snapshot = account.mapping
           ? importPlaylist(entries, account.mapping)
           : importPlaylist(entries.map(unmappedEntry));
 
-        last = {
+        const { categories, channels } = snapshot.live;
+
+        const read: Read = {
           snapshot,
+          channels: { categories, channels },
+          refusals: refusalsBefore,
           entries: account.mapping ? null : entries,
           inspected: account.mapping ? snapshot : null,
         };
+
+        last = read;
         titleAddresses = new Set([...snapshot.files.values()].map((file) => file.url));
 
-        return last;
+        return read;
       } catch (cause) {
         if (stop.signal.aborted) throw cause;
+
+        if (refusalsBefore !== refusals) return sinceRefusal();
         throw unreachable(cause);
       } finally {
         releaseRead(stop);
@@ -282,7 +320,8 @@ export function playlistProvider(
   /**
    * The guide the playlist names, held to the link as a redirect from it is, and its redirects
    * too (`from`): an https link's login goes to no http address (`nextProviderRedirect`), as an
-   * HLS playlist's segments are held to its address.
+   * HLS playlist's segments are held to its address. What counts as that login is
+   * `playlistGuideLogin`.
    */
   async function guideRequest(signal?: AbortSignal): Promise<GuideRequest> {
     const { playlist, guideUrl } = await firstLine(signal);
@@ -298,7 +337,7 @@ export function playlistProvider(
         current: account.link,
         location: guideUrl,
         followed: 0,
-        login: playlistLogin(account.link),
+        login: guideLogin,
       });
     } catch {
       throw new AppFailure({
@@ -329,12 +368,18 @@ export function playlistProvider(
     },
 
     async liveCatalogue(signal) {
-      const { categories, channels } = (await fresh(signal)).snapshot.live;
-
-      return { categories, channels };
+      return (await fresh(signal)).channels;
     },
 
     liveStream: streamOf,
+
+    /** None once the link was refused, until a read begun after that. */
+    currentLiveStream: (channelId) =>
+      linkIsRefused() ? undefined : last?.snapshot.live.streams.get(channelId),
+
+    currentLiveRefusal: () => (linkIsRefused() ? linkRefused() : undefined),
+
+    currentLiveCatalogue: () => last?.channels,
 
     async archiveStream(channelId, window, signal) {
       const stream = await streamOf(channelId, signal);
@@ -366,7 +411,7 @@ export function playlistProvider(
 
       return {
         kind: "document",
-        ...(await open(request.url, GUIDE_TIMEOUT_MS, signal, request.from)),
+        ...(await open(request.url, GUIDE_TIMEOUT_MS, signal, request.from, getGuide)),
       };
     },
 
@@ -516,13 +561,32 @@ export function playlistSecrets(link: string): readonly string[] {
   ];
 }
 
+/** `text` with its percent escapes read as core's login checks read them: a broken one stays. */
 function decoded(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
+  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: false });
+
+  return text.replace(/(?:%[\da-f]{2})+/gi, (run) =>
+    utf8.decode(Uint8Array.from(run.slice(1).split("%"), (hex) => Number.parseInt(hex, 16))),
+  );
 }
+
+/**
+ * What of a playlist link its guide's address may not carry over http, as the native guide
+ * reader checks the guide's redirects: `type` and `output` never count, and an unknown value long
+ * enough to be a token counts wherever it is.
+ */
+function playlistGuideLogin(link: string): ProviderLogin {
+  return { secrets: playlistSecrets(link).filter(Boolean), uncertain: playlistUncertain(link) };
+}
+
+// These reasons stay English here: errors.ts says them in the interface language.
+
+const linkRefused = () =>
+  new AppFailure({
+    kind: "incomplete-login",
+    detail:
+      "Your provider refused this playlist link. Check it, or get a new one from your provider.",
+  });
 
 const notAPlaylist = (server: string) =>
   new AppFailure({

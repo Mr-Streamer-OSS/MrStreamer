@@ -1,3 +1,4 @@
+import type { AppError } from "@mrstreamer/contracts/errors";
 import type {
   ObservedAudioTrack,
   ObservedSubtitleTrack,
@@ -551,6 +552,31 @@ describe("Live recovery", () => {
     ] satisfies PlaybackFailure[]) {
       expect(nextStep(failure, starting, watched)).toEqual({ kind: "fail" });
     }
+  });
+
+  it("tries a playlist's loaded address first, then the one it has when read again, once", () => {
+    const listed: Recovery = { ...starting, list: "listed" };
+    const again = { kind: "candidate", candidate: 0, reread: true };
+
+    for (const failure of [
+      native("auth"),
+      native("missing"),
+      { kind: "deadline", stage: "startup" } as const,
+    ])
+      expect(nextStep(failure, listed, watched)).toEqual(again);
+
+    expect(nextStep(native("auth"), listed, { ...watched, held: true })).toEqual({ kind: "fail" });
+    expect(nextStep(native("auth"), { ...listed, playedOn: 0 }, watched)).toEqual({ kind: "fail" });
+
+    const reread: Recovery = { ...starting, list: "reread" };
+    const lookup = (error: AppError): PlaybackFailure => ({ kind: "lookup", error });
+    expect(nextStep(native("auth"), reread, watched)).toEqual({ kind: "fail" });
+    expect(
+      nextStep(lookup({ kind: "channel-not-found", channelId: "1" }), reread, watched),
+    ).toEqual({ kind: "candidate", candidate: 1 });
+    expect(
+      nextStep(lookup({ kind: "incomplete-login", detail: "refused" }), reread, watched),
+    ).toEqual({ kind: "fail" });
   });
 
   it("reconnects the stream that played after 1, 2, 4 and 8 seconds, earned back by playing", () => {
