@@ -444,6 +444,9 @@ jobs:
 
       - name: Build for Linux
         if: runner.os == 'Linux'
+        env:
+          # Parallelize .deb data.tar.xz compression across all runner vCPUs.
+          XZ_DEFAULTS: "-T0"
         run: pnpm exec electron-builder --linux --x64 --publish never
 
       - name: Check the update metadata
@@ -545,6 +548,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.target }}-${{ needs.plan.outputs.version }}
+          compression-level: 0
           path: |
             apps/desktop/dist/*.dmg
             apps/desktop/dist/*.zip
@@ -682,6 +686,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-win-x64-${{ needs.plan.outputs.version }}
+          compression-level: 0
           path: |
             apps/desktop/dist/*.exe
             apps/desktop/dist/*.blockmap
@@ -855,6 +860,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: msix-${{ needs.plan.outputs.version }}
+          compression-level: 0
           path: |
             apps/desktop/dist/*.msix
             apps/desktop/dist/*.msix.json
@@ -958,6 +964,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: snap-${{ needs.plan.outputs.version }}
+          compression-level: 0
           path: dist-snap/
           retention-days: ${{ env.SNAP_DAYS }}
           if-no-files-found: error
@@ -1008,6 +1015,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-sources-${{ needs.plan.outputs.version }}
+          compression-level: 0
           path: ${{ runner.temp }}/sources/
           retention-days: ${{ env.KEEP_DAYS }}
           if-no-files-found: error
