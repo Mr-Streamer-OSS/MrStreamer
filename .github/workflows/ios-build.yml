@@ -19,6 +19,7 @@ on:
       - apps/ios/modules/**
       - "!apps/ios/modules/*/test/**"
       - apps/ios/scripts/build-ffmpeg.sh
+      - .github/actions/ios-simulator-build/**
       - .github/workflows/ios-build.yml
   push:
     branches: [main]
@@ -27,6 +28,13 @@ on:
 
 permissions:
   contents: read
+
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
+  # The runner's default Xcode moves with its image.
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+  EXPO_NO_TELEMETRY: 1
 
 concurrency:
   group: ios-build-${{ github.event.pull_request.number || github.ref }}
@@ -37,52 +45,48 @@ jobs:
     name: iOS simulator build
     runs-on: xcode-27
     timeout-minutes: 45
-    env:
-      # The runner's default Xcode moves with its image.
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
-      EXPO_NO_TELEMETRY: 1
+    outputs:
+      started: ${{ steps.acquired.outputs.started }}
+    steps:
+      - id: acquired
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ios-simulator-build
+
+  # GitHub cancels a queued xcode-27 job after 15 minutes when no free Mac runner is available
+  # (steps never run, so outputs.started is empty, while the workflow itself stays !cancelled()).
+  # Retry up to twice only in that exact case; never retry a compile failure, a run cancellation,
+  # or a job that already started on a runner.
+  simulator-retry:
+    name: iOS simulator build (runner retry 1)
+    needs: simulator
+    if: >-
+      !cancelled() && needs.simulator.result == 'cancelled'
+      && needs.simulator.outputs.started != 'true'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    outputs:
+      started: ${{ steps.acquired.outputs.started }}
+    steps:
+      - id: acquired
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ios-simulator-build
+
+  simulator-retry-2:
+    name: iOS simulator build (runner retry 2)
+    needs: simulator-retry
+    if: >-
+      !cancelled() && needs.simulator-retry.result == 'cancelled'
+      && needs.simulator-retry.outputs.started != 'true'
+    runs-on: xcode-27
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: apps/ios/pnpm-lock.yaml
-      - name: Install iOS dependencies with the root pnpm version
-        run: |
-          pm=$(node --print "require('./package.json').packageManager")
-          corepack "$pm" --dir apps/ios install --frozen-lockfile --ignore-scripts
-      # Everything the libraries are made from: the script pins FFmpeg's source by checksum.
-      - id: ffmpeg
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: apps/ios/modules/title-formats/ios/vendor/ffmpeg
-          key: ios-ffmpeg-xcode-27.3-${{ hashFiles('apps/ios/scripts/build-ffmpeg.sh') }}
-      - name: Build FFmpeg
-        if: steps.ffmpeg.outputs.cache-hit != 'true'
-        run: apps/ios/scripts/build-ffmpeg.sh ios
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/Library/Caches/CocoaPods
-          key: ios-pods-${{ hashFiles('apps/ios/pnpm-lock.yaml') }}
-          restore-keys: ios-pods-
-      - name: Generate the Xcode project
-        run: |
-          pm=$(node --print "require('./package.json').packageManager")
-          corepack "$pm" --dir apps/ios exec expo prebuild --clean --platform ios --no-install
-          cd apps/ios/ios && pod install
-      # Debug leaves the JavaScript out, which Checks bundles.
-      - name: Compile for the simulator
-        working-directory: apps/ios
-        run: |
-          set -o pipefail
-          xcodebuild build -workspace ios/MrStreamer.xcworkspace -scheme MrStreamer -configuration Debug \
-            -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/build" \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | xcbeautify --renderer github-actions --quiet
-      - name: Show the compiler's errors
-        if: failure()
-        run: |
-          [[ ! -f $RUNNER_TEMP/xcodebuild.log ]] || grep -E '(error|fatal error):' "$RUNNER_TEMP/xcodebuild.log" | sort -u | head -40
+      - uses: ./.github/actions/ios-simulator-build
