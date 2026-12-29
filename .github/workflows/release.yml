@@ -306,16 +306,12 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # macOS and Linux. Windows has its own job below.
-  package:
-    name: Package ${{ matrix.target }}
+  # Linux installer, in a job of its own so Snap starts as soon as Linux packaging finishes
+  # without waiting on macOS runner availability.
+  package-linux:
+    name: Package linux-x64
     needs: [plan, bundle]
-    strategy:
-      # Every platform reports its own result; the release still needs all of them.
-      fail-fast: false
-      matrix:
-        target: ${{ fromJSON(inputs.operation == 'snap' && '["linux-x64"]' || '["mac-arm64","linux-x64"]') }}
-    runs-on: ${{ matrix.target == 'mac-arm64' && 'macos-15' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       KEEP_DAYS: ${{ needs.plan.outputs.dry-run == 'true' && 14 || 3 }}
@@ -345,11 +341,11 @@ jobs:
       - id: ffmpeg
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: apps/desktop/vendor/ffmpeg/${{ matrix.target }}
-          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('apps/desktop/scripts/build-ffmpeg.sh') }}
+          path: apps/desktop/vendor/ffmpeg/linux-x64
+          key: ffmpeg-linux-x64-${{ hashFiles('apps/desktop/scripts/build-ffmpeg.sh') }}
       - name: Build ffmpeg on Linux
         # Ubuntu 22.04, so the binary also runs on older systems.
-        if: steps.ffmpeg.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
         run: |
           docker run --rm -v "$PWD":/repo -w /repo ubuntu:22.04 bash -c '
             apt-get update -qq &&
@@ -357,93 +353,19 @@ jobs:
               build-essential nasm pkg-config meson ninja-build git curl ca-certificates xz-utils >/dev/null &&
             scripts/build-ffmpeg.sh linux-x64 &&
             chown -R '"$(id -u):$(id -g)"' vendor'
-      - name: Build ffmpeg on macOS
-        if: steps.ffmpeg.outputs.cache-hit != 'true' && runner.os == 'macOS'
-        run: |
-          brew install --quiet nasm pkg-config meson ninja
-          scripts/build-ffmpeg.sh mac-arm64
       - name: Check bundled media features and decode fixtures
         # Check cached binaries too; a flag in the build script is not proof of decoding.
         run: |
-          node scripts/verify-ffmpeg.ts ${{ matrix.target }} > "$RUNNER_TEMP/ffmpeg-codecs.json"
+          node scripts/verify-ffmpeg.ts linux-x64 > "$RUNNER_TEMP/ffmpeg-codecs.json"
           cat "$RUNNER_TEMP/ffmpeg-codecs.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ffmpeg-codecs-${{ matrix.target }}-${{ needs.plan.outputs.version }}-attempt-${{ github.run_attempt }}
+          name: ffmpeg-codecs-linux-x64-${{ needs.plan.outputs.version }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ffmpeg-codecs.json
           retention-days: ${{ env.KEEP_DAYS }}
           if-no-files-found: error
 
-      # The AirPlay helper as it comes from the compiler, rebuilt only when what the script hashes
-      # changes: its sources, Info.plist and flags, and the Swift compiler and SDK of this runner
-      # image. Packaging signs a copy inside the app, so no release signature is ever cached.
-      - name: Find the AirPlay helper's inputs
-        id: airplay-key
-        if: runner.os == 'macOS'
-        # Assigned first, so the script's failure stops the step and cannot leave one empty key
-        # shared by every build.
-        run: |
-          inputs=$(scripts/build-airplay-helper.sh --key ${{ matrix.target }})
-          echo "key=airplay-${{ matrix.target }}-$inputs" >> "$GITHUB_OUTPUT"
-      - id: airplay
-        if: runner.os == 'macOS'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: apps/desktop/vendor/airplay/${{ matrix.target }}
-          key: ${{ steps.airplay-key.outputs.key }}
-      - name: Build the AirPlay helper
-        if: runner.os == 'macOS' && steps.airplay.outputs.cache-hit != 'true'
-        run: scripts/build-airplay-helper.sh mac-arm64
-
-      # The build and the disk image's notarization print their phases, which the last command
-      # times: the runner's own work apart from the waits on Apple, in the job summary.
-      - name: Build for macOS, signed and notarized
-        if: runner.os == 'macOS'
-        env:
-          DEBUG: electron-notarize*
-          # Dry runs happen on this repository's own labelled pull requests, so they sign too.
-          CSC_FOR_PULL_REQUEST: "true"
-          CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12 }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: |
-          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER; do
-            [ -n "${!name}" ] || { echo "::error::The $name secret is missing; see docs/maintainers/signing.md"; exit 1; }
-          done
-          export APPLE_API_KEY="$RUNNER_TEMP/AuthKey.p8"
-          printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY"
-          {
-            pnpm exec electron-builder --mac --arm64 --publish never
-            node scripts/notarize-dmg.ts dist/*.dmg
-          } 2>&1 | node scripts/mac-release-phases.ts "Mac release phases, $VERSION from ${SHA::12}"
-          rm -f "$APPLE_API_KEY"
-
-      - name: Check the macOS signature
-        if: runner.os == 'macOS'
-        env:
-          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-        run: |
-          app="dist/mac-arm64/Mr. Streamer.app"
-          codesign --verify --deep --strict --verbose=2 "$app"
-          codesign -dv "$app" 2>&1 | grep -qx "TeamIdentifier=$TEAM_ID"
-          codesign -dv "$app" 2>&1 | grep -q "flags=0x10000(runtime)"
-          spctl --assess --type execute --verbose "$app"
-          spctl --assess --type open --context context:primary-signature --verbose dist/*.dmg
-          node scripts/stapler-ticket.ts validate "$app"
-          node scripts/stapler-ticket.ts validate dist/*.dmg
-
-      - name: Check the AirPlay helper starts
-        if: runner.os == 'macOS'
-        # Signed and under the hardened runtime, as it ships. With nothing to read it says hello
-        # and exits.
-        run: |
-          said=$("dist/mac-arm64/Mr. Streamer.app/Contents/Resources/airplay/MrStreamerAirPlay" </dev/null)
-          grep -q '"type":"hello"' <<<"$said"
-
       - name: Build for Linux
-        if: runner.os == 'Linux'
         run: pnpm exec electron-builder --linux --x64 --publish never
 
       - name: Check the update metadata
@@ -452,18 +374,7 @@ jobs:
             grep -qx "version: $VERSION" "$file" || { echo "::error::$file does not name $VERSION"; exit 1; }
           done
 
-      - name: Smoke test the installed app on macOS
-        if: runner.os == 'macOS'
-        run: |
-          mount=$(hdiutil attach -nobrowse -readonly dist/*.dmg | tail -1 | cut -f3)
-          ditto "$mount/Mr. Streamer.app" "/Applications/Mr. Streamer.app"
-          hdiutil detach "$mount"
-          node test/e2e/packaged-app.ts "/Applications/Mr. Streamer.app/Contents/MacOS/Mr. Streamer" -- --use-mock-keychain
-          MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/mac-arm64/ffmpeg" MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-mac" \
-            node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" "/Applications/Mr. Streamer.app/Contents/MacOS/Mr. Streamer"
-
       - name: Smoke test the installed app on Linux
-        if: runner.os == 'Linux'
         timeout-minutes: 15
         run: |
           # AppImages need FUSE 2, as on a user's Ubuntu.
@@ -536,9 +447,9 @@ jobs:
           exit "$failed"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: (failure() || cancelled()) && runner.os == 'Linux'
+        if: failure() || cancelled()
         with:
-          name: smoke-logs-${{ matrix.target }}-${{ needs.plan.outputs.version }}-${{ github.run_attempt }}
+          name: smoke-logs-linux-x64-${{ needs.plan.outputs.version }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/smoke-logs/
           retention-days: 7
           if-no-files-found: warn
@@ -546,7 +457,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: analytics-${{ matrix.target }}-${{ needs.plan.outputs.version }}-${{ github.run_attempt }}
+          name: analytics-linux-x64-${{ needs.plan.outputs.version }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/analytics-*/
           retention-days: 14
           if-no-files-found: warn
@@ -554,11 +465,8 @@ jobs:
       - id: package-artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-${{ matrix.target }}-${{ needs.plan.outputs.version }}
+          name: release-linux-x64-${{ needs.plan.outputs.version }}
           path: |
-            apps/desktop/dist/*.dmg
-            apps/desktop/dist/*.zip
-            apps/desktop/dist/*.exe
             apps/desktop/dist/*.AppImage
             apps/desktop/dist/*.deb
             apps/desktop/dist/*.blockmap
@@ -567,13 +475,158 @@ jobs:
           if-no-files-found: error
       - uses: ./.workflow/.github/actions/package-receipt
         with:
-          platform: ${{ matrix.target }}
+          platform: linux-x64
           version: ${{ needs.plan.outputs.version }}
           sha: ${{ needs.plan.outputs.sha }}
-          artifact-name: release-${{ matrix.target }}-${{ needs.plan.outputs.version }}
+          artifact-name: release-linux-x64-${{ needs.plan.outputs.version }}
           artifact-id: ${{ steps.package-artifact.outputs.artifact-id }}
           artifact-digest: ${{ steps.package-artifact.outputs.artifact-digest }}
           retention-days: ${{ env.KEEP_DAYS }}
+
+  # macOS installer, separated from Linux so a 15-minute macos-15 runner acquisition timeout can
+  # safely retry once without re-running Linux or signing/notarizing twice within an attempt (and
+  # refusing to re-sign on a later manual rerun if release-mac-arm64-<version> already exists).
+  package-mac:
+    name: Package mac-arm64
+    if: inputs.operation != 'snap'
+    needs: [plan, bundle]
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.workflow/.github/actions/package-mac
+        with:
+          version: ${{ needs.plan.outputs.version }}
+          sha: ${{ needs.plan.outputs.sha }}
+          keep-days: ${{ needs.plan.outputs.dry-run == 'true' && 14 || 3 }}
+          mac-certificate-p12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+          mac-certificate-password: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          apple-api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
+          apple-api-key-id: ${{ secrets.APPLE_API_KEY_ID }}
+          apple-api-issuer: ${{ secrets.APPLE_API_ISSUER }}
+          apple-team-id: ${{ vars.APPLE_TEAM_ID }}
+
+  # Read-only gate: allows package-mac-retry ONLY when GitHub cancelled Package mac-arm64 after
+  # 15 minutes without ever assigning a macos-15 runner (zero steps ran, so nothing signed,
+  # notarized, or uploaded). GitHub's orchestrator reports runner acquisition timeouts as
+  # needs.package-mac.result == 'failure' while recording conclusion == 'cancelled' in the Jobs
+  # API, so match both non-success results here and rely on the API check to deny real failures.
+  package-mac-retry-gate:
+    name: Verify mac-arm64 runner timeout
+    needs: [plan, package-mac]
+    if: >-
+      !cancelled() && inputs.operation != 'snap' && needs.plan.result == 'success'
+      && needs.plan.outputs.skip == 'false'
+      && (needs.package-mac.result == 'failure' || needs.package-mac.result == 'cancelled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+    outputs:
+      retry: ${{ steps.gate.outputs.retry }}
+    steps:
+      - name: Verify Package mac-arm64 never acquired a runner
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_MAC_RESULT: ${{ needs.package-mac.result }}
+        run: |
+          set -euo pipefail
+          echo "Observed needs.package-mac.result=${PACKAGE_MAC_RESULT:-unknown}"
+          jobs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100")
+          if ! jq -e '
+            (.jobs | type == "array") and
+            (.total_count | type == "number") and
+            (.total_count == (.jobs | length)) and
+            all(.jobs[]; type == "object" and (.name | type == "string"))
+          ' <<<"$jobs_json" >/dev/null; then
+            echo "::error::Malformed or truncated jobs response from Actions API."
+            exit 1
+          fi
+
+          mac_jobs=$(jq '[.jobs[] | select(.name == "Package mac-arm64")]' <<<"$jobs_json")
+          if ! jq -e '
+            (length == 1) and
+            (.[0].id | type == "number") and
+            (.[0].conclusion == "cancelled") and
+            (.[0].runner_id == 0) and
+            (.[0].runner_name == "") and
+            (.[0].steps | type == "array" and length == 0) and
+            (.[0].labels | type == "array" and index("macos-15") != null)
+          ' <<<"$mac_jobs" >/dev/null; then
+            echo "Package mac-arm64 did not fail as an unacquired macos-15 timeout; denying retry."
+            echo "retry=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          job_id=$(jq -r '.[0].id' <<<"$mac_jobs")
+          annotations_json=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job_id/annotations")
+          if ! jq -e '
+            (type == "array") and
+            all(.[]; type == "object" and (.message | type == "string"))
+          ' <<<"$annotations_json" >/dev/null; then
+            echo "::error::Malformed annotations response from Checks API."
+            exit 1
+          fi
+
+          if ! jq -e '
+            any(.[]; .message | contains("not acquired by Runner"))
+          ' <<<"$annotations_json" >/dev/null; then
+            echo "Package mac-arm64 job $job_id lacks the runner-acquisition timeout annotation; denying retry."
+            echo "retry=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Confirmed unacquired macos-15 timeout on Package mac-arm64 (job $job_id); allowing one retry."
+          echo "retry=true" >> "$GITHUB_OUTPUT"
+
+  package-mac-retry:
+    name: Package mac-arm64 (runner retry)
+    needs: [plan, bundle, package-mac, package-mac-retry-gate]
+    if: >-
+      !cancelled() && inputs.operation != 'snap' && needs.plan.result == 'success'
+      && needs.bundle.result == 'success'
+      && (needs.package-mac.result == 'failure' || needs.package-mac.result == 'cancelled')
+      && needs.package-mac-retry-gate.result == 'success'
+      && needs.package-mac-retry-gate.outputs.retry == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.workflow/.github/actions/package-mac
+        with:
+          version: ${{ needs.plan.outputs.version }}
+          sha: ${{ needs.plan.outputs.sha }}
+          keep-days: ${{ needs.plan.outputs.dry-run == 'true' && 14 || 3 }}
+          mac-certificate-p12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+          mac-certificate-password: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          apple-api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
+          apple-api-key-id: ${{ secrets.APPLE_API_KEY_ID }}
+          apple-api-issuer: ${{ secrets.APPLE_API_ISSUER }}
+          apple-team-id: ${{ vars.APPLE_TEAM_ID }}
 
   # The Windows installer, in a job of its own: the Store package needs the ffmpeg this job caches,
   # and waits for it and for no other platform.
@@ -902,9 +955,9 @@ jobs:
   # publish independently. Only the Store jobs below can use this artifact for distribution.
   snap:
     name: Package Snap
-    needs: [plan, validation, check, test, package]
+    needs: [plan, validation, check, test, package-linux]
     if: >-
-      !cancelled() && needs.plan.result == 'success' && needs.package.result == 'success'
+      !cancelled() && needs.plan.result == 'success' && needs.package-linux.result == 'success'
       && needs.validation.result == 'success'
       && (needs.validation.outputs.reused == 'true' || (needs.check.result == 'success' && needs.test.result == 'success'))
       && (inputs.operation == 'snap' || needs.plan.outputs.dry-run == 'true' || needs.plan.outputs.channel == 'stable')
@@ -1101,7 +1154,10 @@ jobs:
         test,
         bundle,
         release-ui,
-        package,
+        package-linux,
+        package-mac,
+        package-mac-retry-gate,
+        package-mac-retry,
         package-windows,
         msix,
         sources,
@@ -1111,7 +1167,12 @@ jobs:
       !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.dry-run == 'false' && needs.plan.outputs.skip == 'false'
       && github.event_name != 'pull_request' && inputs.operation != 'snap'
       && needs.validation.result == 'success'
-      && needs.bundle.result == 'success' && needs.package.result == 'success'
+      && needs.bundle.result == 'success' && needs.package-linux.result == 'success'
+      && ((needs.package-mac.result == 'success' && needs.package-mac-retry.result == 'skipped')
+      || ((needs.package-mac.result == 'failure' || needs.package-mac.result == 'cancelled')
+      && needs.package-mac-retry-gate.result == 'success'
+      && needs.package-mac-retry-gate.outputs.retry == 'true'
+      && needs.package-mac-retry.result == 'success'))
       && needs.package-windows.result == 'success' && needs.sources.result == 'success'
       && (needs.validation.outputs.reused == 'true' || (needs.check.result == 'success' && needs.test.result == 'success'))
       && (needs.plan.outputs.channel != 'stable' || needs.upgrade.result == 'success')
