@@ -21,6 +21,7 @@ import { Database, databaseLayer } from "../src/main/platform/database.ts";
 import { viewingStoreLayer } from "../src/main/platform/viewing-store.ts";
 import { watchlistStoreLayer } from "../src/main/platform/watchlist-store.ts";
 import { promised, runtimeFor, tempDir } from "./support.ts";
+import "./quick-database.ts";
 
 const ACCOUNTS = ["a", "b"] as const;
 
@@ -99,6 +100,7 @@ async function afresh(dataDir: string) {
 /** Runs `use` on the file through a connection of its own, as another copy of the app would. */
 function elsewhere(dataDir: string, use: (db: DatabaseSync) => void): void {
   const db = new DatabaseSync(join(dataDir, "mrstreamer.db"));
+  db.exec("pragma synchronous = off");
 
   try {
     use(db);
@@ -250,8 +252,6 @@ describe("the lists between writes", () => {
       expect(seen.failed).toBeGreaterThan(0);
       expect(seen.elsewhere).toBeGreaterThan(0);
     },
-    // Each step opens a database, which waits for a slow disk.
-    20_000,
   );
 
   it("fails, saving nothing, while the titles can't be read, and lists them again after", async () => {

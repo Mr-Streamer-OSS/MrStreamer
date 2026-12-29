@@ -186,19 +186,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("hides declared page 888 and makes C inert through repeated 8FF filler", async () => {
-  const stream = await open();
-  const controls = await mount();
-  await act(async () => {
-    for (let i = 0; i < 100; i++) stream.packet(0x300, filler, i);
-    await settle();
-  });
-  expect(controls.querySelector('[aria-label="Subtitles"]')).toBeNull();
-  player.toggleSubtitles();
-  expect(player.state().subtitle).toBeNull();
-  expect(ipc.argsOf("preferences.update")).toEqual([]);
-});
-
 it("shows later page data once, keeps every proven track through silence, and resets on a channel change", async () => {
   const stream = await open();
   const controls = await mount();

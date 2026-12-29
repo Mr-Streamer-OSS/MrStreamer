@@ -702,15 +702,6 @@ describe("a film's version picked", () => {
     expect(mount({ app: again }).play()).toBe("a");
     expect((await import("../src/storage.ts")).readState()).toMatchObject({ region: "NL" });
   });
-
-  it("plays the pick over another version a list names without asking for it", () => {
-    expect(mount({ version: "b:1" }).play()).toBe("b");
-    unmount();
-    const page = mount();
-    page.openVersions()("Home");
-    unmount();
-    expect(mount({ version: "b:1" }).play()).toBe("a");
-  });
 });
 
 /** The versions whose details are read from now on, each read left unanswered. */

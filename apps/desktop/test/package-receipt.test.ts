@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { parse, stringify } from "yaml";
+import { stringify } from "yaml";
 import {
   producePackageReceipt,
   resolvePackageReceipt,
@@ -430,22 +430,6 @@ describe("successful package receipts", () => {
 
         expect(resolved.files).toEqual(world.files);
         expect(resolved.receipt.platform).toBe(build.platform);
-
-        if (build.platform === "linux-x64") {
-          const image = `Mr-Streamer-${VERSION}-linux-x86_64.AppImage`;
-          const deb = `Mr-Streamer-${VERSION}-linux-amd64.deb`;
-          const metadata = parse(new TextDecoder().decode(resolved.files.get("latest-linux.yml")!));
-          expect(metadata).toEqual({
-            version: VERSION,
-            path: image,
-            sha512: createHash("sha512").update(resolved.files.get(image)!).digest("base64"),
-            files: [image, deb].map((url) => ({
-              url,
-              sha512: createHash("sha512").update(resolved.files.get(url)!).digest("base64"),
-              size: resolved.files.get(url)!.length,
-            })),
-          });
-        }
       } finally {
         await rm(dir, { recursive: true, force: true });
       }

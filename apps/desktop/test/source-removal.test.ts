@@ -17,12 +17,14 @@ import { OnDemand } from "../src/main/services/ondemand.ts";
 import { Roster } from "../src/main/services/roster.ts";
 import { Subscriptions } from "../src/main/services/subscription.ts";
 import { demoLogin, fakeProvider, promised, runtimeFor, tempDir, testConfig } from "./support.ts";
+import "./quick-database.ts";
 
 const boundary = vi.hoisted(() => ({
   next: null as null | { directory: string; arrived: () => void; released: Promise<void> },
   failure: null as null | { path: string; arrived: () => void; released: Promise<void> },
   deleting: null as null | { path: string; arrived: () => void; released: Promise<void> },
   reading: null as null | { path: string; arrived: () => void; released: Promise<void> },
+  deleted: null as null | { path: string; done: () => void },
 }));
 
 // Hold the external filesystem operation, after Library accepted the provider response.
@@ -61,7 +63,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         throw Object.assign(new Error("simulated filesystem refusal"), { code: "EACCES" });
       }
 
-      return real.rm(...args);
+      await real.rm(...args);
+      const awaited = boundary.deleted;
+
+      if (awaited && String(args[0]) === awaited.path) {
+        boundary.deleted = null;
+        awaited.done();
+      }
     },
     readFile: async (...args: Parameters<typeof real.readFile>) => {
       const held = boundary.reading;
@@ -82,7 +90,19 @@ afterEach(() => {
   boundary.failure = null;
   boundary.reading = null;
   boundary.deleting = null;
+  boundary.deleted = null;
 });
+
+/**
+ * Settles once the app has next deleted the file at `path`. Erasing a record can hold the app's
+ * thread for as long as the disk likes, so the deletion itself says when, not a deadline.
+ */
+function deletionOf(path: string): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  boundary.deleted = { path, done: resolve };
+
+  return promise;
+}
 
 it("settles a refresh before its first scheduler turn and lets the saved source refresh again", async () => {
   const dataDir = await tempDir();
@@ -155,6 +175,8 @@ it.each([
 
     await arrived.promise;
     let returned = false;
+    const saved = join(folder, "subscription.json");
+    const loginGone = deletionOf(saved);
     const fiber = runtime.runFork(roster.remove(id, false));
 
     const removal = runtime.runPromise(Fiber.await(fiber)).then((exit) => {
@@ -167,12 +189,8 @@ it.each([
 
     try {
       // Its login goes first; the removal then waits for the write the refresh began.
-      const login =
-        kind === "original"
-          ? join(dataDir, "subscription.json")
-          : join(folder, "subscription.json");
-
-      await vi.waitFor(async () => expect(await stat(login).catch(() => null)).toBeNull());
+      await loginGone;
+      expect(await stat(saved).catch(() => null)).toBeNull();
 
       if (cancel) interrupting = runtime.runPromise(Fiber.interrupt(fiber));
       await new Promise((resolve) => setTimeout(resolve, 30));
@@ -416,15 +434,15 @@ it.each(["original", "added"])(
 
     await new Promise((resolve) => setTimeout(resolve, 20));
     let removed = false;
+    const loginGone = deletionOf(join(folder, "subscription.json"));
 
     const removal = roster.remove(id, false).then(() => {
       removed = true;
     });
 
     try {
-      await vi.waitFor(async () =>
-        expect((await subscriptions.list()).some((source) => source.id === id)).toBe(false),
-      );
+      await loginGone;
+      expect((await subscriptions.list()).some((source) => source.id === id)).toBe(false);
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(removed, "removal must still own the older admitted write").toBe(false);
       expect(replacementReturned, "a newer login cannot write beside the old native write").toBe(
@@ -591,10 +609,11 @@ it.each([
         };
       }
 
+      const login = join(folder, "subscription.json");
+      const loginGone = deletionOf(login);
       go.resolve();
-      await vi.waitFor(async () =>
-        expect(await stat(join(folder, "subscription.json")).catch(() => null)).toBeNull(),
-      );
+      await loginGone;
+      expect(await stat(login).catch(() => null)).toBeNull();
 
       if (original) await failedCache.promise;
       await new Promise((resolve) => setTimeout(resolve, 30));

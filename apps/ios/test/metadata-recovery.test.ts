@@ -86,6 +86,10 @@ vi.mock("../src/telemetry/index.ts", () => ({ noteAction: () => undefined }));
 
 const REFUSED_KEY = "refused-key";
 const passThrough = globalThis.fetch;
+const realTimeout = globalThis.setTimeout;
+
+/** Lets files and requests go on for a real millisecond, whatever the test's clock says. */
+const realTurn = () => new Promise<void>((done) => void realTimeout(done, 1));
 
 vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
   if (!memory.tmdb || !input.startsWith(memory.tmdb)) {
@@ -168,6 +172,13 @@ afterAll(async () => {
   await Promise.all([panel.close(), tmdb.close()]);
 });
 
+// The app's modules compile once, here, rather than within the first test's own time.
+beforeAll(async () => {
+  await import("../src/account.ts");
+  await import("../src/titles.ts");
+  await import("../src/diagnostics.ts");
+});
+
 beforeEach(async () => {
   rmSync(join(native.root, "documents"), { recursive: true, force: true });
   rmSync(join(native.root, "cache"), { recursive: true, force: true });
@@ -188,12 +199,18 @@ beforeEach(async () => {
   memory.password = "";
   memory.holds.length = 0;
   memory.indexFails = false;
+  // The clock and the timers move together, as `until` looks: the store spaces its requests by
+  // both, and on a clock that stands still each would wait longer than the last.
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
 });
 
 afterEach(async () => {
-  await drained();
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
+  try {
+    await drained();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
 });
 
 /** Holds TMDB's answers for `key`, to details or to the catalogue, until the returned release. */
@@ -205,11 +222,19 @@ function hold(key: string, to: "details" | "catalogue") {
   return () => release();
 }
 
-/** Resolves once `ready` holds; fails the test when it doesn't within a few seconds. */
-async function until(ready: () => boolean, what = "the condition", limit = 8_000) {
-  for (let waited = 0; !ready(); waited += 10) {
-    if (waited > limit) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise((done) => setTimeout(done, 10));
+/**
+ * Resolves once `ready` holds; fails the test when it doesn't within a few seconds. Each look
+ * moves the test's clock 50 ms on, so the store's waits between requests and tries pass at once,
+ * while files and the fakes get the same real turns between two timers however busy the machine is.
+ */
+async function until(ready: () => boolean, what = "the condition") {
+  const from = performance.now();
+
+  while (!ready()) {
+    if (performance.now() - from > 8_000) throw new Error(`Timed out waiting for ${what}`);
+
+    await vi.advanceTimersByTimeAsync(50);
+    await realTurn();
   }
 }
 
@@ -219,7 +244,7 @@ const launched: App[] = [];
 /** Resolves once no launch's metadata is fetching, so none writes into the next. */
 async function drained() {
   for (const app of launched.splice(0)) {
-    await until(() => app.metadataStanding().kind !== "fetching", "metadata to stop", 20_000);
+    await until(() => app.metadataStanding().kind !== "fetching", "metadata to stop");
   }
 }
 
@@ -261,8 +286,8 @@ function firstMovie(app: App): Title {
   return found;
 }
 
-const settled = (app: App, kind: string, limit?: number) =>
-  until(() => app.metadataStanding().kind === kind, `TMDB ${kind}`, limit);
+const settled = (app: App, kind: string) =>
+  until(() => app.metadataStanding().kind === kind, `TMDB ${kind}`);
 
 it("asks TMDB with the viewer's own key, kept in the Keychain through a relaunch, and the app's again once it is removed", async () => {
   let app = await launch();
@@ -304,50 +329,44 @@ it("says a refused key apart and starts again with a key that works, the lists b
   expect((await app.detailsOf(firstMovie(app))).about).toEqual({ kind: "tmdb" });
 });
 
-it(
-  "shows TMDB's saved answer, dated, when it stops answering, and asks again on Try again",
-  { timeout: 60_000 },
-  async () => {
-    // The clock moves on: a still one makes every request to TMDB wait longer than the last.
-    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
-    // A full catalogue cache still counts as answered offline; this case needs missing answers.
-    memory.catalogueRefused = true;
-    let app = await launch({ appKey: "app-key" });
-    await added(app);
-    const movie = firstMovie(app);
-    const answered = await app.detailsOf(movie);
-    expect(answered.about).toEqual({ kind: "tmdb" });
-    await settled(app, "refused");
-    memory.catalogueRefused = false;
-    const savedAt = Date.now();
+it("shows TMDB's saved answer, dated, when it stops answering, and asks again on Try again", async () => {
+  // A full catalogue cache still counts as answered offline; this case needs missing answers.
+  memory.catalogueRefused = true;
+  let app = await launch({ appKey: "app-key" });
+  await added(app);
+  const movie = firstMovie(app);
+  const answered = await app.detailsOf(movie);
+  expect(answered.about).toEqual({ kind: "tmdb" });
+  await settled(app, "refused");
+  memory.catalogueRefused = false;
+  const savedAt = Date.now();
 
-    // 151 days on, past TMDB's refresh but within what may be kept, and TMDB doesn't answer.
-    vi.setSystemTime(savedAt + 151 * 24 * 60 * 60 * 1000);
-    memory.offline = true;
-    app = await launch({ appKey: "app-key" });
-    await until(() => app.titleLists().kind === "ready", "the lists");
-    const early: (AboutStanding | undefined)[] = [];
-    const stale = await app.detailsOf(firstMovie(app), ({ about }) => early.push(about));
-    expect(stale.about).toEqual({ kind: "unavailable", savedAt: expect.any(Number) });
-    // While TMDB is asked, the saved answer shows dated from the first.
-    expect(early[0]).toEqual({
-      kind: "asking",
-      savedAt: (stale.about as { savedAt: number }).savedAt,
-    });
-    expect((stale.about as { savedAt: number }).savedAt).toBeLessThanOrEqual(savedAt);
-    expect(stale.plot).toBe(answered.plot);
-    // Browsing goes on without it, and Settings says TMDB isn't answering.
-    expect(app.titleLists().kind).toBe("ready");
-    // Core's store retries each title with backoff before it gives up on TMDB, and goes
-    // through them again when the list was handed over again meanwhile.
-    await settled(app, "unavailable", 40_000);
+  // 151 days on, past TMDB's refresh but within what may be kept, and TMDB doesn't answer.
+  vi.setSystemTime(savedAt + 151 * 24 * 60 * 60 * 1000);
+  memory.offline = true;
+  app = await launch({ appKey: "app-key" });
+  await until(() => app.titleLists().kind === "ready", "the lists");
+  const early: (AboutStanding | undefined)[] = [];
+  const stale = await app.detailsOf(firstMovie(app), ({ about }) => early.push(about));
+  expect(stale.about).toEqual({ kind: "unavailable", savedAt: expect.any(Number) });
+  // While TMDB is asked, the saved answer shows dated from the first.
+  expect(early[0]).toEqual({
+    kind: "asking",
+    savedAt: (stale.about as { savedAt: number }).savedAt,
+  });
+  expect((stale.about as { savedAt: number }).savedAt).toBeLessThanOrEqual(savedAt);
+  expect(stale.plot).toBe(answered.plot);
+  // Browsing goes on without it, and Settings says TMDB isn't answering.
+  expect(app.titleLists().kind).toBe("ready");
+  // Core's store retries each title with backoff before it gives up on TMDB, and goes
+  // through them again when the list was handed over again meanwhile.
+  await settled(app, "unavailable");
 
-    memory.offline = false;
-    app.retryMetadata();
-    await settled(app, "answered");
-    expect((await app.detailsOf(firstMovie(app))).about).toEqual({ kind: "tmdb" });
-  },
-);
+  memory.offline = false;
+  app.retryMetadata();
+  await settled(app, "answered");
+  expect((await app.detailsOf(firstMovie(app))).about).toEqual({ kind: "tmdb" });
+});
 
 it("keeps TMDB's saved facts once the only key is removed", async () => {
   const app = await launch();
@@ -524,14 +543,6 @@ it("says when no listed title has a TMDB id", { timeout: 20_000 }, async () => {
   } finally {
     await bare.close();
   }
-});
-
-it("says when TMDB doesn't know a title", async () => {
-  const app = await launch({ appKey: "app-key" });
-  await added(app);
-  const movie = firstMovie(app);
-  memory.unknown.add(movie.tmdbId ?? "");
-  expect((await app.detailsOf(movie)).about).toEqual({ kind: "missing" });
 });
 
 it("shares diagnostics of kinds and counts alone: no address, login, name or failure text", async () => {

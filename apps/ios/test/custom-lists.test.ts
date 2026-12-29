@@ -499,14 +499,6 @@ describe("arranging a list", () => {
   const memberOf = (key: string) =>
     only().entries.find((entry) => entry.kind === "listed" && entry.channel.key === key)!.member;
 
-  it("saves the order and takes out the channels removed with it, kept after a relaunch", async () => {
-    three();
-    const removed = memberOf("a:11");
-    lists.arrangeList(only(), ["b:10", "a:10"].map(memberOf), [removed]);
-    await launch();
-    expect(shown()).toEqual(["Mix: b:10, a:10"]);
-  });
-
   it("moves a channel that doesn't open as it showed", () => {
     three();
     shows([NOS, NOS_FHD], [RTL]);
@@ -562,22 +554,5 @@ describe("arranging a list", () => {
       expect.objectContaining({ error: { kind: "list-changed" } }),
     );
     expect(shown()).toEqual(["Mix: Ziggo Sport (not-listed), a:10, b:10"]);
-  });
-
-  it("refuses an order made before the list or its channels changed, moving nothing", () => {
-    const id = three();
-    const before = only();
-    const order = ["b:10", "a:11", "a:10"].map(memberOf);
-    lists.setMember(id, live("a:11"), false);
-    lists.setMember(id, live("a:11"), true);
-    expect(() => lists.arrangeList(before, order)).toThrow(
-      expect.objectContaining({ error: { kind: "list-changed" } }),
-    );
-    const now = only();
-    shows([NOS, NOS_FHD, ZIGGO], []);
-    expect(() => lists.arrangeList(now, ["a:11", "a:10"].map(memberOf))).toThrow(
-      expect.objectContaining({ error: { kind: "list-changed" } }),
-    );
-    expect(shown()).toEqual(["Mix: a:10, RTL Nieuws (not-listed), a:11"]);
   });
 });

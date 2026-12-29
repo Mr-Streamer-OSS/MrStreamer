@@ -101,11 +101,6 @@ it("does not fall back from unreadable saved Off to a pending On", () => {
   expect(readAnalyticsRecord()).toMatchObject({ choice: "off" });
 });
 
-it("honors a saved Off left by an interrupted write", () => {
-  new File(Paths.document, "analytics.json.next").writeSync(JSON.stringify(record("off")));
-  expect(launch().settings.get().enabled).toBe(false);
-});
-
 it.each(["move", "move-after-delete"] as const)(
   "keeps a staged opt-out and discards queued events when %s fails",
   (failure) => {

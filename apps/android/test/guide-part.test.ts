@@ -236,6 +236,8 @@ async function coldStart(logins = [account()]) {
   for (const login of logins)
     expect(await before.sources.connect(login)).toMatchObject({ kind: "connected" });
   await shown(before);
+  // That app ended before this one starts: what it works out of its lists is over, not mixed in.
+  await Promise.all(listed(before).map((source) => before.sources.part(source.channels)));
   asked = [];
 
   return launch();
@@ -271,17 +273,6 @@ function hold() {
 
   return () => release();
 }
-
-it("lists the guide's channels from the list the app loaded", async () => {
-  const app = await coldStart();
-  await app.sources.restore();
-  await shown(app);
-  await app.startGuide();
-  await guideKnows(app);
-
-  expectGuideOf(app);
-  expect(asked).toEqual(["channels"]);
-});
 
 it("waits for the list on its way when it opens first, and starts its download at once", async () => {
   const app = await coldStart();

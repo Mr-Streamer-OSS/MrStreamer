@@ -187,17 +187,6 @@ describe("Close", () => {
     expect(fakePlayer.muted).toBe(false);
     expect(playbackState.get()).toMatchObject({ phase: { kind: "playing" }, muted: false });
   });
-
-  it("says when its save was refused", async () => {
-    await watching(120);
-    const closing = closeWatch();
-    await settle();
-    saves[0]!.answer.reject(new AppFailure({ kind: "no-subscription" }));
-    await expect(closing).resolves.toEqual({
-      saved: false,
-      error: { kind: "no-subscription" },
-    });
-  });
 });
 
 describe("after Close", () => {

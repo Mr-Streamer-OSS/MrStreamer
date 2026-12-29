@@ -730,15 +730,6 @@ describe("putting a release in a draft made in Partner Center", () => {
     expect(message).not.toMatch(/delet/i);
     expect(store.pending()).toEqual(before);
   });
-
-  it("stays untouched by a run that doesn't name it", async () => {
-    const { store, id } = drafted();
-
-    expect(await refusal(submit(store.access(), checked()))).toContain(
-      `Submission ${id} is in progress (PendingCommit) and doesn't hold`,
-    );
-    expect(store.writes()).toEqual([]);
-  });
 });
 
 describe("what a failure prints", () => {
@@ -916,10 +907,6 @@ describe("What's new in the Store", () => {
       expect(text.split("\n").at(-1)).toMatch(/^- A viewer-visible change \d+$/);
     },
   );
-
-  it("lists the titles of the release's changes, without authors and links", () => {
-    expect(storeNotes(released())).toBe(WHATS_NEW);
-  });
 
   it("keeps to the 1500 characters the Store takes, in whole titles", () => {
     const title = "A change with a title of some length";

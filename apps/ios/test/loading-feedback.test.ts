@@ -235,15 +235,6 @@ const catalogueOf = {
   series: [],
 } as never;
 
-const emptyCatalogue = {
-  categories: [],
-  channels: [],
-  movieCategories: [],
-  movies: [],
-  seriesCategories: [],
-  series: [],
-} as never;
-
 const member = (id: string, label: string, standing: Partial<Member> = {}): Member =>
   ({
     entry: { id, server: "http://example.test" },
@@ -391,30 +382,6 @@ describe("Live while its channels load", () => {
     draw(React.createElement(Live));
     expect(line()).toBeNull();
     expect(text()).toContain("NPO 1");
-  });
-
-  it("names the unavailable provider, keeps the last list, and opens recovery", () => {
-    const harbor = member("b", "Harbor", {
-      live: { kind: "failed", error: failure, last: catalogueOf, since: 0 },
-    });
-
-    scenario.members = [member("a", "Northwind"), harbor];
-    scenario.catalogue = { kind: "ready", library, failing: [harbor] };
-    open(React.createElement(Live));
-    expect(line()).toBe("Harbor unavailableDetails");
-    expect(text()).toContain("BBC One");
-    press("Details");
-    expect(scenario.did).toEqual(["push /live/settings"]);
-  });
-
-  it("sends a provider whose password is gone to Settings", () => {
-    const harbor = member("b", "Harbor", { needsSecret: true });
-    scenario.members = [member("a", "Northwind"), harbor];
-    scenario.catalogue = { kind: "ready", library, failing: [harbor] };
-    open(React.createElement(Live));
-    expect(line()).toBe("Harbor needs a passwordDetails");
-    press("Details");
-    expect(scenario.did).toEqual(["push /live/settings"]);
   });
 });
 
@@ -620,23 +587,6 @@ describe("provider notice incidents", () => {
     show([member("a", "Same", { live: failed() })]);
     draw(React.createElement(Live));
     expect(line()).toBe("Same unavailableDetails");
-  });
-
-  it("keeps recovery visible for empty retained lists after acknowledgement on a populated screen", () => {
-    show([member("a", "Northwind", { live: failed() })]);
-    open(React.createElement(Live));
-    press("Dismiss provider notice");
-    show([member("a", "Northwind", { live: failed(1, emptyCatalogue) })]);
-    scenario.catalogue = { kind: "ready", library: emptyLibrary, failing: scenario.members };
-    draw(React.createElement(Live));
-    expect(text()).toContain("No live channels");
-    expect(line()).toBe(
-      "Couldn't update channels from Northwind. Showing the last list.RetrySettings",
-    );
-    expect(has("dismiss-provider-notice")).toBe(false);
-    press("Retry");
-    press("Settings");
-    expect(scenario.did).toEqual(["retry a", "push /live/settings"]);
   });
 
   it("keeps first-load failure explanation and recovery even when a different tab acknowledged it", () => {

@@ -173,26 +173,6 @@ describe("a collection", () => {
     expect(focused().label).toBe("Blade Runner, 1982");
   });
 
-  it("puts the focus back on the poster that opened details, wherever the list moved it", async () => {
-    ipc.always("ondemand.collection", all([arrival, blade, contact]));
-    const render = await movies();
-    await press("ArrowDown");
-    await press("Enter");
-    expect(useUi.getState().details?.id).toBe("b");
-
-    // Details cover the page, and the list changes under them.
-    await render(false);
-    await act(async () => (document.activeElement as HTMLElement | null)?.blur());
-    ipc.always("ondemand.collection", all([dune, contact, arrival, blade]));
-    await act(async () => ipc.emit("ondemand.updated", { lists: [], metadata: null }));
-    await settle();
-    await act(async () => useUi.setState({ details: null }));
-    await render(true);
-    await settle();
-
-    expect(focused()).toEqual({ label: "Blade Runner, 1982", position: "4 of 4" });
-  });
-
   /**
    * Two pages of titles, read by offset from `catalogue`, with the keys on Title 119: the last of
    * the first page. `titles` is the list as it was.

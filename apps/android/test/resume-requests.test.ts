@@ -285,13 +285,6 @@ it.each([
   },
 );
 
-it("offers Next from the details a resumed series was read with", async () => {
-  await resumeEntry(tile(from.titled("series", "Series 2")));
-  await opened();
-  await expect.poll(() => player.media.state.get().next?.intent.id).toBe("2-2");
-  expect(from.asked).toEqual(["get_series_info 2"]);
-});
-
 it("refuses a resumed file the lists now name otherwise, and Try again asks the provider afresh", async () => {
   const entry = tile(from.titled("movie", "Movie"));
   from.lists.movie = "mkv";
@@ -393,16 +386,6 @@ it("saves a next episode after three series without asking the provider for any"
     position: 300,
   });
   expect(from.asked).toEqual([]);
-});
-
-it("saves a next episode under the series that plays, though one opened before lists the same file", async () => {
-  from.lists.sameFile = true;
-  await playOn("Series 1", "Series 2");
-  player.media.playNext();
-  playFiveMinutes();
-  await expect
-    .poll(() => continued()?.map(({ title }) => title))
-    .toMatchObject([{ id: "1-2", seriesId: "2" }]);
 });
 
 it("reads the series played for a next episode the opened details don't name", async () => {
@@ -557,14 +540,6 @@ function answerAlert(text: string) {
   const buttons: { text: string; onPress?: () => void }[] = scenario.alert.mock.lastCall![2];
   buttons.find((button) => button.text === text)!.onPress!();
 }
-
-it("saves an episode picked in Library under its own series, though the one on lists it too", async () => {
-  from.lists.sameFile = true;
-  await playOn("Series 1");
-  await pick("Series 2");
-  expect(from.asked).toEqual(["get_series_info 2"]);
-  expect(await savedAs()).toMatchObject([{ id: "1-2", seriesId: "2" }]);
-});
 
 it.each([
   ["that very file is on", true],

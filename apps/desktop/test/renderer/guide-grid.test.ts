@@ -520,19 +520,10 @@ describe("the guide grid", () => {
     expect(player.state().archive?.title).toBe(begun.title);
   });
 
-  it("plays the programme on now from its start with Play from start, and an aired one with a double click", async () => {
+  it("plays an aired programme from its start with a double click", async () => {
     const page = await gridPage([channel("1", "One", 3)]);
-    const now = titleAt("1", Date.now())!;
-    await ready(() => expect(page.cell(now)).toBeDefined());
-    await act(async () => page.cell(now)!.click());
-    await page.click("Play from start");
-    expect(player.state().archive?.title).toBe(now);
-
-    await act(async () => {
-      useUi.setState({ watching: false });
-      player.reset();
-    });
     const aired = titleAt("1", Date.now() - HOUR)!;
+    await ready(() => expect(page.cell(aired)).toBeDefined());
     await act(async () =>
       page.cell(aired)!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
     );

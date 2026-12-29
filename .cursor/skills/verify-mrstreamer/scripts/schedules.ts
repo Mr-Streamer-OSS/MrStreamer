@@ -1,7 +1,7 @@
 // Scheduled recordings, weekday/rule conflicts, priority and Scheduled list management against the
 // fake provider's single connection. See features/recordings/schedules.md.
 // The missed and late rows are written into recordings.json while the app is closed, as the
-// Recordings service writes them (apps/desktop/test/recordings.test.ts proves the service does).
+// Recordings service writes them (apps/desktop/test/recording-schedules.test.ts proves the service does).
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { byText, expect, playChannel, size } from "./helpers.ts";

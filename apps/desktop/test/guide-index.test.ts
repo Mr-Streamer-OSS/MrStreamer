@@ -38,6 +38,7 @@ import { guideSearcherLayer } from "../src/main/platform/guide-searcher.ts";
 import type { GuideSearchRequest } from "../src/main/platform/guide-searcher.ts";
 import { guideStoreLayer } from "../src/main/platform/guide-store.ts";
 import { guideIndexWorker, guideSearchWorker, runtimeFor, tempDir } from "./support.ts";
+import "./quick-wait.ts";
 import { xmltvUtc } from "./xmltv-time.ts";
 
 // Each guide download is indexed in a worker thread started from source, which strips the types
@@ -1116,13 +1117,13 @@ describe("the guide that supplies a channel, as time passes", () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
   /**
-   * Channel 1's own guide ends at 20:30, and the source's runs to 23:00: the channel changes hands
-   * at 20:30. Counts each time the window is told from then on.
+   * Channel 1's own guide ends at 20:15, or at `ends`, and the source's runs to 23:00: the channel
+   * changes hands then. Counts each time the window is told from then on.
    */
-  async function handover() {
+  async function handover(ends = "2015") {
     const harness = await standalone();
     const { runtime, run, guide, serve, serveElsewhere, addSource, nowOn } = harness;
-    serve(tv(programme("one.test", "2000", "2030", "Own")));
+    serve(tv(programme("one.test", "2000", ends, "Own")));
     serveElsewhere(tv(programme("one.test", "2000", "2300", "Elsewhere")));
     await run(guide.refresh(ID));
     await addSource();
@@ -1150,21 +1151,8 @@ describe("the guide that supplies a channel, as time passes", () => {
     };
   }
 
-  it("tells the window once when a guide's last programme on a channel ends, and not before or after", async () => {
-    const { minutes, told, nowOn } = await handover();
-
-    await minutes(19);
-    expect(told()).toBe(0);
-    await minutes(1);
-    await vi.waitFor(() => expect(told()).toBe(1));
-    await minutes(5);
-
-    expect(told()).toBe(1);
-    expect(await nowOn()).toBe("Elsewhere");
-  });
-
   it("tells the window once when the clock jumps forward, as after a sleep", async () => {
-    const { run, holdChannels, setTime, minutes, told, nowOn } = await handover();
+    const { run, holdChannels, setTime, minutes, told, nowOn } = await handover("2030");
 
     // A sleep: the check of 20:11 begins, and nothing runs while the clock moves to 20:25.
     const asleep = holdChannels();
@@ -1181,7 +1169,7 @@ describe("the guide that supplies a channel, as time passes", () => {
 
   it("tells the window once when the clock goes back, with the guide that supplied the channel then", async () => {
     const { run, guide, minutes, setTime, told, nowOn } = await handover();
-    await minutes(21);
+    await minutes(6);
     await vi.waitFor(() => expect(told()).toBe(1));
     expect(await nowOn()).toBe("Elsewhere");
 
@@ -1197,10 +1185,10 @@ describe("the guide that supplies a channel, as time passes", () => {
 
   it("tells the window once of a handover that passed while the guides were read", async () => {
     const { run, holdChannels, minutes, told } = await handover();
-    await minutes(19);
+    await minutes(4);
     expect(told()).toBe(0);
 
-    // The check of 20:30 reads the guides as they stood at 20:29, slowly, while 20:30 passes.
+    // The check of 20:15 reads the guides as they stood at 20:14, slowly, while 20:15 passes.
     const reading = holdChannels();
     await run(TestClock.adjust(MINUTE));
     await settle();

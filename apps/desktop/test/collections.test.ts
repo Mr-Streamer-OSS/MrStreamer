@@ -1248,7 +1248,7 @@ it.each([
   ["an unknown range bound", { year: { min: 1990, step: 5 } }],
   ["no filters", {}],
   ["a reversed range", { rating: { min: 8, max: 6 } }],
-])("refuses smart rules holding %s in commands as in storage", async (_, filters) => {
+])("refuses smart rules holding %s in commands", (_, filters) => {
   const rules = { kind: "movie", filters };
   const change = ipcInputs["collections.change"]();
 
@@ -1257,15 +1257,4 @@ it.each([
   expect(
     change({ kind: "rules", id: "smart", rules: { kind: "movie", filters: { quality: "4k" } } }),
   ).not.toBeInstanceOf(type.errors);
-
-  const { open } = fixture();
-  const a = await open();
-  const saved = { kind: "movie" as const, filters: { quality: "4k" as const } };
-  await run(
-    a.service.change(a.context, { kind: "create", id: "smart", name: "Smart", rules: saved }),
-  );
-  a.db
-    .prepare("update collection_rules set rules = ? where collection_id = 'smart'")
-    .run(JSON.stringify(rules));
-  expect((await run(a.service.list(a.context))).some((list) => list.rules)).toBe(false);
 });

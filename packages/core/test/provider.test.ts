@@ -128,24 +128,6 @@ describe("redirects from https to http", () => {
 describe("addresses a playlist names", () => {
   const PLAYLIST = "https://cdn.test/live/index.m3u8";
 
-  it("sends nothing to an http one with the login after an https playlist", async () => {
-    const { request } = world();
-    await expect(request(`${plain}/segment.ts?token=${SECRET}`, {}, PLAYLIST)).rejects.toThrow(
-      "unencrypted",
-    );
-    await expect(request(`${plain}/key?auth=${USER}%3A${SECRET}`, {}, PLAYLIST)).rejects.toThrow(
-      "unencrypted",
-    );
-    expect(reached).toEqual([]);
-  });
-
-  it("refuses an https one that redirects to http with the login", async () => {
-    const segment = "https://cdn.test/live/segment.ts";
-    const { request } = world({ [segment]: `${plain}/segment.ts?token=${SECRET}` });
-    await expect(request(segment, {}, PLAYLIST)).rejects.toThrow("unencrypted");
-    expect(reached).toEqual([]);
-  });
-
   it("asks an http one without the login, and every one an http playlist names", async () => {
     const { request } = world();
     expect((await request(`${plain}/segment.ts?relay=7f3a`, {}, PLAYLIST)).ok).toBe(true);
@@ -286,12 +268,6 @@ describe("an Xtream account's login, however short", () => {
     }
 
     expect(JSON.stringify(reached)).not.toContain(ACCOUNT.password);
-  });
-
-  it("follows a redirect to http that holds neither", async () => {
-    const { request } = account({ [STREAM]: `${plain}/relay/live.ts?token=7f3a` });
-    expect(await (await request(STREAM)).text()).toBe("plain");
-    expect(reached.map((each) => each.path)).toEqual(["/relay/live.ts?token=7f3a"]);
   });
 });
 

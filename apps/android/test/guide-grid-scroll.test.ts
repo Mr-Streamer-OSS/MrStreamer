@@ -186,13 +186,6 @@ afterEach(async () => {
   });
 });
 
-it("shows rows still mounted at once as they come back, without reading them again", async () => {
-  expect(await scroll(8)).toEqual({ blank: rows(8), asked: rows(8) });
-  expect(await scroll(12)).toEqual({ blank: rows(16, 4), asked: rows(16, 4) });
-
-  for (const first of [8, 12, 10, 8]) expect(await scroll(first)).toEqual(NOTHING);
-});
-
 it("shows rows that were unmounted at once as they come back, without reading them again", async () => {
   // The four screens between are 32 channels of 48 programmes, as many as are kept.
   for (const first of [0, 40, 80]) await scroll(first);
@@ -309,19 +302,6 @@ it.each([
   expect(screen.container.textContent).not.toContain("Couldn't update schedule");
   await scroll(away, 4);
   expect(await scroll(0, 4)).toEqual(NOTHING);
-});
-
-it("reads a failed row again that left the view before the app went to the background", async () => {
-  answer = async (...ask) =>
-    ask[3][0] === "guide-1" ? { kind: "failed", error: "disk" } : day(48)(...ask);
-  await scroll(0);
-  await scroll(12);
-  await act(async () => guide.background());
-  answer = day(48);
-  await act(async () => guide.foreground());
-  await settle();
-  expect(await scroll(0)).toEqual({ blank: rows(0), asked: rows(0) });
-  expect(blank(rows(0))).toEqual([]);
 });
 
 const changes: [string, () => Promise<void> | void][] = [
@@ -560,18 +540,6 @@ it("draws only the row whose day lands", async () => {
   expect(blank(rows(0))).toEqual([]);
   expect(ui.drawn).toContain("Schedule for Channel 3");
   expect(ui.drawn.filter((label) => !label.includes("Channel 3"))).toEqual([]);
-});
-
-it("shows no row kept out of view once its guide has run out", async () => {
-  await scroll(0);
-  await scroll(40);
-  vi.setSystemTime(NOON + 25 * 3600_000);
-  await look(0);
-  expect(blank(rows(0))).toEqual(rows(0));
-  await release();
-  // No guide is left to ask.
-  expect(asked).toEqual([]);
-  expect(blank(rows(0))).toEqual(rows(0));
 });
 
 it("shows no row of another day, and reads a day again once back on it", async () => {

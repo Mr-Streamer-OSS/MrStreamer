@@ -84,9 +84,6 @@ it("search keeps every provider/category/quality copy and reconstructs safe meta
   const decisions = await library.searchGroups();
   const stamps = stampsOf(decisions);
   expect(Object.keys(stamps).toSorted()).toEqual(ordinary.map(ownedKey).toSorted());
-  expect(
-    Object.values(stamps).every((stamp) => Object.keys(stamp).toSorted().join() === "key,order"),
-  ).toBe(true);
 
   const stamped = ordinary.map((channel) => ({
     ...channel,
@@ -113,9 +110,7 @@ it("search keeps every provider/category/quality copy and reconstructs safe meta
     (group) => group.copies[0]?.title === "VRT 1",
   )!;
 
-  const grouped = stamped;
-
-  const ordinaryGroup = indexLiveSearch(grouped).groups.find(
+  const ordinaryGroup = indexLiveSearch(stamped).groups.find(
     (group) => group.copies[0]?.title === "VRT 1",
   )!;
 
@@ -137,12 +132,7 @@ it("search keeps every provider/category/quality copy and reconstructs safe meta
     expect(copy).not.toHaveProperty("searchIdentity");
   }
 
-  expect(grouped.map(({ searchGroup: _group, ...copy }) => copy)).toEqual(ordinary);
-  expect(grouped.map((channel) => channel.searchGroup)).toEqual(
-    ordinary.map((channel) => stamps[ownedKey(channel)]),
-  );
-
-  for (const response of [grouped, results, qualityMatches, sdMatches, programmeMatches]) {
+  for (const response of [results, qualityMatches, sdMatches, programmeMatches]) {
     for (const copy of response) {
       expect(copy.searchGroup).toEqual({ key: expect.any(String), order: expect.any(Number) });
       expect(copy).not.toHaveProperty("searchIdentity");

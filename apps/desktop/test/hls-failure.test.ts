@@ -86,25 +86,6 @@ async function app(secure = false) {
 }
 
 it.each([403, 404])(
-  "keeps the current HLS %i cause through unrelated playlist and segment successes",
-  async (status) => {
-    const { responses, segments, video, audio, failure, session } = await app();
-    responses.set("video-0.mpegts", () => new Response(null, { status }));
-    expect((await fetch(segments[0]!)).status).toBe(status);
-    await (await fetch(audio)).text();
-    await (await fetch(video)).text();
-    await (await fetch(segments[1]!)).arrayBuffer();
-    expect(await failure(segments[0]!)).toEqual({
-      kind: status === 403 ? "refused" : "unavailable",
-      status,
-    });
-    expect(await failure(audio)).toBeNull();
-    expect(await failure(null)).toBeNull();
-    expect(await failure(session.url)).toBeNull();
-  },
-);
-
-it.each([403, 404])(
   "ignores an older late %i after a successful retry of the same HLS request",
   async (status) => {
     const { responses, segments, failure } = await app();

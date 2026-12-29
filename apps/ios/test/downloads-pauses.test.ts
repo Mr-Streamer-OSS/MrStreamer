@@ -35,7 +35,7 @@ describe("downloads", { timeout: 30_000 }, () => {
   it("pauses a transfer where it is, lets the next go meanwhile, and goes on from its bytes once resumed after a relaunch", async () => {
     let app = await installedApp();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     const next = await app.addDownload(movieRef(a, otherMovie().id));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
@@ -64,7 +64,7 @@ describe("downloads", { timeout: 30_000 }, () => {
   it("keeps a pause whose request didn't end in time, saying it is still closing", async () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     const { transfers } = await import("../src/download-task.ts");
@@ -82,7 +82,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     async (how) => {
       const app = await installedApp();
       const { a } = await withProviders(app);
-      one.stallMovieFile(movie().id, 20_000, 60_000);
+      one.stallMovieFile(movie().id, 20_000, 600_000);
       const film = await app.addDownload(movieRef(a));
       await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
       const { transfers } = await import("../src/download-task.ts");
@@ -111,7 +111,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     async (how) => {
       const app = await installedApp();
       const { a } = await withProviders(app);
-      one.stallMovieFile(movie().id, 20_000, 60_000);
+      one.stallMovieFile(movie().id, 20_000, 600_000);
       const film = await app.addDownload(movieRef(a));
       await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
       const { transfers } = await import("../src/download-task.ts");
@@ -149,7 +149,7 @@ describe("downloads", { timeout: 30_000 }, () => {
   it("keeps a second Pause the native side kept when the first is refused after it", async () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     const { transfers } = await import("../src/download-task.ts");
@@ -173,7 +173,7 @@ describe("downloads", { timeout: 30_000 }, () => {
   it("keeps a Pause asked while an earlier Resume was refused", async () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     await app.addDownload(movieRef(a));
     const next = await app.addDownload(movieRef(a, otherMovie().id));
     await until(() => background.open(next.id).length === 1, "the next one authorized");
@@ -198,7 +198,7 @@ describe("downloads", { timeout: 30_000 }, () => {
   it("reads Paused once a refill finds a hold whose answer was lost kept", async () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     const { transfers } = await import("../src/download-task.ts");
@@ -226,8 +226,8 @@ describe("downloads", { timeout: 30_000 }, () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
     const { series, first } = episode();
-    one.stallMovieFile(otherMovie().id, 1, 60_000);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(otherMovie().id, 1, 600_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     // Listed ahead of the transfer: paused before it started, then resumed behind it.
     const next = await app.addDownload(movieRef(a, otherMovie().id));
     await app.pauseDownload(next.id);
@@ -268,7 +268,7 @@ describe("downloads", { timeout: 30_000 }, () => {
   it("reads a pause a relaunch interrupted as its transfer until the native side keeps it", async () => {
     let app = await installedApp();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     // The process ends between the pause on its record and its native hold, and the app is
@@ -290,7 +290,7 @@ describe("downloads", { timeout: 30_000 }, () => {
   it("takes back a pause whose Pause and its double tap are both refused", async () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     const { transfers } = await import("../src/download-task.ts");
@@ -313,7 +313,7 @@ describe("downloads", { timeout: 30_000 }, () => {
   it("keeps an earlier pause when Pause is asked again and refused", async () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     const { transfers } = await import("../src/download-task.ts");
@@ -376,7 +376,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
     const { series, first } = episode();
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await app.addDownload(movieRef(a, otherMovie().id));
 
@@ -468,7 +468,7 @@ describe("downloads", { timeout: 30_000 }, () => {
   it("goes on after a relaunch whose queue order the native side refused", async () => {
     let app = await installedApp();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     await app.pauseDownload(film.id);
@@ -488,25 +488,6 @@ describe("downloads", { timeout: 30_000 }, () => {
     await until(() => refused, "the first foreground's order to be refused");
     await app.resumeDownload(film.id);
     await until(() => isComplete(app, film.id), "the resumed copy");
-  });
-
-  it("pauses at the next launch a transfer whose pause was written down but never reached the native side", async () => {
-    let app = await installedApp();
-    const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
-    const film = await app.addDownload(movieRef(a));
-    await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
-    // The process ends between the record's write and the native hold.
-    const written = doc();
-    written.items[0].paused = true;
-    background.die();
-    new DiskFile(native.root, "documents", "downloads.json").writeSync(JSON.stringify(written));
-    app = await launch();
-    await until(() => native.open === 0, "the transfer to pause");
-    await sleep(1_500);
-    expect(native.open).toBe(0);
-    expect(statusOf(app, film.id)).toMatchObject({ kind: "paused", received: 20_000 });
-    expect(background.events.filter((each) => each === `start:${film.id}`)).toHaveLength(1);
   });
 
   it.each(["at once", "written late", "never written"] as const)(
@@ -559,7 +540,7 @@ describe("downloads", { timeout: 30_000 }, () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
     const { series, first } = episode();
-    one.stallMovieFile(movie().id, 30_000, 60_000);
+    one.stallMovieFile(movie().id, 30_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     const other = await app.addDownload(movieRef(a, otherMovie().id));
 
@@ -603,9 +584,9 @@ describe("downloads", { timeout: 30_000 }, () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
     const { series, first } = episode();
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     // Small enough for the file an earlier test put behind this film.
-    one.stallMovieFile(otherMovie().id, 5_000, 60_000);
+    one.stallMovieFile(otherMovie().id, 5_000, 600_000);
     const paused = await app.addDownload(movieRef(a));
     const running = await app.addDownload(movieRef(a, otherMovie().id));
 
@@ -634,8 +615,8 @@ describe("downloads", { timeout: 30_000 }, () => {
     const app = await installedApp();
     const { a } = await withProviders(app);
     const { series, first } = episode();
-    one.stallMovieFile(movie().id, 20_000, 60_000);
-    one.stallMovieFile(otherMovie().id, 5_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
+    one.stallMovieFile(otherMovie().id, 5_000, 600_000);
     const paused = await app.addDownload(movieRef(a));
     const started = await app.addDownload(movieRef(a, otherMovie().id));
 

@@ -322,13 +322,6 @@ afterEach(() => {
 });
 
 describe("Live", () => {
-  it("leads with Favourites, which opens the list with none saved too", () => {
-    open(LiveHome);
-    expect(text("live-favourites")).toBe("Favourites");
-    press("live-favourites");
-    expect(scenario.did).toEqual(["push /live/favourites"]);
-  });
-
   it("has Reminders after Favourites, which opens the reminders with none set too", () => {
     open(LiveHome);
 

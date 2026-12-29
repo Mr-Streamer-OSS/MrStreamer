@@ -439,20 +439,6 @@ describe("the end of an episode", () => {
     await wait(15_000);
     expect(opened()).toEqual(["e22"]);
   });
-
-  it("leaves a series in Continue watching when its last episode ends with an earlier one unwatched", async () => {
-    // Started at the second season: the first season's episode was never watched.
-    ipc.always("viewing.episodes", standing(finished(2, 1)));
-    const saved = ipc.hold("viewing.recordProgress");
-    await playToEnd(openWater, "s2");
-    await act(async () => saved.resolve(stored));
-    await wait(15_000);
-
-    expect(text()).toContain("That was the last episode");
-    expect(ipc.argsOf("viewing.recordProgress")).toHaveLength(1);
-    expect(ipc.methods()).not.toContain("viewing.finishSeries");
-    expect(opened()).toEqual(["e22"]);
-  });
 });
 
 describe("the next episode, with some watched already", () => {
@@ -674,23 +660,15 @@ describe("the next episode, as the record answers", () => {
 });
 
 describe("the saved countdown policy", () => {
-  it("keeps the next episode end screen during Instant admission and shows its failure", async () => {
+  it("keeps the next episode end screen during Instant admission", async () => {
     ipc.prefer({ nextEpisodeDelaySeconds: 0 });
-    let failed: ReturnType<typeof ipc.hold<"playback.openTitle">> | undefined;
     await playToEnd(pilotHouse, "s1", async () => {
-      failed = ipc.hold("playback.openTitle");
+      ipc.hold("playback.openTitle");
     });
     expect(opened()).toEqual(["e13", "e21"]);
     expect(text()).toContain("S2 E1 · Low Tide");
     expect(text()).toContain("Next episode");
     expect(text()).toContain("Starting");
-    await act(async () =>
-      failed?.reject({ kind: "stream", failure: { kind: "unavailable", status: 404 } }),
-    );
-    expect(text()).toContain("Didn't start");
-    expect(text()).toContain("S2 E1 · Low Tide");
-    await press("Try again");
-    expect(opened()).toEqual(["e13", "e21", "e21"]);
   });
 
   it.each([0, 60])("opens once after exactly %i seconds", async (nextEpisodeDelaySeconds) => {

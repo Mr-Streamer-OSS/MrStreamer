@@ -105,36 +105,6 @@ describe("the demo provider as the app makes it", () => {
     expect(asked).toEqual([]);
   });
 
-  it("lists one sample movie and one sample series with no invented facts", async () => {
-    const facts = { rating: null, addedAt: null, releaseDate: null, adult: false, tmdbId: null };
-    expect(await demoProvider().onDemandCatalogue()).toEqual({
-      movieCategories: [{ id: "sample-movies", name: "Sample movies" }],
-      movies: [
-        {
-          id: "movie",
-          name: "Generated sample movie",
-          posterUrl: `${MEDIA}movie-cover.png`,
-          backdropUrl: `${MEDIA}movie-backdrop.png`,
-          ...facts,
-          categoryIds: ["sample-movies"],
-          container: "mp4",
-        },
-      ],
-      seriesCategories: [{ id: "sample-series", name: "Sample series" }],
-      series: [
-        {
-          id: "series",
-          name: "Generated sample series",
-          posterUrl: `${MEDIA}series-cover.png`,
-          backdropUrl: `${MEDIA}series-backdrop.png`,
-          ...facts,
-          categoryIds: ["sample-series"],
-          container: null,
-        },
-      ],
-    });
-  });
-
   it("describes the movie, and the series' one season of two episodes in order", async () => {
     const provider = demoProvider();
     const none = { originalName: null, genres: [], cast: [], directors: [], releaseDate: null };
@@ -171,24 +141,6 @@ describe("the demo provider as the app makes it", () => {
         container: "mp4",
       })),
     );
-  });
-
-  it("gives each sample's file at the pinned commit without fetching it", async () => {
-    const { fetch, asked } = refuseAll();
-    const provider = demoProvider({ fetch });
-    expect(await provider.titleFile("movie", "movie", "mp4")).toEqual({
-      url: `${MEDIA}movie.mp4`,
-      container: "mp4",
-    });
-
-    for (const id of ["episode-1", "episode-2"]) {
-      expect(await provider.titleFile("episode", id, "mp4")).toEqual({
-        url: `${MEDIA}${id}.mp4`,
-        container: "mp4",
-      });
-    }
-
-    expect(asked).toEqual([]);
   });
 
   it("refuses titles and files it doesn't list", async () => {

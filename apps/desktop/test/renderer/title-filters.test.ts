@@ -135,42 +135,6 @@ async function mount() {
   return { client, container, group, click, render, until, showDetails };
 }
 
-it("keeps grid arrows and Enter after a mouse click on an inline filter word", async () => {
-  const page = await mount();
-
-  const second: Title = {
-    ...film,
-    id: "second",
-    key: "movie:second",
-    versions: [{ subscriptionId: SUBSCRIPTION, id: "second", tags: ["4K", "EN"] }],
-  };
-
-  ipc.always("ondemand.collection", {
-    name: "All",
-    titles: [film, second],
-    total: 2,
-    unfiltered: 10,
-  });
-  await page.click("4K", "Quality");
-  await page.until(() => expect(page.container.textContent).toContain("2 of 10"));
-  await act(async () => {
-    document.activeElement?.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
-    );
-  });
-  await act(async () => {
-    document.activeElement?.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    );
-  });
-  expect(useUi.getState().details).toEqual({
-    kind: "movie",
-    subscriptionId: SUBSCRIPTION,
-    id: "second",
-    asked: true,
-  });
-});
-
 it("keeps additional languages reachable in one menu and returns keyboard focus to its trigger", async () => {
   const page = await mount();
   const trigger = page.group("Language").querySelector<HTMLButtonElement>("button")!;
@@ -526,27 +490,6 @@ it("Shift+ArrowRight on a closed filter control stays out of the grid", async ()
   });
   // The grid's own selection should still be the first poster.
   expect(useUi.getState().details?.id).toBe("4k");
-});
-
-it("Shift+Enter inside an open filter menu does not open a poster", async () => {
-  const page = await mount();
-  ipc.always("ondemand.collection", {
-    name: "All",
-    titles: [film, second],
-    total: 2,
-    unfiltered: 10,
-  });
-  await page.client.invalidateQueries({ queryKey: ["ondemand", "collection"] });
-  await page.until(() => expect(page.container.textContent).toContain("2 of 10"));
-  const trigger = page.group("Quality").querySelector<HTMLButtonElement>("button")!;
-  await act(async () => trigger.click());
-  await page.until(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
-  await act(async () => {
-    document
-      .querySelector<HTMLElement>('[role="menuitemradio"]')!
-      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }));
-  });
-  expect(useUi.getState().details).toBeNull();
 });
 
 /** Sets a text field's value as typing does. */

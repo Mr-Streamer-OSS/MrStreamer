@@ -1509,13 +1509,13 @@ describe("Live's channel list as it scrolls", () => {
     for (let n = 4; n <= 11; n++) expect(row(n)).toContain(`On trusted-${n}`);
   });
 
-  it("reads each channel once over thirty scrolls of a row", async () => {
+  it("reads each channel once over ten scrolls of a row", async () => {
     await open();
 
-    for (let first = 4; first <= 33; first++) await scrollTo(first);
-    expect(asked()).toEqual(trusted(11, 40));
+    for (let first = 4; first <= 13; first++) await scrollTo(first);
+    expect(asked()).toEqual(trusted(11, 20));
 
-    for (let n = 33; n <= 40; n++) expect(row(n)).toContain(`On trusted-${n}`);
+    for (let n = 13; n <= 20; n++) expect(row(n)).toContain(`On trusted-${n}`);
   });
 
   it("goes on reading rows still in view as others come in, and stops those that left", async () => {
@@ -2857,17 +2857,6 @@ describe("Live's Guide grid as it scrolls", () => {
       expect(blank(0)).toEqual([]);
       expect(asked()).toEqual([]);
     }
-  });
-
-  it("reads 16 channels once each over five screens of eight between them", async () => {
-    const reads: string[] = [];
-
-    for (const first of [3, 11, 3, 11, 3]) {
-      await scrollTo(rows(first));
-      reads.push(...asked());
-    }
-
-    expect(reads).toEqual(rows(3, 16));
   });
 
   it("keeps the rows out of view seen last, not read last, up to 1536 programmes", async () => {

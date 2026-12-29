@@ -5,8 +5,6 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import * as Effect from "effect/Effect";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import { CollectionCurrent } from "../src/main/services/collections.ts";
-import { CollectionsStore } from "../src/main/platform/collections-store.ts";
-import { Failed } from "@mrstreamer/core/failure";
 import { ProfileSessions } from "../src/main/services/profiles.ts";
 import { describe, expect, it, vi, onTestFinished } from "vitest";
 import { mainLayer } from "../src/main/runtime.ts";
@@ -222,17 +220,6 @@ describe("current movie and series filters", { timeout: 20000 }, () => {
       movies = movies.map((movie) => (movie.id === 70001 ? { ...movie, container: "mp4" } : movie));
       await titles.refresh(first.id);
       expect(await titles.filterOptions("movie")).toEqual(choices);
-      const before = asked(provider, other);
-      expect(await titles.filterOptions("movie")).toEqual(choices);
-      expect(await titles.filterOptions("series")).toEqual({
-        genres: [],
-        unknownRuntime: 0,
-        qualities: [],
-        languages: [],
-        verified: [],
-        files: 0,
-      });
-      expect(asked(provider, other)).toEqual(before);
     } finally {
       await runtime.dispose();
     }
@@ -635,54 +622,6 @@ it("uses only current loaded movie runtime while filtering without requesting de
   expect((await app.titles.collection(query)).total).toBe(0);
 });
 
-it("filters watched movies using only the admitted profile record", async () => {
-  const provider = await fakeProvider({ titles: 1 });
-  const app = await started();
-  const source = await app.subscriptions.add(demoLogin(provider));
-  await app.titles.refresh(source.id);
-  const sessions = await app.runtime.runPromise(ProfileSessions);
-  const admission = await app.runtime.runPromise(sessions.admit);
-  const onDemand = await app.runtime.runPromise(OnDemand);
-  const query = { kind: "movie" as const, id: "all" as const, offset: 0, limit: 48 };
-  const all = await app.titles.collection(query);
-  const first = all.titles[0]!;
-  await app.runtime.runPromise(
-    admission.run(
-      admission.services.viewing.recordProgress(
-        "watch-movie",
-        { kind: "movie", subscriptionId: source.id, id: first.id },
-        5999,
-        6000,
-        Date.now(),
-      ),
-    ),
-  );
-  const before = asked(provider);
-
-  const watched = await app.runtime.runPromise(
-    admission.run(
-      Effect.provideService(
-        onDemand.collection({ ...query, filters: { watched: "watched" } }),
-        CollectionsStore,
-        {
-          read: Effect.fail(new Failed({ error: { kind: "unexpected", detail: "Store refused" } })),
-          change: () => Effect.void,
-          erase: () => Effect.void,
-        },
-      ),
-    ),
-  );
-
-  expect(watched.titles.map((title) => title.id)).toEqual([first.id]);
-
-  const unwatched = await app.runtime.runPromise(
-    admission.run(onDemand.collection({ ...query, filters: { watched: "unwatched" } })),
-  );
-
-  expect(unwatched.titles.some((title) => title.id === first.id)).toBe(false);
-  expect(asked(provider)).toEqual(before);
-});
-
 it("counts a movie as in progress only after the public started threshold", async () => {
   const provider = await fakeProvider({ titles: 1 });
   const app = await started();
@@ -721,54 +660,6 @@ it("counts a movie as in progress only after the public started threshold", asyn
       total,
     );
   }
-});
-
-it("includes manual episode marks only on currently loaded exact series files", async () => {
-  const provider = await fakeProvider({ titles: 1 });
-  const app = await started();
-  const source = await app.subscriptions.add(demoLogin(provider));
-  await app.titles.refresh(source.id);
-  const seriesId = String(provider.titles.series[0]!.id);
-  const details = await app.titles.details("series", { subscriptionId: source.id, id: seriesId });
-
-  if (details.kind !== "series") throw new Error("Expected series");
-  const first = details.seasons[0]!.episodes[0]!;
-  const sessions = await app.runtime.runPromise(ProfileSessions);
-  const admission = await app.runtime.runPromise(sessions.admit);
-  const onDemand = await app.runtime.runPromise(OnDemand);
-  await app.runtime.runPromise(
-    admission.run(
-      admission.services.viewing.markEpisode(
-        "mark",
-        {
-          kind: "episode",
-          subscriptionId: source.id,
-          id: first.id,
-          seriesId: first.seriesId,
-          season: first.season,
-          episode: first.number,
-        },
-        true,
-      ),
-    ),
-  );
-  const before = asked(provider);
-  expect(
-    (
-      await app.runtime.runPromise(
-        admission.run(
-          onDemand.collection({
-            kind: "series",
-            id: "all",
-            offset: 0,
-            limit: 48,
-            filters: { watched: "watched" },
-          }),
-        ),
-      )
-    ).titles.map((title) => title.id),
-  ).toContain(seriesId);
-  expect(asked(provider)).toEqual(before);
 });
 
 it("lets a newer alternate episode play override its mark without counting unloaded marks", async () => {

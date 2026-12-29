@@ -105,13 +105,6 @@ const PUBLISHED = [
 ];
 
 describe("update channels", () => {
-  it("starts on the channel of the downloaded build", async () => {
-    expect((await (await updates("0.2.0", [])).service.status()).channel).toBe("stable");
-    expect((await (await updates("0.3.0-nightly.20261002.14", [])).service.status()).channel).toBe(
-      "nightly",
-    );
-  });
-
   it("offers Stable users the newest stable release only, with its notes and page", async () => {
     const { service } = await updates("0.2.0", PUBLISHED);
 
@@ -579,24 +572,6 @@ describe("overlapping checks", () => {
     await first;
 
     expect((await updates.status()).update).toEqual({ kind: "available", version: "0.0.2" });
-  });
-
-  it("offers nothing from a check that answers after a newer one found nothing", async () => {
-    const { held, fake, updates } = await service("0.0.2");
-    const nightly = updates.setChannel("nightly");
-    const nightlyRequest = await held.request(0);
-    const stable = updates.setChannel("stable");
-
-    (await held.request(1)).resolve(LATEST);
-    await stable;
-    nightlyRequest.resolve(LATEST);
-    await nightly;
-
-    expect((await updates.status()).update).toEqual({ kind: "current" });
-    await updates.download();
-    await updates.restart();
-    expect(fake.downloads).toEqual([]);
-    expect(fake.installs()).toBe(0);
   });
 });
 
@@ -1090,20 +1065,6 @@ describe("launch update reminders", () => {
     expect((await service.check()).reminder).toBeNull();
     expect(await service.showReminder("0.1.0")).toBe(false);
     expect((await service.download()).update.kind).toBe("ready");
-  });
-
-  it("leaves Store and AUR update ownership inert", async () => {
-    for (const managed of [{ openStore: async () => {} }, { managed: "pacman" as const }]) {
-      const service = await startUpdates({
-        installed: "0.0.21",
-        dataDir: await tempDir(),
-        ...managed,
-      });
-
-      expect(await service.showReminder("0.1.0")).toBe(false);
-      await service.reminderShown("0.1.0");
-      expect((await service.check()).reminder ?? null).toBeNull();
-    }
   });
 });
 

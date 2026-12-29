@@ -20,7 +20,10 @@
     },
     "packages/*": {}
   },
-  "ignoreIssues": { "tools/oxlint/anti-slop/**": ["exports", "types"] },
+  "ignoreIssues": {
+    "tools/oxlint/anti-slop/**": ["exports", "types"],
+    "apps/desktop/test/fake-provider.ts": ["exports"]
+  },
   "ignoreUnresolved": ["^\\$ACTION_PATH/\\.\\./\\.\\./\\.\\./scripts/test-durations\\.ts$"],
   "ignoreBinaries": [
     "ffmpeg",

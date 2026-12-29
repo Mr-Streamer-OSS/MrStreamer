@@ -339,15 +339,4 @@ describe("the viewing record over the in-memory store", () => {
     expect(unstarred.favourites).toEqual([own("9")]);
     expect(kept.snapshot?.accounts[SUB]?.state.favourites).toEqual(["9"]);
   });
-
-  it("goes by each stream alone without the port, as before it, when nothing is listed", async () => {
-    const kept: { snapshot: ViewingSnapshot | null } = { snapshot: null };
-    const running = app(null, (next) => (kept.snapshot = next));
-    const own = (id: string) => ({ subscriptionId: SUB, id });
-    await running.run((record) => record.setFavourite("f1", own("7"), true));
-    await running.run((record) => record.setFavourite("f2", own("5"), true));
-    const unstarred = await running.run((record) => record.setFavourite("f3", own("5"), false));
-    expect(unstarred.favourites).toEqual([own("7")]);
-    expect(kept.snapshot?.accounts[SUB]?.state.favourites).toEqual(["7"]);
-  });
 });

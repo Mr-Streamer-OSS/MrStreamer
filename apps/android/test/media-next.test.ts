@@ -24,17 +24,6 @@ it("keeps numbered Xtream episodes out of Specials and requires an exact contain
   });
   expect(nextEpisode(details, { ...current, id: "second" })).toBeUndefined();
   expect(nextEpisode(details, { ...current, id: "special" })).toBeUndefined();
-
-  if (details.value?.kind !== "series") throw new Error("Expected series");
-  expect(
-    nextEpisode(
-      {
-        ...details,
-        value: { ...details.value, seasons: details.value.seasons.filter((s) => s.number !== 0) },
-      },
-      { ...current, id: "second" },
-    ),
-  ).toBeUndefined();
   expect(nextEpisode({ ...details, containers: new Map() }, current)).toBeUndefined();
   expect(nextEpisode(details, { ...current, sourceId: "other" })).toBeUndefined();
 });

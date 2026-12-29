@@ -13,6 +13,7 @@ import { Roster } from "../src/main/services/roster.ts";
 import { Subscriptions } from "../src/main/services/subscription.ts";
 import type { FakeProvider, FakeTitles } from "./fake-provider.ts";
 import { demoLogin, fakeProvider, promised, runtimeFor, tempDir, testConfig } from "./support.ts";
+import "./quick-wait.ts";
 
 /** "Earth Files 0 (NL)": one season of two episodes, 800010 and 800011, with no TMDB id. */
 const FILES = 80_001;

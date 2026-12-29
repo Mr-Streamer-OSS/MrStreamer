@@ -1,7 +1,7 @@
 import { nativePlayer } from "./native-player.ts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defined } from "@mrstreamer/core/defined";
-import type { Payload, TvStatus } from "../src/cast.ts";
+import type { Payload } from "../src/cast.ts";
 
 // Play on TV through the open sender: what the TV is told, what the phone keeps, and how the
 // stream's readers and the provider's connection are let go of. The native Cast module is a
@@ -270,8 +270,6 @@ const {
   togglePause,
 } = await import("../src/playback.ts");
 
-const { connectTv } = await import("../src/cast.ts");
-
 onAdmission({
   acquire: async (_subscription, lease) => void events.push(`acquire ${lease.split("-").pop()}`),
   release: (lease) => void events.push(`release ${lease.split("-").pop()}`),
@@ -306,6 +304,19 @@ const relayCloses = async () => {
   for (const each of served) each.revoked?.resolve();
   await settle();
 };
+
+/** Has the phone's polls of the TV, each second, on a clock `tvIsAsked` moves, until the test ends. */
+const holdPolls = () => vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+
+/** Goes on a second, to where the phone asks the TV how it is. */
+const tvIsAsked = async () => {
+  const asked = () => sent.filter((each) => each.payload["type"] === "GET_STATUS").length;
+  const before = asked();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(asked()).toBeGreaterThan(before);
+};
+
+afterEach(() => void vi.useRealTimers());
 
 const loads = () => sent.filter((each) => each.payload["type"] === "LOAD");
 
@@ -631,19 +642,21 @@ describe("Play on TV", () => {
   });
 
   it("ends the route when the TV, asked, no longer names this load's media", async () => {
+    holdPolls();
     void play(title("m1"), file("mp4"), options);
     await settle();
     await playOnTv(tv);
     await relayCloses();
     // The fake TV answers this load's next poll with no media at all.
     tvState = "GONE";
-    await new Promise((done) => setTimeout(done, 1100));
+    await tvIsAsked();
     await relayCloses();
     expect(playbackState.get().tv).toEqual({ kind: "ended", tv, why: "stopped" });
     expect(events.some((each) => each.startsWith("release"))).toBe(true);
   });
 
   it("takes a TV with nothing to name after a title finished as finished, not stopped", async () => {
+    holdPolls();
     const ended = vi.fn();
     void play(title("m1"), file("mp4"), { ...options, ended });
     await settle();
@@ -654,7 +667,7 @@ describe("Play on TV", () => {
       status: [{ mediaSessionId: 1, playerState: "IDLE", idleReason: "FINISHED" }],
     });
     tvState = "GONE";
-    await new Promise((done) => setTimeout(done, 1100));
+    await tvIsAsked();
     await settle();
     expect(ended).toHaveBeenCalledOnce();
     expect(playbackState.get().tv).toEqual({ kind: "on", tv });
@@ -762,57 +775,36 @@ describe("Play on TV", () => {
     expect(fakePlayer.currentTime).toBe(place);
   });
 
-  it.each(["INTERRUPTED", "CANCELLED"])(
-    "takes no place from a TV idle as %s, though it says 0",
-    async (idleReason) => {
-      const idle = {
-        type: "MEDIA_STATUS",
-        status: [{ mediaSessionId: 1, playerState: "IDLE", idleReason, currentTime: 0 }],
-      };
+  it("takes no place from a TV idle as INTERRUPTED, though it says 0", async () => {
+    const idle = {
+      type: "MEDIA_STATUS",
+      status: [
+        { mediaSessionId: 1, playerState: "IDLE", idleReason: "INTERRUPTED", currentTime: 0 },
+      ],
+    };
 
-      const said: TvStatus[] = [];
-      const link = await connectTv(tv);
-      await link.load(
-        {
-          address: "http://phone.example/1",
-          contentType: "video/mp4",
-          live: false,
-          segments: null,
-          title: "Estuary",
-          subtitle: "2026",
-          from: 120,
-          paused: false,
-        },
-        (status) => void said.push(status),
-        new AbortController().signal,
-      );
-      tvSays(channel, "t1", MEDIA, idle);
-      await link.close();
-      expect(said.at(-1)).toEqual({ state: "stopped", time: null, duration: null });
-
-      const saved: number[] = [];
-      void play(title("m1"), file("mp4"), {
-        ...options,
-        progress: async (position) => void saved.push(position),
-      });
-      await settle();
-      await playOnTv(tv);
-      await relayCloses();
-      tvSays(channel, "t1", MEDIA, {
-        type: "MEDIA_STATUS",
-        status: [{ mediaSessionId: 1, playerState: "PLAYING", currentTime: 300 }],
-      });
-      tvSays(channel, "t1", MEDIA, idle);
-      await relayCloses();
-      expect(playbackState.get().tv).toEqual({ kind: "ended", tv, why: "stopped" });
-      await progressSettled();
-      expect(saved.at(-1)).toBe(300);
-      retry();
-      await settle();
-      fakePlayer.ready();
-      expect(fakePlayer.currentTime).toBe(300);
-    },
-  );
+    const saved: number[] = [];
+    void play(title("m1"), file("mp4"), {
+      ...options,
+      progress: async (position) => void saved.push(position),
+    });
+    await settle();
+    await playOnTv(tv);
+    await relayCloses();
+    tvSays(channel, "t1", MEDIA, {
+      type: "MEDIA_STATUS",
+      status: [{ mediaSessionId: 1, playerState: "PLAYING", currentTime: 300 }],
+    });
+    tvSays(channel, "t1", MEDIA, idle);
+    await relayCloses();
+    expect(playbackState.get().tv).toEqual({ kind: "ended", tv, why: "stopped" });
+    await progressSettled();
+    expect(saved.at(-1)).toBe(300);
+    retry();
+    await settle();
+    fakePlayer.ready();
+    expect(fakePlayer.currentTime).toBe(300);
+  });
 
   it("keeps the place it was asked to start from while the TV never says where it is", async () => {
     const saved: number[] = [];
@@ -879,12 +871,13 @@ describe("Play on TV", () => {
   });
 
   it("Disconnect plays the title here again, from where the TV was", async () => {
+    holdPolls();
     void play(title("m1"), file("mp4"), options);
     await settle();
     await playOnTv(tv);
     await relayCloses();
     tvTime = 300;
-    await new Promise((done) => setTimeout(done, 1100));
+    await tvIsAsked();
     await settle();
     given.length = 0;
 

@@ -84,9 +84,12 @@ it("keeps every URI in mixed old/fresh refreshes available beyond the route cap,
 
             for (const item of batch) {
               if (!routes.has(item.id) && routes.size >= 65535) {
-                const first = [...routes].find(([, route]) => !route.pinned);
-
-                if (first) routes.delete(first[0]);
+                // The oldest one not pinned, found without copying all 65,535 for each one it adds.
+                for (const [id, route] of routes) {
+                  if (route.pinned) continue;
+                  routes.delete(id);
+                  break;
+                }
               }
 
               routes.delete(item.id);

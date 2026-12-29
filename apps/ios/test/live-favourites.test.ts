@@ -184,19 +184,30 @@ const libraryOf = (app: App) => {
   return now.kind === "ready" ? now.library : null;
 };
 
-/** The channel list saved on the phone for `id`, which a relaunch shows. */
-const cachedList = (id: string) => memory.files.get(`/cache/catalogues/${id}.live.json`);
+/** When `id`'s panel gave the channels Live shows; null while they load, or after they failed. */
+const listedAt = (app: App, id: string) => {
+  const live = app.members().find((member) => member.entry.id === id)?.live;
+
+  return live?.kind === "ready" ? live.fetchedAt : null;
+};
+
+/** When `id`'s panel gave the channel list saved on the phone, which a relaunch shows. */
+const savedAt = (id: string): number | null =>
+  JSON.parse(memory.files.get(`/cache/catalogues/${id}.live.json`) || "null")?.fetchedAt ?? null;
 
 /**
  * Reloads `id`'s channels as its panel lists them now, and waits for Live to show them and for
- * the list to be saved on the phone, so a relaunch after shows it too.
+ * that very list to be saved on the phone, so a relaunch after shows it too. A list is saved a
+ * while after it shows, so the one before it can still be on its way to the phone.
  */
 async function reloaded(app: App, id: string) {
   const before = libraryOf(app);
-  const saved = cachedList(id);
   app.reloadChannels(id);
   await until(() => libraryOf(app) !== before && app.channelsWorkedOut(), "the new list");
-  await until(() => cachedList(id) !== saved, "the new list saved");
+  const shownAt = listedAt(app, id);
+
+  if (shownAt === null) throw new Error("The new list isn't the panel's");
+  await until(() => savedAt(id) === shownAt, "the new list saved");
 }
 
 /** Has `panel` list only the streams `listed` keeps, then reloads `id`'s channels. */
@@ -221,7 +232,10 @@ async function relistAs(
   await reloaded(app, id);
 }
 
-/** A relaunch, once Live shows both providers' channels as saved on the phone, and the record. */
+/**
+ * A relaunch, once Live shows both providers' channels as saved on the phone, and the record. The
+ * task that shows the channels also reads the record by them, so the next look finds both.
+ */
 async function relaunch(count = 2) {
   const app = await launch();
   await until(() => {
@@ -231,8 +245,6 @@ async function relaunch(count = 2) {
       now.kind === "ready" && now.library.labels.size === count && app.currentViewing() !== null
     );
   }, "the saved lists");
-  // The record is read again once the channels show.
-  await new Promise((done) => setTimeout(done, 50));
 
   return app;
 }

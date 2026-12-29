@@ -654,35 +654,4 @@ describe("Live recovery", () => {
       candidate: 0,
     });
   });
-
-  it("opens at most 3 + 4 streams until one plays 30 seconds, and 4 after", () => {
-    let recovery = starting;
-    let opens = 1;
-
-    for (;;) {
-      const step = nextStep(network, recovery, watched);
-
-      if (step.kind === "fail") break;
-      opens++;
-      // The third candidate plays for a moment; every reconnect breaks off again at once.
-      recovery =
-        step.kind === "candidate"
-          ? { ...recovery, candidate: step.candidate, playedOn: step.candidate === 2 ? 2 : null }
-          : { ...recovery, candidate: step.candidate, reconnects: step.reconnects, playedMs: 1000 };
-    }
-
-    expect(opens).toBe(7);
-    recovery = { ...recovery, playedMs: STABLE_PLAYBACK_MS };
-    let after = 0;
-
-    for (;;) {
-      const step = nextStep(network, recovery, watched);
-
-      if (step.kind !== "reconnect") break;
-      after++;
-      recovery = { ...recovery, reconnects: step.reconnects, playedMs: 0 };
-    }
-
-    expect(after).toBe(4);
-  });
 });

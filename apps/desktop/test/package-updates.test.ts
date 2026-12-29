@@ -1,12 +1,13 @@
 // Synthetic published releases exercise preparation, without claiming native package acceptance.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { strToU8 } from "fflate";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { releaseFiles } from "@mrstreamer/contracts/release-files";
 import { readConfig, releaseSources } from "../scripts/licences.ts";
 import {
@@ -484,43 +485,58 @@ describe("package preparation", () => {
     }
   });
 
+  /** A rendered preparation, and a stand-in makepkg to finish it with: what it prints, and how. */
+  async function rendered() {
+    const world = await fixture();
+    const preparation = await world.prepare();
+    const templates = await readTemplates();
+    const root = await mkdtemp(join(tmpdir(), "package-updates-receipt-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const dir = join(root, "rendered directory");
+
+    const receipt = await writePreparation(
+      dir,
+      preparation,
+      renderRecipes(preparation, 1, templates),
+      templates,
+    );
+
+    const srcinfo = [
+      "pkgbase = mrstreamer-bin",
+      `\tpkgver = ${receipt.arch.pkgver}`,
+      "\tpkgrel = 1",
+      `\tsource = ${receipt.assets.deb.url}`,
+      `\tsha256sums = ${receipt.assets.deb.sha256}`,
+      "",
+    ].join("\n");
+
+    await writeFile(
+      join(root, "makepkg"),
+      '#!/bin/sh\ncase "$1" in\n--version) printf "%s\\n" "makepkg protocol stand-in" ;;\n--printsrcinfo) printf "%s" "$SRCINFO_PROTOCOL_FIXTURE" ;;\n*) exit 2 ;;\nesac\n',
+      { mode: 0o755 },
+    );
+
+    return {
+      root,
+      dir,
+      srcinfo,
+      env: { ...process.env, PATH: root, SRCINFO_PROTOCOL_FIXTURE: srcinfo },
+      completed: {
+        ...receipt,
+        native: { makepkg: "makepkg protocol stand-in", srcinfo: sha256(srcinfo) },
+      },
+    };
+  }
+
   // These executable shell stand-ins test the protocol, not native Arch acceptance.
   it.skipIf(process.platform === "win32").each(["write", "replace"] as const)(
     "preserves the receipt after a failed native receipt %s and permits a rerun",
     async (failure) => {
-      const world = await fixture();
-      const preparation = await world.prepare();
-      const templates = await readTemplates();
-      const root = await mkdtemp(join(tmpdir(), "package-updates-receipt-"));
-      const dir = join(root, "rendered directory");
-
-      try {
-        const receipt = await writePreparation(
-          dir,
-          preparation,
-          renderRecipes(preparation, 1, templates),
-          templates,
-        );
-
-        const srcinfo = [
-          "pkgbase = mrstreamer-bin",
-          `\tpkgver = ${receipt.arch.pkgver}`,
-          "\tpkgrel = 1",
-          `\tsource = ${receipt.assets.deb.url}`,
-          `\tsha256sums = ${receipt.assets.deb.sha256}`,
-          "",
-        ].join("\n");
-
-        await writeFile(
-          join(root, "makepkg"),
-          '#!/bin/sh\ncase "$1" in\n--version) printf "%s\\n" "makepkg protocol stand-in" ;;\n--printsrcinfo) printf "%s" "$SRCINFO_PROTOCOL_FIXTURE" ;;\n*) exit 2 ;;\nesac\n',
-          { mode: 0o755 },
-        );
-        const env = { ...process.env, PATH: root, SRCINFO_PROTOCOL_FIXTURE: srcinfo };
-        const injector = join(root, "receipt-failure.mjs");
-        await writeFile(
-          injector,
-          `import fs from "node:fs/promises";
+      const { root, dir, srcinfo, env, completed } = await rendered();
+      const injector = join(root, "receipt-failure.mjs");
+      await writeFile(
+        injector,
+        `import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { basename } from "node:path";
 const { writeFile, rename } = fs;
@@ -541,58 +557,67 @@ if (${JSON.stringify(failure)} === "write") {
 }
 syncBuiltinESMExports();
 `,
-        );
-        // An unrelated temporary-looking entry must survive failed cleanup and the rerun.
-        await mkdir(join(dir, ".preparation-unrelated"));
-        await writeFile(join(dir, ".preparation-unrelated", "keep"), "unrelated bytes");
-        const before = await readFile(join(dir, "preparation.json"));
-        const names = [...(await readdir(dir)), ".SRCINFO"].sort();
+      );
+      // An unrelated temporary-looking entry must survive failed cleanup and the rerun.
+      await mkdir(join(dir, ".preparation-unrelated"));
+      await writeFile(join(dir, ".preparation-unrelated", "keep"), "unrelated bytes");
+      const before = await readFile(join(dir, "preparation.json"));
+      const names = [...(await readdir(dir)), ".SRCINFO"].sort();
 
-        const failed = spawnSync(
-          process.execPath,
-          ["--import", injector, CLI, "srcinfo", "--dir", dir],
-          { cwd: root, env, encoding: "utf8" },
-        );
+      const failed = spawnSync(
+        process.execPath,
+        ["--import", injector, CLI, "srcinfo", "--dir", dir],
+        { cwd: root, env, encoding: "utf8" },
+      );
 
-        expect(failed.status, failed.stdout + failed.stderr).toBe(1);
-        expect(failed.stdout).toContain(`::error::Injected receipt ${failure} failure`);
-        expect(await readFile(join(dir, "preparation.json"))).toEqual(before);
-        expect(await readFile(join(dir, ".SRCINFO"), "utf8")).toBe(srcinfo);
-        expect((await readdir(dir)).sort()).toEqual(names);
+      expect(failed.status, failed.stdout + failed.stderr).toBe(1);
+      expect(failed.stdout).toContain(`::error::Injected receipt ${failure} failure`);
+      expect(await readFile(join(dir, "preparation.json"))).toEqual(before);
+      expect(await readFile(join(dir, ".SRCINFO"), "utf8")).toBe(srcinfo);
+      expect((await readdir(dir)).sort()).toEqual(names);
 
-        const native = await generateSrcinfo(dir, env);
-        expect(native).toEqual({
-          makepkg: "makepkg protocol stand-in",
-          srcinfo: sha256(srcinfo),
-        });
-        const completed = { ...receipt, native };
-        expect(await readFile(join(dir, "preparation.json"), "utf8")).toBe(
-          `${JSON.stringify(completed, null, 2)}\n`,
-        );
-
-        const rerun = spawnSync(process.execPath, [CLI, "srcinfo", "--dir", dir], {
-          cwd: root,
-          env,
-          encoding: "utf8",
-        });
-
-        expect(rerun.status, rerun.stdout + rerun.stderr).toBe(0);
-        expect(rerun.stdout).toContain(`.SRCINFO ${native.srcinfo} from ${native.makepkg}.`);
-        expect(await readFile(join(dir, "preparation.json"), "utf8")).toBe(
-          `${JSON.stringify(completed, null, 2)}\n`,
-        );
-        expect((await readdir(dir)).sort()).toEqual(names);
-        expect(await readFile(join(dir, ".preparation-unrelated", "keep"), "utf8")).toBe(
-          "unrelated bytes",
-        );
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
+      expect(await generateSrcinfo(dir, env)).toEqual(completed.native);
+      expect(await readFile(join(dir, "preparation.json"), "utf8")).toBe(
+        `${JSON.stringify(completed, null, 2)}\n`,
+      );
+      expect((await readdir(dir)).sort()).toEqual(names);
+      expect(await readFile(join(dir, ".preparation-unrelated", "keep"), "utf8")).toBe(
+        "unrelated bytes",
+      );
     },
   );
 
-  // Node starts for CLI validation and a template import, each awaited to exit, slow with the
-  // CPU the parallel suite leaves them.
+  it.skipIf(process.platform === "win32")(
+    "the CLI runs again over a finished receipt, keeps it and says what it wrote",
+    async () => {
+      const { root, dir, env, completed } = await rendered();
+      await mkdir(join(dir, ".preparation-unrelated"));
+      await writeFile(join(dir, ".preparation-unrelated", "keep"), "unrelated bytes");
+      expect(await generateSrcinfo(dir, env)).toEqual(completed.native);
+      const names = (await readdir(dir)).sort();
+
+      const result = spawnSync(process.execPath, [CLI, "srcinfo", "--dir", dir], {
+        cwd: root,
+        env,
+        encoding: "utf8",
+      });
+
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout).toContain(
+        `.SRCINFO ${completed.native.srcinfo} from ${completed.native.makepkg}.`,
+      );
+      expect(await readFile(join(dir, "preparation.json"), "utf8")).toBe(
+        `${JSON.stringify(completed, null, 2)}\n`,
+      );
+      expect((await readdir(dir)).sort()).toEqual(names);
+      expect(await readFile(join(dir, ".preparation-unrelated", "keep"), "utf8")).toBe(
+        "unrelated bytes",
+      );
+    },
+  );
+
+  // Node starts for CLI validation and a template import, slow with the CPU the parallel suite
+  // leaves them, so those that share nothing run side by side.
   it("rejects malformed CLI inputs and existing outputs before authentication or network, from any working directory", async () => {
     const root = await mkdtemp(join(tmpdir(), "package-updates-cli-"));
 
@@ -615,13 +640,18 @@ syncBuiltinESMExports();
         ["srcinfo", "--dir", "out", "--pkgrel", "1"],
       ];
 
-      for (const args of cases) {
-        const result = spawnSync(process.execPath, [CLI, ...args], {
-          cwd: root,
-          env: { PATH: root },
-          encoding: "utf8",
-        });
+      /** Runs Node to its end with nothing but `root` to find commands in, and `extra`. */
+      const node = async (args: readonly string[], extra: NodeJS.ProcessEnv = {}) => {
+        const child = spawn(process.execPath, args, { cwd: root, env: { PATH: root, ...extra } });
+        let [stdout, stderr] = ["", ""];
+        child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
+        child.stderr.setEncoding("utf8").on("data", (text: string) => (stderr += text));
+        const [status] = (await once(child, "close")) as [number | null];
 
+        return { status, stdout, stderr };
+      };
+
+      for (const result of await Promise.all(cases.map((args) => node([CLI, ...args])))) {
         expect(result.status, result.stdout + result.stderr).toBe(1);
         expect(result.stdout).toContain("::error::");
         expect(result.stdout + result.stderr).not.toMatch(/spawnSync gh|ENOENT|GitHub/);
@@ -647,35 +677,34 @@ syncBuiltinESMExports();
         'globalThis.fetch = () => { throw new Error("Network blocked by CLI test"); };\n',
       );
 
-      for (const populated of [false, true]) {
-        const dir = join(root, populated ? "populated" : "empty");
-        await mkdir(dir);
+      await Promise.all(
+        [false, true].map(async (populated) => {
+          const dir = join(root, populated ? "populated" : "empty");
+          await mkdir(dir);
 
-        if (populated) await writeFile(join(dir, "PKGBUILD"), "Existing recipe\n");
+          if (populated) await writeFile(join(dir, "PKGBUILD"), "Existing recipe\n");
+          const render = ["render", "--version", "0.0.18", "--out", dir];
 
-        for (const token of [undefined, "blocked-network-test"]) {
-          const result = spawnSync(
-            process.execPath,
-            ["--import", blockNetwork, CLI, "render", "--version", "0.0.18", "--out", dir],
-            {
-              cwd: root,
-              env: token === undefined ? { PATH: root } : { PATH: root, GH_TOKEN: token },
-              encoding: "utf8",
-            },
+          const results = await Promise.all(
+            [{}, { GH_TOKEN: "blocked-network-test" }].map((token) =>
+              node(["--import", blockNetwork, CLI, ...render], token),
+            ),
           );
 
-          expect(result.status, result.stdout + result.stderr).toBe(1);
-          expect(result.stdout).toMatch(/::error::Refused: Output directory already exists/);
-          expect(result.stdout + result.stderr).not.toMatch(
-            /spawnSync gh|ENOENT|GitHub|Network blocked/,
-          );
-        }
+          for (const result of results) {
+            expect(result.status, result.stdout + result.stderr).toBe(1);
+            expect(result.stdout).toMatch(/::error::Refused: Output directory already exists/);
+            expect(result.stdout + result.stderr).not.toMatch(
+              /spawnSync gh|ENOENT|GitHub|Network blocked/,
+            );
+          }
 
-        expect(await readdir(dir)).toEqual(populated ? ["PKGBUILD"] : []);
+          expect(await readdir(dir)).toEqual(populated ? ["PKGBUILD"] : []);
 
-        if (populated)
-          expect(await readFile(join(dir, "PKGBUILD"), "utf8")).toBe("Existing recipe\n");
-      }
+          if (populated)
+            expect(await readFile(join(dir, "PKGBUILD"), "utf8")).toBe("Existing recipe\n");
+        }),
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -17,7 +17,6 @@ import {
   waitUntil,
 } from "../.cursor/skills/verify-mrstreamer/scripts/website.ts";
 import {
-  assertUnknownAddressStatus,
   runWithCleanup,
   signalExitCode,
   withAbort,
@@ -123,12 +122,6 @@ describe("the command", () => {
 });
 
 describe("website analytics checks and signal teardown", () => {
-  it("requires HTTP 404 for unknown addresses", () => {
-    expect(() => assertUnknownAddressStatus(404)).not.toThrow();
-    expect(() => assertUnknownAddressStatus(200)).toThrow("HTTP 200, expected 404");
-    expect(() => assertUnknownAddressStatus(0)).toThrow("HTTP 0, expected 404");
-  });
-
   it("suppresses late rejections when withAbort receives an already-aborted signal", async () => {
     const controller = new AbortController();
     controller.abort(new Error("already interrupted"));

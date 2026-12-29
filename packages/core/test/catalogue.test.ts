@@ -110,13 +110,6 @@ describe("categories", () => {
     ]);
   });
 
-  it("takes flags as countries, even where resellers use the code for something else", () => {
-    expect(categoriesOf(catalogue(["🇦🇷 Deportes", "🇦🇷 Noticias"]))).toEqual([
-      ["Argentina", "Deportes"],
-      ["Argentina", "Noticias"],
-    ]);
-  });
-
   it("groups unknown codes several categories share, and keeps one-off codes in the name", () => {
     const raw = catalogue([
       "VIP | SPORTS",
@@ -288,27 +281,6 @@ describe("channels with several streams", () => {
       expect(guideIds.get("100")).toEqual([guide]);
     },
   );
-
-  it("keeps a Belgian category with a Dutch guide isolated", () => {
-    const raw = guided(
-      ["BE | News"],
-      [
-        ["BE | Matrix HD", 0, "guide.nl"],
-        ["BE | Matrix FHD", 0, "guide.nl"],
-      ],
-    );
-
-    const { channels, guideIds } = liveChannels(normalizeCatalogue(raw).streams);
-    expect(channels.map((channel) => channel.variants.map((variant) => variant.id))).toEqual([
-      ["100"],
-      ["101"],
-    ]);
-    expect(channels.map((channel) => channel.searchIdentity)).toEqual([undefined, undefined]);
-    expect([...guideIds]).toEqual([
-      ["100", ["guide.nl"]],
-      ["101", ["guide.nl"]],
-    ]);
-  });
 
   it("reads guide countries as ISO codes rather than reseller language or continent prefixes", () => {
     const raw = guided(

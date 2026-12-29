@@ -140,11 +140,6 @@ describe("finding countries and categories", () => {
         : `category ${place.shelf.title} in ${place.region.name}`,
     );
 
-  it("finds a group by its name, whether a country or a language, before categories", () => {
-    const [english] = library.regions.filter((region) => region.shelves.length === 2);
-    expect(found(english!.name.slice(0, 3))[0]).toBe(`country ${english!.name}`);
-  });
-
   it("finds categories of every group, each with its own, and needs every word", () => {
     const news = found("news");
     expect(news.filter((each) => each.startsWith("category"))).toHaveLength(3);

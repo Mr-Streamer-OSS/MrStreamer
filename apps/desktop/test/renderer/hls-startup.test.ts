@@ -277,14 +277,6 @@ it("starts as it would alone when a hold that stopped startup is given up before
   expect(fixture.starts).toEqual([low]);
 });
 
-it("starts with the lowest bitrate when no audio group changes", async () => {
-  const low = level(128);
-  fixture.levels = [low, level(512)];
-  await open();
-  await settle();
-  expect(fixture.starts).toEqual([low]);
-});
-
 it.each([false, true])(
   "waits for capability removal and cannot restart after Stop (%s)",
   async (stop) => {

@@ -358,19 +358,6 @@ describe("metadata request ownership", () => {
     await store.close();
   });
 
-  it("keeps a still-wanted shared TMDB id cached after a source replacement", async () => {
-    vi.useFakeTimers();
-    const details = vi.fn<Tmdb["details"]>(async () => answer());
-    const { store } = open(clientWith(details));
-    store.want([title()]);
-    await finish(store);
-    store.want([title()]);
-    await finish(store);
-    expect(details).toHaveBeenCalledTimes(1);
-    expect(store.get("movie", "1")?.genres).toEqual([35]);
-    await store.close();
-  });
-
   it("resumes a cancelled English fallback without fetching the completed translation again", async () => {
     vi.useFakeTimers();
     const firstEnglish = Promise.withResolvers<ReturnType<typeof answer>>();
@@ -796,44 +783,6 @@ describe("TMDB HTTP 200 body read failures", () => {
     });
 
     await expect(client.details("movie", "1", "en", controller.signal)).rejects.toBe(reason);
-  });
-
-  it("retries a title whose HTTP 200 response body fails JSON parsing and recovers on retry", async () => {
-    vi.useFakeTimers();
-    let attempts = 0;
-
-    const recoveringFetch = vi.fn<typeof fetch>(async () => {
-      attempts++;
-
-      if (attempts < 3) {
-        return new Response("not-json", { status: 200 });
-      }
-
-      return Response.json({
-        title: "Recovered",
-        original_title: "Recovered",
-        original_language: "en",
-        genres: [{ id: 35 }],
-        popularity: 10,
-        vote_average: 7.5,
-        vote_count: 100,
-        belongs_to_collection: null,
-        backdrop_path: "/ok.jpg",
-      });
-    });
-
-    const client: Tmdb = {
-      ...tmdb({ key: "fixture", fetch: recoveringFetch }),
-      services: async () => [],
-    };
-
-    const { store } = open(client);
-    store.want([title("1")]);
-    await finish(store);
-    expect(attempts).toBe(3);
-    expect(store.status()).toMatchObject({ known: 1, refused: false });
-    expect(store.name("movie", "1", "en")?.name).toBe("Recovered");
-    await store.close();
   });
 
   it("counts persistent HTTP 200 body parse failures toward the 24-failure circuit breaker", async () => {

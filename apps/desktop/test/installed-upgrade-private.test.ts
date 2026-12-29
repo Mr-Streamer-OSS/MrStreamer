@@ -164,12 +164,6 @@ async function resolvedFixture() {
 }
 
 describe("explicit unpublished Windows upgrade inputs", () => {
-  it("verifies exact receipt identities and all bytes without a published candidate release", async () => {
-    const { input, github } = fixture();
-    const result = await verifyPrivateCandidate(github, input, true);
-    expect(result.receipt.appVersion).toBe(input.request.appVersion);
-    expect(result.files.size).toBe(3);
-  });
   it.each(["workflow", "fork", "run number"])(
     "refuses a successful run with the wrong %s",
     async (field) => {

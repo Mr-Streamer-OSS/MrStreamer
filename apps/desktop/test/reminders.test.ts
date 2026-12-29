@@ -226,8 +226,12 @@ describe("programme reminders", () => {
     const { app, channel, notices } = await reminding();
     const reminder = await app.reminders.set(app.own(channel.id), at("20:30"));
 
-    // The clock runs on as the app's would, a quarter of a minute at a time.
-    for (let time = NOW; notices.shown.length === 0 && time <= at("20:40"); time += MINUTE / 4) {
+    // The clock runs on as the app's would, a quarter of a minute at a time from just before.
+    for (
+      let time = at("20:28");
+      notices.shown.length === 0 && time <= at("20:40");
+      time += MINUTE / 4
+    ) {
       await app.clockTo(time);
       await new Promise((resolve) => setTimeout(resolve, 30));
     }

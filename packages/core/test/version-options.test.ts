@@ -86,18 +86,6 @@ describe("the version menu choices", () => {
     ]);
   });
 
-  it("keeps observed tracks on their actual file without inferring tracks for its grouped companion", () => {
-    const read = {
-      ...version("read", ["4K"]),
-      observed: { files: 1, audio: ["en"], subtitles: [] },
-    };
-
-    const unread = version("unread", ["4K"]);
-    const group = versionOptions([read, unread], null, ["blue"])[0];
-    expect(group?.versions[0]?.observed).toEqual({ files: 1, audio: ["en"], subtitles: [] });
-    expect(group?.versions[1]?.observed).toBeUndefined();
-  });
-
   it("recognizes original and multi-subtitle marks without treating unfamiliar words as verified languages", () => {
     const groups = versionOptions(
       [

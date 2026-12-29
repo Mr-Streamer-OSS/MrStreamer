@@ -80,7 +80,7 @@ async function casting(
     observePlayback?: RemotePlaybackObservers;
   } = {},
 ) {
-  const provider = await fakeProvider({ maxConnections: 1, slotReleaseMs: 50 });
+  const provider = await fakeProvider({ maxConnections: 1, slotReleaseMs: 0 });
   const tv = await startFakeCastReceiver();
   const helper = await startFakeAirplayHelper();
 

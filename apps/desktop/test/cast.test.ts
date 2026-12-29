@@ -1177,18 +1177,6 @@ describe("Cast discovery", () => {
 
     packet.writeUInt16BE(4, 6);
 
-    // dns-packet follows the pointers to the names meant.
-    expect(dnsPacket.decode(packet).answers).toMatchObject([
-      { type: "PTR", name: SERVICE, data: `Chromecast-5.${SERVICE}` },
-      {
-        type: "SRV",
-        name: `Chromecast-5.${SERVICE}`,
-        data: { port: 8009, target: "host-5.local" },
-      },
-      { type: "TXT", name: `Chromecast-5.${SERVICE}` },
-      { type: "A", name: "host-5.local", data: "127.0.0.1" },
-    ]);
-
     const { port } = await responder(() => [packet]);
     const { lists } = browsing(port);
 

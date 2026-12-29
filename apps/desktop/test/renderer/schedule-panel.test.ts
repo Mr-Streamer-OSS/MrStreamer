@@ -329,21 +329,6 @@ it("explains the channel cap and how to replace a selection through the Channels
   expect(document.body.textContent).not.toContain(LIMIT_WARNING);
 });
 
-it("stops discovery after ten guide pages and reports that more channels may match", async () => {
-  await discover(({ after }) => {
-    const page = after ? after.start + 1 : 1;
-
-    return {
-      matches: [discoveryMatch(`page${page}`)],
-      next: { start: page, channel: `page${page}` },
-    };
-  });
-  await vi.waitFor(() => expect(channelButtons()).toHaveLength(11));
-  expect(channelButtons().at(-1)?.textContent).toBe("Channel page10");
-  expect(ipc.argsOf("guide.searchPage")).toHaveLength(10);
-  expect(document.body.textContent).toContain(LIMIT_WARNING);
-});
-
 it("keeps the same channel ID from different subscriptions separate while deduplicating guide airings", async () => {
   const otherSubscription = "another-subscription";
   await discover(

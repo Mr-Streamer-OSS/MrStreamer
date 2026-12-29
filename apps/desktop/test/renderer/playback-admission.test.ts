@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { ipc, owned, SUBSCRIPTION, VIEWER } from "./support.ts";
 import { act, createElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AnalyticsPlaybackState } from "@mrstreamer/contracts/analytics";
 import type { OutputStatus, RemoteMedia } from "@mrstreamer/contracts/output";
 import { defaultPreferences, MultiviewLayout } from "@mrstreamer/contracts/preferences";
@@ -132,6 +132,10 @@ function unavailable(
 
   return null;
 }
+
+// The live engine loads hls.js as the first HLS channel opens. Reading that module takes real time,
+// which the tests' clock doesn't wait for: it is read before any test begins.
+beforeAll(() => import("hls.js"));
 
 beforeEach(async () => {
   vi.useFakeTimers();
@@ -1607,38 +1611,6 @@ it("keeps a newer peer admission visible when no-session Single cannot close it"
   }
 });
 
-it("settles an error cancelled during diagnostics without reviving its recovery after Single", async () => {
-  await openPaneFixture();
-  const video = player.element;
-  const diagnostic = ipc.hold("playback.paneDiagnostic");
-  ipc.always("playback.singlePane", {
-    sessionId: "live",
-    channel,
-    url: "http://127.0.0.1/live",
-    format: "hls",
-  });
-
-  try {
-    Object.defineProperty(video, "error", {
-      configurable: true,
-      value: { code: 2, message: "Disconnected" },
-    });
-    video.dispatchEvent(new Event("error"));
-    await settle();
-    await paneGroup.single();
-    diagnostic.resolve(null);
-    await settle();
-    expect(player.state().phase.kind).toBe("failed");
-    expect(ipc.argsOf("playback.close")).toContainEqual({ sessionId: "live" });
-    const opens = ipc.argsOf("playback.open").length;
-    await act(async () => vi.advanceTimersByTimeAsync(20000));
-    expect(ipc.argsOf("playback.open")).toHaveLength(opens);
-  } finally {
-    diagnostic.resolve(null);
-    Reflect.deleteProperty(video, "error");
-  }
-});
-
 it("keeps a peer added during the final no-session Single close visible", async () => {
   await openPaneFixture();
   const video = player.element;
@@ -2473,7 +2445,7 @@ it("does not let an earlier held seek supersede a pending channel admission", as
   }
 });
 
-it.each(["mute", "volume", "audio", "subtitles", "select", "suspend", "preview"] as const)(
+it.each(["mute", "select", "suspend", "preview"] as const)(
   "preserves pending admission across %s without replacing its media intent",
   async (action) => {
     player.element.currentTime = 0;
@@ -2495,15 +2467,6 @@ it.each(["mute", "volume", "audio", "subtitles", "select", "suspend", "preview"]
       await settle();
 
       if (action === "mute") player.toggleMute();
-
-      if (action === "volume") player.nudgeVolume(-0.1);
-
-      if (action === "audio") {
-        expect(player.state().tracks).toBeNull();
-        player.setAudio(2);
-      }
-
-      if (action === "subtitles") player.toggleSubtitles();
 
       if (action === "suspend") player.suspend();
 

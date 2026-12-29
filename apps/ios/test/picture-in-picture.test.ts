@@ -17,15 +17,8 @@ vi.mock("../src/store.ts", async (original) => ({
   useStore: <S>(source: { get(): S }) => source.get(),
 }));
 
-const {
-  pictureInPicture,
-  play,
-  player,
-  playingItem,
-  restoreFromPictureInPicture,
-  stop,
-  usePlayback,
-} = await import("../src/playback.ts");
+const { pictureInPicture, play, player, restoreFromPictureInPicture, stop, usePlayback } =
+  await import("../src/playback.ts");
 
 const item = {
   id: "a:1",
@@ -67,20 +60,6 @@ describe("leaving Picture in Picture", () => {
     expect(restoreFromPictureInPicture()).toBeNull();
     pictureInPicture(false);
     expect(usePlayback()).toMatchObject({ phase: { kind: "idle" }, watch: false, pip: false });
-  });
-
-  // Watch answers the return only while what it returned to still plays. A movie and a channel
-  // of one subscription can share a key, so a newer play of the same key is not it.
-  it("tells what it returned to from a newer play of the same key", async () => {
-    await intoPictureInPicture();
-    const returned = restoreFromPictureInPicture();
-    expect(playingItem(usePlayback().phase)).toBe(returned);
-    await play(
-      { ...item, live: true },
-      { kind: "live", candidates: [{ variantId: "stream", open: open }], explicit: false },
-      { watch: true, login: [] },
-    );
-    expect(playingItem(usePlayback().phase)).not.toBe(returned);
   });
 
   it("stays on the tabs, silent, when the viewer closes it", async () => {

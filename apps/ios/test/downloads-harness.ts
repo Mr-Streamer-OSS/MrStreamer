@@ -1,3 +1,4 @@
+import "./quick-clock.ts";
 import { JsonValue } from "../../../packages/contracts/src/json-value.ts";
 import type { FakeProviderOptions } from "../../desktop/test/fake-provider.ts";
 import { type as arkType } from "arktype";
@@ -12,12 +13,13 @@ import { afterAll, afterEach, beforeAll, onTestFinished, vi } from "vitest";
 // `native-files.ts`, over real files; the app's native background scheduler is
 // `native-downloads.ts`, a model of its contract over real requests that goes on to the next
 // authorization by itself. The player asks for an online stream over HTTP, as AVPlayer does, and
-// holds it until it is replaced. The Keychain is kept in memory, and a relaunch imports the app's
-// modules again over the same Documents, Keychain and native queue, while the last process's
-// media requests go on, as a background session's do. The shared download actions answer through
-// a recorded system sheet. What only iOS can show (URLSession's own resume data and timing,
-// earliestBeginDate, a suspended app's wakes and handler, the Keychain, Swift itself, playing the
-// file) is not proved here.
+// holds it until it is replaced. All of them, and the tests' own waits, go by `quick-clock.ts`,
+// whose second takes about a tenth of a real one. The Keychain is kept in memory, and a relaunch
+// imports the app's modules again over the same Documents, Keychain and native queue, while the
+// last process's media requests go on, as a background session's do. The shared download actions
+// answer through a recorded system sheet. What only iOS can show (URLSession's own resume data
+// and timing, earliestBeginDate, a suspended app's wakes and handler, the Keychain, Swift itself,
+// playing the file) is not proved here.
 //
 // A test file imports this before anything else: its mocks then stand in for the app's native
 // modules, and its hooks run around that file's tests. These downloads tests are split across
@@ -349,12 +351,27 @@ afterEach(async () => {
 
 const panelsIdle = () => one.activeStreams() === 0 && two.activeStreams() === 0;
 
+/** Fails after `ms` real milliseconds, whatever `quick-clock.ts` says. */
 async function until(ready: () => boolean, what: string, ms = 8_000) {
-  for (let waited = 0; !ready(); waited += 10) {
-    if (waited > ms) throw new Error(`Timed out waiting for ${what}`);
-    await new Promise((done) => setTimeout(done, 10));
+  for (const from = performance.now(); !ready(); await sleep(10)) {
+    if (performance.now() - from > ms) throw new Error(`Timed out waiting for ${what}`);
   }
 }
+
+/** The app's modules: made anew by the first import of each since `vi.resetModules`. */
+const modules = async () => ({
+  account: await import("../src/account.ts"),
+  titles: await import("../src/titles.ts"),
+  playback: await import("../src/playback.ts"),
+  viewing: await import("../src/viewing.ts"),
+  downloads: await import("../src/downloads.ts"),
+  playTitle: await import("../src/play-title.ts"),
+  series: await import("../src/series-download.ts"),
+});
+
+// Loading the app's code the first time takes longer than most tests, and on a busy machine longer
+// than one may take. It is done here, before any test's time starts; every launch makes its own.
+await modules();
 
 /**
  * The app as a launch starts it: the last process ends, its media requests going on as a
@@ -377,13 +394,7 @@ async function launch() {
   memory.keychain = left.keychain;
   vi.resetModules();
   memory.appListeners.length = 0;
-  const account = await import("../src/account.ts");
-  const titles = await import("../src/titles.ts");
-  const playback = await import("../src/playback.ts");
-  const viewing = await import("../src/viewing.ts");
-  const downloads = await import("../src/downloads.ts");
-  const playTitle = await import("../src/play-title.ts");
-  const series = await import("../src/series-download.ts");
+  const { account, titles, playback, viewing, downloads, playTitle, series } = await modules();
   await account.restore();
   downloads.startDownloads();
 
@@ -425,8 +436,8 @@ async function install() {
 
 /**
  * A fresh install launched a second ago, so its first request skips the launch's 1s admission
- * wait. Only that timestamp moves: request-close grace, provider release and later launches still
- * use real time. Use when a test needs downloads under way, not that first admission window.
+ * wait. Only that timestamp moves: request-close grace, provider release and later launches keep
+ * their whole time. Use when a test needs downloads under way, not that first admission window.
  */
 async function installedApp() {
   await install();

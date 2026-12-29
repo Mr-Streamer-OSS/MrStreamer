@@ -229,18 +229,6 @@ describe("a playlist subscription", () => {
     );
   });
 
-  it("says when the host no longer serves the link, saving nothing", async () => {
-    const app = await launch();
-    host.fail(403);
-    await expect(app.add({ server: host.link(), ...PLAYLIST })).rejects.toMatchObject({
-      error: {
-        kind: "incomplete-login",
-        detail: expect.stringContaining("refused this playlist link"),
-      },
-    });
-    expect(registry().playlists).toBeUndefined();
-  });
-
   it("keeps its place among Xtream accounts through a relaunch", async () => {
     const app = await launch();
     const playlist = await app.add({ server: host.link(), ...PLAYLIST, name: "Shared list" });

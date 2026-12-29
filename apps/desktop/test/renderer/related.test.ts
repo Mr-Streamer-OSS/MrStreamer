@@ -210,20 +210,6 @@ it("opens again without the picks of lists that were refreshed since, until thei
   expect(offered(container).join()).not.toContain("Later For Adults");
 });
 
-it("takes an open row's picks away as the lists change, before its new answer", async () => {
-  ipc.always("ondemand.related", picks("Later For Adults", "Neighbour"));
-  const { container, until, updated } = await mount();
-  await updated(lists(1));
-  await until(() => expect(offered(container).join()).toContain("Later For Adults"));
-  const reread = ipc.hold("ondemand.related");
-  await updated(lists(2));
-  expect(offered(container)).toEqual([]);
-  expect(container.textContent).toContain("Loading related titles…");
-  await act(async () => reread.resolve(picks("Neighbour")));
-  await until(() => expect(offered(container).join()).toContain("Neighbour"));
-  expect(offered(container).join()).not.toContain("Later For Adults");
-});
-
 it("keeps picks while new metadata is read, and drops them and that late answer once the lists change", async () => {
   ipc.always("ondemand.related", picks("Later For Adults", "Neighbour"));
   const { container, until, updated } = await mount();

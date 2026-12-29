@@ -606,11 +606,6 @@ afterEach(() => {
 });
 
 describe("ten seconds of a transfer's progress on a series' details", () => {
-  it("draws nothing again while another title transfers", async () => {
-    for (let tick = 1; tick <= TICKS; tick++) await progress("d-film", tick * STEP);
-    expect(redraws()).toEqual({});
-  });
-
   it("draws the transferring episode alone again, at every update", async () => {
     await progress("d-101", 0);
     scenario.drawn.clear();

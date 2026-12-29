@@ -41,6 +41,7 @@ import { pesReader } from "@mrstreamer/core/subtitles/transport";
 import { startFakeHls } from "./fake-hls.ts";
 import { PLAYLIST_CHANNELS, startFakePlaylist } from "./fake-playlist.ts";
 import { fixture, type FakeProvider } from "./fake-provider.ts";
+import { quickClock } from "./quick-clock.ts";
 import {
   collect,
   demoLogin,
@@ -303,17 +304,6 @@ describe("playback", () => {
     stream.stop();
   });
 
-  it("explains a channel that is off air", async () => {
-    const { provider, playback } = await connectedPlayback();
-
-    const session = await playback.open(channelNamed(provider, "TEST | Offline"), LINUX);
-    const stream = await firstBytes(session.url);
-
-    expect(stream.status).toBe(404);
-    expect(await playback.failure(session.sessionId)).toEqual({ kind: "unavailable", status: 404 });
-    await playback.dispose();
-  });
-
   describe("a channel with several streams", () => {
     it("plays the next stream when the provider has none for the first", async () => {
       const { provider, playback } = await connectedPlayback();
@@ -360,7 +350,7 @@ describe("playback", () => {
       const before = provider.streamRequests();
 
       const session = await playback.open(one, LINUX, { variants: [one, two] });
-      const stream = await firstBytes(session.url);
+      const stream = await quickClock().hurry(5_000, () => firstBytes(session.url));
 
       expect(stream.status).toBe(403);
       expect(await playback.failure(session.sessionId)).toEqual({ kind: "refused", status: 403 });
@@ -1831,10 +1821,10 @@ describe("live captures", () => {
       (await captures.request(key, "record", provider, record.signal)).body!.getReader(),
     ];
 
-    // Twenty pieces' worth, read as it comes.
+    // Ten pieces' worth, read as it comes.
     const most = await mostIn(
       folder,
-      Promise.all(readers.map((reader) => take(reader, 20 * 188 * 1000))),
+      Promise.all(readers.map((reader) => take(reader, 10 * 188 * 1000))),
     );
 
     expect(most).toBe(0);
@@ -1964,7 +1954,8 @@ describe("live captures", () => {
       return (await answer.arrayBuffer()).byteLength;
     };
 
-    const later = () => new Promise((resolve) => setTimeout(resolve, 1100));
+    const clock = quickClock();
+    const later = () => clock.skip(1100);
 
     // An empty answer says nothing of the stream.
     expect(await read("watch", "1.m3u8")).toBe(0);
@@ -1986,21 +1977,23 @@ describe("live captures", () => {
     await read("record", "5.ts");
     expect(asked).toHaveLength(14);
 
-    // Half the target duration later, the playlist is asked for again.
-    await later();
+    // Half the target duration after one asked, its answer is no longer the other's either.
     await read("record", "1.m3u8");
     expect(asked).toHaveLength(15);
+    later();
+    await read("watch", "1.m3u8");
+    expect(asked).toHaveLength(16);
 
     // Read where it sends on to a token, it is the same playlist there and at its first address,
     // read again at either, and its segments under the token are the same segments.
     await read("watch", "moved.m3u8");
     await read("record", "1.m3u8?token=1");
     expect(await read("record", "9.ts?token=1")).toBe(188);
-    expect(asked).toHaveLength(16);
-    await later();
+    expect(asked).toHaveLength(17);
+    later();
     await read("record", "1.m3u8?token=1");
     await read("watch", "moved.m3u8");
-    expect(asked).toHaveLength(17);
+    expect(asked).toHaveLength(18);
 
     // A segment its only reader stops reading while it arrives isn't asked for any more, and the
     // last owner leaving waits for its request to close.
@@ -2015,14 +2008,14 @@ describe("live captures", () => {
     const closing = captures.idle("record");
     expect(await read("again", "1.m3u8")).toBe(playlist.length);
     expect(closed).toBe(1);
-    expect(asked).toHaveLength(19);
+    expect(asked).toHaveLength(20);
     await closing;
     // Another reads that; once alone, it reads the playlist anew.
     await read("other", "1.m3u8");
-    expect(asked).toHaveLength(19);
+    expect(asked).toHaveLength(20);
     await captures.idle("again");
     await read("other", "1.m3u8");
-    expect(asked).toHaveLength(20);
+    expect(asked).toHaveLength(21);
     await captures.idle("other");
     expect(captures.reading(key)).toBe(false);
   });
@@ -2117,6 +2110,7 @@ describe("live captures", () => {
   });
 
   it("holds every reader of an HLS stream offered in several qualities to the one Watch read, until one is left", async () => {
+    const clock = quickClock();
     const { captures, source } = await capturing();
     const key = captureKey({ ...source, format: "hls", url: "http://provider/live/master.m3u8" });
     const asked: string[] = [];
@@ -2169,7 +2163,7 @@ describe("live captures", () => {
     expect(captures.fixed("record")).toBe(variant("sd"));
     expect(await read("record", "sd.m3u8?token=1")).toBe(media("sd"));
     // Watch asking for another quality meanwhile reads the held one's, from the provider once.
-    await new Promise((resolve) => setTimeout(resolve, 1100));
+    clock.skip(1100);
     expect(await read("watch", "hd.m3u8?token=1")).toBe(media("sd"));
     expect(await read("record", "sd.m3u8?token=1")).toBe(media("sd"));
     expect(asked).toEqual(["master.m3u8", "hd.m3u8", "sd.m3u8", "sd.m3u8", "sd.m3u8"]);
@@ -2298,6 +2292,7 @@ describe("live captures", () => {
   });
 
   it("keeps an HLS variant itself at the address its playlist sends on to, and its numbering its own", async () => {
+    const clock = quickClock();
     const { captures, source } = await capturing();
     const key = captureKey({ ...source, format: "hls", url: "http://provider/master.m3u8" });
     const asked: string[] = [];
@@ -2373,7 +2368,7 @@ describe("live captures", () => {
     expect(await read("watch", "t/hd-10.ts")).toBe("t/hd-10.ts 1");
     // The recording reads hd again where it was sent, anew: hd still, held, its segment asked
     // once.
-    await new Promise((resolve) => setTimeout(resolve, 1100));
+    clock.skip(1100);
     await read("record", "t/hd.m3u8?token=1");
     expect(captures.fixed("record")).toBe("http://provider/hd.m3u8");
     expect(await read("record", "t/hd-10.ts")).toBe("t/hd-10.ts 1");
@@ -2385,10 +2380,10 @@ describe("live captures", () => {
     expect(await read("watch", "sd-10.ts")).toBe("sd-10.ts 1");
     started = 2;
     from.sd = 0;
-    await new Promise((resolve) => setTimeout(resolve, 1100));
+    clock.skip(1100);
     await read("watch", "sd.m3u8");
     from.sd = 10;
-    await new Promise((resolve) => setTimeout(resolve, 1100));
+    clock.skip(1100);
     await read("watch", "sd.m3u8");
     expect(await read("watch", "sd-10.ts")).toBe("sd-10.ts 2");
     expect(await read("watch", "t/hd-10.ts")).toBe("t/hd-10.ts 1");
@@ -3023,6 +3018,7 @@ describe("growing copy readers", () => {
           },
         });
         const beforeWrites = changed.length;
+        const clock = quickClock();
 
         for (let write = 0; write < 5; write++) {
           file.update({});
@@ -3030,7 +3026,10 @@ describe("growing copy readers", () => {
         }
 
         expect(changed.length - beforeWrites).toBeLessThanOrEqual(1);
-        await expect.poll(() => changed.length, { timeout: 2000 }).toBe(beforeWrites + 1);
+        // Bytes alone are told of once a second at most.
+        await clock.hurry(2_000, async () => {
+          await expect.poll(() => changed.length).toBe(beforeWrites + 1);
+        });
         const waitsBeforeClose = file.waits;
         file.update({});
         await expect.poll(() => file.waits).toBeGreaterThan(waitsBeforeClose);
@@ -3422,7 +3421,8 @@ describe("pane playback", () => {
     const a = await service.openPane(request, channel, LINUX);
     const first = await firstBytes(a.url);
     const b = await service.openPane(await beginPane(service, "2", owner, channel), channel, LINUX);
-    const second = await firstBytes(b.url);
+    // It joins past the start that says what the stream holds, and looks for it in vain.
+    const second = await quickClock().hurry(5_000, () => firstBytes(b.url));
     expect(provider.activeStreams()).toBe(1);
     expect(await coordination.uses(subscriptionId)).toEqual(["watch"]);
     expect(await service.paneCapacity(channel)).toEqual({ eligible: true, limit: 2, used: 1 });
@@ -3491,7 +3491,8 @@ describe("pane playback", () => {
         LINUX,
       );
 
-      const third = await firstBytes(c.url);
+      // It joins past the start that says what the stream holds, and looks for it in vain.
+      const third = await quickClock().hurry(5_000, () => firstBytes(c.url));
 
       try {
         expect(third.status).toBe(200);

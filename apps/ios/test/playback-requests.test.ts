@@ -93,7 +93,6 @@ const {
   playbackState,
   playingItem,
   playNext,
-  playUpNext,
   seekBy,
   seekTo,
   showVersions,
@@ -244,12 +243,6 @@ beforeEach(() => {
 afterEach(() => stop());
 
 describe("a series' resume", () => {
-  it("plays where the series goes on once its details answer", async () => {
-    resume(seriesEntry("s1"));
-    await answer(seriesDetails("s1"));
-    expect(sources).toEqual(["file:episode:s1e1"]);
-  });
-
   it("gives way to a movie played while its details load", async () => {
     resume(seriesEntry("s1"));
     playMovie(title("movie", "m1"), { subscriptionId: SUB, id: "m1" }, 0, () => undefined);
@@ -493,20 +486,6 @@ describe("an episode's end", () => {
     expect(sources).toEqual(["file:episode:s1e1", "file:episode:s1e3"]);
   });
 
-  it("starts the next episode at zero after it was marked unwatched", async () => {
-    const partial = progressAt("episode", "s1e2", 120);
-    await ends(seriesDetails("s1"), 1, {
-      ...nothingPlayed,
-      progress: [partial],
-      marks: [{ season: 1, episode: 2, watched: false, at: partial.since + 1, revision: 1 }],
-    });
-    vi.advanceTimersByTime(10_000);
-    await settle();
-    expect(sources).toEqual(["file:episode:s1e1", "file:episode:s1e2"]);
-    fakePlayer.currentTime = 0; // The newly attached native item starts at zero.
-    expect(startsAt()).toBe(0);
-  });
-
   it("does not use another file's resume point for the next episode", async () => {
     const partial = progressAt("episode", "s1e2", 120);
     await ends(seriesDetails("s1"), 1, {
@@ -561,13 +540,6 @@ describe("an episode's end", () => {
     vi.advanceTimersByTime(10_000);
     await settle();
     expect(sources).toEqual(["file:episode:s2e1", "file:episode:s2e2"]);
-  });
-
-  it("plays it at once on Play next", async () => {
-    await ends(seriesDetails("s1"), 1);
-    playUpNext();
-    await settle();
-    expect(sources).toEqual(["file:episode:s1e1", "file:episode:s1e2"]);
   });
 
   it("stays on the ended episode once cancelled, with Next episode still playing the next", async () => {

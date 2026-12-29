@@ -13,6 +13,7 @@ import {
 import { viewingStoreLayer } from "../src/main/platform/viewing-store.ts";
 import { watchlistStoreLayer } from "../src/main/platform/watchlist-store.ts";
 import { promised, runtimeFor, tempDir } from "./support.ts";
+import "./quick-database.ts";
 
 const providerKey = {
   kind: "provider",

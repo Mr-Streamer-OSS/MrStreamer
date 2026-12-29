@@ -318,6 +318,10 @@ it("small public workloads create nested destinations and reject incomplete reta
       ["viewing", ["--events", "1"], "watch"],
     ] as const;
 
+    // The seconds a workload watches an idle event loop take a twentieth of their time.
+    const hurry =
+      "const wait = setTimeout; globalThis.setTimeout = (run, ms) => wait(run, ms >= 1000 ? ms / 20 : ms);";
+
     const [denied, ...measured] = await Promise.all([
       run([
         "--expose-gc",
@@ -330,6 +334,8 @@ it("small public workloads create nested destinations and reject incomplete reta
       ...workloads.map(([tool, args]) =>
         run([
           "--expose-gc",
+          "--import",
+          `data:text/javascript,${encodeURIComponent(hurry)}`,
           resolve(`apps/desktop/scripts/measure-${tool}.ts`),
           ...args,
           "--json",

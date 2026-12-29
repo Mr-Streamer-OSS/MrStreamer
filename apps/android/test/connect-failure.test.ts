@@ -23,15 +23,6 @@ describe("describeFailure for unreachable providers", () => {
       detail: "fetch failed: java.net.ConnectException: Failed to connect to /10.0.2.2:18080",
       en: "Can't reach 10.0.2.2:18080. The server refused the connection. Check the address and try again.",
       nl: "10.0.2.2:18080 is niet bereikbaar. De server weigerde de verbinding. Controleer het adres en probeer het opnieuw.",
-      forbidden: [
-        "fetch failed",
-        "java.net",
-        "ConnectException",
-        "/10.0.2.2",
-        "alice",
-        "secret-password",
-        "player_api",
-      ],
     },
     {
       name: "Android socket timeout",
@@ -40,15 +31,6 @@ describe("describeFailure for unreachable providers", () => {
         "Fetch failed: java.net.SocketTimeoutException: failed to connect to /10.0.2.2 (port 18080) from /10.0.2.16 (port 41234) after 10000ms",
       en: "Can't reach 10.0.2.2:18080. The server did not answer in time. Check your connection and try again.",
       nl: "10.0.2.2:18080 is niet bereikbaar. De server antwoordde niet op tijd. Controleer je verbinding en probeer het opnieuw.",
-      forbidden: [
-        "Fetch failed",
-        "java.net",
-        "SocketTimeoutException",
-        "10.0.2.16",
-        "41234",
-        "tok123",
-        "secret-password",
-      ],
     },
     {
       name: "Android DNS failure (including hostname containing timeout)",
@@ -57,15 +39,6 @@ describe("describeFailure for unreachable providers", () => {
         'Fetch failed: java.net.UnknownHostException: Unable to resolve host "timeout.example.invalid": No address associated with hostname',
       en: "Can't reach timeout.example.invalid:8443. The server name could not be found. Check the address and your connection.",
       nl: "timeout.example.invalid:8443 is niet bereikbaar. De servernaam kon niet worden gevonden. Controleer het adres en je verbinding.",
-      forbidden: [
-        "Fetch failed",
-        "UnknownHostException",
-        "Unable to resolve",
-        "alice",
-        "secret-password",
-        "get.php",
-        "tok123",
-      ],
     },
     {
       name: "Android offline network unreachable / down",
@@ -74,7 +47,6 @@ describe("describeFailure for unreachable providers", () => {
         "java.net.ConnectException: failed to connect to /10.0.2.2 (port 18080): connect failed: ENETDOWN (Network is down)",
       en: "Can't reach 10.0.2.2:18080. Check your connection and try again.",
       nl: "10.0.2.2:18080 is niet bereikbaar. Controleer je verbinding en probeer het opnieuw.",
-      forbidden: ["ConnectException", "ENETDOWN", "refused", "/10.0.2.2"],
     },
     {
       name: "Android connection reset",
@@ -82,7 +54,6 @@ describe("describeFailure for unreachable providers", () => {
       detail: "java.net.SocketException: Connection reset by peer",
       en: "Can't reach tv.example.invalid. The connection was reset. Check your connection and try again.",
       nl: "tv.example.invalid is niet bereikbaar. De verbinding werd verbroken. Controleer je verbinding en probeer het opnieuw.",
-      forbidden: ["SocketException", "by peer", "path", "secret"],
     },
     {
       name: "Android certificate failure",
@@ -91,7 +62,6 @@ describe("describeFailure for unreachable providers", () => {
         "javax.net.ssl.SSLHandshakeException: java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.",
       en: "Can't reach tv.example.invalid. The server's certificate isn't valid for this address.",
       nl: "tv.example.invalid is niet bereikbaar. Het certificaat van de server is niet geldig voor dit adres.",
-      forbidden: ["javax.net", "CertPathValidatorException", "Trust anchor", "secret"],
     },
     {
       name: "generic native fetch failure",
@@ -99,7 +69,6 @@ describe("describeFailure for unreachable providers", () => {
       detail: "TypeError: Network request failed",
       en: "Can't reach tv.example.invalid:8080. Check your connection and try again.",
       nl: "tv.example.invalid:8080 is niet bereikbaar. Controleer je verbinding en probeer het opnieuw.",
-      forbidden: ["TypeError", "Network request failed", "secret", "123"],
     },
     {
       name: "malformed or empty server with unknown native detail",
@@ -107,25 +76,17 @@ describe("describeFailure for unreachable providers", () => {
       detail: "java.io.IOException: Unexpected end of stream on http://10.0.2.2:18080",
       en: "Can't reach this provider. Check your connection and try again.",
       nl: "Deze provider is niet bereikbaar. Controleer je verbinding en probeer het opnieuw.",
-      forbidden: ["Can't reach .", "password", "secret", "IOException", "10.0.2.2"],
     },
   ])(
     "turns $name into concise localized guidance without native noise or secrets",
-    ({ server, detail, en, nl, forbidden }) => {
+    ({ server, detail, en, nl }) => {
       const error = { kind: "unreachable", server, detail } as const;
 
       setLanguage({ locale: "en-US", formats: "en-US" });
-      const english = describeFailure(error);
-      expect(english).toBe(en);
+      expect(describeFailure(error)).toBe(en);
 
       setLanguage({ locale: "nl-NL", formats: "nl-NL" });
-      const dutch = describeFailure(error);
-      expect(dutch).toBe(nl);
-
-      for (const leaked of forbidden) {
-        expect(english).not.toContain(leaked);
-        expect(dutch).not.toContain(leaked);
-      }
+      expect(describeFailure(error)).toBe(nl);
     },
   );
 

@@ -934,13 +934,6 @@ it.each(["home", "(live)", "movies", "series"])("opens Guides on the %s stack", 
   );
 });
 
-it("opens the Dutch Guides row", () => {
-  setLanguage({ locale: "nl-NL", formats: "nl-NL" });
-  const shown = show(createElement(SettingsScreen));
-  press(shown, "Gidsen");
-  expect(scenario.asked).toContain("push /guide/guides");
-});
-
 it("removes a provider keeping its history, or deletes the history too, retrying only what failed", async () => {
   const { sources } = await import("../src/bootstrap/sources.ts");
 

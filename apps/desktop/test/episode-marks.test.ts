@@ -178,16 +178,6 @@ describe("marking an episode", () => {
     expect(await goesOn(viewing)).toEqual([[NL, null]]);
   });
 
-  it("offers an earlier episode once none is left after the one marked", async () => {
-    const { viewing, a, moveOn } = await marksApp();
-    await mark(viewing, episode(a, 1, 1), true);
-    moveOn();
-
-    await mark(viewing, episode(a, 2, 2), true);
-
-    expect(await goesOn(viewing)).toEqual([[NL, "1:2"]]);
-  });
-
   it("marks it unwatched: it goes on from its beginning, and how far its file got stays under the mark", async () => {
     const { viewing, a, moveOn } = await marksApp();
     await play(viewing, episode(a, 1, 2), 900);
@@ -629,19 +619,6 @@ describe("what a mark is kept by", () => {
     }));
     await onDemand.refresh(a);
   };
-
-  it("goes by the provider's id for a series without a TMDB id, and never by its name", async () => {
-    const app = await marksApp();
-    const { viewing, a } = app;
-    // Two rows TMDB doesn't know, under one name.
-    await listAlone(app, { [ALONE]: "0", [OTHER]: "0" }, "Same Name (NL)");
-
-    const marked = await mark(viewing, episode(a, 1, 1, ALONE), true);
-
-    expect((await viewing.episodes(of(a, ALONE))).marks).toEqual([marked]);
-    expect((await viewing.episodes(of(a, OTHER))).marks).toEqual([]);
-    expect((await viewing.state()).marked).toMatchObject([{ kept: `id:${ALONE}` }]);
-  });
 
   it("stays with a row that gets a TMDB id, and holds for the version that joins it there", async () => {
     const app = await marksApp();

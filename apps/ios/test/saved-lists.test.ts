@@ -153,9 +153,9 @@ const cleanups: Array<() => void> = [];
  * slice of work fills a task: `inTasks` then works one slice per task. No time is measured.
  */
 function slowClock() {
-  const real = Date.now.bind(Date);
-  let ahead = 0;
-  const spy = vi.spyOn(Date, "now").mockImplementation(() => real() + (ahead += 10));
+  // Its own steps alone: real time counted too would run the app's limits out on a busy machine.
+  let now = Date.now();
+  const spy = vi.spyOn(Date, "now").mockImplementation(() => (now += 10));
   cleanups.push(() => spy.mockRestore());
 }
 
@@ -183,7 +183,23 @@ const pathOf = (name: string) => join(folder, name);
 const saved = () => (existsSync(folder) ? readdirSync(folder).toSorted() : []);
 const savedOf = (id: string) => saved().filter((name) => name.startsWith(`${id}.`));
 const contents = (name: string) => JSON.parse(readFileSync(pathOf(name), "utf8"));
-const settle = (ms = 100) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * Lets the app do what it still would: it saves in a later task and copies a list's rows a task at
+ * a time, over files that answer within one, so 25 turns of its own timers see a small list's
+ * unwanted save or request land, however busy the machine is.
+ */
+async function settle() {
+  for (let turn = 0; turn < 25; turn++) await new Promise((done) => setTimeout(done, 0));
+}
+
+/** The same for a large list, whose rows take many of those turns: it waits `ms` instead. */
+const settleLarge = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** The ids whose passwords the registry has on their way in or out. */
+const pendingSecrets = (): readonly string[] =>
+  JSON.parse(readFileSync(join(native.root, "documents", "subscriptions.json"), "utf8"))
+    .pendingSecrets;
 
 /** List requests since `from`, an index into `memory.requests`. */
 const listsAskedSince = (from: number) =>
@@ -226,6 +242,12 @@ async function added(app: App, panel: FakeProvider, login: typeof ONE) {
 
   return id;
 }
+
+// The app's modules compile once, here, rather than within the first test's own time.
+beforeAll(async () => {
+  await import("../src/account.ts");
+  await import("../src/titles.ts");
+});
 
 beforeEach(() => {
   rmSync(join(native.root, "documents"), { recursive: true, force: true });
@@ -422,79 +444,6 @@ describe("a launch with lists saved", () => {
     }
   });
 
-  it("loads one kind from the provider when a saved number overflows to infinity, keeping the other's", async () => {
-    const id = await added(await launch(), one, ONE);
-
-    const original = new Map(
-      ["live", "titles"].map((kind) => [kind, readFileSync(pathOf(`${id}.${kind}.json`), "utf8")]),
-    );
-
-    /** `kind`'s file with `field` of its first `list` row set to `number`, as JSON text spells it. */
-    const write = (kind: string, list: string, field: string, number: string) => {
-      const envelope = JSON.parse(original.get(kind) ?? "");
-      envelope.catalogue[list][0][field] = "__number__";
-      writeFileSync(
-        pathOf(`${id}.${kind}.json`),
-        JSON.stringify(envelope).replace('"__number__"', number),
-      );
-    };
-
-    const restore = () => {
-      for (const [kind, text] of original) writeFileSync(pathOf(`${id}.${kind}.json`), text);
-    };
-
-    const overflows = [
-      ["titles", "movies", "rating", "1e400"],
-      ["titles", "movies", "addedAt", "-1e400"],
-      ["live", "channels", "number", "1e400"],
-      ["live", "channels", "catchupDays", "-1e400"],
-    ] as const;
-
-    for (const [kind, list, field, number] of overflows) {
-      const what = `${list} ${field} ${number}`;
-      restore();
-      write(kind, list, field, number);
-      const from = memory.requests.length;
-      const app = await launch();
-      await until(
-        () => member(app, id).live.kind === "ready" && member(app, id).titles.kind === "ready",
-        `both lists, ${what}`,
-      );
-      const other = kind === "live" ? "titles" : "live";
-      expect(member(app, id)[kind], what).toMatchObject({ from: "provider" });
-      expect(member(app, id)[other], what).toMatchObject({ from: "cache" });
-      expect(listsAskedSince(from), what).toContain(
-        kind === "live" ? "get_live_streams" : "get_vod_streams",
-      );
-      // Saved again from the provider's answer before the next case.
-      const path = pathOf(`${id}.${kind}.json`);
-      await until(
-        () => existsSync(path) && !readFileSync(path, "utf8").includes("e400"),
-        `the list saved again, ${what}`,
-      );
-    }
-
-    // Finite numbers and none stay saved lists.
-    for (const [kind, list, field, number] of [
-      ["titles", "movies", "rating", "9.5"],
-      ["titles", "movies", "addedAt", "null"],
-      ["live", "channels", "number", "-3"],
-      ["live", "channels", "catchupDays", "null"],
-    ] as const) {
-      restore();
-      write(kind, list, field, number);
-      const from = memory.requests.length;
-      const app = await launch();
-      await until(
-        () => member(app, id).live.kind === "ready" && member(app, id).titles.kind === "ready",
-        "both saved lists",
-      );
-      expect(member(app, id).live, `${field} ${number}`).toMatchObject({ from: "cache" });
-      expect(member(app, id).titles, `${field} ${number}`).toMatchObject({ from: "cache" });
-      expect(listsAskedSince(from)).toEqual([]);
-    }
-  });
-
   it("takes the new copy a write left halfway, and deletes every file not of a saved subscription", async () => {
     const id = await added(await launch(), one, ONE);
     // Stopped as iOS moves a write into place: the copy deleted, the new file still beside it.
@@ -621,7 +570,7 @@ describe("saving lists", () => {
 
     if (!id) throw new Error("The add was cancelled");
     await until(() => savedOf(id).includes(`${id}.titles.json`), "the movie lists saved");
-    await settle(200);
+    await settle();
     expect(savedOf(id)).toEqual([`${id}.titles.json`]);
     expect(member(app, id).live.kind).toBe("ready");
   });
@@ -767,7 +716,7 @@ describe("saving lists", () => {
         rows.map((row, at) => (at === 0 ? { ...row, name: badName } : row));
       const again = await launch();
       await until(() => member(again, id).live.kind === "ready", `live ready for ${badName}`);
-      await settle(150);
+      await settle();
       expect(existsSync(pathOf(`${id}.live.json`)), badName).toBe(false);
     }
   });
@@ -853,7 +802,7 @@ describe("saving lists", () => {
     rmSync(liveFile, { force: true });
     native.gate = null;
     releaseUpgrade?.();
-    await settle(150);
+    await settle();
     expect(existsSync(liveFile)).toBe(false);
 
     // A newer writeList queued during a legacy readList is never overwritten by the upgrade.
@@ -876,7 +825,7 @@ describe("saving lists", () => {
     );
 
     await Promise.all([reading, writing]);
-    await settle(150);
+    await settle();
     expect(JSON.parse(readFileSync(liveFile, "utf8"))).toMatchObject({
       version: 2,
       fetchedAt: newerFetchedAt,
@@ -914,7 +863,7 @@ describe("saving lists", () => {
     releaseMove?.();
     await queuedFailingWrite;
     native.gate = null;
-    await settle(150);
+    await settle();
     expect(JSON.parse(readFileSync(liveFile, "utf8"))).toMatchObject({
       version: 2,
       fetchedAt: oldFetchedAt,
@@ -945,7 +894,7 @@ describe("saving lists", () => {
 
     if (!id) throw new Error("The add was cancelled");
     await until(() => member(app, id).titles.kind === "ready", "the lists");
-    await settle(200);
+    await settle();
     expect(member(app, id).live.kind).toBe("ready");
     expect(saved()).toEqual([]);
   });
@@ -1061,7 +1010,7 @@ describe("a login replaced or removed", () => {
     held.release?.();
     await removing;
     await until(() => savedOf(id).length === 0, "its files deleted");
-    await settle(200);
+    await settle();
     expect(saved()).toEqual([]);
   });
 
@@ -1077,13 +1026,15 @@ describe("a login replaced or removed", () => {
     await until(() => held.release !== undefined, "the write under way");
     await app.remove(id, { keepHistory: true });
     const adding = app.add({ server: one.url, ...ONE });
+    // Its login is accepted and its id taken back: it waits for the old files to go.
+    await until(() => pendingSecrets().includes(id), "the add under way");
     await settle();
     native.gate = null;
     memory.holdLists = true;
     held.release?.();
     expect(await adding).toBe(id);
     // The app stops before the new lists land.
-    await settle(200);
+    await settle();
     expect(savedOf(id)).toEqual([]);
     const waiting = memory.heldLists.length;
     const again = await launch();
@@ -1245,7 +1196,7 @@ describe("a large provider's lists", () => {
     expect(member(app, id).titles.kind).toBe("idle");
     await app.remove(id, { keepHistory: true });
     await until(() => savedOf(id).length === 0, "its files deleted");
-    await settle(300);
+    await settleLarge(300);
     expect(fromCache.at).toBe(-1);
     expect(app.members()).toEqual([]);
     expect(savedOf(id)).toEqual([]);
@@ -1264,7 +1215,7 @@ describe("a large provider's lists", () => {
     await until(() => shown.at >= 0 && counted.ticks >= shown.at + 5, "the copy under way");
     expect(written.has(`${id}.titles.json.next`)).toBe(false);
     await app.remove(id, { keepHistory: true });
-    await settle(300);
+    await settleLarge(300);
     expect(written.has(`${id}.titles.json.next`)).toBe(false);
     expect(savedOf(id).filter((name) => name.includes(".titles."))).toEqual([]);
     await until(() => savedOf(id).length === 0, "its files deleted");

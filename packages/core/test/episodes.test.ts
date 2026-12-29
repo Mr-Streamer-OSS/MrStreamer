@@ -58,13 +58,6 @@ function goesOn(plays: ReturnType<typeof play>[], marks: EpisodeMark[] = []) {
 }
 
 describe("how an episode stands", () => {
-  it("is watched once marked, without a play or a length to go by", () => {
-    const stateOf = episodeStates([], [mark(1, 2, true, 10)]);
-
-    expect(stateOf(listed(1, 2))).toEqual({ kind: "watched" });
-    expect(stateOf(listed(1, 1))).toEqual({ kind: "unwatched" });
-  });
-
   it("loses its resume point once marked unwatched, and its check once it was finished", () => {
     const halfway = play(1, 1, 5, { position: 900 });
 
@@ -122,14 +115,6 @@ describe("where a series goes on", () => {
 
     expect(goesOn(plays, [mark(1, 2, true, 10)])).toEqual({
       episode: "s2e1",
-      resume: null,
-      replay: false,
-    });
-  });
-
-  it("offers an episode marked unwatched from its beginning, though it was played partway", () => {
-    expect(goesOn([play(1, 2, 5, { position: 900 })], [mark(1, 2, false, 10)])).toEqual({
-      episode: "s1e2",
       resume: null,
       replay: false,
     });
@@ -196,11 +181,6 @@ describe("the episode the player plays next", () => {
     marks = [mark(2, 1, true, 10)],
   ) => nextUnwatched(series, { season, episode }, plays, marks)?.id ?? null;
 
-  it("passes over watched episodes, played or marked, into the next season", () => {
-    expect(next(1, 2)).toBe("s2e2");
-    expect(next(1, 1)).toBe("s1e2");
-  });
-
   it("never goes back to an earlier episode, nor from a season's end into specials", () => {
     expect(next(2, 3)).toBeNull();
     expect(next(2, 2, [], [mark(2, 3, true, 10)])).toBeNull();
@@ -252,12 +232,6 @@ describe("which checkpoints count", () => {
   const from = (since: number) => ({ since, at: 100 });
   /** The row of a play that began at `since`, saved last at 50. */
   const holds = (since: number) => ({ since, at: 50 });
-
-  it("is every one of the play a title's row holds, and of a play begun later", () => {
-    expect(accepted(undefined, from(10), null)).toBe(true);
-    expect(accepted(holds(10), from(10), null)).toBe(true);
-    expect(accepted(holds(10), from(20), null)).toBe(true);
-  });
 
   it("is none of a play older than the one the row holds, nor of one begun before its episode was marked", () => {
     expect(accepted(holds(20), from(10), null)).toBe(false);

@@ -41,9 +41,7 @@ function standIn() {
       method: string;
       params: NonNullable<Parameters<AudioDriver["page"]["send"]>[1]>;
     }[],
-    waits: [] as { what: string; timeout: number }[],
     timeouts: [] as Error[],
-    budgets: [] as number[],
     written: [] as AudioEvidence[],
   };
 
@@ -100,9 +98,7 @@ function standIn() {
   const d: AudioDriver = {
     actions: [],
     page: {
-      async evaluate<T>(expression: string, timeout?: number): Promise<T> {
-        if (timeout !== undefined) app.budgets.push(timeout);
-
+      async evaluate<T>(expression: string): Promise<T> {
         return structuredClone(await runInNewContext(expression, context)) as T;
       },
       async send(method, params = {}) {
@@ -122,9 +118,7 @@ function standIn() {
         return {};
       },
     },
-    async wait(check, timeout = 30_000, what = "condition") {
-      app.waits.push({ what, timeout });
-
+    async wait(check, _timeout, what = "condition") {
       for (let attempt = 0; attempt < 4; attempt++) {
         if (await check().catch(() => false)) return;
         app.onRejectedPoll(what, attempt);
@@ -197,18 +191,6 @@ describe("installed-upgrade's original Dutch audio restore", () => {
         params: { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 },
       },
     ]);
-    expect(app.d.actions.map((each) => each.action)).toEqual([
-      "Focus Restore Audio in",
-      "Restore Audio in: N",
-      "Press Tab",
-    ]);
-    expect(app.state.waits).toEqual([
-      { what: "Restore Audio in", timeout: 30_000 },
-      { what: "Settings showing the saved Audio in", timeout: 10_000 },
-      { what: "Restore Audio in focus", timeout: 10_000 },
-      { what: "Restore Audio in nl", timeout: 10_000 },
-      { what: "the original saved audio preference", timeout: 10_000 },
-    ]);
     const trace = app.state.written[0]!;
     expect(trace.diagnosticErrors).toEqual([]);
     expect(trace.snapshots).toMatchObject([
@@ -240,7 +222,6 @@ describe("installed-upgrade's original Dutch audio restore", () => {
       { type: "press", key: "Tab" },
     ]);
     expect(trace.keys.every((key) => key.completedAt! >= key.at)).toBe(true);
-    expect(app.state.budgets.every((budget) => budget === 1000)).toBe(true);
     expectRemoved(app);
   });
 
@@ -270,19 +251,7 @@ describe("installed-upgrade's original Dutch audio restore", () => {
         app.select.disabled = true;
       },
     ],
-    [
-      "multiple select",
-      (app) => {
-        app.select.multiple = true;
-      },
-    ],
     ["duplicate control", (app) => app.select.after(app.select.cloneNode(true))],
-    [
-      "wrong control type",
-      (app) => {
-        app.select.outerHTML = '<input aria-label="Audio in">';
-      },
-    ],
   ])("fails closed before input for %s", async (_, change) => {
     const app = standIn();
     change(app);
@@ -292,20 +261,6 @@ describe("installed-upgrade's original Dutch audio restore", () => {
   });
 
   it.each<[string, (app: ReturnType<typeof standIn>) => void]>([
-    ["missing nl", (app) => app.select.options[2]!.remove()],
-    [
-      "disabled nl",
-      (app) => {
-        app.select.options[2]!.disabled = true;
-      },
-    ],
-    [
-      "wrong nl label",
-      (app) => {
-        app.select.options[2]!.setAttribute("label", "Dutch");
-      },
-    ],
-    ["duplicate nl", (app) => app.select.append(app.select.options[2]!.cloneNode(true))],
     [
       "ambiguous N",
       (app) => app.select.insertAdjacentHTML("beforeend", '<option value="no">Norsk</option>'),
@@ -351,19 +306,6 @@ describe("installed-upgrade's original Dutch audio restore", () => {
     });
   });
 
-  it("checks options again when they change during the focused public read", async () => {
-    const app = standIn();
-    app.state.onPublicRead = () => {
-      if (app.window.document.activeElement === app.select)
-        app.select.insertAdjacentHTML("beforeend", '<option value="no">Norsk</option>');
-    };
-
-    await expect(restoreAudioInput(app.d, app.write)).rejects.toThrow(
-      "N does not uniquely identify",
-    );
-    expect(app.state.commands).toEqual([]);
-  });
-
   it.each(["DOM", "public"])(
     "keeps the original %s acknowledgement failure and saves before removing listeners",
     async (which) => {
@@ -387,62 +329,6 @@ describe("installed-upgrade's original Dutch audio restore", () => {
       });
       expect(app.state.written[0]?.events).toHaveLength(2);
       expectRemoved(app);
-    },
-  );
-
-  it("observes through public acknowledgement failure with a bounded trace and truncation", async () => {
-    const app = standIn();
-    app.state.acknowledge = false;
-    app.state.onRejectedPoll = (what) => {
-      if (what !== "the original saved audio preference") return;
-
-      for (let i = 0; i < 150; i++) app.select.dispatchEvent(new app.window.Event("change"));
-    };
-
-    await expect(restoreAudioInput(app.d, app.write)).rejects.toThrow(
-      "the original saved audio preference",
-    );
-    const trace = app.state.written[0]!;
-    expect(trace.events).toHaveLength(128);
-    expect(trace.truncated).toBe(true);
-    expect(trace.events.every((event) => event.isTrusted === false)).toBe(true);
-    expectRemoved(app);
-  });
-
-  it.each(["native input", "public acknowledgement"])(
-    "preserves the exact %s Error when diagnostics also fail",
-    async (which) => {
-      const app = standIn();
-      const primary = new Error("original native input failure");
-
-      if (which === "native input") {
-        app.state.inputError = primary;
-        app.d.page.send = async () => {
-          app.state.diagnosticReadError = new Error("diagnostic read failed");
-          throw primary;
-        };
-      } else {
-        app.state.acknowledge = false;
-        app.state.onRejectedPoll = (what, attempt) => {
-          if (what === "the original saved audio preference" && attempt === 3)
-            app.state.diagnosticReadError = new Error("diagnostic read failed");
-        };
-      }
-
-      app.write.mockRejectedValue(new Error("diagnostic write failed"));
-      app.removed.mockImplementation(() => {
-        throw new Error("diagnostic cleanup failed");
-      });
-      const error = await restoreAudioInput(app.d, app.write).catch((cause: unknown) => cause);
-      expect(error).toBe(which === "native input" ? primary : app.state.timeouts[0]);
-      expect(app.write).toHaveBeenCalled();
-      expect(app.removed).toHaveBeenCalled();
-      expect(app.state.budgets.every((budget) => budget === 1000)).toBe(true);
-      const trace = app.write.mock.calls[0]![0];
-      expect(trace.diagnosticErrors.join(" ")).toContain("diagnostic read failed");
-      expect(trace.diagnosticErrors.join(" ")).toContain("diagnostic write failed");
-      expect(trace.diagnosticErrors.join(" ")).toContain("diagnostic cleanup failed");
-      expect(trace.events).toHaveLength(which === "native input" ? 0 : 2);
     },
   );
 

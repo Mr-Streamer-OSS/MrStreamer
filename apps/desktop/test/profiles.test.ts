@@ -25,6 +25,21 @@ vi.mock("electron", () => ({
   },
 }));
 
+// While another connection holds the write lock the app waits a second for it, in every store. Here
+// that connection is the test's, on the thread the wait holds up, so it can't let go meanwhile.
+vi.mock("node:sqlite", async (original) => {
+  const sqlite = await original<typeof import("node:sqlite")>();
+
+  return {
+    ...sqlite,
+    DatabaseSync: class extends sqlite.DatabaseSync {
+      constructor(...[path, options]: ConstructorParameters<typeof sqlite.DatabaseSync>) {
+        super(path, { ...options, timeout: 10 });
+      }
+    },
+  };
+});
+
 import {
   defaultPreferences,
   defaultSubscriptionPreferences,
@@ -136,7 +151,7 @@ const DEFAULT = { id: DEFAULT_PROFILE_ID, revision: 1 };
 describe("the Default viewing profile", { timeout: 60_000 }, () => {
   it("keeps what an earlier release saved under Default, across the upgrade and restarts", async () => {
     const dataDir = await tempDir();
-    const provider = await fakeProvider();
+    const provider = await fakeProvider({ slotReleaseMs: 0 });
     const earlier = await started(dataDir);
     const subscriptionId = (await earlier.roster.add(demoLogin(provider))).id;
     await earlier.library.refresh(subscriptionId);
@@ -178,7 +193,7 @@ describe("the Default viewing profile", { timeout: 60_000 }, () => {
 
   it("answers no profile while its registry can't be written, and imports the legacy lists once", async () => {
     const dataDir = await tempDir();
-    const provider = await fakeProvider();
+    const provider = await fakeProvider({ slotReleaseMs: 0 });
 
     // A subscription and the lists preferences.json kept before the viewing record and profiles.
     const login = runtimeFor(
@@ -356,7 +371,7 @@ describe("admitted personal stores", () => {
 
   it("keeps added-subscription preferences with their admitted viewer", async () => {
     const dataDir = await tempDir();
-    const provider = await fakeProvider();
+    const provider = await fakeProvider({ slotReleaseMs: 0 });
     const addedProvider = await fakeProvider({ second: true });
 
     const household = runtimeFor(
@@ -838,7 +853,7 @@ it("refuses an old catalogue read after held file facts cross a profile switch a
     }),
   );
 
-  const provider = await fakeProvider();
+  const provider = await fakeProvider({ slotReleaseMs: 0 });
   const roster = await promised(app, Roster);
   const source = await roster.add(demoLogin(provider));
   const catalogue = await promised(app, OnDemand);
@@ -920,7 +935,11 @@ it("household IPC background catalogue work retains admitted settings and refuse
   const settings = await app.runPromise(Settings);
   const profiles = await promised(app, ProfileSessions);
   const sessions = await app.runPromise(ProfileSessions);
-  const source = await app.runPromise(roster.add(demoLogin(await fakeProvider())));
+
+  const source = await app.runPromise(
+    roster.add(demoLogin(await fakeProvider({ slotReleaseMs: 0 }))),
+  );
+
   const a = await profiles.create("A");
   await profiles.switch(a.id);
   const admitted = await profiles.admit();
@@ -1091,7 +1110,7 @@ it("source removal cannot succeed on partial cross-profile erasure or revive an 
     }),
   );
 
-  const provider = await fakeProvider();
+  const provider = await fakeProvider({ slotReleaseMs: 0 });
   const roster = await promised(runtime, Roster);
   const source = await roster.add(demoLogin(provider));
   const library = await promised(runtime, Library);
@@ -1155,7 +1174,7 @@ it("profile switching closes interactive playback and pending opens while a hous
   const raw = await runtime.runPromise(Playback);
   const output = await runtime.runPromise(Output);
   stop = () => Effect.andThen(raw.closeForProfile, output.disconnect);
-  const provider = await fakeProvider({ live: true });
+  const provider = await fakeProvider({ live: true, slotReleaseMs: 0 });
   const source = await (await promised(runtime, Roster)).add(demoLogin(provider));
   await (await promised(runtime, Library)).refresh(source.id);
 
@@ -1370,7 +1389,7 @@ it.each(["broken JSON", "invalid volume", "private syntax", "private schema"] as
 /** Real profile/playback/viewing modules; only the receiver and checkpoint completion are held. */
 async function receiverLifetime() {
   const dataDir = await tempDir();
-  const provider = await fakeProvider();
+  const provider = await fakeProvider({ slotReleaseMs: 0 });
   let hear: (event: AdapterEvent) => void = () => {};
   let serial = 0;
   const stops: number[] = [];
@@ -1755,7 +1774,7 @@ it("personal events keep their admitted revision through switching away and back
     }),
   );
 
-  const provider = await fakeProvider();
+  const provider = await fakeProvider({ slotReleaseMs: 0 });
   const source = await (await promised(runtime, Roster)).add(demoLogin(provider));
   await (await promised(runtime, Library)).refresh(source.id);
   const profiles = await promised(runtime, ProfileSessions);
@@ -1808,7 +1827,7 @@ it("admits subscription removal without holding a personal permit during househo
   const settings = await runtime.runPromise(Settings);
   const sessions = await runtime.runPromise(ProfileSessions);
   const profiles = await promised(runtime, ProfileSessions);
-  const provider = await fakeProvider();
+  const provider = await fakeProvider({ slotReleaseMs: 0 });
   const source = await runtime.runPromise(roster.add(demoLogin(provider)));
 
   const account = (await runtime.runPromise(subscriptions.saved)).find(
@@ -2038,7 +2057,10 @@ it.each(["subscription.update", "playlist.map"] as const)(
     const roster = await runtime.runPromise(Roster);
     const settings = await runtime.runPromise(Settings);
     const sessions = await runtime.runPromise(ProfileSessions);
-    const source = await runtime.runPromise(roster.add(demoLogin(await fakeProvider())));
+
+    const source = await runtime.runPromise(
+      roster.add(demoLogin(await fakeProvider({ slotReleaseMs: 0 }))),
+    );
 
     const server = createServer((_request, response) => {
       response.end('#EXTM3U\n#EXTINF:-1 group-title="Films",Film\nhttp://example.test/film.mp4\n');
@@ -2146,8 +2168,15 @@ it.each(["first", "later"])(
     );
 
     const roster = await runtime.runPromise(Roster);
-    const source = await runtime.runPromise(roster.add(demoLogin(await fakeProvider())));
-    const other = await runtime.runPromise(roster.add(demoLogin(await fakeProvider())));
+
+    const source = await runtime.runPromise(
+      roster.add(demoLogin(await fakeProvider({ slotReleaseMs: 0 }))),
+    );
+
+    const other = await runtime.runPromise(
+      roster.add(demoLogin(await fakeProvider({ slotReleaseMs: 0 }))),
+    );
+
     const library = await runtime.runPromise(Library);
     await runtime.runPromise(library.refresh(source.id));
     await runtime.runPromise(library.refresh(other.id));
@@ -2386,7 +2415,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 
     const profiles = await promised(runtime, ProfileSessions);
     const roster = await promised(runtime, Roster);
-    const provider = await fakeProvider();
+    const provider = await fakeProvider({ slotReleaseMs: 0 });
     const source = await roster.add(demoLogin(provider));
     const library = await promised(runtime, Library);
     await library.refresh(source.id);
@@ -2442,7 +2471,7 @@ it("settles source cleanup without recreating an inactive profile deleted in the
   const profiles = await promised(runtime, ProfileSessions);
   const sessions = await runtime.runPromise(ProfileSessions);
   const roster = await promised(runtime, Roster);
-  const provider = await fakeProvider();
+  const provider = await fakeProvider({ slotReleaseMs: 0 });
   const source = await roster.add(demoLogin(provider));
   const subscriptions = await promised(runtime, Subscriptions);
   const saved = (await subscriptions.saved()).find(({ id }) => id === source.id);

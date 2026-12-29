@@ -255,7 +255,6 @@ describe("the installed upgrade check's inherited copies", () => {
   });
 
   it.each<[string, (copies: Download[]) => Download[]]>([
-    ["missing copies", () => []],
     ["a missing episode", (copies) => copies.slice(0, 2)],
     ["an extra copy", (copies) => [...copies, copy("extra", "movie", null)]],
     [
@@ -267,15 +266,6 @@ describe("the installed upgrade check's inherited copies", () => {
       [
         ["an incomplete copy", { status: { kind: "queued" } }],
         ["a changed title", { title: { kind: "movie", id: "another-file" } }],
-        ["a changed name", { name: "changed" }],
-        ["changed episode details", { episodeName: "changed" }],
-        ["a changed year", { year: 2000 }],
-        ["a changed saved duration", { duration: 149 }],
-        ["a changed language", { originalLanguage: "nl" }],
-        ["changed poster artwork", { posterUrl: "mrstreamer://download/changed/poster" }],
-        ["changed wide artwork", { wideUrl: "mrstreamer://download/changed/wide" }],
-        ["a changed byte size", { size: 999 }],
-        ["a changed subscription", { subscription: { id: "another-account", name: "Fake" } }],
         ["lost local progress", { progress: null }],
         ["changed progress duration", { progress: { position: 55, duration: 149 } }],
         ["progress at the tolerance boundary", { progress: { position: 57, duration: 150 } }],

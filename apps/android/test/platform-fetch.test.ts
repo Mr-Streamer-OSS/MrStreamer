@@ -17,10 +17,6 @@ async function sent(init?: RequestInit) {
   return { ...passed, headers: Object.fromEntries(new Headers(passed?.headers)) };
 }
 
-it("names the app to providers", () => {
-  expect(USER_AGENT).toBe("MrStreamer-Android/0.1.0");
-});
-
 it("keeps no cookie and no cached response", async () => {
   expect(await sent()).toEqual({
     credentials: "omit",

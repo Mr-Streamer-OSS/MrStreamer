@@ -143,6 +143,14 @@ interface Opened {
   readonly listsShown: number;
 }
 
+// Loading the app's code the first time can take most of a test's time on a busy machine. It is done
+// here, before any test starts; every launch makes its own.
+await Promise.all([
+  import("../src/account.ts"),
+  import("../src/titles.ts"),
+  import("../src/startup.ts"),
+]);
+
 /** The app as a launch starts it: fresh modules over the same files and Keychain. */
 async function launch() {
   vi.resetModules();

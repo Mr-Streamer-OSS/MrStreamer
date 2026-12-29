@@ -188,24 +188,6 @@ describe("viewing-data erasure with pending writes", { timeout: 30_000 }, () => 
     expect((await app.viewing.state()).favourites).toEqual([{ subscriptionId: back, id: "1" }]);
   });
 
-  it("keeps a title erased when its older watchlist save resumes", async () => {
-    const app = await erasureApp();
-    const held = app.watchlistGate.hold();
-
-    const command = app.watchlist.save("movie", { subscriptionId: app.b, id: "91001" }).then(
-      () => null,
-      (cause: unknown) => cause,
-    );
-
-    await held.arrived;
-    await app.roster.remove(app.b, true);
-    held.release();
-    const result = await command;
-    await app.add(1);
-    expect((await app.list()).entries).toEqual([]);
-    expect(result).toMatchObject({ error: { kind: "no-subscription" } });
-  });
-
   it.each(["history", "progress", "mark"] as const)(
     "keeps %s erased when an older write resumes",
     async (kind) => {

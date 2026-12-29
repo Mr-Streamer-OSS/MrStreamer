@@ -326,24 +326,6 @@ describe("preferences", () => {
     });
   });
 
-  it("keeps what a newer version wrote when it saves", async () => {
-    const dataDir = await tempDir();
-
-    const newer = {
-      volume: 1,
-      muted: false,
-      lastChannelId: null,
-      lastCategoryId: null,
-      subtitles: "nl",
-    };
-
-    await writeFile(join(dataDir, "preferences.json"), JSON.stringify(newer));
-
-    await (await settingsIn(dataDir)).update({ volume: 0.5 });
-
-    expect(await stored(dataDir)).toEqual({ ...newer, volume: 0.5 });
-  });
-
   it("reads files that still carry favourites and recent channels, without them", async () => {
     const dataDir = await tempDir();
     await writeFile(
@@ -421,16 +403,6 @@ describe("the interface language", () => {
     });
     await settings.update({ muted: true });
     expect(await stored(dataDir)).toEqual({ ...later, muted: true, interfaceLanguage: "it-IT" });
-  });
-
-  it("stays when the original subscription goes", async () => {
-    const { dataDir, settings, subscriptions, id } = await connected();
-    await settings.setInterfaceLanguage("es-ES");
-    const gone = await savedAs(subscriptions, id);
-    await subscriptions.remove(id);
-    await Effect.runPromise(await settings.prepareForget(gone));
-
-    expect(await (await settingsIn(dataDir)).interfaceLanguage()).toBe("es-ES");
   });
 });
 

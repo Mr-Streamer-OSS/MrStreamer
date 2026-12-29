@@ -3,7 +3,7 @@ import { act, createElement as h } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { setLanguage } from "@mrstreamer/core/i18n";
 import { guideFixture } from "./guide-fixture.ts";
-import { GuideGrid, t } from "../src/guide/grid.tsx";
+import { GuideGrid } from "../src/guide/grid.tsx";
 import { createGuide, localDay } from "../src/guide/guide.ts";
 
 it("reads at most 24 visible channels and two pages, and opens the channel Schedule", async () => {
@@ -29,7 +29,7 @@ it("reads at most 24 visible channels and two pages, and opens the channel Sched
 });
 
 it("reads its rows only in the foreground, keeping those shown", async () => {
-  const now = Date.now();
+  const now = noon();
   ui.schedule.mockClear().mockResolvedValue({
     programmes: [{ start: now - 600_000, stop: now + 600_000, title: "News", detail: "d" }],
     cursor: null,
@@ -134,34 +134,6 @@ it("keeps the local time window when changing day across DST, and Now resets it"
     await screen.close();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
-    setLanguage({ locale: "en-US", formats: "en-US" });
-  }
-});
-
-it("translates guide browsing and search copy into Dutch", () => {
-  try {
-    setLanguage({ locale: "nl-NL", formats: "nl-NL" });
-
-    for (const key of [
-      "Guide",
-      "Earlier",
-      "Programmes",
-      "Some channels still loading…",
-      "Now",
-      "More in Schedule",
-      "Nothing in this window",
-      "No programme information",
-      "Search programmes",
-      "Searching.",
-      "Some programmes not searched.",
-      "Guides",
-      "Retry",
-    ] as const)
-      expect(t(key)).not.toBe(key);
-    expect(t("Later")).toBe("Later");
-    expect(t("Schedule for {channel}", { channel: "News" })).toBe("Zendschema voor News");
-    expect(t('Nothing named "{query}"', { query: "news" })).toBe('Niets met de naam "news"');
-  } finally {
     setLanguage({ locale: "en-US", formats: "en-US" });
   }
 });

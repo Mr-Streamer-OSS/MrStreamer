@@ -24,6 +24,7 @@ import {
   userAgent,
   type Promised,
 } from "./support.ts";
+import "./quick-database.ts";
 
 /** A title by the provider's ids alone, as one account's record keeps it. */
 function rawTitle({ subscriptionId: _owner, ...raw }: TitleRef): RawTitleRef {

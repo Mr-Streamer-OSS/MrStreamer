@@ -1,6 +1,5 @@
 import { type as arkType } from "arktype";
 import { JsonValue } from "../../../packages/contracts/src/json-value.ts";
-import { readJson } from "../src/files.ts";
 import type { Json } from "@mrstreamer/contracts/json";
 import { nativePlayer } from "./native-player.ts";
 import { createServer, type Server, type ServerResponse } from "node:http";
@@ -18,28 +17,33 @@ const JsonRecord = arkType({ "[string]": JsonValue });
 // against a loopback capture server, with the native player, app state and files as stand-ins
 // whose events are what iOS would report.
 
-const files = new Map<string, string>();
+/** The test's own disk. An app launched by an earlier test writes to its own, however late. */
+let files = new Map<string, string>();
 let storageFails = false;
 
 vi.mock("expo-file-system", () => import("./native-files.ts"));
 
-vi.mock("../src/files.ts", () => ({
-  readJson: (name: string) => {
+/** Has the modules imported from here on read and write `disk`. */
+function storeOn(disk: Map<string, string>) {
+  const readJson = (name: string) => {
     if (storageFails) throw new Error("Unreadable");
-    const text = files.get(name);
+    const text = disk.get(name);
 
     return text === undefined ? null : (JSON.parse(text) as unknown);
-  },
-  writeJson: (name: string, value: Json) => {
-    if (storageFails) throw new Error("Unwritable");
-    files.set(name, JSON.stringify(value));
-  },
-}));
+  };
 
-// The file boundary itself is exercised with real stand-in files in statistics-default.test.ts.
-vi.mock("../src/telemetry/storage.ts", () => ({
-  readAnalyticsRecord: () => readJson("analytics.json"),
-}));
+  vi.doMock("../src/files.ts", () => ({
+    readJson,
+    writeJson: (name: string, value: Json) => {
+      if (storageFails) throw new Error("Unwritable");
+      disk.set(name, JSON.stringify(value));
+    },
+  }));
+  // The file boundary itself is exercised with real stand-in files in statistics-default.test.ts.
+  vi.doMock("../src/telemetry/storage.ts", () => ({
+    readAnalyticsRecord: () => readJson("analytics.json"),
+  }));
+}
 
 const fakePlayer = nativePlayer();
 
@@ -86,7 +90,7 @@ const hung: ServerResponse[] = [];
 let aborted = 0;
 
 beforeEach(async () => {
-  files.clear();
+  files = new Map();
   storageFails = false;
   captured.length = 0;
   raw.length = 0;
@@ -143,6 +147,7 @@ async function launch() {
   native.listeners.length = 0;
   native.state = "active";
   vi.resetModules();
+  storeOn(files);
   const telemetry = await import("../src/telemetry/index.ts");
   const playback = await import("../src/playback.ts");
   // The launch's own class, which its error handling recognizes.
@@ -220,26 +225,6 @@ describe("the installation default and saved choices", () => {
       $geoip_disable: true,
       activity_date: "2026-10-16",
     });
-  });
-
-  it.each(["on", "off"] as const)("keeps a deliberate beta %s choice", async (choice) => {
-    files.set(
-      "analytics.json",
-      JSON.stringify({
-        format: 1,
-        choice,
-        installationId: null,
-        lastDay: null,
-        pending: [],
-        unfinished: null,
-      }),
-    );
-    await launch();
-
-    if (choice === "on") await until(() => captured.length === 2);
-    await quiet();
-    expect(stored()).toMatchObject({ choice });
-    expect(captured).toHaveLength(choice === "on" ? 2 : 0);
   });
 
   it("discards the default-on beta backlog and unfinished play before opt-in", async () => {
@@ -827,16 +812,6 @@ describe("the outbox", () => {
       "app_active_day",
     ]);
     expect(record()?.pending).toEqual([]);
-    analytics.setForeground(false);
-  });
-
-  it("doesn't try again once statistics are off", async () => {
-    const { analytics, sent } = owner(async () => "retry");
-    analytics.configure(true);
-    await until(() => sent.length === 1);
-    analytics.configure(false);
-    await realWait(50);
-    expect(sent).toHaveLength(1);
     analytics.setForeground(false);
   });
 

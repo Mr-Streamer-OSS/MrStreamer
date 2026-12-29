@@ -65,7 +65,7 @@ const memory = vi.hoisted(() => ({
   failing: null as string | null,
   /** TMDB's address: its requests pass untouched. */
   tmdb: "",
-  translated: [] as Array<{ path: string; language: string }>,
+  translated: [] as Array<{ path: string; language: string; details: boolean }>,
   holdTranslated: false,
   heldTranslated: [] as Array<() => void>,
   /** Hold about responses individually across source replacement and language A-B-A. */
@@ -126,7 +126,9 @@ vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
   if (memory.tmdb && input.startsWith(memory.tmdb)) {
     const url = new URL(input);
     const language = url.searchParams.get("language") ?? "en";
-    memory.translated.push({ path: url.pathname, language });
+    // Only details ask for a title's credits with it, not the lists' names.
+    const details = url.searchParams.get("append_to_response") === "credits";
+    memory.translated.push({ path: url.pathname, language, details });
 
     const hold =
       memory.holdTranslated &&
@@ -262,7 +264,15 @@ function records(at = folder, under = ""): string[] {
 
 const providerRecords = () => records().filter((path) => path.startsWith("providers/"));
 const textOf = (path: string) => readFileSync(join(folder, path), "utf8");
-const settle = (ms = 100) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * Lets the app do what it still would: it saves in a later task and copies a list's rows a task at
+ * a time, over files that answer within one, so 25 turns of its own timers see a small list's
+ * unwanted save or request land, however busy the machine is.
+ */
+async function settle() {
+  for (let turn = 0; turn < 25; turn++) await new Promise((done) => setTimeout(done, 0));
+}
 
 const detailsAskedSince = (from: number) =>
   memory.requests.slice(from).filter((action) => DETAILS.has(action)).length;
@@ -358,6 +368,13 @@ const firstEpisodePlot = (details: TitleDetails) => seriesOf(details).seasons[0]
 const plotOf = (body: Record<string, Json | undefined>, plot: string) => ({
   ...body,
   info: { ...JsonRecord.assert(body["info"]), plot },
+});
+
+// The app's modules compile once, here, rather than within the first test's own time.
+beforeAll(async () => {
+  await import("../src/account.ts");
+  await import("../src/media-preferences.ts");
+  await import("../src/titles.ts");
 });
 
 beforeEach(() => {
@@ -1380,7 +1397,7 @@ describe("details of a series this run has the provider's answer for", () => {
     const abouts = tmdb.aboutRequests();
     expect((await app.detailsOf(series)).about).toEqual({ kind: "tmdb" });
     expect(tmdb.aboutRequests()).toBe(abouts + 1);
-    expect(memory.translated.at(-1)).toMatchObject({ language: "nl" });
+    expect(memory.translated.findLast((asked) => asked.details)).toMatchObject({ language: "nl" });
     expect(detailsAskedSince(from)).toBe(0);
   });
 });
@@ -1489,7 +1506,7 @@ describe("a login replaced or removed", () => {
     const changing = later.update(id, { password: NEW });
     await until(() => memory.heldSecrets.length === 1, "the password's write");
     tmdb.holdAbout(false);
-    await settle(200);
+    await settle();
     expect(settled).toBe(false);
     expect(shown).toHaveLength(1);
 

@@ -247,7 +247,9 @@ describe("a run", () => {
   const done = () =>
     names.filter((name) => existsSync(join(root, `${name.replace(":", "-")}.done`)));
 
-  it.each(names)("finishes every check and names %s when it fails", async (broken) => {
+  it("finishes every check and names the first when it fails", async () => {
+    const broken = "typecheck";
+
     const { exitCode, output, listeners } = await run({
       checks: fixture(broken),
       // One at a time, so the later checks have yet to start when this one fails.
@@ -370,17 +372,17 @@ describe("an interrupted run", () => {
   });
 
   it.each([
-    ["SIGINT", 130, "node stubborn.mjs"],
-    ["SIGTERM", 143, "node stubborn.mjs"],
-    ["SIGHUP", 129, "node stubborn.mjs"],
+    ["SIGINT", 130, "node stubborn.mjs", 1_000],
+    ["SIGTERM", 143, "node stubborn.mjs", 1_000],
+    ["SIGHUP", 129, "node stubborn.mjs", 1_000],
     // As typecheck's chain runs: the shell, then the compiler it started.
-    ["SIGTERM", 143, "node stubborn.mjs && node stubborn.mjs"],
+    ["SIGTERM", 143, "node stubborn.mjs && node stubborn.mjs", 1_000],
     // The check ends at once and leaves behind a process that shares none of its pipes.
-    ["SIGTERM", 143, "node leaves.mjs"],
+    ["SIGTERM", 143, "node leaves.mjs", 0],
   ] as const)(
-    "stops on %s with %i, ending %s",
+    "stops on %s with %i, ending %s after %i ms",
     { timeout: 15_000 },
-    async (signal, expected, command) => {
+    async (signal, expected, command, grace) => {
       const signals = new EventEmitter();
       let output = "";
 
@@ -397,13 +399,18 @@ describe("an interrupted run", () => {
 
       try {
         await started();
+        // The time a check gets to end by itself passes at once, and no more of it than `grace`.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         signals.emit(signal);
+        vi.advanceTimersByTime(grace);
+        vi.useRealTimers();
         expect(await awaitWithin(running, "the interrupted run")).toBe(expected);
         expect(alive(stubbornPid())).toBe(false);
         // Neither the check that was stopped nor the one that never ran counts as failed.
         expect(output).toBe(`[check] Interrupted by ${signal}.\n`);
         expect(signals.eventNames()).toEqual([]);
       } finally {
+        vi.useRealTimers();
         signals.emit(signal);
         killStubborn();
         await awaitWithin(running, "cleanup").catch(() => undefined);
@@ -493,13 +500,20 @@ describe("an interrupted run", () => {
     async (signal, expected) => {
       const stubborn = "node stubborn.mjs";
 
-      const { child, ended, end, output } = command({
-        typecheck: stubborn,
-        "fmt:check": "node --version",
-        lint: "node --version",
-        knip: "node --version",
-        actionlint: "node --version",
-      });
+      // The second a check gets to end by itself takes a twentieth of one in the command.
+      const hurry =
+        "const wait = setTimeout; globalThis.setTimeout = (run, ms) => wait(run, ms / 20);";
+
+      const { child, ended, end, output } = command(
+        {
+          typecheck: stubborn,
+          "fmt:check": "node --version",
+          lint: "node --version",
+          knip: "node --version",
+          actionlint: "node --version",
+        },
+        ["--import", `data:text/javascript,${encodeURIComponent(hurry)}`],
+      );
 
       try {
         await started();

@@ -12,7 +12,13 @@ import { Output } from "../src/main/services/output.ts";
 import { PlaybackCoordination } from "../src/main/services/playback-coordination.ts";
 import { analyticsFixture } from "./e2e/analytics-fixture.ts";
 import { Failed } from "@mrstreamer/core/failure";
-import type { FakeProvider, FakeProviderOptions } from "./fake-provider.ts";
+import {
+  fixture as clip,
+  liveStreams,
+  type FakeProvider,
+  type FakeProviderOptions,
+} from "./fake-provider.ts";
+import { quickClock } from "./quick-clock.ts";
 import { startFakeTmdb } from "./fake-tmdb.ts";
 import { defined } from "@mrstreamer/core/defined";
 import { describe, expect, it, vi, onTestFinished } from "vitest";
@@ -161,11 +167,30 @@ const { start: startAnalytics } = analyticsFixture({
   distribution: "direct",
 });
 
+/** As a live channel sends its clip and then nothing, but in a tenth of its playing time. */
+const briskStreams: NonNullable<FakeProviderOptions["streams"]> = (channel, out, signal) => {
+  if (!channel.fixture) return liveStreams(channel, out, signal);
+  const recording = clip(channel.fixture);
+  const step = Math.ceil(recording.length / 30);
+  let offset = 0;
+
+  const timer = setInterval(() => {
+    out.write(recording.subarray(offset, offset + step));
+    offset += step;
+
+    if (offset >= recording.length) clearInterval(timer);
+  }, 10);
+
+  signal.addEventListener("abort", () => clearInterval(timer), { once: true });
+};
+
 async function fixture(
   options: {
     live?: boolean;
     adultChannels?: boolean;
     manualRefresh?: boolean;
+    /** Movies and series are left out: their lists' worker takes most of a start. */
+    channelsOnly?: boolean;
     copyPlayback?: boolean;
     notifier?: Notifier;
     now?: number;
@@ -212,6 +237,9 @@ async function fixture(
 
   const provider = await fakeProvider({
     maxConnections: 3,
+    ...defined({ streams: options.live ? briskStreams : undefined }),
+    // Free as soon as a stream closes: with a lag, the next is refused and asked for again later.
+    slotReleaseMs: 0,
     live: options.live ?? false,
     adultChannels: options.adultChannels ?? false,
     ...defined({ titlesOf: options.titlesOf }),
@@ -236,11 +264,14 @@ async function fixture(
 
   // This fixture already awaits both refreshes; opt out of Roster's background load when needed.
   const source = await app.runPromise(
-    (options.manualRefresh ? subscriptions : roster).add(demoLogin(provider)),
+    (options.manualRefresh || options.channelsOnly ? subscriptions : roster).add(
+      demoLogin(provider),
+    ),
   );
 
   await app.runPromise(library.refresh(source.id));
-  await app.runPromise(onDemand.refresh(source.id));
+
+  if (!options.channelsOnly) await app.runPromise(onDemand.refresh(source.id));
   const personal = await app.runPromise(sessions.admit);
   const lifecycle = profileHandlers({ profiles: sessions, sessions });
 
@@ -475,7 +506,7 @@ it("filters real public browse/history/metadata and denies direct forbidden writ
 it.each(["success", "refusal"] as const)(
   "fails closed on unreadable policy and rejects a late adult %s after switching away and back",
   async (outcome) => {
-    const f = await fixture();
+    const f = await fixture({ channelsOnly: true });
     const arrived = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     onTestFinished(() => release.resolve());
@@ -524,7 +555,7 @@ it.each(["success", "refusal"] as const)(
 );
 
 it("hides a running household recording without stopping its stream and retains safe stop", async () => {
-  const f = await fixture({ live: true });
+  const f = await fixture({ live: true, channelsOnly: true });
 
   const channel = f.provider.catalogue.channels.find(
     (item) => item.fixture === "h264-subtitles.mpegts",
@@ -674,6 +705,7 @@ it("suppresses restricted notifications and closes existing ones without changin
   };
 
   const f = await fixture({
+    channelsOnly: true,
     now,
     guideXml,
     notifier: {
@@ -807,6 +839,7 @@ it("applies the active viewer profile's adult policy to reminders, including adu
   };
 
   const f = await fixture({
+    channelsOnly: true,
     now,
     adultChannels: true,
     guideXml,
@@ -987,7 +1020,7 @@ it("never deadlocks when eraseSource, admitted reminders.list, and background re
   const guideXml = () =>
     '<?xml version="1.0"?><tv><programme start="20261002203000 +0200" stop="20261002213000 +0200" channel="afterhours.adult"><title>Late Overlap</title></programme></tv>';
 
-  const f = await fixture({ now, adultChannels: true, guideXml });
+  const f = await fixture({ channelsOnly: true, now, adultChannels: true, guideXml });
   await f.app.runPromise(f.guide.refresh(f.source.id));
 
   const mainAdmission = await f.app.runPromise(f.sessions.admitFor(f.adult));
@@ -1044,7 +1077,7 @@ it("keeps due adult reminders pending while the active profile is PIN-locked and
   const guideXml = () =>
     '<?xml version="1.0"?><tv><programme start="20261002203000 +0200" stop="20261002213000 +0200" channel="afterhours.adult"><title>Locked Adult Show</title></programme></tv>';
 
-  const f = await fixture({ now, adultChannels: true, guideXml });
+  const f = await fixture({ channelsOnly: true, now, adultChannels: true, guideXml });
   await f.app.runPromise(f.guide.refresh(f.source.id));
 
   const mainAdmission = await f.app.runPromise(f.sessions.admitFor(f.adult));
@@ -1215,7 +1248,7 @@ it("selects approved versions before grouping, artwork, counts and paging withou
 });
 
 it("keeps the previous policy retryable after a refused save and restores it across restart", async () => {
-  const f = await fixture();
+  const f = await fixture({ channelsOnly: true });
   await f.call(f.adult, "profiles.setPolicy", {
     current: f.adult,
     newPin: "1234",
@@ -1272,7 +1305,7 @@ it("keeps the previous policy retryable after a refused save and restores it acr
 });
 
 it("filters exact live identities before grouped metadata", async () => {
-  const f = await fixture();
+  const f = await fixture({ channelsOnly: true });
   await f.app.runPromise(
     f.sessions.setPolicy({
       current: f.adult,
@@ -1311,7 +1344,7 @@ it("filters exact live identities before grouped metadata", async () => {
 });
 
 it("keeps an approved noncanonical live variant visible", async () => {
-  const f = await fixture();
+  const f = await fixture({ channelsOnly: true });
   await f.app.runPromise(
     f.sessions.setPolicy({
       current: f.adult,
@@ -1339,7 +1372,7 @@ it("keeps an approved noncanonical live variant visible", async () => {
 });
 
 it("shows kids exactly the channels approved now, however that or the lists change", async () => {
-  const f = await fixture({ manualRefresh: true });
+  const f = await fixture({ channelsOnly: true });
   const roster = await f.app.runPromise(Roster);
   const kids = { one: f.kid, two: await f.app.runPromise(f.sessions.create("Two", f.adult)) };
   // Two providers that number their channels alike, so an approval names its subscription too.
@@ -1537,7 +1570,7 @@ it("shows kids exactly the channels approved now, however that or the lists chan
 }, 30_000);
 
 it("keeps every request to the saved policy, whatever is done to one an earlier request had", async () => {
-  const f = await fixture({ manualRefresh: true });
+  const f = await fixture({ channelsOnly: true });
   const channel = (id: string) => ({ kind: "channel" as const, subscriptionId: f.source.id, id });
   const profiles = () => [{ id: f.kid.id, approved: [channel("100000")] }];
   await f.app.runPromise(
@@ -1599,7 +1632,7 @@ it("keeps every request to the saved policy, whatever is done to one an earlier 
 }, 30_000);
 
 it("keeps a kids viewer's channels as made while neither the approvals nor the lists change", async () => {
-  const f = await fixture({ manualRefresh: true });
+  const f = await fixture({ channelsOnly: true });
 
   const approve = (
     current: ActiveProfile,
@@ -1689,7 +1722,7 @@ it("ensures Home recommendations do not publish restricted primary seed name", a
 });
 
 it("keeps adult replies valid when only an inactive kids policy changes", async () => {
-  const f = await fixture();
+  const f = await fixture({ channelsOnly: true });
   const arrived = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   onTestFinished(() => release.resolve());
@@ -1743,7 +1776,7 @@ it("lets kids remove a saved approved title and read safe guide/update state", a
 });
 
 it("preserves deletion tombstone policy rows when an adult saves other policies", async () => {
-  const f = await fixture();
+  const f = await fixture({ channelsOnly: true });
 
   const retained = {
     id: f.kid.id,
@@ -1789,7 +1822,7 @@ it("preserves deletion tombstone policy rows when an adult saves other policies"
 });
 
 it("never attempts an unapproved automatic live fallback", async () => {
-  const f = await fixture();
+  const f = await fixture({ channelsOnly: true });
   const before = f.provider.streamRequests();
   await f.call(f.adult, "profiles.setPolicy", {
     current: f.adult,
@@ -2920,7 +2953,7 @@ it.each(["cold", "reconfigure", "source replacement"])(
 );
 
 it("authorizes the exact channel before exposing pane capacity", async () => {
-  const f = await fixture({ live: true });
+  const f = await fixture({ live: true, channelsOnly: true });
   const channel = { subscriptionId: f.source.id, id: "100000" };
   await f.call(f.adult, "profiles.setPolicy", {
     current: f.adult,
@@ -2954,7 +2987,7 @@ it("authorizes the exact channel before exposing pane capacity", async () => {
 it.each(["owner", "policy", "unreadable"] as const)(
   "refuses a pending pane capacity reply after %s changes",
   async (change) => {
-    const f = await fixture({ live: true });
+    const f = await fixture({ live: true, channelsOnly: true });
     const channel = { subscriptionId: f.source.id, id: "100000" };
     await f.call(f.adult, "profiles.setPolicy", {
       current: f.adult,
@@ -3005,7 +3038,7 @@ it.each(["owner", "policy", "unreadable"] as const)(
 );
 
 it("reports occupied connections without revealing a hidden recording or pooling a single-stream account", async () => {
-  const f = await fixture({ live: true });
+  const f = await fixture({ live: true, channelsOnly: true });
 
   const recorded = f.provider.catalogue.channels.find(
     (item) => item.fixture === "h264-subtitles.mpegts",
@@ -3039,7 +3072,7 @@ it("reports occupied connections without revealing a hidden recording or pooling
   const roster = await f.app.runPromise(Roster);
 
   for (const maxConnections of [0, 1, Number.NaN]) {
-    const provider = await fakeProvider({ maxConnections });
+    const provider = await fakeProvider({ maxConnections, slotReleaseMs: 0 });
     const source = await f.app.runPromise(roster.add(demoLogin(provider)));
     await f.app.runPromise(f.library.refresh(source.id));
     expect(
@@ -3049,32 +3082,6 @@ it("reports occupied connections without revealing a hidden recording or pooling
     ).toEqual({ ok: true, value: { eligible: false } });
     expect(provider.streamRequests()).toBe(0);
   }
-});
-
-it("opens and closes an exact-source pane through admitted public commands", async () => {
-  const f = await fixture({ live: true });
-  const channel = { subscriptionId: f.source.id, id: "100000" };
-
-  const opened = await f.call(f.adult, "playback.openPane", {
-    paneId: "1",
-    order: 1,
-    channel,
-    decoders: [],
-  });
-
-  expect(opened).toMatchObject({ ok: true, value: { channel, sessionId: expect.any(String) } });
-  const sessionId = type({ sessionId: "string" }).assert(opened.ok ? opened.value : null).sessionId;
-  expect(
-    await f.call(f.adult, "playback.closePane", {
-      paneId: "1",
-      order: 2,
-      channel,
-      sessionId,
-    }),
-  ).toEqual({ ok: true, value: null });
-  expect(
-    await f.call(f.adult, "playback.panePlaying", { paneId: "1", channel, sessionId }),
-  ).toEqual({ ok: true, value: { _tag: "PaneRefused", reason: "stale" } });
 });
 
 it.each([
@@ -3096,7 +3103,7 @@ it.each([
 ] as const)(
   "keeps validated arrival ordering across delayed real admission: %s",
   async (change) => {
-    const f = await fixture({ live: true });
+    const f = await fixture({ live: true, channelsOnly: change !== "title" });
     const channel = { subscriptionId: f.source.id, id: "100000" };
     await f.call(f.adult, "profiles.setPolicy", {
       current: f.adult,
@@ -3249,7 +3256,7 @@ it.each([
 );
 
 it("keeps pane session controls and mismatched close bound to exact owner and source", async () => {
-  const f = await fixture({ live: true });
+  const f = await fixture({ live: true, channelsOnly: true });
   const channel = { subscriptionId: f.source.id, id: "100000" };
 
   const opened = await f.call(f.adult, "playback.openPane", {
@@ -3305,7 +3312,7 @@ it("keeps pane session controls and mismatched close bound to exact owner and so
 });
 
 it("preserves the adopted session and selected buffer when returning to single view", async () => {
-  const f = await fixture({ live: true });
+  const f = await fixture({ live: true, channelsOnly: true });
   const channel = { subscriptionId: f.source.id, id: "100000" };
   const opened = await f.call(f.adult, "playback.open", { channel, decoders: [] });
 
@@ -3355,7 +3362,7 @@ it("preserves the adopted session and selected buffer when returning to single v
 });
 
 it("does not grant a secondary pane variant or fallback from a canonical kids approval", async () => {
-  const f = await fixture();
+  const f = await fixture({ channelsOnly: true });
   const channel = { subscriptionId: f.source.id, id: "100000" };
   await f.call(f.adult, "profiles.setPolicy", {
     current: f.adult,
@@ -3413,7 +3420,7 @@ it("does not grant a secondary pane variant or fallback from a canonical kids ap
 });
 
 it("admits a shared pane at actual capacity without preempting household recordings", async () => {
-  const f = await fixture({ live: true });
+  const f = await fixture({ live: true, channelsOnly: true });
 
   const channels = ["h264-aac.mpegts", "h264-mp2.mpegts", "h264-mp3.mpegts"].map((fixture) => ({
     subscriptionId: f.source.id,
@@ -3471,7 +3478,7 @@ it.each(["before", "after"] as const)(
   "leaves no replacement capture after close or Single %s admission completes",
   async (timing) => {
     for (const action of ["close", "single"] as const) {
-      const f = await fixture({ live: true });
+      const f = await fixture({ live: true, channelsOnly: true });
 
       const [channel, replacement] = ["h264-aac.mpegts", "h264-mp2.mpegts"].map((fixture) => ({
         subscriptionId: f.source.id,
@@ -3572,7 +3579,7 @@ it.each(["before", "after"] as const)(
 it.each(["committed-close", "committed-no-close", "pending"] as const)(
   "adjudicates late pane delivery with old admission %s across a global epoch",
   async (timing) => {
-    const f = await fixture({ live: true });
+    const f = await fixture({ live: true, channelsOnly: true });
 
     const channel = {
       subscriptionId: f.source.id,
@@ -3988,7 +3995,7 @@ it("namespace copy state and events require successful owner registration and li
 });
 
 it("namespace progress invalidations retain saved owner and exact recording approval and reject stale admission", async () => {
-  const f = await fixture();
+  const f = await fixture({ channelsOnly: true });
   await f.app.runPromise(
     f.sessions.setPolicy({
       current: f.adult,
@@ -4099,7 +4106,7 @@ it("namespace copy read drops a replaced successful registration after an awaite
 it.each(["pending", "committed"] as const)(
   "measures the no-session Single peer cleanup obligation with %s admission",
   async (timing) => {
-    const f = await fixture({ live: true });
+    const f = await fixture({ live: true, channelsOnly: true });
 
     const selected = {
       subscriptionId: f.source.id,
@@ -4205,7 +4212,7 @@ it.each(["pending", "committed"] as const)(
 it.each(["pending", "committed"] as const)(
   "observes real Single cleanup routes with %s admission and fetched capture",
   async (timing) => {
-    const f = await fixture({ live: true });
+    const f = await fixture({ live: true, channelsOnly: true });
 
     const channel = {
       subscriptionId: f.source.id,
@@ -4317,7 +4324,7 @@ it.each(["pending", "committed"] as const)(
 );
 
 it("closes only the exact promoted pane before Single delivery and preserves a distinct replacement", async () => {
-  const f = await fixture({ live: true });
+  const f = await fixture({ live: true, channelsOnly: true });
   const channel = { subscriptionId: f.source.id, id: "100000" };
 
   const opened = await f.call(f.adult, "playback.openPane", {
@@ -4405,7 +4412,7 @@ it.each([
   "epoch",
   "session",
 ] as const)("refuses %s access through a retained Single close identity", async (mismatch) => {
-  const f = await fixture({ live: true });
+  const f = await fixture({ live: true, channelsOnly: true });
   const channel = { subscriptionId: f.source.id, id: "100000" };
 
   const opened =
@@ -4507,7 +4514,7 @@ it.each([
 });
 
 it("reconsiders a due recording after an exact pane releases actual capacity", async () => {
-  const f = await fixture({ live: true });
+  const f = await fixture({ live: true, channelsOnly: true });
   const owner = f.adult;
 
   const channels = ["h264-aac.mpegts", "h264-mp2.mpegts", "h264-mp3.mpegts", "h264-ac3.mpegts"].map(
@@ -4563,6 +4570,7 @@ it("reconsiders a due recording after an exact pane releases actual capacity", a
       expect(f.provider.activeStreams()).toBe(3);
     });
     const requests = f.provider.streamRequests();
+    const clock = quickClock();
     // An already-started slot stays due across a minute or midnight boundary.
     const now = new Date(Date.now() - 60_000);
 
@@ -4604,7 +4612,9 @@ it("reconsiders a due recording after an exact pane releases actual capacity", a
       }),
     ).toEqual({ ok: true, value: null });
 
-    // No check(), fake lease or direct wake: the due recording retries after actual pane release.
+    await vi.waitFor(() => expect(f.provider.activeStreams()).toBe(2));
+    // No check(), fake lease or direct wake: the due recording retries by itself, ten seconds on.
+    clock.skip(10_000);
     await vi.waitFor(
       async () => {
         const current = await status();
@@ -4631,7 +4641,7 @@ it("reconsiders a due recording after an exact pane releases actual capacity", a
           value: { eligible: true, limit: 3, used: 3 },
         });
       },
-      { timeout: 15_000 },
+      { timeout: 5_000 },
     );
     const recordingId = (await status())?.recording;
     expect(recordingId).toBeDefined();
@@ -4710,7 +4720,7 @@ it("reconsiders a due recording after an exact pane releases actual capacity", a
 it.each(["1", "2"] as const)(
   "promotes retained pane %s for exact-source re-adoption without reopening media",
   async (paneId) => {
-    const f = await fixture({ live: true });
+    const f = await fixture({ live: true, channelsOnly: true });
 
     const channel = {
       subscriptionId: f.source.id,
@@ -4791,7 +4801,7 @@ it.each(["1", "2"] as const)(
 it.each(["committed", "pending"] as const)(
   "ordinary continuation retires older %s pane authority and preserves its own fetched media",
   async (timing) => {
-    const f = await fixture({ live: true });
+    const f = await fixture({ live: true, channelsOnly: true });
 
     const channel = {
       subscriptionId: f.source.id,

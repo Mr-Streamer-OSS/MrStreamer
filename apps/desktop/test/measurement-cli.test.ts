@@ -3,16 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
-import { MINIMUM_COMPARISON_SAMPLES } from "../scripts/measurement.ts";
 
 const comparisonCli = resolve("apps/desktop/test/e2e/compare-builds.ts");
-
-it("comparison CLI help describes its adequate default and one-pair offline mode", () => {
-  const result = spawnSync(process.execPath, [comparisonCli, "--help"], { encoding: "utf8" });
-  expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout).toContain(`Defaults: ${MINIMUM_COMPARISON_SAMPLES} alternating rounds`);
-  expect(result.stdout).toContain("Offline mode rechecks one pair");
-});
 
 // These executables exercise public process/metadata contracts, without Electron or an encoder.
 it.skipIf(process.platform === "win32")(

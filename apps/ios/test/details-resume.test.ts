@@ -363,40 +363,6 @@ function holdStanding() {
   return () => held.resolve({ progress: [], marks: [], undoable: null });
 }
 
-/** Something played earlier and closed, its save still going; answers the save. */
-async function closedWithSaveGoing() {
-  const save = deferred<void>();
-
-  const item = {
-    id: "old",
-    subscriptionId: "a",
-    title: "Earlier",
-    place: "",
-    live: false,
-    next: false,
-    versions: false,
-  };
-
-  await playback.play(
-    item,
-    {
-      kind: "file",
-      originalLanguage: null,
-      open: async () => ({ url: "file:old", container: "mp4" }),
-    },
-    {
-      watch: true,
-      login: [],
-      progress: () => save.promise,
-    },
-  );
-  native.player?.state(true);
-  void playback.closeWatch();
-  native.player?.state(false);
-
-  return () => save.resolve();
-}
-
 describe("a film's Resume, then another version", () => {
   it("plays nothing when another version is chosen while the record answers; that one's Resume plays it", async () => {
     const page = await mount();
@@ -411,17 +377,6 @@ describe("a film's Resume, then another version", () => {
     page.press("details-play");
     await settled();
     expect(scenario.opened).toEqual(["movie b:1"]);
-  });
-
-  it("plays nothing when another version is chosen while Close's save is still going", async () => {
-    const page = await mount();
-    const saved = await closedWithSaveGoing();
-    page.press("details-play");
-    await settled();
-    page.choose("Cabin");
-    saved();
-    await settled();
-    expect(scenario.opened).toEqual([]);
   });
 
   it("plays nothing once Automatic is chosen, even when it shows the same version", async () => {

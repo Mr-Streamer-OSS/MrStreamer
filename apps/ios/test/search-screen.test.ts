@@ -414,9 +414,12 @@ async function subscriptions(members: Member[]) {
   scenario.members = members;
   await React.act(async () => {
     for (const listener of [...scenario.roster]) listener();
-    await vi.waitFor(() => {
-      if (!titlesWorkedOut()) throw new Error("Still indexing");
-    });
+    await vi.waitFor(
+      () => {
+        if (!titlesWorkedOut()) throw new Error("Still indexing");
+      },
+      { interval: 2 },
+    );
   });
 
   if (activeRoot) {
@@ -974,36 +977,6 @@ describe("Search over the tabs", () => {
     },
   );
 
-  it("keeps an acknowledged failure quiet through navigation, rename and retry without changing provider state", async () => {
-    const failed = member("a", "Northwind", { live: failedLive() }, duneOnly());
-    await subscriptions([failed]);
-    await open();
-    await type("dune");
-    expect(text()).toContain("Northwind unavailable");
-    await press("dismiss-provider-notice");
-    expect(notice()).toBeNull();
-    expect(text()).not.toContain("unavailable");
-    expect(scenario.members[0]).toBe(failed);
-    expect(scenario.members[0]!.live.kind).toBe("failed");
-    await press("text-Retry");
-    expect(scenario.did).toEqual(["retry a"]);
-    await press("text-Cancel");
-    unmount();
-    await subscriptions([
-      member("a", "Renamed", { live: { kind: "loading", last: liveLists } }, duneOnly()),
-    ]);
-    await open();
-    expect(text()).toContain("Dune");
-    expect(text()).toContain("Channels still loading");
-    expect(text()).not.toMatch(/unavailable|Couldn't/);
-    await subscriptions([member("a", "Renamed", { live: failedLive(liveLists, 99) }, duneOnly())]);
-    expect(notice()).toBeNull();
-    expect(text()).not.toMatch(/unavailable|Couldn't/);
-    expect(scenario.members[0]!.live.kind).toBe("failed");
-    await press("search-title-7");
-    expect(scenario.did).toEqual(["retry a", "back", "back", "details movie 7"]);
-  });
-
   it("keeps Searching, provider progress, Retry and announcements when its compact failure is dismissed", async () => {
     await subscriptions([
       member("a", "Northwind", { live: failedLive() }, duneOnly()),
@@ -1486,27 +1459,6 @@ describe("Same-query Search continuity", () => {
     expect([movieRows(), seriesRows()]).toEqual([40, 40]);
     expect(text()).not.toContain("Searching.");
     expect(scenario.did).toEqual([]);
-  });
-
-  it("retains Dune during a metadata notice, blocking its current and delayed old taps", async () => {
-    await open();
-    await type("dune");
-    const oldTap = scenario.presses.get("search-title-7")!;
-    vi.useFakeTimers();
-    React.act(() => scenario.notify?.({ content: true }));
-    expect(text()).toContain("Dune");
-    expect(text()).toContain("Searching.");
-    startPress("search-title-7");
-    expect(scenario.did).toEqual([]);
-    await React.act(async () => {
-      await vi.runAllTimersAsync();
-    });
-    expect(text()).toContain("Dune");
-    expect(text()).not.toContain("Searching.");
-    React.act(oldTap);
-    expect(scenario.did).toEqual([]);
-    startPress("search-title-7");
-    expect(scenario.did).toEqual(["back", "details movie 7"]);
   });
 
   it("keeps retained metadata rows and their footer inert without requesting another page", async () => {

@@ -11,6 +11,11 @@ import { selectProfileOwner } from "../../src/renderer/src/lib/ipc.ts";
 import { player } from "../../src/renderer/src/player/player.ts";
 import { rememberSubtitles } from "../../src/renderer/src/player/subtitle-preferences.ts";
 import { addTextCue, subtitleLayer } from "../../src/renderer/src/player/subtitles.ts";
+import { QueryClient } from "@tanstack/react-query";
+import { act, createElement } from "react";
+import { queryView } from "./mount.ts";
+import { TrackMenus } from "../../src/renderer/src/features/watch/TrackMenus.tsx";
+import { syncProfiles } from "../../src/renderer/src/features/profiles/profiles.ts";
 
 const channel = (id: string): LiveChannel => ({
   subscriptionId: SUBSCRIPTION,
@@ -188,11 +193,6 @@ it("discards a late saved subtitle list when profiles change", async () => {
 });
 
 it("keeps a pick from a menu already open when profile metadata arrives", async () => {
-  const { QueryClient } = await import("@tanstack/react-query");
-  const { act, createElement } = await import("react");
-  const { queryView } = await import("./mount.ts");
-  const { TrackMenus } = await import("../../src/renderer/src/features/watch/TrackMenus.tsx");
-  const { syncProfiles } = await import("../../src/renderer/src/features/profiles/profiles.ts");
   const client = new QueryClient();
   selectProfileOwner({ id: "default", revision: 1 });
   const stopProfiles = syncProfiles(client);

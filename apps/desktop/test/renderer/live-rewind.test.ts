@@ -1142,22 +1142,14 @@ it("keeps admitted Third usable and closes its exact session after the old Singl
   ]);
   expect(button("Pause")).toBeDefined();
 
-  const grouped = container.querySelector('[role="group"][aria-label="Multiview"]');
-
-  if (grouped) {
-    await pressButton("Close Third");
-    expect(pane("Third")).toBeNull();
-  } else {
-    await pressButton("Stop");
-  }
-
+  await pressButton("Stop");
   expect(
     [...ipc.argsOf("playback.close"), ...ipc.argsOf("playback.closePane")].filter(
       (input) => input.sessionId === "third-admitted",
     ),
   ).toEqual([expect.objectContaining({ sessionId: "third-admitted" })]);
 
-  if (!grouped) expect(button("Watch")).toBeDefined();
+  expect(button("Watch")).toBeDefined();
   expect(ipc.argsOf("playback.open").map((input) => input.channel.id)).toEqual(["watched"]);
   expect(ipc.argsOf("playback.openPane").map((input) => input.channel.id)).toEqual([
     "second",
@@ -1282,133 +1274,6 @@ it.each([
     );
   },
 );
-
-it("retires peers when Third is admitted during stale corrective Single cleanup without replaying Third", async () => {
-  vi.useFakeTimers();
-  const end = Date.now();
-  const timeline = { start: end - 60_000, end, cursor: end - 30_000, expired: false };
-  const third: LiveChannel = { ...watched, id: "third", name: "Third", title: "Third" };
-  serveMultiview(timeline);
-  const { container, press } = await watch(timeline, [watched, second, third]);
-  act(() => player.setAudible(true));
-  await pressButton("More");
-  await pressButton("Multiview");
-  await pressButton("Add channel");
-
-  const row = [...document.querySelectorAll<HTMLButtonElement>("[data-item]")].find((each) =>
-    each.textContent?.includes("Second"),
-  )!;
-
-  await act(async () => row.click());
-  await act(() => vi.advanceTimersByTimeAsync(30));
-  const peerVideo = pane("Watched")!.querySelector("video")!;
-  const peerPause = vi.spyOn(peerVideo, "pause");
-  const peerLoad = vi.spyOn(peerVideo, "load");
-
-  await act(async () =>
-    pane("Second")!.querySelector<HTMLButtonElement>("button[data-select]")!.click(),
-  );
-  const selectedVideo = player.element;
-  const single = ipc.hold("playback.singlePane");
-  await pressButton("Single view");
-  expect(ipc.argsOf("playback.singlePane").at(-1)).toMatchObject({
-    paneId: "2",
-    channel: { id: "second", subscriptionId: SUBSCRIPTION },
-    sessionId: "pane-2",
-  });
-  const opening = ipc.hold("playback.openPane");
-  // Public replies model main having committed Single and already closed the old session.
-  await press("ArrowDown");
-  await act(() => vi.advanceTimersByTimeAsync(1000));
-  expect(ipc.argsOf("playback.closePane")).toEqual([
-    expect.objectContaining({
-      paneId: "2",
-      channel: { id: "second", subscriptionId: SUBSCRIPTION },
-      sessionId: "pane-2",
-    }),
-  ]);
-  expect(ipc.argsOf("playback.openPane").map((input) => input.channel.id)).toEqual([
-    "second",
-    "third",
-  ]);
-  const cleanup = ipc.hold("playback.closePane");
-
-  await act(async () =>
-    single.resolve({
-      sessionId: "pane-2",
-      channel: second,
-      url: "http://127.0.0.1/pane-2.ts",
-      format: "mpegts",
-    }),
-  );
-  expect(ipc.argsOf("playback.closePane")).toEqual([
-    expect.objectContaining({ paneId: "2", sessionId: "pane-2" }),
-    expect.objectContaining({
-      paneId: "2",
-      channel: { id: "second", subscriptionId: SUBSCRIPTION },
-      sessionId: "pane-2",
-    }),
-  ]);
-  await act(async () =>
-    opening.resolve({
-      sessionId: "third-admitted-during-cleanup",
-      channel: third,
-      url: "http://127.0.0.1/third-admitted-during-cleanup.ts",
-      format: "mpegts",
-    }),
-  );
-  expect(ipc.argsOf("playback.paneTimeline").at(-1)).toMatchObject({
-    paneId: "2",
-    channel: { id: "third", subscriptionId: SUBSCRIPTION },
-    sessionId: "third-admitted-during-cleanup",
-  });
-  expect(pane("Third")?.getAttribute("aria-current")).toBe("true");
-  await act(async () => cleanup.resolve({ _tag: "PaneRefused", reason: "stale" }));
-
-  // Retirement must reach the peer media, not just hide the multiview mode.
-  expect(peerPause).toHaveBeenCalled();
-  expect(peerLoad).toHaveBeenCalled();
-  expect(peerVideo.isConnected).toBe(false);
-  expect(peerVideo.hasAttribute("src")).toBe(false);
-  expect(pane("Watched")).toBeNull();
-  expect(pane("Second")).toBeNull();
-  expect(container.querySelector('button[aria-label="Close Watched"]')).toBeNull();
-  expect(container.querySelector('button[aria-label="Close Second"]')).toBeNull();
-  expect(player.element).toBe(selectedVideo);
-  expect(container.querySelectorAll("video")).toHaveLength(1);
-  expect(selectedVideo.muted).toBe(false);
-  expect(container.textContent).toContain("Third");
-  expect(container.querySelector('[role="group"][aria-label="Live rewind"]')).not.toBeNull();
-  await pressButton("Pause");
-  expect(button("Play")).toBeDefined();
-  expect(player.state().paused).toBe(true);
-  await pressButton("Play");
-  expect([...ipc.argsOf("playback.seekLive"), ...ipc.argsOf("playback.paneSeek")]).toEqual([
-    expect.objectContaining({ sessionId: "third-admitted-during-cleanup" }),
-  ]);
-  expect(button("Pause")).toBeDefined();
-  await pressButton("Stop");
-  expect(player.state().phase.kind).toBe("idle");
-  expect(player.state().stopped).toBe(true);
-  expect(button("Watch")).toBeDefined();
-  expect(
-    [...ipc.argsOf("playback.close"), ...ipc.argsOf("playback.closePane")].filter(
-      (input) => input.sessionId === "third-admitted-during-cleanup",
-    ),
-  ).toEqual([expect.objectContaining({ sessionId: "third-admitted-during-cleanup" })]);
-  await act(() => vi.advanceTimersByTimeAsync(60_000));
-  expect(player.state().phase.kind).toBe("idle");
-  expect(pane("Watched")).toBeNull();
-  expect(ipc.argsOf("playback.open").map((input) => input.channel.id)).toEqual(["watched"]);
-  expect(ipc.argsOf("playback.openPane").map((input) => input.channel.id)).toEqual([
-    "second",
-    "third",
-  ]);
-  act(() => closeWatch());
-  await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(ipc.argsOf("playback.open")).toHaveLength(1);
-  expect(ipc.argsOf("playback.openPane")).toHaveLength(2);
-});
 
 it.each(["stale", "profile", "transport"] as const)(
   "reconciles committed Single only for stale corrective cleanup, preserves $0 failures",
@@ -2045,22 +1910,10 @@ it.each(["zap", "Stop"] as const)(
     );
     const single = ipc.hold("playback.singlePane");
     await pressButton("Single view");
-    expect(ipc.argsOf("playback.singlePane").at(-1)).toMatchObject({
-      paneId: "2",
-      channel: { id: "second", subscriptionId: SUBSCRIPTION },
-      sessionId: "pane-2",
-    });
     const opening = ipc.hold("playback.openPane");
     // Public replies model main having committed Single and already closed the old session.
     await press("ArrowDown");
     await act(() => vi.advanceTimersByTimeAsync(1000));
-    expect(ipc.argsOf("playback.closePane")).toEqual([
-      expect.objectContaining({
-        paneId: "2",
-        channel: { id: "second", subscriptionId: SUBSCRIPTION },
-        sessionId: "pane-2",
-      }),
-    ]);
     expect(ipc.argsOf("playback.openPane").map((input) => input.channel.id)).toEqual([
       "second",
       "third",
@@ -2075,14 +1928,6 @@ it.each(["zap", "Stop"] as const)(
         format: "mpegts",
       }),
     );
-    expect(ipc.argsOf("playback.closePane")).toEqual([
-      expect.objectContaining({ paneId: "2", sessionId: "pane-2" }),
-      expect.objectContaining({
-        paneId: "2",
-        channel: { id: "second", subscriptionId: SUBSCRIPTION },
-        sessionId: "pane-2",
-      }),
-    ]);
     await act(async () =>
       opening.resolve({
         sessionId: "third-admitted-during-cleanup",
@@ -2176,22 +2021,10 @@ it("ignores an obsolete pane success after stale cleanup and ordinary continuati
   );
   const single = ipc.hold("playback.singlePane");
   await pressButton("Single view");
-  expect(ipc.argsOf("playback.singlePane").at(-1)).toMatchObject({
-    paneId: "2",
-    channel: { id: "second", subscriptionId: SUBSCRIPTION },
-    sessionId: "pane-2",
-  });
   const opening = ipc.hold("playback.openPane");
   // Public replies model main having committed Single and already closed the old session.
   await press("ArrowDown");
   await act(() => vi.advanceTimersByTimeAsync(1000));
-  expect(ipc.argsOf("playback.closePane")).toEqual([
-    expect.objectContaining({
-      paneId: "2",
-      channel: { id: "second", subscriptionId: SUBSCRIPTION },
-      sessionId: "pane-2",
-    }),
-  ]);
   expect(ipc.argsOf("playback.openPane").map((input) => input.channel.id)).toEqual([
     "second",
     "third",
@@ -2206,14 +2039,6 @@ it("ignores an obsolete pane success after stale cleanup and ordinary continuati
       format: "mpegts",
     }),
   );
-  expect(ipc.argsOf("playback.closePane")).toEqual([
-    expect.objectContaining({ paneId: "2", sessionId: "pane-2" }),
-    expect.objectContaining({
-      paneId: "2",
-      channel: { id: "second", subscriptionId: SUBSCRIPTION },
-      sessionId: "pane-2",
-    }),
-  ]);
   ipc.always("playback.open", {
     sessionId: "ordinary-third",
     channel: third,

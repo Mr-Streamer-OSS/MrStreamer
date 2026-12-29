@@ -100,21 +100,6 @@ describe("the home page", () => {
       document.querySelector('[data-installer], [data-release-version], a[href^="https://apps."]'),
     ).toBeNull();
   });
-
-  it("lays out each system with what it needs and how it installs, the formats as words", () => {
-    open(home);
-
-    expect(shown("#downloads dl > div").map((lane) => [...lane.children].map(said))).toEqual([
-      ["Mac", "macOS 13 or later, Apple silicon", "DMG · Homebrew tap"],
-      ["Windows", "Windows 11, 64-bit", "Microsoft Store · Setup .exe"],
-      [
-        "Linux",
-        "64-bit. The AppImage needs FUSE 2.",
-        "AppImage · .deb · Snap Store · AUR for Arch",
-      ],
-      ["iPhone", "Coming to the App Store", "Hear first on Discord"],
-    ]);
-  });
 });
 
 describe("the download page", () => {

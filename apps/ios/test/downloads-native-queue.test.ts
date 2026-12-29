@@ -81,7 +81,7 @@ describe("the native queue's contract", { timeout: 40_000 }, () => {
     const app = await launch();
     const { a } = await withProviders(app);
     const sources = await import("../src/sources.ts");
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     // Neither the ledger nor the Keychain can fence it: the change is refused, nothing changes.
@@ -104,7 +104,7 @@ describe("the native queue's contract", { timeout: 40_000 }, () => {
     await install();
     let app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     background.faults.ledger = true;
@@ -124,7 +124,7 @@ describe("the native queue's contract", { timeout: 40_000 }, () => {
     await install();
     let app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     // The intent is written and the fence made; then Documents refuses every write.
@@ -166,7 +166,7 @@ describe("the native queue's contract", { timeout: 40_000 }, () => {
       () => background.events.includes(`receipt:${film.id}:complete`),
       "the transfer to complete natively",
     );
-    await sleep(100);
+    await sleep(300);
     expect(background.receipts).toHaveLength(1);
     expect(doc().items[0]).toMatchObject({ id: film.id, state: "queued" });
     blocked.delete();
@@ -180,7 +180,7 @@ describe("the native queue's contract", { timeout: 40_000 }, () => {
     await install();
     const app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     native.pauseMs = 800;
@@ -266,7 +266,7 @@ describe("the native queue's contract", { timeout: 40_000 }, () => {
     const theirs = await app.addDownload(movieRef(b!));
     await until(() => isComplete(app, theirs.id), "the other provider's copy");
     // Small enough for the file an earlier test put behind this film.
-    one.stallMovieFile(otherMovie().id, 5_000, 60_000);
+    one.stallMovieFile(otherMovie().id, 5_000, 600_000);
     const unfinished = await app.addDownload(movieRef(a, otherMovie().id));
     await until(() => receivedOf(app, unfinished.id) === 5_000, "the transfer to stall");
     app.playDownload(copy.id);
@@ -310,7 +310,7 @@ describe("the native queue's contract", { timeout: 40_000 }, () => {
     await app.removeDownload(kept.id);
     expect(app.playbackState.get().phase.kind).toBe("idle");
     app.playback.retry();
-    await sleep(100);
+    await sleep(300);
     expect(memory.played).toHaveLength(1);
     expect(folder(kept.id).exists).toBe(false);
   });
@@ -420,7 +420,7 @@ describe("the native queue's corrections", { timeout: 40_000 }, () => {
     await install();
     const app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     const kept = await pausedWithResume(app, a, film);
@@ -453,7 +453,7 @@ describe("the native queue's corrections", { timeout: 40_000 }, () => {
     await install();
     const app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     await pausedWithResume(app, a, film);
@@ -474,7 +474,7 @@ describe("the native queue's corrections", { timeout: 40_000 }, () => {
     await install();
     const app = await launch();
     const { a } = await withProviders(app);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     await background.breakConnection();
@@ -695,7 +695,7 @@ describe("the native queue's boundaries", { timeout: 40_000 }, () => {
     await install();
     const app = await launch();
     const { a, b } = await withProviders(app, true);
-    one.stallMovieFile(movie().id, 20_000, 60_000);
+    one.stallMovieFile(movie().id, 20_000, 600_000);
     const film = await app.addDownload(movieRef(a));
     await until(() => receivedOf(app, film.id) === 20_000, "the transfer to stall");
     const blocked = new Folder(native.root, "documents", "downloads.json.next");

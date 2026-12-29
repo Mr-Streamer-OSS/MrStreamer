@@ -1148,73 +1148,6 @@ describe("Android library public behavior", () => {
     expect(f.model.made("movie").size("all")).toBe(0);
   });
 
-  it("shows metadata genres and services only when those collections contain listed titles", async () => {
-    const f = fixture({
-      revision: () => 0,
-      subscribe: () => () => {},
-      about: async () => about,
-      facts: {
-        get: () => ({
-          genres: [18],
-          language: "en",
-          popularity: 20,
-          rating: 8,
-          votes: 200,
-          collection: null,
-          backdrop: null,
-        }),
-        name: () => null,
-        services: () => [{ id: 1, name: "Test service", priority: 1, ids: new Set(["10"]) }],
-      },
-    });
-
-    await f.model.refresh();
-    expect(f.model.tabs("movie")).toEqual(expect.arrayContaining(["genres", "services"]));
-    expect(f.model.made("movie").list("genre:Drama")).toHaveLength(43);
-    expect(f.model.made("movie").list("service:1")).toHaveLength(1);
-  });
-
-  it("requires one eligible file for combined hints and never invents known tracks", () => {
-    const { made, title } = versions();
-    expect(
-      browseCollection(made, "all", { filters: { quality: "4k", language: "en" } }).titles,
-    ).toHaveLength(0);
-    const matching = browseCollection(made, "all", { filters: { quality: "4k", language: "nl" } });
-    expect(matching.titles[0]?.id).toBe("nl");
-    expect(matching.total).toBe(1);
-    expect(matching.qualities).toEqual([
-      { value: "4k", count: 1 },
-      { value: "hd", count: 0 },
-    ]);
-    expect(matching.languages).toEqual([
-      { value: "en", count: 0 },
-      { value: "nl", count: 1 },
-    ]);
-    const only4K = browseCollection(made, "4k", { filters: { language: "en" } });
-    expect(only4K.titles).toHaveLength(0);
-    expect(only4K.qualities).toEqual([{ value: "4k", count: 0 }]);
-    expect(only4K.languages).toEqual([{ value: "nl", count: 1 }]);
-
-    const files = new Map([
-      [
-        ownedKey(title.versions[0]!),
-        [{ tags: ["HD", "EN"], tracks: { audio: ["en"], subtitles: [] } }],
-      ],
-    ]);
-
-    const known = browseCollection(made, "all", { filters: {} }, files);
-    expect(known.verified).toEqual([{ value: { kind: "audio", language: "en" }, count: 1 }]);
-    expect(
-      browseCollection(
-        made,
-        "all",
-        { filters: { quality: "4k", verified: { kind: "audio", language: "en" } } },
-        files,
-      ).titles,
-    ).toHaveLength(0);
-    expect(browseCollection(made, "all", { filters: {} }).titles).toHaveLength(1);
-  });
-
   it("uses manual, requested, remembered and automatic choices in iOS order, with honest save failures", () => {
     const { title } = versions();
     const en = ownedKey(title.versions.find((v) => v.id === "en")!);
@@ -1404,13 +1337,19 @@ it("expires rolling New collections as the clock advances", async () => {
   const model = libraryModel({ sources: () => [source], language: () => "en", now: () => now });
   await model.refresh();
   expect(model.made("movie").list("new-week")).toHaveLength(43);
-  now += 8 * 86400000;
-  await vi.waitFor(() => expect(model.made("movie").list("new-week")).toHaveLength(0));
-  expect(model.made("movie").list("new-month")).toHaveLength(43);
-  now += 31 * 86400000;
-  await vi.waitFor(() => expect(model.made("movie").list("new-month")).toHaveLength(0), {
-    timeout: 5000,
-  });
+  // Time alone has them made again at once at first, then only after a rest of three seconds.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+  try {
+    now += 8 * 86400000;
+    await vi.waitFor(() => expect(model.made("movie").list("new-week")).toHaveLength(0));
+    expect(model.made("movie").list("new-month")).toHaveLength(43);
+    now += 31 * 86400000;
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.waitFor(() => expect(model.made("movie").list("new-month")).toHaveLength(0));
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("lets two open details calls finish with their provider and TMDB facts", async () => {

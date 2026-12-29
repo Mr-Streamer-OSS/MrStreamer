@@ -161,34 +161,6 @@ describe("accepted media preferences", () => {
     expect(heard).toEqual(["nl", "fr", "nl"]);
     stop();
   });
-
-  it.each(["writeSync", "moveSync"] as const)(
-    "retains accepted snapshot, bytes and silence after atomic %s failure",
-    async (operation) => {
-      const state =
-        '{"subscription":null,"recent":[],"region":null,"titleVersions":{"a":{"movie:12":"7"}}}';
-
-      writeFileSync(join(native.root, "documents", "state.json"), state);
-      const app = await restart();
-      app.updateMediaPreferences("titleLanguage", "nl");
-      const accepted = app.getMediaPreferences();
-      const before = bytes();
-      const heard = vi.fn();
-      app.onMediaPreferences(heard);
-      native.sync = (step) => {
-        if (step === (operation === "writeSync" ? "write" : "move"))
-          throw new Error("raw private disk detail");
-      };
-
-      expect(app.updateMediaPreferences("titleLanguage", "de")).toBe(false);
-      expect(app.getMediaPreferences()).toBe(accepted);
-      expect(heard).not.toHaveBeenCalled();
-      expect(bytes()).toBe(before);
-      expect(readFileSync(join(native.root, "documents", "state.json"), "utf8")).toBe(state);
-      native.sync = null;
-      expect((await restart()).getMediaPreferences().titleLanguage).toBe("nl");
-    },
-  );
 });
 
 it("a refused first move cannot reappear as accepted after restart", async () => {

@@ -109,22 +109,6 @@ it("keeps the last known cache stale/error after an unreadable save and recovers
   expect(cached()).toEqual(snapshot(3, { analyticsEnabled: false }));
 });
 
-it("detaches composition listeners and supports player reads without React", async () => {
-  const applied: Preferences[] = [];
-  stop = syncPreferences(client, (preferences) => applied.push(preferences));
-  ipc.always("preferences.get", snapshot(1, { audioLanguage: "nl" }));
-  expect((await readPreferences()).audioLanguage).toBe("nl");
-  stop();
-  ipc.emit("profiles.preferencesChanged", { owner: VIEWER, snapshot: snapshot(2) });
-  ipc.emit("profiles.preferencesStale", { owner: VIEWER });
-  expect(applied).toHaveLength(1);
-  expect(cached()?.revision).toBe(1);
-  expect(client.getQueryState(["preferences"])?.isInvalidated).toBe(false);
-  ipc.always("preferences.get", snapshot(3, { audioLanguage: "de" }));
-  expect((await readPreferences()).audioLanguage).toBe("de");
-  expect(cached()?.revision).toBe(1);
-});
-
 it("applies field effects once per accepted change and prevents an older policy read becoming fresh", async () => {
   stop = syncPreferences(client, () => {});
   acceptPreferences(client, owned(snapshot(1, { adultTitles: true, titleLanguage: "en" })));

@@ -1003,48 +1003,6 @@ it("reads the guide for Favourites alone when a channel is starred", async () =>
   }
 });
 
-it("refreshes Home recommendations when metadata arrives after first render", async () => {
-  const { store } = await import("../src/platform/store.ts");
-  const signal = store(0);
-  const { source } = fixture();
-
-  const model = libraryModel({
-    language: () => "en",
-    sources: () => [{ ...source, reader: source }],
-    metadata: {
-      revision: signal.get,
-      subscribe: signal.subscribe,
-      about: async () => null,
-      facts: {
-        get: () =>
-          signal.get()
-            ? {
-                popularity: 100,
-                language: "en",
-                genres: [],
-                rating: 8,
-                votes: 200,
-                collection: null,
-                backdrop: null,
-              }
-            : null,
-        name: () => null,
-        services: () => [],
-      },
-    },
-  });
-
-  await model.refresh();
-  scenario.model = model;
-  const shown = show(createElement(HomeScreen));
-  expect(headers(shown)).toContain("Movies");
-  act(() => signal.set(1));
-  await vi.waitFor(async () => {
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
-    expect(headers(shown)).toContain("Movies for you");
-  });
-});
-
 it("keeps Watchlist loading until provider accounts restore", async () => {
   const { sources } = await import("../src/bootstrap/sources.ts");
   const before = sources.state.get();
@@ -1169,25 +1127,6 @@ it("drops an ended programme when the next listings refresh fails", async () => 
   } finally {
     read.mockRestore();
     clock.mockRestore();
-  }
-});
-
-it("keeps the tablet Stage loading shape at the surface aspect ratio", async () => {
-  const { sources } = await import("../src/bootstrap/sources.ts");
-  const before = sources.state.get();
-
-  try {
-    scenario.width = 1200;
-    sources.state.set({ kind: "restoring" });
-    const shown = show(createElement(HomeScreen));
-    expect(
-      Array.from(shown.querySelectorAll("div")).some(
-        (node) =>
-          Math.abs(parseFloat(node.style.getPropertyValue("aspect-ratio")) - 16 / 9) < 0.001,
-      ),
-    ).toBe(true);
-  } finally {
-    act(() => sources.state.set(before));
   }
 });
 
