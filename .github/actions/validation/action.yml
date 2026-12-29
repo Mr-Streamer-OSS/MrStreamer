@@ -45,7 +45,7 @@ runs:
     - id: multimedia-key
       if: inputs.part == 'test'
       run: |
-        sources=$(find /etc/apt/sources.list.d -type f -exec sha256sum {} + | sha256sum | cut -d' ' -f1)
+        sources=$(find /etc/apt/sources.list.d -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
         echo "key=test-ffmpeg-${ImageOS}-${ImageVersion}-$(date -u +%G-W%V)-$sources" >> "$GITHUB_OUTPUT"
       shell: bash
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -73,10 +73,24 @@ runs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
-        cache: pnpm
-        cache-dependency-path: |
-          pnpm-lock.yaml
-          apps/android/pnpm-lock.yaml
+        package-manager-cache: false
+    # Keep the full pnpm store separate from filtered installs (website, test-shards), so a
+    # partial install never poisons the full store key and forces shards to re-download packages.
+    # Also cache pnpm's lockfile-verified.jsonl, which hashes the parsed lockfile and policy.
+    - id: pnpm-paths
+      shell: bash
+      run: |
+        echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+        cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/pnpm"
+        echo "verified=$cache_dir/lockfile-verified.jsonl" >> "$GITHUB_OUTPUT"
+    - id: pnpm-cache
+      name: Restore pnpm store and lockfile-verification cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.pnpm-paths.outputs.store }}
+          ${{ steps.pnpm-paths.outputs.verified }}
+        key: pnpm-store-v2-full-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/android/pnpm-lock.yaml', 'package.json', 'pnpm-workspace.yaml') }}
     - id: identity
       shell: bash
       env:
@@ -218,6 +232,16 @@ runs:
       with:
         path: node_modules/.cache/prettier/fmt-cache.json
         key: ${{ steps.prettier-cache.outputs.cache-primary-key }}
+    # Single writer for the full store (after Android Typecheck populates apps/android packages),
+    # avoiding races across parallel shards and preventing partial installs from poisoning it.
+    - name: Save full pnpm store cache (check)
+      if: inputs.part == 'check' && steps.pnpm-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.pnpm-paths.outputs.store }}
+          ${{ steps.pnpm-paths.outputs.verified }}
+        key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
 
     - name: Multimedia tools
       if: inputs.part == 'test'
@@ -230,15 +254,38 @@ runs:
         exit 1
       shell: bash
     # The native fixture's media (apps/ios/scripts/native-fixtures/media.ts), encoded once per
-    # package set and fixture source. Each piece's name hashes its command, inputs and ffmpeg, so
-    # the fixture copies a kept piece only for the same command and encodes any other. A candidate
-    # without FIXTURE_MEDIA_CACHE encodes as before and keeps nothing.
+    # ffmpeg build and fixture source. Only the shard running native-fixtures.test.ts (or an
+    # unsharded run) restores or saves it. Each piece's name hashes its command, inputs and
+    # ffmpeg, so the fixture copies a kept piece only for the same command and encodes any other.
+    # A candidate without FIXTURE_MEDIA_CACHE encodes as before and keeps nothing.
+    - id: fixture-media-plan
+      name: Check whether this shard runs native fixtures
+      if: inputs.part == 'test'
+      shell: bash
+      env:
+        SHARD: ${{ inputs.shard && format('{0}/{1}', inputs.shard, inputs.shards) || '' }}
+      run: |
+        ffmpeg_hash=$(ffmpeg -version | head -n 1 | sha256sum | cut -d' ' -f1)
+        echo "ffmpeg-hash=${ffmpeg_hash:0:16}" >> "$GITHUB_OUTPUT"
+        needed=false
+        if [[ -z "$SHARD" ]]; then
+          needed=true
+        elif [[ -f apps/ios/test/native-fixtures.test.ts ]]; then
+          if ! list=$(pnpm vitest list --filesOnly --shard="$SHARD"); then
+            needed=true
+          elif grep -qx "apps/ios/test/native-fixtures.test.ts" <<<"$list"; then
+            needed=true
+          fi
+        fi
+        echo "needed=$needed" >> "$GITHUB_OUTPUT"
     - id: fixture-media
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: inputs.part == 'test'
+      if: inputs.part == 'test' && steps.fixture-media-plan.outputs.needed == 'true'
       with:
         path: .local/fixture-media
-        key: fixture-media-${{ steps.multimedia-key.outputs.key }}-${{ hashFiles('apps/desktop/scripts/ci-ffmpeg.sh', 'apps/ios/scripts/fixture-server.ts', 'apps/ios/scripts/native-fixtures/**', 'apps/desktop/test/fake-provider.ts', 'apps/desktop/test/fixtures/**') }}
+        key: fixture-media-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.fixture-media-plan.outputs.ffmpeg-hash }}-${{ hashFiles('apps/ios/scripts/fixture-server.ts', 'apps/ios/scripts/native-fixtures/**', 'apps/desktop/test/fixtures/**') }}
+        restore-keys: |
+          fixture-media-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.fixture-media-plan.outputs.ffmpeg-hash }}-
     - name: Test
       if: inputs.part == 'test' && !inputs.shard
       env:
@@ -262,7 +309,7 @@ runs:
       shell: bash
     # Kept by the run that encoded it: only the shard running the native fixture has any.
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: inputs.part == 'test' && steps.fixture-media.outputs.cache-hit != 'true' && hashFiles('.local/fixture-media/**') != ''
+      if: inputs.part == 'test' && steps.fixture-media-plan.outputs.needed == 'true' && steps.fixture-media.outputs.cache-hit != 'true' && hashFiles('.local/fixture-media/**') != ''
       with:
         path: .local/fixture-media
         key: ${{ steps.fixture-media.outputs.cache-primary-key }}
