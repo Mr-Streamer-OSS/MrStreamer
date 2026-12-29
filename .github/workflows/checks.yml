@@ -4,7 +4,7 @@
 # Check always reports. Test, iOS and Website run when their inputs change or paths are unknown.
 # A pull request that only adds or edits Markdown and images outside those inputs skips all three.
 # Its Check verifies formatting and documented paths. Test
-# merges three test shards' reports. A release
+# merges six test shards' reports. A release
 # calls this with the commit it builds (`sha`), which always checks and tests that commit. The
 # validation evidence artifact records what ran on the exact source;
 # .github/actions/validation/README.md has its contract.
@@ -162,7 +162,7 @@ jobs:
           pm=$(node --print "require('./package.json').packageManager")
           corepack "$pm" --dir apps/ios exec expo export --platform ios --output-dir "$RUNNER_TEMP/ios-export" --max-workers 2
 
-  # The suite runs in three shards side by side, each on its own runner as the whole suite ran.
+  # The suite runs in six shards side by side, each on its own runner as the whole suite ran.
   test-shard:
     name: Test shard ${{ matrix.shard }}
     needs: inputs
@@ -173,7 +173,7 @@ jobs:
       # Every shard finishes, so a failure's report is complete.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
