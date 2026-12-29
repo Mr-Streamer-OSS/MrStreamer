@@ -94,29 +94,6 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm --dir apps/android install --frozen-lockfile
-      - name: Locate Android SDK
-        id: android-sdk
-        run: |
-          android_sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "root=$android_sdk" >> "$GITHUB_OUTPUT"
-      - name: Cache Android SDK platform, build-tools and NDK
-        id: android-sdk-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ steps.android-sdk.outputs.root }}/platforms/android-37
-            ${{ steps.android-sdk.outputs.root }}/build-tools/37.0.0
-            ${{ steps.android-sdk.outputs.root }}/ndk/27.1.12297006
-          key: android-sdk-${{ runner.os }}-p37-bt37.0.0-ndk27.1.12297006
-      - name: Cache Gradle
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: android-gradle-${{ runner.os }}-${{ hashFiles('apps/android/android/**/*.gradle*', 'apps/android/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/pnpm-lock.yaml') }}
-          restore-keys: |
-            android-gradle-${{ runner.os }}-
       - name: Prepare Android SDK and JDK 17
         run: |
           java_home="${JAVA_HOME_17_X64:-/usr/lib/jvm/temurin-17-jdk-amd64}"
@@ -126,7 +103,7 @@ jobs:
           fi
           echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
           echo "$java_home/bin" >> "$GITHUB_PATH"
-          android_sdk="${{ steps.android-sdk.outputs.root }}"
+          android_sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           sdkmanager="$android_sdk/cmdline-tools/latest/bin/sdkmanager"
           if [[ ! -x "$sdkmanager" ]]; then
             echo "Android sdkmanager not found at $sdkmanager" >&2
@@ -137,9 +114,7 @@ jobs:
           sdk_status=${PIPESTATUS[1]}
           set -o pipefail
           test "$sdk_status" -eq 0
-          if [[ ! -f "$android_sdk/platforms/android-37/package.xml" || ! -f "$android_sdk/build-tools/37.0.0/package.xml" || ! -f "$android_sdk/ndk/27.1.12297006/package.xml" ]]; then
-            "$sdkmanager" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
-          fi
+          "$sdkmanager" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
           echo "ANDROID_HOME=$android_sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$android_sdk" >> "$GITHUB_ENV"
       - name: Build and audit Android candidate
