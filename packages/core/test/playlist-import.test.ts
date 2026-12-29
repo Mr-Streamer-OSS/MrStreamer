@@ -10,6 +10,10 @@ import {
   unmappedEntry,
 } from "../src/playlist/import.ts";
 import { m3uReader } from "../src/playlist/m3u.ts";
+import { playlistEpisode } from "../src/playlist/episode.ts";
+import { indexCatalogue } from "../src/ondemand/catalogue.ts";
+import { nextEpisode, seriesDetails, seriesEpisodeOrder } from "../src/ondemand/details.ts";
+import { continuation, episodeStates, finishes, nextUnwatched } from "../src/viewing/episodes.ts";
 
 function entries(text: string) {
   const reader = m3uReader();
@@ -263,18 +267,10 @@ it.each([
   ["S01E02", null],
   ["Show S01E00", null],
 ])("reads only an unambiguous bounded episode token in %s", async (name, expected) => {
-  const { playlistEpisode } = await import("../src/playlist/episode.ts");
   expect(playlistEpisode(name)).toEqual(expected);
 });
 
 it("keeps original series order across seasons and every exact version selectable", async () => {
-  const { indexCatalogue } = await import("../src/ondemand/catalogue.ts");
-
-  const { seriesDetails, seriesEpisodeOrder, nextEpisode } =
-    await import("../src/ondemand/details.ts");
-
-  const { continuation, nextUnwatched, episodeStates } = await import("../src/viewing/episodes.ts");
-
   const list = entries(
     `#EXTINF:-1 group-title="Shows",Show S02E03\nhttps://example.test/a.mp4\n#EXTINF:-1 group-title="Shows",Show S01E02\nhttps://example.test/b.mp4\n#EXTINF:-1 group-title="Shows",Show S02E01\nhttps://example.test/c.mp4\n#EXTINF:-1 group-title="Shows",Show S02E03 4K\n#EXTVLCOPT:http-user-agent=AlternateAgent\nhttps://example.test/a.mp4`,
   );
@@ -334,13 +330,6 @@ it("keeps original series order across seasons and every exact version selectabl
 });
 
 it("follows source order through specials for next, continuation and finish", async () => {
-  const { indexCatalogue } = await import("../src/ondemand/catalogue.ts");
-
-  const { seriesDetails, seriesEpisodeOrder, nextEpisode } =
-    await import("../src/ondemand/details.ts");
-
-  const { continuation, nextUnwatched, finishes } = await import("../src/viewing/episodes.ts");
-
   const imported = importPlaylist(
     entries(
       ["Show S02E03", "Show S00E01", "Show S01E02"]
@@ -379,9 +368,6 @@ it("follows source order through specials for next, continuation and finish", as
 });
 
 it("groups ordinary bracketed tokens with plain episodes without changing exact file identities or source order", async () => {
-  const { indexCatalogue } = await import("../src/ondemand/catalogue.ts");
-  const { seriesDetails, seriesEpisodeOrder } = await import("../src/ondemand/details.ts");
-
   const names = [
     "Show (2019) [S02E03]",
     "Show (2019) S00E01",

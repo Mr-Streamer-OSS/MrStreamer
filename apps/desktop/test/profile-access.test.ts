@@ -715,7 +715,11 @@ describe("profile access", { timeout: 60_000 }, () => {
       expect(replies).not.toContain(String(row["pin_salt"]));
     }
 
-    for (const pin of ["1234", "1111", "5678", "9999"]) expect(replies).not.toContain(pin);
+    // A profile's random id or a time can hold a PIN's digits by chance.
+    const said = replies.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "id");
+
+    for (const pin of ["1234", "1111", "5678", "9999"])
+      expect(said).not.toMatch(new RegExp(`(?<!\\d)${pin}(?!\\d)`));
   });
 
   it("refuses every lifecycle command from an earlier visit", async () => {
