@@ -273,7 +273,7 @@ describe("package-mac anti-double-signing guard", () => {
     const guardIdx = yaml.indexOf("    - name: Guard against re-signing an already packaged run\n");
     const signIdx = yaml.indexOf("    - name: Build for macOS, signed and notarized\n");
     assert.ok(guardIdx !== -1 && signIdx !== -1 && guardIdx < signIdx);
-    assert.match(yaml.slice(guardIdx, signIdx), /if: github\.run_attempt > 1/);
+    assert.match(yaml.slice(guardIdx, signIdx), /if: github\.run_attempt > 1\n/);
   });
 
   it("allows signing when no mac release artifact exists on the run", () => {
@@ -325,6 +325,21 @@ describe("package-mac anti-double-signing guard", () => {
     [
       "truncated response (total_count > length)",
       { artifactsRaw: '{"total_count":5,"artifacts":[]}' },
+    ],
+    [
+      "paginated response with mismatched page total_count",
+      {
+        artifactsRaw: [
+          JSON.stringify({
+            total_count: 2,
+            artifacts: [{ name: "js-bundle-0.0.25-nightly.20261229.666" }],
+          }),
+          JSON.stringify({
+            total_count: 3,
+            artifacts: [{ name: "release-win-x64-0.0.25-nightly.20261229.666" }],
+          }),
+        ].join("\n"),
+      },
     ],
     ["null entry in artifacts", { artifactsRaw: '{"total_count":1,"artifacts":[null]}' }],
     ["artifact missing string name", { artifactsRaw: '{"total_count":1,"artifacts":[{}]}' }],

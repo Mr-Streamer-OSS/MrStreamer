@@ -106,7 +106,7 @@ runs:
           (length >= 1) and
           all(.[]; type == "object" and (.total_count | type == "number") and (.artifacts | type == "array") and
             all(.artifacts[]; type == "object" and (.name | type == "string"))) and
-          (([.[].artifacts[]] | length) == .[0].total_count)
+          (([.[].artifacts[]] | length) as $count | all(.[]; .total_count == $count))
         ' <<<"$artifacts_json" >/dev/null; then
           echo "::error::Malformed or truncated artifacts response from Actions API; refusing to sign."
           exit 1
