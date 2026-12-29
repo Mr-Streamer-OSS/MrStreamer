@@ -153,9 +153,9 @@ const cleanups: Array<() => void> = [];
  * slice of work fills a task: `inTasks` then works one slice per task. No time is measured.
  */
 function slowClock() {
-  const real = Date.now.bind(Date);
-  let ahead = 0;
-  const spy = vi.spyOn(Date, "now").mockImplementation(() => real() + (ahead += 10));
+  // Its own steps alone: real time counted too would run the app's limits out on a busy machine.
+  let now = Date.now();
+  const spy = vi.spyOn(Date, "now").mockImplementation(() => (now += 10));
   cleanups.push(() => spy.mockRestore());
 }
 
@@ -242,6 +242,12 @@ async function added(app: App, panel: FakeProvider, login: typeof ONE) {
 
   return id;
 }
+
+// The app's modules compile once, here, rather than within the first test's own time.
+beforeAll(async () => {
+  await import("../src/account.ts");
+  await import("../src/titles.ts");
+});
 
 beforeEach(() => {
   rmSync(join(native.root, "documents"), { recursive: true, force: true });
