@@ -487,124 +487,14 @@ jobs:
           artifact-digest: ${{ steps.package-artifact.outputs.artifact-digest }}
           retention-days: ${{ env.KEEP_DAYS }}
 
-  # macOS installer, separated from Linux so a 15-minute macos-15 runner acquisition timeout can
-  # safely retry once without re-running Linux or signing/notarizing twice within an attempt (and
-  # refusing to re-sign on a later manual rerun if release-mac-arm64-<version> already exists).
+  # macOS installer, separated from Linux so Package Snap does not wait on macOS and a 15-minute
+  # macos-15 runner acquisition timeout can be retried alone via release-mac-retry.yml without
+  # re-running Linux (while package-mac/action.yml refuses to re-sign if release-mac-arm64-<version>
+  # already exists on the run).
   package-mac:
     name: Package mac-arm64
     if: inputs.operation != 'snap'
     needs: [plan, bundle]
-    runs-on: macos-15
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .workflow
-          sparse-checkout: .github/actions
-          persist-credentials: false
-      - uses: ./.workflow/.github/actions/package-mac
-        with:
-          version: ${{ needs.plan.outputs.version }}
-          sha: ${{ needs.plan.outputs.sha }}
-          keep-days: ${{ needs.plan.outputs.dry-run == 'true' && 14 || 3 }}
-          mac-certificate-p12: ${{ secrets.MAC_CERTIFICATE_P12 }}
-          mac-certificate-password: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-          apple-api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
-          apple-api-key-id: ${{ secrets.APPLE_API_KEY_ID }}
-          apple-api-issuer: ${{ secrets.APPLE_API_ISSUER }}
-          apple-team-id: ${{ vars.APPLE_TEAM_ID }}
-
-  # Read-only gate: allows package-mac-retry ONLY when GitHub cancelled Package mac-arm64 after
-  # 15 minutes without ever assigning a macos-15 runner (zero steps ran, so nothing signed,
-  # notarized, or uploaded). GitHub's orchestrator reports runner acquisition timeouts as
-  # needs.package-mac.result == 'failure' while recording conclusion == 'cancelled' in the Jobs
-  # API, so match both non-success results here and rely on the API check to deny real failures.
-  package-mac-retry-gate:
-    name: Verify mac-arm64 runner timeout
-    needs: [plan, package-mac]
-    if: >-
-      !cancelled() && inputs.operation != 'snap' && needs.plan.result == 'success'
-      && needs.plan.outputs.skip == 'false'
-      && (needs.package-mac.result == 'failure' || needs.package-mac.result == 'cancelled')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      checks: read
-    outputs:
-      retry: ${{ steps.gate.outputs.retry }}
-    steps:
-      - name: Verify Package mac-arm64 never acquired a runner
-        id: gate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGE_MAC_RESULT: ${{ needs.package-mac.result }}
-        run: |
-          set -euo pipefail
-          echo "Observed needs.package-mac.result=${PACKAGE_MAC_RESULT:-unknown}"
-          jobs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100")
-          if ! jq -e '
-            (.jobs | type == "array") and
-            (.total_count | type == "number") and
-            (.total_count == (.jobs | length)) and
-            all(.jobs[]; type == "object" and (.name | type == "string"))
-          ' <<<"$jobs_json" >/dev/null; then
-            echo "::error::Malformed or truncated jobs response from Actions API."
-            exit 1
-          fi
-
-          mac_jobs=$(jq '[.jobs[] | select(.name == "Package mac-arm64")]' <<<"$jobs_json")
-          if ! jq -e '
-            (length == 1) and
-            (.[0].id | type == "number") and
-            (.[0].conclusion == "cancelled") and
-            (.[0].runner_id == 0) and
-            (.[0].runner_name == "") and
-            (.[0].steps | type == "array" and length == 0) and
-            (.[0].labels | type == "array" and index("macos-15") != null)
-          ' <<<"$mac_jobs" >/dev/null; then
-            echo "Package mac-arm64 did not fail as an unacquired macos-15 timeout; denying retry."
-            echo "retry=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          job_id=$(jq -r '.[0].id' <<<"$mac_jobs")
-          annotations_json=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job_id/annotations")
-          if ! jq -e '
-            (type == "array") and
-            all(.[]; type == "object" and (.message | type == "string"))
-          ' <<<"$annotations_json" >/dev/null; then
-            echo "::error::Malformed annotations response from Checks API."
-            exit 1
-          fi
-
-          if ! jq -e '
-            any(.[]; .message | contains("not acquired by Runner"))
-          ' <<<"$annotations_json" >/dev/null; then
-            echo "Package mac-arm64 job $job_id lacks the runner-acquisition timeout annotation; denying retry."
-            echo "retry=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          echo "Confirmed unacquired macos-15 timeout on Package mac-arm64 (job $job_id); allowing one retry."
-          echo "retry=true" >> "$GITHUB_OUTPUT"
-
-  package-mac-retry:
-    name: Package mac-arm64 (runner retry)
-    needs: [plan, bundle, package-mac, package-mac-retry-gate]
-    if: >-
-      !cancelled() && inputs.operation != 'snap' && needs.plan.result == 'success'
-      && needs.bundle.result == 'success'
-      && (needs.package-mac.result == 'failure' || needs.package-mac.result == 'cancelled')
-      && needs.package-mac-retry-gate.result == 'success'
-      && needs.package-mac-retry-gate.outputs.retry == 'true'
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
@@ -1164,8 +1054,6 @@ jobs:
         release-ui,
         package-linux,
         package-mac,
-        package-mac-retry-gate,
-        package-mac-retry,
         package-windows,
         msix,
         sources,
@@ -1176,11 +1064,7 @@ jobs:
       && github.event_name != 'pull_request' && inputs.operation != 'snap'
       && needs.validation.result == 'success'
       && needs.bundle.result == 'success' && needs.package-linux.result == 'success'
-      && ((needs.package-mac.result == 'success' && needs.package-mac-retry.result == 'skipped')
-      || ((needs.package-mac.result == 'failure' || needs.package-mac.result == 'cancelled')
-      && needs.package-mac-retry-gate.result == 'success'
-      && needs.package-mac-retry-gate.outputs.retry == 'true'
-      && needs.package-mac-retry.result == 'success'))
+      && needs.package-mac.result == 'success'
       && needs.package-windows.result == 'success' && needs.sources.result == 'success'
       && (needs.validation.outputs.reused == 'true' || (needs.check.result == 'success' && needs.test.result == 'success'))
       && (needs.plan.outputs.channel != 'stable' || needs.upgrade.result == 'success')
