@@ -90,56 +90,134 @@ runs:
     - run: pnpm install --frozen-lockfile ${{ inputs.part == 'website' && '--filter mrstreamer-marketing...' || inputs.part == 'test-shards' && '--filter mrstreamer-workspace' || '' }}
       shell: bash
 
-    - name: Unused code
+    - name: Cache actionlint and shellcheck archives
       if: inputs.part == 'check'
-      run: pnpm knip
-      shell: bash
-    - name: Lint
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/actionlint-cache
+        key: actionlint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/actionlint.ts') }}
+    # Prettier's content strategy hashes each file's bytes instead of mtime, so a cached file stays
+    # valid across fresh checkouts while any single-byte edit still fails formatting.
+    - id: prettier-cache
+      name: Restore Prettier content cache
       if: inputs.part == 'check'
-      run: pnpm lint
-      shell: bash
-    - name: Format
-      if: inputs.part == 'check'
-      run: pnpm fmt:check
-      shell: bash
-    - name: Typecheck
-      if: inputs.part == 'check'
-      run: pnpm typecheck
-      shell: bash
-    - name: Android Typecheck
-      if: inputs.part == 'check'
-      shell: bash
-      run: |
-        if [[ -f apps/android/package.json ]]; then
-          export PATH="$PWD/node_modules/.bin:$PATH"
-          cd apps/android
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm exec tsc --noEmit -p .
-        fi
-    - name: Workflows
-      if: inputs.part == 'check'
-      run: pnpm actionlint
-      shell: bash
-    - name: Build
-      if: inputs.part == 'check' && inputs.build != 'false'
-      run: pnpm build
-      shell: bash
-    - name: Locate trusted tools
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: node_modules/.cache/prettier/fmt-cache.json
+        key: prettier-content-${{ runner.os }}-${{ hashFiles('.prettierrc*', '.prettierignore', 'package.json', 'pnpm-lock.yaml') }}-${{ github.sha }}
+        restore-keys: |
+          prettier-content-${{ runner.os }}-${{ hashFiles('.prettierrc*', '.prettierignore', 'package.json', 'pnpm-lock.yaml') }}-
+    - name: Run static checks and build in parallel
       if: inputs.part == 'check'
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
-      run: echo "VALIDATION_TOOLS=$(cd "$ACTION_PATH/../../.." && pwd)" >> "$GITHUB_ENV"
-    - name: Validation contracts
-      if: inputs.part == 'check'
+        RUN_BUILD: ${{ inputs.build }}
+        MR_STREAMER_ACTIONLINT_CACHE: ${{ runner.temp }}/actionlint-cache
       run: |
-        cd "$VALIDATION_TOOLS"
-        node --test .github/tests/*.test.ts
-      shell: bash
-    - name: Validation types
-      if: inputs.part == 'check'
-      run: pnpm exec tsc --ignoreConfig --noEmit --target esnext --module nodenext --types node --strict --allowImportingTsExtensions --skipLibCheck "$VALIDATION_TOOLS/.github/scripts/"*.ts "$VALIDATION_TOOLS/.github/tests/"*.ts
-      shell: bash
+        set -euo pipefail
+        validation_tools=$(cd "$ACTION_PATH/../../.." && pwd)
+        log_dir="$RUNNER_TEMP/check-logs"
+        rm -rf "$log_dir"
+        mkdir -p "$log_dir"
+
+        names=()
+        pids=()
+        starts=()
+
+        start_check() {
+          local name=$1
+          shift
+          local idx=${#names[@]}
+          names+=("$name")
+          starts+=("$(date +%s)")
+          (
+            status=0
+            "$@" || status=$?
+            date +%s >"$log_dir/$idx.end"
+            exit "$status"
+          ) >"$log_dir/$idx.log" 2>&1 &
+          pids+=("$!")
+        }
+
+        run_android_typecheck() {
+          if [[ -f apps/android/package.json ]]; then
+            export PATH="$PWD/node_modules/.bin:$PATH"
+            cd apps/android \
+              && pnpm install --frozen-lockfile --ignore-scripts \
+              && pnpm exec tsc --noEmit -p .
+          fi
+        }
+
+        run_validation_contracts() {
+          cd "$validation_tools" && node --test .github/tests/*.test.ts
+        }
+
+        run_validation_types() {
+          pnpm exec tsc --ignoreConfig --noEmit --target esnext --module nodenext --types node --strict --allowImportingTsExtensions --skipLibCheck \
+            "$validation_tools/.github/scripts/"*.ts "$validation_tools/.github/tests/"*.ts
+        }
+
+        # Start heaviest checks first so every core stays busy until completion.
+        # Format, Lint and Unused code finish before Build starts, because electron-vite build
+        # briefly writes an unignored apps/desktop/electron.vite.config.ts.<timestamp>.mjs file.
+        # Prettier 3 defaults --cache-strategy to content; plain pnpm fmt:check keeps older
+        # release candidates without --cache working on Release fallback.
+        start_check "Format" pnpm fmt:check
+        format_idx=0
+        start_check "Lint" pnpm lint
+        lint_idx=1
+        start_check "Unused code" pnpm knip
+        knip_idx=2
+        start_check "Typecheck" pnpm typecheck
+        start_check "Android Typecheck" run_android_typecheck
+        start_check "Workflows" pnpm actionlint
+        start_check "Validation contracts" run_validation_contracts
+        start_check "Validation types" run_validation_types
+
+        failed=()
+        report_check() {
+          local idx=$1
+          local status=0
+          wait "${pids[$idx]}" || status=$?
+          local end_time
+          end_time=$(cat "$log_dir/$idx.end" 2>/dev/null || date +%s)
+          local elapsed=$(( end_time - starts[idx] ))
+          if [[ "$status" -ne 0 ]]; then
+            failed+=("${names[$idx]}")
+            echo "::error::${names[$idx]} failed (exit $status, ${elapsed}s)"
+            cat "$log_dir/$idx.log"
+          else
+            echo "::group::${names[$idx]} passed (${elapsed}s)"
+            cat "$log_dir/$idx.log"
+            echo "::endgroup::"
+          fi
+        }
+
+        report_check "$format_idx"
+        report_check "$lint_idx"
+        report_check "$knip_idx"
+        if [[ "$RUN_BUILD" != "false" ]]; then
+          start_check "Build" pnpm build
+        fi
+
+        for i in "${!pids[@]}"; do
+          if [[ "$i" -eq "$format_idx" || "$i" -eq "$lint_idx" || "$i" -eq "$knip_idx" ]]; then
+            continue
+          fi
+          report_check "$i"
+        done
+
+        if [[ ${#failed[@]} -gt 0 ]]; then
+          echo "::error::${#failed[@]} check(s) failed: ${failed[*]}"
+          exit 1
+        fi
+    - name: Save Prettier content cache
+      if: inputs.part == 'check' && steps.prettier-cache.outputs.cache-hit != 'true' && hashFiles('node_modules/.cache/prettier/fmt-cache.json') != ''
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: node_modules/.cache/prettier/fmt-cache.json
+        key: ${{ steps.prettier-cache.outputs.cache-primary-key }}
 
     - name: Multimedia tools
       if: inputs.part == 'test'
