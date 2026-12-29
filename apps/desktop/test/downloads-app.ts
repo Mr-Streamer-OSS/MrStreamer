@@ -9,6 +9,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { defined } from "@mrstreamer/core/defined";
 import type { Download } from "@mrstreamer/contracts/downloads";
 import type { TitleRef } from "@mrstreamer/contracts/ondemand";
@@ -209,12 +210,29 @@ export async function partial(dataDir: string, id: string): Promise<number | nul
 }
 
 /**
- * Waits until a download's partial file holds `bytes`. Progress counts bytes as they arrive, a
- * moment before the disk has them, and a stop keeps what the disk has: a test that stops a
- * transfer at a provider's hold, then counts on going on from there, waits for the disk first.
+ * Waits until a download's partial file holds `bytes` and the app wrote down which file they are of.
+ * Progress counts bytes as they arrive, a moment before the disk has them, and a stop keeps what the
+ * disk has; without that record, as a save right after the bytes can fail, a transfer starts again
+ * from zero. A test that stops a transfer at a provider's hold, then counts on going on from there,
+ * waits for both first.
  */
 export async function written(dataDir: string, id: string, bytes: number): Promise<void> {
-  await vi.waitFor(async () => expect(await partial(dataDir, id)).toBe(bytes), { timeout: LONG });
+  const db = new DatabaseSync(join(dataDir, "mrstreamer.db"), { readOnly: true });
+
+  try {
+    await vi.waitFor(
+      async () => {
+        expect(await partial(dataDir, id)).toBe(bytes);
+        const row = db.prepare("select record from downloads where id = ?").get(id);
+        expect(JSON.parse(String(row?.["record"]))).toMatchObject({
+          identity: { mark: expect.any(String) },
+        });
+      },
+      { timeout: LONG },
+    );
+  } finally {
+    db.close();
+  }
 }
 
 /** A file's bytes as one short string, so a mismatch fails without comparing them byte by byte. */
