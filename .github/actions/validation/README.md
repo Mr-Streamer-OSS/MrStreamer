@@ -30,10 +30,12 @@ differ, which refuses reuse without failing Test. The caller must also fail Test
 shard job succeeded, and when the run was cancelled. Release fallback keeps the whole
 `part: test` in one job.
 
-The caller must execute trusted action code: for an older candidate, check out the workflow's
-reviewed tools separately with a full checkout, including `.github/scripts`, `.github/tests` and
-`scripts/test-durations.ts`, the reporter Test's merge loads from those tools,
-and refer to that action path. A sparse checkout of actions alone is insufficient. Run from the
+The caller must execute trusted action code: when validating an older candidate (`inputs.sha` differs from `github.workflow_sha`), check out the workflow's
+reviewed tools separately into `.local/validation-tools` (at minimum `.github`,
+`scripts/test-durations.ts`, `packages/contracts/src/json.ts` and
+`packages/contracts/src/callable.ts`, which the merge reporter and validation typecheck load; a sparse checkout of actions alone is insufficient)
+and refer to that action path. When `inputs.sha` is empty (PR, push to main, or manual dispatch),
+the primary checkout is already `github.workflow_sha` and runs `.github/actions/validation` directly. Run from the
 candidate workspace.
 Do not load validation code from arbitrary forks in a privileged release workflow.
 
@@ -54,7 +56,7 @@ from the artifact itself. Do not accept artifacts from a different run, an expir
 a fork, a PR, a failed/cancelled run or an untrusted workflow revision. The consumer must verify
 that the producing workflow revision is trusted under its release policy before accepting evidence.
 
-Checks checks out trusted workflow tools in `.local/validation-tools` independently of the candidate.
+Checks runs `.github/actions/validation` directly when `inputs.sha` is empty (where the primary checkout is already `github.workflow_sha`), and checks out trusted workflow tools in `.local/validation-tools` independently of the candidate when called with `inputs.sha`.
 The action runs candidate checks/build/tests, and its own validation contract tests from those tools.
 The Test job covers the root suite, including marketing tests; website inputs therefore select both
 Test and Website. Main runs selected Website validation even though publication may also build it.
