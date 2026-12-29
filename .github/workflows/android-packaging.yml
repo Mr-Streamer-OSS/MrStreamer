@@ -22,6 +22,10 @@ on:
 permissions:
   contents: read
 
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
+
 concurrency:
   group: android-packaging-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -39,14 +43,22 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: |
-            pnpm-lock.yaml
-            apps/android/pnpm-lock.yaml
-      - name: Install frozen dependencies
+          package-manager-cache: false
+      # Reuse Checks' full pnpm store + lockfile-verified cache; preflight only needs root
+      # arktype (Checks' Android Typecheck validates apps/android/pnpm-lock.yaml on every PR).
+      - id: pnpm-paths
         run: |
-          pnpm install --frozen-lockfile
-          pnpm --dir apps/android install --frozen-lockfile --ignore-scripts
+          echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+          cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/pnpm"
+          echo "verified=$cache_dir/lockfile-verified.jsonl" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.pnpm-paths.outputs.store }}
+            ${{ steps.pnpm-paths.outputs.verified }}
+          key: pnpm-store-v2-full-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/android/pnpm-lock.yaml', 'package.json', 'pnpm-workspace.yaml') }}
+      - name: Install frozen dependencies
+        run: pnpm install --frozen-lockfile --filter mrstreamer-workspace --ignore-scripts
       - name: Static release preflight
         run: node apps/android/scripts/release/package.ts preflight
       - name: Licence generator fail-closed check
@@ -66,14 +78,45 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: |
-            pnpm-lock.yaml
-            apps/android/pnpm-lock.yaml
+          package-manager-cache: false
+      - id: pnpm-paths
+        run: |
+          echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+          cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/pnpm"
+          echo "verified=$cache_dir/lockfile-verified.jsonl" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.pnpm-paths.outputs.store }}
+            ${{ steps.pnpm-paths.outputs.verified }}
+          key: pnpm-store-v2-full-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'apps/android/pnpm-lock.yaml', 'package.json', 'pnpm-workspace.yaml') }}
       - name: Install frozen dependencies
         run: |
           pnpm install --frozen-lockfile
           pnpm --dir apps/android install --frozen-lockfile
+      - name: Locate Android SDK
+        id: android-sdk
+        run: |
+          android_sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$android_sdk" >> "$GITHUB_OUTPUT"
+      - name: Cache Android SDK platform, build-tools and NDK
+        id: android-sdk-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.android-sdk.outputs.root }}/platforms/android-37
+            ${{ steps.android-sdk.outputs.root }}/build-tools/37.0.0
+            ${{ steps.android-sdk.outputs.root }}/ndk/27.1.12297006
+          key: android-sdk-${{ runner.os }}-p37-bt37.0.0-ndk27.1.12297006
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-gradle-${{ runner.os }}-${{ hashFiles('apps/android/android/**/*.gradle*', 'apps/android/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/pnpm-lock.yaml') }}
+          restore-keys: |
+            android-gradle-${{ runner.os }}-
       - name: Prepare Android SDK and JDK 17
         run: |
           java_home="${JAVA_HOME_17_X64:-/usr/lib/jvm/temurin-17-jdk-amd64}"
@@ -83,7 +126,7 @@ jobs:
           fi
           echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
           echo "$java_home/bin" >> "$GITHUB_PATH"
-          android_sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          android_sdk="${{ steps.android-sdk.outputs.root }}"
           sdkmanager="$android_sdk/cmdline-tools/latest/bin/sdkmanager"
           if [[ ! -x "$sdkmanager" ]]; then
             echo "Android sdkmanager not found at $sdkmanager" >&2
@@ -94,7 +137,9 @@ jobs:
           sdk_status=${PIPESTATUS[1]}
           set -o pipefail
           test "$sdk_status" -eq 0
-          "$sdkmanager" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
+          if [[ ! -f "$android_sdk/platforms/android-37/package.xml" || ! -f "$android_sdk/build-tools/37.0.0/package.xml" || ! -f "$android_sdk/ndk/27.1.12297006/package.xml" ]]; then
+            "$sdkmanager" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
+          fi
           echo "ANDROID_HOME=$android_sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$android_sdk" >> "$GITHUB_ENV"
       - name: Build and audit Android candidate
