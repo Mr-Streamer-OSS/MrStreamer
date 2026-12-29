@@ -227,9 +227,29 @@ describe("ios-build-retry workflow", () => {
       },
     ],
     [
+      "newer unidentifiable PR run (empty pull_requests and null head_repository)",
+      {
+        recentRuns: [
+          validRun({
+            id: RUN_ID + 10,
+            head_branch: "feature-ios",
+            head_repository: null,
+            pull_requests: [],
+          }),
+          validRun(),
+        ],
+      },
+    ],
+    [
       "incomplete recent runs window (does not reach current run id)",
       {
-        recentRuns: [validRun({ id: RUN_ID + 50, pull_requests: [{ number: 9999 }] })],
+        recentRuns: [
+          validRun({
+            id: RUN_ID + 50,
+            head_branch: "other-branch",
+            pull_requests: [{ number: 9999 }],
+          }),
+        ],
       },
     ],
     [

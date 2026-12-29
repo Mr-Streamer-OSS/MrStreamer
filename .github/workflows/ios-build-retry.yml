@@ -92,13 +92,18 @@ jobs:
             def pr_identifiable:
               ($current.event != "pull_request") or has_pr_numbers or has_fork_key;
             def same_pr:
-              (.event == "pull_request") and (
+              ($current.event == "pull_request") and (.event == "pull_request") and (
                 (has_pr_numbers and (.pull_requests | type == "array") and
                   any(.pull_requests[]; .number as $n | any($current.pull_requests[]; .number == $n)))
                 or
                 (has_fork_key and (.head_branch == $current.head_branch) and
                   (.head_repository | type == "object") and
                   (.head_repository.id == $current.head_repository.id))
+                or
+                ((((.pull_requests | type == "array") and (.pull_requests | length > 0)) | not) and
+                 (((.head_branch | type == "string" and length > 0) and
+                   (.head_repository | type == "object") and
+                   (.head_repository.id | type == "number")) | not))
               );
             def same_push:
               ($current.event == "push") and (.event == "push") and
