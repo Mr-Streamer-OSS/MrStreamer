@@ -1,0 +1,221 @@
+# Automatically re-runs failed jobs in a Release workflow run once when GitHub cancels
+# Package mac-arm64 after 15 minutes without assigning a macos-15 runner. Never checks out
+# repository code, holds no secrets, and fails closed unless GitHub's API confirms:
+#   - the run is still a completed attempt-1 failure on a trusted event (schedule,
+#     workflow_dispatch, or same-repository pull_request)
+#   - no newer Release run supersedes it
+#   - every other job in attempt 1 concluded success or skipped
+#   - Package mac-arm64 ended cancelled with runner_id=0, empty runner_name, zero steps,
+#     the macos-15 label, and the runner-acquisition timeout annotation
+#   - no release-mac-arm64-* artifact already exists on the run
+name: Release macOS runner retry
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+concurrency:
+  group: release-mac-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Retry unacquired macos-15 release job
+    if: >-
+      github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify acquisition timeout and rerun failed jobs
+        id: retry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RUN_ID" =~ ^[0-9]+$ || ! "$RUN_ATTEMPT" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid run identifiers: RUN_ID=$RUN_ID RUN_ATTEMPT=$RUN_ATTEMPT"
+            exit 1
+          fi
+
+          if [ "$RUN_ATTEMPT" -ne 1 ]; then
+            echo "Run $RUN_ID is on attempt $RUN_ATTEMPT (only attempt 1 is auto-retried); skipping."
+            exit 0
+          fi
+
+          # Recheck current run state so a manual attempt 2 or foreign event is never retried.
+          run_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" '
+            (.run_attempt == 1) and
+            (.status == "completed") and
+            (.conclusion == "failure") and
+            (.workflow_id | type == "number") and
+            (
+              (.event == "schedule") or
+              (.event == "workflow_dispatch") or
+              (.event == "pull_request" and
+                (.head_repository | type == "object") and
+                (.head_repository.full_name == $repo))
+            )
+          ' <<<"$run_json" >/dev/null; then
+            echo "Run $RUN_ID is no longer an eligible completed attempt-1 failure; skipping retry."
+            exit 0
+          fi
+
+          workflow_id=$(jq -r '.workflow_id' <<<"$run_json")
+          if [[ ! "$workflow_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid workflow id from Actions API: $workflow_id"
+            exit 1
+          fi
+
+          # Skip if a newer Release run already supersedes this schedule, dispatch, or PR dry run.
+          # Fail closed if the response is malformed, truncated, or missing required fields.
+          recent_runs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow_id/runs?per_page=100")
+          if ! jq -e '
+            (.total_count | type == "number") and
+            (.workflow_runs | type == "array") and
+            all(.workflow_runs[];
+              type == "object" and
+              (.id | type == "number") and
+              (.event | type == "string") and
+              has("conclusion") and
+              (.conclusion == null or (.conclusion | type == "string")))
+          ' <<<"$recent_runs_json" >/dev/null; then
+            echo "::error::Malformed workflow_runs response when checking superseding runs."
+            exit 1
+          fi
+
+          if ! jq -e --argjson current "$run_json" '
+            any(.workflow_runs[]; .id == $current.id) and
+            (((.workflow_runs | length) == .total_count) or any(.workflow_runs[]; .id < $current.id))
+          ' <<<"$recent_runs_json" >/dev/null; then
+            echo "Recent runs window is truncated or does not reach run $RUN_ID; skipping retry."
+            exit 0
+          fi
+
+          if ! jq -e --argjson current "$run_json" '
+            def has_pr_numbers:
+              ($current.pull_requests | type == "array") and ($current.pull_requests | length > 0);
+            def has_branch_key:
+              ($current.head_branch | type == "string" and length > 0) and
+              ($current.head_repository | type == "object") and
+              ($current.head_repository.id | type == "number");
+            def pr_identifiable:
+              ($current.event != "pull_request") or has_pr_numbers or has_branch_key;
+            def same_pr:
+              ($current.event == "pull_request") and (.event == "pull_request") and (
+                (has_pr_numbers and (.pull_requests | type == "array") and
+                  any(.pull_requests[]; .number as $n | any($current.pull_requests[]; .number == $n)))
+                or
+                (has_branch_key and (.head_branch == $current.head_branch) and
+                  (.head_repository | type == "object") and
+                  (.head_repository.id == $current.head_repository.id))
+                or
+                ((((.pull_requests | type == "array") and (.pull_requests | length > 0)) | not) and
+                 (((.head_branch | type == "string" and length > 0) and
+                   (.head_repository | type == "object") and
+                   (.head_repository.id | type == "number")) | not))
+              );
+            def is_main_release:
+              (.event == "schedule") or (.event == "workflow_dispatch" and .head_branch == "main");
+            def same_release_queue:
+              ($current | is_main_release) and is_main_release;
+            def same_branch_dispatch:
+              ($current.event == "workflow_dispatch") and (.event == "workflow_dispatch") and
+              ($current.head_branch | type == "string" and length > 0) and
+              (.head_branch == $current.head_branch);
+            pr_identifiable and (
+              any(.workflow_runs[];
+                .id > $current.id and
+                (.conclusion != "skipped") and
+                (same_pr or same_release_queue or same_branch_dispatch)
+              ) | not
+            )
+          ' <<<"$recent_runs_json" >/dev/null; then
+            echo "Run $RUN_ID is superseded by a newer Release run or lacks PR identity; skipping retry."
+            exit 0
+          fi
+
+          # Require the complete jobs list for attempt 1 and confirm ONLY Package mac-arm64 failed.
+          jobs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100")
+          if ! jq -e '
+            (.jobs | type == "array") and
+            (.total_count | type == "number") and
+            (.total_count == (.jobs | length)) and
+            all(.jobs[]; type == "object" and (.name | type == "string") and (.conclusion | type == "string"))
+          ' <<<"$jobs_json" >/dev/null; then
+            echo "::error::Malformed or truncated jobs response from Actions API."
+            exit 1
+          fi
+
+          if ! jq -e '
+            all(.jobs[]; .name == "Package mac-arm64" or .conclusion == "success" or .conclusion == "skipped")
+          ' <<<"$jobs_json" >/dev/null; then
+            echo "Run $RUN_ID has other non-passing jobs besides Package mac-arm64; skipping retry."
+            exit 0
+          fi
+
+          mac_jobs=$(jq '[.jobs[] | select(.name == "Package mac-arm64")]' <<<"$jobs_json")
+          if ! jq -e '
+            (length == 1) and
+            (.[0].id | type == "number") and
+            (.[0].conclusion == "cancelled") and
+            (.[0].runner_id == 0) and
+            (.[0].runner_name == "") and
+            (.[0].steps | type == "array" and length == 0) and
+            (.[0].labels | type == "array" and index("macos-15") != null)
+          ' <<<"$mac_jobs" >/dev/null; then
+            echo "Package mac-arm64 in run $RUN_ID does not match an unacquired macos-15 timeout; skipping retry."
+            exit 0
+          fi
+
+          job_id=$(jq -r '.[0].id' <<<"$mac_jobs")
+          if [[ ! "$job_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid job id from Actions API: $job_id"
+            exit 1
+          fi
+
+          annotations_json=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job_id/annotations")
+          if ! jq -e '
+            (type == "array") and
+            all(.[]; type == "object" and (.message | type == "string"))
+          ' <<<"$annotations_json" >/dev/null; then
+            echo "::error::Malformed annotations response from Checks API."
+            exit 1
+          fi
+
+          if ! jq -e '
+            any(.[]; .message | contains("not acquired by Runner"))
+          ' <<<"$annotations_json" >/dev/null; then
+            echo "Job $job_id lacks the runner-acquisition timeout annotation; skipping retry."
+            exit 0
+          fi
+
+          # Confirm no macOS release artifact already exists on this run (including expired ones).
+          artifacts_json=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100")
+          if ! jq -se '
+            (length >= 1) and
+            all(.[]; type == "object" and (.total_count | type == "number") and (.artifacts | type == "array") and
+              all(.artifacts[]; type == "object" and (.name | type == "string"))) and
+            (([.[].artifacts[]] | length) as $count | all(.[]; .total_count == $count))
+          ' <<<"$artifacts_json" >/dev/null; then
+            echo "::error::Malformed or truncated artifacts response from Actions API."
+            exit 1
+          fi
+
+          if ! jq -se '
+            any(.[].artifacts[]; .name | startswith("release-mac-arm64-")) | not
+          ' <<<"$artifacts_json" >/dev/null; then
+            echo "Run $RUN_ID already has a release-mac-arm64-* artifact; refusing to retry."
+            exit 0
+          fi
+
+          echo "Confirmed unacquired macos-15 timeout on run $RUN_ID (job $job_id); requesting rerun-failed-jobs."
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/rerun-failed-jobs" >/dev/null

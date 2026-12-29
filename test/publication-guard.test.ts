@@ -385,7 +385,6 @@ function publication(
     cancelled?: boolean;
     outcomes?: Record<string, Result>;
     reused?: boolean;
-    macRetry?: string;
     includeNonPublic?: readonly string[];
   } = {},
 ) {
@@ -410,8 +409,6 @@ function publication(
     if (job === "plan") return plan[output as keyof typeof plan] ?? unmodelled(output);
 
     if (job === "validation") return options.reused ? "true" : "false";
-
-    if (job === "package-mac-retry-gate" && output === "retry") return options.macRetry ?? "true";
 
     return "true";
   };
@@ -511,84 +508,12 @@ describe("publication boundaries", () => {
       "validation",
     ])
       for (const result of ["failure", "cancelled"] as const)
-        if (job === "package-mac") {
-          expect(
-            publication(release, {
-              outcomes: { "package-mac": result },
-              macRetry: "false",
-            }),
-            `${job} ${result} denied by retry gate`,
-          ).toEqual([]);
-          expect(
-            publication(release, {
-              outcomes: { "package-mac": result, "package-mac-retry-gate": "skipped" },
-            }),
-            `${job} ${result} without retry`,
-          ).toEqual([]);
-        } else {
-          expect(publication(release, { outcomes: { [job]: result } }), job).toEqual([]);
-        }
+        expect(publication(release, { outcomes: { [job]: result } }), job).toEqual([]);
 
     expect(publication(release, { channel: "stable", outcomes: { upgrade: "failure" } })).toEqual(
       [],
     );
     expect(publication(release, { cancelled: true })).toEqual([]);
-  });
-  it("recovers a macos-15 runner acquisition timeout via package-mac-retry without publishing twice", () => {
-    for (const macResult of ["failure", "cancelled"] as const) {
-      expect(publication(release, { outcomes: { "package-mac": macResult } })).toEqual([
-        "publish",
-        "discord",
-        "feed",
-      ]);
-      expect(
-        publication(release, {
-          outcomes: { "package-mac": macResult },
-          macRetry: "false",
-          includeNonPublic: ["package-mac-retry"],
-        }),
-      ).toEqual([]);
-      expect(
-        publication(release, {
-          outcomes: { "package-mac": macResult },
-          macRetry: "",
-          includeNonPublic: ["package-mac-retry"],
-        }),
-      ).toEqual([]);
-      expect(
-        publication(release, {
-          outcomes: { "package-mac": macResult, "package-mac-retry": "success" },
-          macRetry: "false",
-        }),
-      ).toEqual([]);
-      expect(
-        publication(release, {
-          outcomes: { "package-mac": macResult, "package-mac-retry": "failure" },
-        }),
-      ).toEqual([]);
-      expect(
-        publication(release, {
-          outcomes: { "package-mac": macResult, "package-mac-retry": "cancelled" },
-        }),
-      ).toEqual([]);
-      expect(
-        publication(release, {
-          outcomes: { "package-mac": macResult, "package-mac-retry-gate": "failure" },
-        }),
-      ).toEqual([]);
-      expect(publication(release, { dry: "true", outcomes: { "package-mac": macResult } })).toEqual(
-        [],
-      );
-      expect(
-        publication(release, { cancelled: true, outcomes: { "package-mac": macResult } }),
-      ).toEqual([]);
-    }
-
-    expect(
-      publication(release, {
-        outcomes: { "package-mac": "success", "package-mac-retry": "success" },
-      }),
-    ).toEqual([]);
   });
   it("runs Package Snap independently of Package mac-arm64", () => {
     for (const macOutcome of ["cancelled", "failure"] as const) {
@@ -596,7 +521,6 @@ describe("publication boundaries", () => {
         publication(release, {
           dry: "true",
           outcomes: { "package-mac": macOutcome },
-          macRetry: "false",
           includeNonPublic: ["snap"],
         }),
       ).toContain("snap");

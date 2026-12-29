@@ -1,6 +1,5 @@
 # Packages, signs, notarizes, verifies, and smoke-tests the macOS arm64 desktop app, then uploads
-# its artifacts and package receipt. Shared by package-mac and package-mac-retry in release.yml so
-# both execute identical steps without duplication.
+# its artifacts and package receipt for package-mac in release.yml.
 name: Package macOS arm64
 description: Build, sign, notarize, verify, smoke-test, and upload the macOS arm64 release artifacts
 
@@ -90,9 +89,8 @@ runs:
       working-directory: apps/desktop
       run: scripts/build-airplay-helper.sh mac-arm64
 
-    # On a manual "Re-run failed jobs" after package-mac-retry already recovered an earlier
-    # acquisition timeout, GitHub would re-run the cancelled package-mac job. Refuse to sign or
-    # notarize a second build if this run already produced release-mac-arm64-<version>.
+    # On any rerun attempt of a Release run, refuse to sign or notarize a second build if this run
+    # already produced release-mac-arm64-<version>.
     - name: Guard against re-signing an already packaged run
       if: github.run_attempt > 1
       shell: bash
