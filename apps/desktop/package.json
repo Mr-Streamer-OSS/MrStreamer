@@ -27,7 +27,7 @@
     "dmg:background": "electron scripts/export-dmg-background.mjs 1 && electron scripts/export-dmg-background.mjs 2"
   },
   "devDependencies": {
-    "@base-ui/react": "1.8.0",
+    "@base-ui/react": "1.10.0",
     "@mrstreamer/contracts": "workspace:*",
     "@mrstreamer/core": "workspace:*",
     "@tailwindcss/vite": "4.3.3",
