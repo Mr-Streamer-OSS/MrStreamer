@@ -498,17 +498,61 @@ describe("publication boundaries", () => {
       "check",
       "test",
       "bundle",
-      "package",
+      "package-linux",
+      "package-mac",
       "package-windows",
       "sources",
       "validation",
     ])
       for (const result of ["failure", "cancelled"] as const)
-        expect(publication(release, { outcomes: { [job]: result } }), job).toEqual([]);
+        if (job === "package-mac" && result === "cancelled") {
+          expect(
+            publication(release, {
+              outcomes: { "package-mac": "cancelled", "package-mac-retry-gate": "skipped" },
+            }),
+            `${job} cancelled without retry`,
+          ).toEqual([]);
+        } else {
+          expect(publication(release, { outcomes: { [job]: result } }), job).toEqual([]);
+        }
+
     expect(publication(release, { channel: "stable", outcomes: { upgrade: "failure" } })).toEqual(
       [],
     );
     expect(publication(release, { cancelled: true })).toEqual([]);
+  });
+  it("recovers a macos-15 runner acquisition timeout via package-mac-retry without publishing twice", () => {
+    expect(publication(release, { outcomes: { "package-mac": "cancelled" } })).toEqual([
+      "publish",
+      "discord",
+      "feed",
+    ]);
+    expect(
+      publication(release, {
+        outcomes: { "package-mac": "cancelled", "package-mac-retry": "failure" },
+      }),
+    ).toEqual([]);
+    expect(
+      publication(release, {
+        outcomes: { "package-mac": "cancelled", "package-mac-retry": "cancelled" },
+      }),
+    ).toEqual([]);
+    expect(
+      publication(release, {
+        outcomes: { "package-mac": "cancelled", "package-mac-retry-gate": "failure" },
+      }),
+    ).toEqual([]);
+    expect(
+      publication(release, {
+        outcomes: { "package-mac": "success", "package-mac-retry": "success" },
+      }),
+    ).toEqual([]);
+    expect(publication(release, { dry: "true", outcomes: { "package-mac": "cancelled" } })).toEqual(
+      [],
+    );
+    expect(
+      publication(release, { cancelled: true, outcomes: { "package-mac": "cancelled" } }),
+    ).toEqual([]);
   });
   it("requires a published Stable release and a successful signed Edge install for Snap promotion", () => {
     const run = { event: "workflow_dispatch", channel: "stable" };
