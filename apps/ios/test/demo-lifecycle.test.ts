@@ -7,7 +7,7 @@ import { guideFixture } from "./native-guide.ts";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { TitleRef } from "@mrstreamer/contracts/ondemand";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** A parsed JSON object whose fields stay as stored. */
 const JsonRecord = arkType({ "[string]": JsonValue });
@@ -278,6 +278,17 @@ function holdReader() {
 
   return close;
 }
+
+// The app's modules compile once, here, rather than within the first test's own time.
+beforeAll(async () => {
+  await import("../src/account.ts");
+  await import("../src/titles.ts");
+  await import("../src/playback.ts");
+  await import("../src/viewing.ts");
+  await import("../src/downloads.ts");
+  await import("../src/play-title.ts");
+  await import("../src/watchlist.ts");
+});
 
 beforeEach(async () => {
   await background.forceQuit();

@@ -88,8 +88,8 @@ const REFUSED_KEY = "refused-key";
 const passThrough = globalThis.fetch;
 const realTimeout = globalThis.setTimeout;
 
-/** Waits `ms` in real time, whatever clock the test is on. */
-const realTurn = (ms: number) => new Promise<void>((done) => void realTimeout(done, ms));
+/** Lets files and requests go on for a real millisecond, whatever the test's clock says. */
+const realTurn = () => new Promise<void>((done) => void realTimeout(done, 1));
 
 vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
   if (!memory.tmdb || !input.startsWith(memory.tmdb)) {
@@ -172,6 +172,13 @@ afterAll(async () => {
   await Promise.all([panel.close(), tmdb.close()]);
 });
 
+// The app's modules compile once, here, rather than within the first test's own time.
+beforeAll(async () => {
+  await import("../src/account.ts");
+  await import("../src/titles.ts");
+  await import("../src/diagnostics.ts");
+});
+
 beforeEach(async () => {
   rmSync(join(native.root, "documents"), { recursive: true, force: true });
   rmSync(join(native.root, "cache"), { recursive: true, force: true });
@@ -192,6 +199,9 @@ beforeEach(async () => {
   memory.password = "";
   memory.holds.length = 0;
   memory.indexFails = false;
+  // The clock and the timers move together, as `until` looks: the store spaces its requests by
+  // both, and on a clock that stands still each would wait longer than the last.
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
 });
 
 afterEach(async () => {
@@ -210,9 +220,9 @@ function hold(key: string, to: "details" | "catalogue") {
 }
 
 /**
- * Resolves once `ready` holds; fails the test when it doesn't within a few seconds. On a fake
- * clock each look moves it 50 ms on, so the store's waits between tries pass at once, while files
- * and the fake panel get the same real turns between two timers however busy the machine is.
+ * Resolves once `ready` holds; fails the test when it doesn't within a few seconds. Each look
+ * moves the test's clock 50 ms on, so the store's waits between requests and tries pass at once,
+ * while files and the fakes get the same real turns between two timers however busy the machine is.
  */
 async function until(ready: () => boolean, what = "the condition") {
   const from = performance.now();
@@ -220,8 +230,8 @@ async function until(ready: () => boolean, what = "the condition") {
   while (!ready()) {
     if (performance.now() - from > 8_000) throw new Error(`Timed out waiting for ${what}`);
 
-    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(50);
-    await realTurn(vi.isFakeTimers() ? 1 : 10);
+    await vi.advanceTimersByTimeAsync(50);
+    await realTurn();
   }
 }
 
@@ -317,8 +327,6 @@ it("says a refused key apart and starts again with a key that works, the lists b
 });
 
 it("shows TMDB's saved answer, dated, when it stops answering, and asks again on Try again", async () => {
-  // The clock and the timers move together, or every request to TMDB waits longer than the last.
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   // A full catalogue cache still counts as answered offline; this case needs missing answers.
   memory.catalogueRefused = true;
   let app = await launch({ appKey: "app-key" });

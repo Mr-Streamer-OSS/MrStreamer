@@ -370,6 +370,13 @@ const plotOf = (body: Record<string, Json | undefined>, plot: string) => ({
   info: { ...JsonRecord.assert(body["info"]), plot },
 });
 
+// The app's modules compile once, here, rather than within the first test's own time.
+beforeAll(async () => {
+  await import("../src/account.ts");
+  await import("../src/media-preferences.ts");
+  await import("../src/titles.ts");
+});
+
 beforeEach(() => {
   rmSync(join(native.root, "documents"), { recursive: true, force: true });
   rmSync(join(native.root, "cache"), { recursive: true, force: true });
