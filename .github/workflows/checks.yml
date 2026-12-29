@@ -32,6 +32,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # Abort hung HTTP/2 git-fetch streams after 30s so actions/checkout retries cleanly instead
+  # of stalling for 7-9 minutes on GitHub transport hiccups.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
+
 # A new push to a pull request replaces its running checks. A release's checks get a group of
 # their own, so they never wait for or cancel the checks of a pull request.
 concurrency:
@@ -54,6 +60,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github/scripts/ci-inputs.ts
+          sparse-checkout-cone-mode: false
           persist-credentials: false
           ref: ${{ github.workflow_sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -92,7 +101,7 @@ jobs:
     name: Check
     needs: inputs
     outputs:
-      identity: ${{ steps.validate.outputs.identity }}
+      identity: ${{ steps.validate-same.outputs.identity || steps.validate-called.outputs.identity }}
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -101,13 +110,26 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: inputs.sha != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           path: .local/validation-tools
+          filter: blob:none
+          sparse-checkout: |
+            .github
+            scripts/test-durations.ts
+            packages/contracts/src/json.ts
+            packages/contracts/src/callable.ts
+          sparse-checkout-cone-mode: false
           persist-credentials: false
-      - id: validate
-        if: needs.inputs.outputs.docs != 'true'
+      - id: validate-same
+        if: needs.inputs.outputs.docs != 'true' && inputs.sha == ''
+        uses: ./.github/actions/validation
+        with:
+          part: check
+      - id: validate-called
+        if: needs.inputs.outputs.docs != 'true' && inputs.sha != ''
         uses: ./.local/validation-tools/.github/actions/validation
         with:
           part: check
@@ -179,12 +201,28 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: inputs.sha != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           path: .local/validation-tools
+          filter: blob:none
+          sparse-checkout: |
+            .github
+            scripts/test-durations.ts
+            packages/contracts/src/json.ts
+            packages/contracts/src/callable.ts
+          sparse-checkout-cone-mode: false
           persist-credentials: false
-      - uses: ./.local/validation-tools/.github/actions/validation
+      - if: inputs.sha == ''
+        uses: ./.github/actions/validation
+        with:
+          part: test
+          shard: ${{ matrix.shard }}
+          shards: ${{ strategy.job-total }}
+          report-name: ${{ inputs.report-name || github.run_id }}
+      - if: inputs.sha != ''
+        uses: ./.local/validation-tools/.github/actions/validation
         with:
           part: test
           shard: ${{ matrix.shard }}
@@ -197,7 +235,7 @@ jobs:
     name: Test
     needs: [inputs, test-shard]
     outputs:
-      identity: ${{ steps.validate.outputs.identity }}
+      identity: ${{ steps.validate-same.outputs.identity || steps.validate-called.outputs.identity }}
     if: ${{ always() && (needs.inputs.result != 'success' || needs.inputs.outputs.desktop != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -212,12 +250,27 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: inputs.sha != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           path: .local/validation-tools
+          filter: blob:none
+          sparse-checkout: |
+            .github
+            scripts/test-durations.ts
+            packages/contracts/src/json.ts
+            packages/contracts/src/callable.ts
+          sparse-checkout-cone-mode: false
           persist-credentials: false
-      - id: validate
+      - id: validate-same
+        if: inputs.sha == ''
+        uses: ./.github/actions/validation
+        with:
+          part: test-shards
+          report-name: ${{ inputs.report-name || github.run_id }}
+      - id: validate-called
+        if: inputs.sha != ''
         uses: ./.local/validation-tools/.github/actions/validation
         with:
           part: test-shards
@@ -239,13 +292,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .local/validation-tools
-          persist-credentials: false
       - id: validate
-        uses: ./.local/validation-tools/.github/actions/validation
+        uses: ./.github/actions/validation
         env:
           GH_TOKEN: ${{ github.token }}
         with:
@@ -261,14 +309,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.sha }}
+          filter: blob:none
+          sparse-checkout: |
+            .github/scripts/validation-evidence.ts
+            packages/contracts/src/json.ts
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: inputs.sha != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           path: .local/validation-tools
+          filter: blob:none
+          sparse-checkout: |
+            .github/scripts/validation-evidence.ts
+            packages/contracts/src/json.ts
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Record executed results
         env:
@@ -278,7 +337,8 @@ jobs:
           CHECK_RESULT: ${{ needs.check.result }}
           TEST_RESULT: ${{ needs.test.result }}
           WEBSITE_RESULT: ${{ needs.website.result }}
-        run: node .local/validation-tools/.github/scripts/validation-evidence.ts record "$RUNNER_TEMP/validation.json"
+          TOOLS_DIR: ${{ inputs.sha != '' && '.local/validation-tools' || '.' }}
+        run: node "$TOOLS_DIR/.github/scripts/validation-evidence.ts" record "$RUNNER_TEMP/validation.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: validation-${{ inputs.report-name || github.run_id }}-${{ github.run_attempt }}

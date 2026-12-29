@@ -56,7 +56,7 @@ Nightly and Stable share the release queue. Dry runs queue per PR/branch. Mainte
 
 ## Trust and permissions
 
-Product build/scripts/tests and receipts come from the candidate. Validation and setup tools come from the reviewed workflow SHA, in separate full validation or scoped `.workflow` checkouts. Privileged publication jobs run workflow tools, never arbitrary fork validation code. Source validation jobs have read-only access; validation lookup additionally reads Actions artifacts.
+Product build/scripts/tests and receipts come from the candidate. Validation and setup tools come from the reviewed workflow SHA, using the primary checkout when it is already `github.workflow_sha` and separate `.local/validation-tools` or `.workflow` checkouts when validating another candidate SHA. Privileged publication jobs run workflow tools, never arbitrary fork validation code. Source validation jobs have read-only access; validation lookup additionally reads Actions artifacts.
 
 The bundle reads TMDB and public analytics inputs; dry runs compile capture off. Only macOS signing reads signing/notarization secrets. Feed retains the `github-pages` environment and Pages permissions. Store preflight checks its kill switch and branch restrictions before any job names `microsoft-store`; only its final step reads the credential. Website retains its own `marketing-production` environment. The Snap Store gate requires the `snap-store` environment to allow only `main`. Only the Edge and Stable steps receive its `SNAP_STORE_LOGIN_MAIN` secret. Installation and playback run on a separate Ubuntu runner without Store credentials. See [Snap Store delivery](../../packaging/snap/README.md#store-delivery).
 
