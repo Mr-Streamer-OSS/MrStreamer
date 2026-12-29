@@ -60,6 +60,7 @@ permissions:
   contents: read
 
 env:
+  # Abort stalled GitHub HTTP/2 fetches after 30s so checkout retries instead of hanging for minutes.
   GIT_HTTP_LOW_SPEED_LIMIT: "1000"
   GIT_HTTP_LOW_SPEED_TIME: "30"
 
@@ -463,6 +464,7 @@ jobs:
 
       - name: Smoke test the installed app on Linux
         if: runner.os == 'Linux'
+        timeout-minutes: 15
         run: |
           # AppImages need FUSE 2, as on a user's Ubuntu.
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libfuse2t64 ./dist/*.deb
@@ -524,7 +526,7 @@ jobs:
           exit "$failed"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() && runner.os == 'Linux'
+        if: (failure() || cancelled()) && runner.os == 'Linux'
         with:
           name: smoke-logs-${{ matrix.target }}-${{ needs.plan.outputs.version }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/smoke-logs/

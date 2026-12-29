@@ -27,7 +27,7 @@ import { type as arkType } from "arktype";
 // before the position a run starts from shows once it has loaded and one that ended before it
 // doesn't, the text subtitle shows its line in place of the pictures, whatever its class, and no
 // longer after a skip past it, the build offers its system's receivers, and both notices have
-// text. The app runs with a throwaway profile and remote debugging on a random port; on macOS
+// text. The app runs with a throwaway profile and remote debugging on a free port; on macOS
 // pass --use-mock-keychain so the test never touches a real keychain. A Snap sees neither the
 // system's /tmp nor hidden folders, so its run sets TMPDIR to a visible folder in the home.
 import { spawnSync } from "node:child_process";
