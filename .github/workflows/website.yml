@@ -196,8 +196,6 @@ jobs:
       && vars.MARKETING_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      VERCEL_CLI_VERSION: "62.2.0"
     outputs:
       deployed: ${{ steps.deployment.outputs.deployed }}
     environment:
@@ -257,18 +255,6 @@ jobs:
         if: steps.newest.outputs.superseded != 'true'
         with:
           node-version: 24
-      # Cache the pinned Vercel CLI on main (website.yml never runs on pull_request) so deploys
-      # skip re-downloading and unpacking npm tarballs on every publish.
-      - name: Cache Vercel CLI
-        id: vercel-cli-cache
-        if: steps.newest.outputs.superseded != 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/vercel-cli
-          key: vercel-cli-${{ env.VERCEL_CLI_VERSION }}-${{ runner.os }}-${{ runner.arch }}
-      - name: Install Vercel CLI
-        if: steps.newest.outputs.superseded != 'true' && steps.vercel-cli-cache.outputs.cache-hit != 'true'
-        run: npm install --prefix "$RUNNER_TEMP/vercel-cli" --no-save --no-audit --no-fund "vercel@$VERCEL_CLI_VERSION"
       # The project and account come from VERCEL_PROJECT_ID and VERCEL_ORG_ID. --prebuilt uploads
       # the package as it is, and Vercel runs nothing from the repository. --archive=tgz sends it
       # as one file. Only this step and the check hold the token.
@@ -281,7 +267,7 @@ jobs:
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
           BUILT: ${{ needs.website.outputs.commit }}
         run: |
-          url=$("$RUNNER_TEMP/vercel-cli/node_modules/.bin/vercel" deploy --prebuilt --archive=tgz --prod --cwd apps/marketing --token "$VERCEL_TOKEN")
+          url=$(npx --yes vercel@62.2.0 deploy --prebuilt --archive=tgz --prod --cwd apps/marketing --token "$VERCEL_TOKEN")
           {
             echo "### Deployed"
             echo "$BUILT is a production deployment at $url."
