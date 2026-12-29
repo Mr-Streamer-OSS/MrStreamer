@@ -1,0 +1,151 @@
+# Automatically re-runs an iOS build workflow run once when GitHub cancels it after 15 minutes
+# without assigning an xcode-27 runner. Never checks out repository code, holds no secrets, and
+# fails closed unless GitHub's API confirms zero runner assignment, zero steps executed, the
+# xcode-27 label, the runner-acquisition timeout annotation, no newer superseding run, and that
+# the run is still on attempt 1.
+name: iOS build runner retry
+
+on:
+  workflow_run:
+    workflows: ["iOS build"]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+concurrency:
+  group: ios-build-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Retry unacquired xcode-27 run
+    if: >-
+      github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify acquisition timeout and rerun failed jobs
+        id: retry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RUN_ID" =~ ^[0-9]+$ || ! "$RUN_ATTEMPT" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid run identifiers: RUN_ID=$RUN_ID RUN_ATTEMPT=$RUN_ATTEMPT"
+            exit 1
+          fi
+
+          if [ "$RUN_ATTEMPT" -ne 1 ]; then
+            echo "Run $RUN_ID is on attempt $RUN_ATTEMPT (only attempt 1 is auto-retried); skipping."
+            exit 0
+          fi
+
+          # Recheck current run state so a manual attempt 2 or later revision is never overwritten.
+          run_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          if ! jq -e '
+            (.run_attempt == 1) and
+            (.status == "completed") and
+            (.conclusion == "failure") and
+            (.workflow_id | type == "number")
+          ' <<<"$run_json" >/dev/null; then
+            echo "Run $RUN_ID is no longer a completed attempt-1 failure; skipping retry."
+            exit 0
+          fi
+
+          workflow_id=$(jq -r '.workflow_id' <<<"$run_json")
+          if [[ ! "$workflow_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid workflow id from Actions API: $workflow_id"
+            exit 1
+          fi
+
+          # Skip if a newer iOS build run already supersedes this PR or branch revision so the
+          # rerun cannot cancel an in-flight newer build via ios-build.yml's concurrency group.
+          # Fail closed if the response is malformed, incomplete, or PR identity is unavailable.
+          recent_runs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow_id/runs?per_page=100")
+          if ! jq -e '
+            (.workflow_runs | type == "array") and
+            all(.workflow_runs[]; type == "object" and (.id | type == "number"))
+          ' <<<"$recent_runs_json" >/dev/null; then
+            echo "::error::Malformed workflow_runs response when checking superseding runs."
+            exit 1
+          fi
+
+          if ! jq -e --argjson current "$run_json" '
+            any(.workflow_runs[]; .id <= $current.id)
+          ' <<<"$recent_runs_json" >/dev/null; then
+            echo "Recent runs window does not reach run $RUN_ID; skipping retry rather than guessing."
+            exit 0
+          fi
+
+          if ! jq -e --argjson current "$run_json" '
+            def has_pr_numbers:
+              ($current.pull_requests | type == "array") and ($current.pull_requests | length > 0);
+            def has_fork_key:
+              ($current.head_branch | type == "string" and length > 0) and
+              ($current.head_repository | type == "object") and
+              ($current.head_repository.id | type == "number");
+            def pr_identifiable:
+              ($current.event != "pull_request") or has_pr_numbers or has_fork_key;
+            def same_pr:
+              ($current.event == "pull_request") and (.event == "pull_request") and (
+                (has_pr_numbers and (.pull_requests | type == "array") and
+                  any(.pull_requests[]; .number as $n | any($current.pull_requests[]; .number == $n)))
+                or
+                (has_fork_key and (.head_branch == $current.head_branch) and
+                  (.head_repository | type == "object") and
+                  (.head_repository.id == $current.head_repository.id))
+                or
+                ((((.pull_requests | type == "array") and (.pull_requests | length > 0)) | not) and
+                 (((.head_branch | type == "string" and length > 0) and
+                   (.head_repository | type == "object") and
+                   (.head_repository.id | type == "number")) | not))
+              );
+            def same_push:
+              ($current.event == "push") and (.event == "push") and
+              ($current.head_branch | type == "string" and length > 0) and
+              (.head_branch == $current.head_branch);
+            pr_identifiable and (
+              any(.workflow_runs[]; .id > $current.id and (same_pr or same_push)) | not
+            )
+          ' <<<"$recent_runs_json" >/dev/null; then
+            echo "Run $RUN_ID is superseded by a newer iOS build run or lacks PR identity; skipping retry."
+            exit 0
+          fi
+
+          jobs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs")
+          if ! jq -e '
+            (.jobs | type == "array" and length == 1) and
+            (.jobs[0].id | type == "number") and
+            (.jobs[0].name == "iOS simulator build") and
+            (.jobs[0].conclusion == "cancelled") and
+            (.jobs[0].runner_id == 0) and
+            (.jobs[0].runner_name == "") and
+            (.jobs[0].steps | type == "array" and length == 0) and
+            (.jobs[0].labels | type == "array" and index("xcode-27") != null)
+          ' <<<"$jobs_json" >/dev/null; then
+            echo "Run $RUN_ID attempt $RUN_ATTEMPT does not match an unacquired xcode-27 timeout; skipping retry."
+            exit 0
+          fi
+
+          job_id=$(jq -r '.jobs[0].id' <<<"$jobs_json")
+          if [[ ! "$job_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid job id from Actions API: $job_id"
+            exit 1
+          fi
+
+          annotations_json=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job_id/annotations")
+          if ! jq -e '
+            (type == "array") and
+            any(.[]; (.message | type == "string") and (.message | contains("not acquired by Runner")))
+          ' <<<"$annotations_json" >/dev/null; then
+            echo "Job $job_id lacks the runner-acquisition timeout annotation; skipping retry."
+            exit 0
+          fi
+
+          echo "Confirmed unacquired xcode-27 timeout on run $RUN_ID (job $job_id); requesting rerun."
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/rerun-failed-jobs" >/dev/null
