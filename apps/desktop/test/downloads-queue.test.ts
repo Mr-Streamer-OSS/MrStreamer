@@ -96,6 +96,8 @@ describe.skipIf(!hasTools)("the queue", () => {
       ...fileDisk,
       write: (path, start) => {
         const sink = fileDisk.write(path, start);
+        // A write under way as the file closes fails twice: to its caller, who gets it below, and here.
+        sink.on("error", () => {});
 
         if (ahead) {
           ahead = false;
