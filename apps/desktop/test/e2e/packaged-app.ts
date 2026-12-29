@@ -36,6 +36,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { hlsCompatibilityScenario } from "../../../../.cursor/skills/verify-mrstreamer/scripts/hls-compatibility.ts";
+import { freePort } from "../../../../.cursor/skills/verify-mrstreamer/scripts/session.ts";
 import { fixture, startFakeProvider } from "../fake-provider.ts";
 import { startFakeHls } from "../fake-hls.ts";
 import { fixtureTools } from "./fixture-tools.ts";
@@ -84,7 +85,7 @@ const ffmpeg =
   join(toolDirectory, process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
 
 const CHANNELS = ["TEST | H.264 + AAC", "TEST | H.264 + MP2"];
-const port = 20000 + Math.floor(Math.random() * 20000);
+const port = await freePort();
 const profile = mkdtempSync(join(tmpdir(), "mr-streamer-e2e-"));
 const evidenceRoot = join(import.meta.dirname, "../../../../.local/verification");
 
@@ -100,7 +101,7 @@ let failed = false;
 let openPage: Page | null = null;
 
 try {
-  const page = await connect(port);
+  const page = await connect(port, "page", { app });
   openPage = page;
   await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await login(page, provider);
