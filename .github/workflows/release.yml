@@ -388,46 +388,56 @@ jobs:
 
           log_dir="$RUNNER_TEMP/smoke-logs"
           mkdir -p "$log_dir"
-          names=()
-          pids=()
-          start_smoke() {
+          run_smoke() {
             local name="$1"
             shift
-            names+=("$name")
-            (
-              t0=$(date +%s)
-              status=0
-              "$@" >"$log_dir/$name.log" 2>&1 || status=$?
-              echo "$(( $(date +%s) - t0 ))" >"$log_dir/$name.secs"
-              exit "$status"
-            ) &
-            pids+=($!)
+            local t0 status=0
+            t0=$(date +%s)
+            "$@" >"$log_dir/$name.log" 2>&1 || status=$?
+            echo "$(( $(date +%s) - t0 ))" >"$log_dir/$name.secs"
+            echo "$status" >"$log_dir/$name.status"
+            return "$status"
           }
 
-          # Give each Xvfb server its own starting display number so parallel launches never race on :99.
-          start_smoke "packaged-deb" \
-            xvfb-run -n 99 -a node test/e2e/packaged-app.ts "/opt/Mr. Streamer/mrstreamer" -- --no-sandbox
-          start_smoke "packaged-appimage" \
-            xvfb-run -n 100 -a node test/e2e/packaged-app.ts "$appimage" -- --no-sandbox
-          start_smoke "analytics-deb" \
-            env MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" \
-              MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-deb" \
-              xvfb-run -n 101 -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" \
-              "/opt/Mr. Streamer/mrstreamer"
-          start_smoke "analytics-appimage" \
-            env MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" \
-              MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-appimage" \
-              xvfb-run -n 102 -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" \
-              "$appimage"
+          # Run two lanes (.deb and .AppImage) in parallel with a 10s stagger so at most two
+          # Electron instances share the 4-vCPU runner and cold startups do not contend on
+          # analytics-app.ts's 4s renderer-launch guard. Each lane uses its own Xvfb display.
+          (
+            lane_failed=0
+            run_smoke "packaged-deb" \
+              xvfb-run -n 99 -a node test/e2e/packaged-app.ts "/opt/Mr. Streamer/mrstreamer" -- --no-sandbox || lane_failed=1
+            run_smoke "analytics-deb" \
+              env MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" \
+                MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-deb" \
+                xvfb-run -n 101 -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" \
+                "/opt/Mr. Streamer/mrstreamer" || lane_failed=1
+            exit "$lane_failed"
+          ) &
+          deb_pid=$!
+
+          (
+            sleep 10
+            lane_failed=0
+            run_smoke "packaged-appimage" \
+              xvfb-run -n 100 -a node test/e2e/packaged-app.ts "$appimage" -- --no-sandbox || lane_failed=1
+            run_smoke "analytics-appimage" \
+              env MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" \
+                MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-appimage" \
+                xvfb-run -n 102 -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" \
+                "$appimage" || lane_failed=1
+            exit "$lane_failed"
+          ) &
+          appimage_pid=$!
 
           failed=0
-          for i in "${!pids[@]}"; do
-            name="${names[$i]}"
-            status=0
-            wait "${pids[$i]}" || status=$?
+          wait "$deb_pid" || failed=1
+          wait "$appimage_pid" || failed=1
+
+          for name in packaged-deb analytics-deb packaged-appimage analytics-appimage; do
+            status=$(cat "$log_dir/$name.status" 2>/dev/null || echo "1")
             secs=$(cat "$log_dir/$name.secs" 2>/dev/null || echo "?")
             echo "::group::$name (${secs}s, exit $status)"
-            cat "$log_dir/$name.log"
+            cat "$log_dir/$name.log" 2>/dev/null || echo "(no log output)"
             echo "::endgroup::"
             if [ "$status" -ne 0 ]; then
               echo "::error::Smoke test '$name' failed with exit $status."
