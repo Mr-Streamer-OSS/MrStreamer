@@ -591,7 +591,9 @@ syncBuiltinESMExports();
     "the CLI runs again over a finished receipt, keeps it and says what it wrote",
     async () => {
       const { root, dir, env, completed } = await rendered();
-      await generateSrcinfo(dir, env);
+      await mkdir(join(dir, ".preparation-unrelated"));
+      await writeFile(join(dir, ".preparation-unrelated", "keep"), "unrelated bytes");
+      expect(await generateSrcinfo(dir, env)).toEqual(completed.native);
       const names = (await readdir(dir)).sort();
 
       const result = spawnSync(process.execPath, [CLI, "srcinfo", "--dir", dir], {
@@ -608,6 +610,9 @@ syncBuiltinESMExports();
         `${JSON.stringify(completed, null, 2)}\n`,
       );
       expect((await readdir(dir)).sort()).toEqual(names);
+      expect(await readFile(join(dir, ".preparation-unrelated", "keep"), "utf8")).toBe(
+        "unrelated bytes",
+      );
     },
   );
 
