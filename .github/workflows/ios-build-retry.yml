@@ -1,0 +1,74 @@
+# Automatically re-runs an iOS build workflow run once when GitHub cancels it after 15 minutes
+# without assigning an xcode-27 runner. Never checks out repository code, holds no secrets, and
+# fails closed unless GitHub's API confirms zero runner assignment, zero steps executed, and the
+# runner-acquisition timeout annotation.
+name: iOS build runner retry
+
+on:
+  workflow_run:
+    workflows: ["iOS build"]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+concurrency:
+  group: ios-build-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Retry unacquired xcode-27 run
+    if: >-
+      github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify acquisition timeout and rerun failed jobs
+        id: retry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RUN_ID" =~ ^[0-9]+$ || ! "$RUN_ATTEMPT" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid run identifiers: RUN_ID=$RUN_ID RUN_ATTEMPT=$RUN_ATTEMPT"
+            exit 1
+          fi
+
+          jobs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs")
+          job_count=$(jq '.jobs | length' <<<"$jobs_json")
+          if [ "$job_count" -ne 1 ]; then
+            echo "Expected 1 job in iOS build run $RUN_ID, found $job_count; skipping retry."
+            exit 0
+          fi
+
+          job_id=$(jq -r '.jobs[0].id // ""' <<<"$jobs_json")
+          job_name=$(jq -r '.jobs[0].name // ""' <<<"$jobs_json")
+          conclusion=$(jq -r '.jobs[0].conclusion // ""' <<<"$jobs_json")
+          runner_id=$(jq -r '.jobs[0].runner_id // 0' <<<"$jobs_json")
+          runner_name=$(jq -r '.jobs[0].runner_name // ""' <<<"$jobs_json")
+          steps_count=$(jq -r '(.jobs[0].steps // []) | length' <<<"$jobs_json")
+
+          if [[ ! "$job_id" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid job id from Actions API: $job_id"
+            exit 1
+          fi
+
+          if [ "$job_name" != "iOS simulator build" ] || [ "$conclusion" != "cancelled" ] || \
+             [ "$runner_id" != "0" ] || [ -n "$runner_name" ] || [ "$steps_count" -ne 0 ]; then
+            echo "Job '$job_name' (conclusion=$conclusion, runner_id=$runner_id, steps=$steps_count) is not an unacquired runner timeout; skipping retry."
+            exit 0
+          fi
+
+          annotations_json=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job_id/annotations")
+          if ! jq -e 'any(.[]; (.message // "") | contains("not acquired by Runner"))' <<<"$annotations_json" >/dev/null; then
+            echo "Job $job_id lacks the runner-acquisition timeout annotation; skipping retry."
+            exit 0
+          fi
+
+          echo "Confirmed unacquired xcode-27 timeout on run $RUN_ID (job $job_id); requesting rerun."
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/rerun-failed-jobs" >/dev/null
