@@ -6,6 +6,35 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 const WORKFLOW_PATH = join(import.meta.dirname, "../workflows/ios-build-retry.yml");
+const RUN_ID = 52275987029;
+const WORKFLOW_ID = 998877;
+const JOB_ID = 161664274398;
+
+interface RunFixture {
+  readonly id: number;
+  readonly workflow_id: number;
+  readonly run_attempt: number;
+  readonly status: string;
+  readonly conclusion: string;
+  readonly event: string;
+  readonly head_branch: string;
+  readonly pull_requests: readonly { readonly number: number }[];
+}
+
+interface JobFixture {
+  readonly id: number;
+  readonly name: string;
+  readonly conclusion: string;
+  readonly runner_id: number | null;
+  readonly runner_name: string | null;
+  readonly steps: readonly { readonly name: string }[] | null;
+  readonly labels: readonly string[] | null;
+}
+
+interface AnnotationFixture {
+  readonly annotation_level: string;
+  readonly message: string;
+}
 
 function extractRetryScript(yamlText: string): string {
   const match = /\n        run: \|\n([\s\S]+?)(?:\n      - |\n  [a-z]|$)/.exec(yamlText);
@@ -17,18 +46,70 @@ function extractRetryScript(yamlText: string): string {
     .join("\n");
 }
 
-function runRetryScript(options: {
-  readonly jobsJson: string;
-  readonly annotationsJson: string;
-  readonly apiError?: boolean;
-}) {
+function validRun(overrides: Partial<RunFixture> = {}): RunFixture {
+  return {
+    id: RUN_ID,
+    workflow_id: WORKFLOW_ID,
+    run_attempt: 1,
+    status: "completed",
+    conclusion: "failure",
+    event: "pull_request",
+    head_branch: "feature-ios",
+    pull_requests: [{ number: 1204 }],
+    ...overrides,
+  };
+}
+
+function validJob(overrides: Partial<JobFixture> = {}): JobFixture {
+  return {
+    id: JOB_ID,
+    name: "iOS simulator build",
+    conclusion: "cancelled",
+    runner_id: 0,
+    runner_name: "",
+    steps: [],
+    labels: ["xcode-27"],
+    ...overrides,
+  };
+}
+
+function validAnnotations(): readonly AnnotationFixture[] {
+  return [
+    {
+      annotation_level: "failure",
+      message: "The job was not acquired by Runner of type hosted even after multiple attempts",
+    },
+  ];
+}
+
+function runRetryScript(
+  options: {
+    readonly run?: RunFixture;
+    readonly recentRuns?: readonly RunFixture[];
+    readonly jobs?: readonly JobFixture[];
+    readonly annotations?: readonly AnnotationFixture[];
+    readonly runAttemptEnv?: string;
+    readonly apiError?: boolean;
+  } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "ios-build-retry-test-"));
   const binDir = join(dir, "bin");
   const logFile = join(dir, "gh.log");
   mkdirSync(binDir, { recursive: true });
-  writeFileSync(join(dir, "jobs.json"), options.jobsJson);
-  writeFileSync(join(dir, "annotations.json"), options.annotationsJson);
+  writeFileSync(join(dir, "run.json"), JSON.stringify(options.run ?? validRun()));
+  writeFileSync(
+    join(dir, "recent.json"),
+    JSON.stringify({ workflow_runs: options.recentRuns ?? [options.run ?? validRun()] }),
+  );
+  writeFileSync(join(dir, "jobs.json"), JSON.stringify({ jobs: options.jobs ?? [validJob()] }));
+  writeFileSync(
+    join(dir, "annotations.json"),
+    JSON.stringify(options.annotations ?? validAnnotations()),
+  );
   writeFileSync(logFile, "");
+
+  const attempt = options.runAttemptEnv ?? "1";
+  const repo = "Mr-Streamer-OSS/MrStreamer";
 
   const fakeGh = `#!/usr/bin/env bash
 set -euo pipefail
@@ -38,9 +119,11 @@ if [ "${options.apiError ? "1" : "0"}" = "1" ]; then
   exit 1
 fi
 case "$*" in
-  *"/jobs") cat "${join(dir, "jobs.json")}" ;;
-  *"/annotations") cat "${join(dir, "annotations.json")}" ;;
-  *"/rerun-failed-jobs") echo "{}" ;;
+  "api repos/${repo}/actions/runs/${RUN_ID}") cat "${join(dir, "run.json")}" ;;
+  "api repos/${repo}/actions/workflows/${WORKFLOW_ID}/runs?per_page=20") cat "${join(dir, "recent.json")}" ;;
+  "api repos/${repo}/actions/runs/${RUN_ID}/attempts/${attempt}/jobs") cat "${join(dir, "jobs.json")}" ;;
+  "api repos/${repo}/check-runs/${JOB_ID}/annotations") cat "${join(dir, "annotations.json")}" ;;
+  "api -X POST repos/${repo}/actions/runs/${RUN_ID}/rerun-failed-jobs") echo "{}" ;;
   *) echo "unexpected gh call: $*" >&2; exit 2 ;;
 esac
 `;
@@ -57,10 +140,10 @@ esac
       env: {
         ...process.env,
         PATH: `${binDir}:${process.env["PATH"] ?? ""}`,
-        GITHUB_REPOSITORY: "Mr-Streamer-OSS/MrStreamer",
+        GITHUB_REPOSITORY: repo,
         GH_TOKEN: "test-token",
-        RUN_ID: "52275987029",
-        RUN_ATTEMPT: "1",
+        RUN_ID: String(RUN_ID),
+        RUN_ATTEMPT: attempt,
       },
     });
 
@@ -73,115 +156,80 @@ esac
 }
 
 describe("ios-build-retry workflow", () => {
+  it("keeps least-privilege permissions, zero checkout, and loop guard in workflow YAML", () => {
+    const yaml = readFileSync(WORKFLOW_PATH, "utf8");
+    assert.match(yaml, /^permissions:\n  actions: write\n  checks: read\n\n/m);
+    assert.ok(!yaml.includes("actions/checkout"), "workflow_run retry must never check out code");
+    assert.match(yaml, /github\.event\.workflow_run\.conclusion == 'failure'/);
+    assert.match(yaml, /github\.event\.workflow_run\.run_attempt == 1/);
+  });
+
   it("retries only an unacquired xcode-27 runner timeout", () => {
-    const res = runRetryScript({
-      jobsJson: JSON.stringify({
-        jobs: [
-          {
-            id: 161664274398,
-            name: "iOS simulator build",
-            conclusion: "cancelled",
-            runner_id: 0,
-            runner_name: "",
-            steps: [],
-          },
-        ],
-      }),
-      annotationsJson: JSON.stringify([
-        {
-          annotation_level: "failure",
-          message: "The job was not acquired by Runner of type hosted even after multiple attempts",
-        },
-      ]),
-    });
-
+    const res = runRetryScript();
     assert.equal(res.status, 0, res.stderr);
-    assert.ok(
-      res.calls.some((call) => call.includes("-X POST") && call.includes("/rerun-failed-jobs")),
-      `Expected rerun-failed-jobs POST, got: ${JSON.stringify(res.calls)}`,
-    );
+    assert.deepEqual(res.calls, [
+      `api repos/Mr-Streamer-OSS/MrStreamer/actions/runs/${RUN_ID}`,
+      `api repos/Mr-Streamer-OSS/MrStreamer/actions/workflows/${WORKFLOW_ID}/runs?per_page=20`,
+      `api repos/Mr-Streamer-OSS/MrStreamer/actions/runs/${RUN_ID}/attempts/1/jobs`,
+      `api repos/Mr-Streamer-OSS/MrStreamer/check-runs/${JOB_ID}/annotations`,
+      `api -X POST repos/Mr-Streamer-OSS/MrStreamer/actions/runs/${RUN_ID}/rerun-failed-jobs`,
+    ]);
   });
 
-  it("never retries a compile failure", () => {
-    const res = runRetryScript({
-      jobsJson: JSON.stringify({
-        jobs: [
+  for (const [label, opts] of [
+    ["second attempt env", { runAttemptEnv: "2" }],
+    ["stale run now on manual attempt 2", { run: validRun({ run_attempt: 2 }) }],
+    ["run concluded cancelled instead of failure", { run: validRun({ conclusion: "cancelled" }) }],
+    [
+      "superseded by newer PR run",
+      {
+        recentRuns: [validRun({ id: RUN_ID + 10, pull_requests: [{ number: 1204 }] }), validRun()],
+      },
+    ],
+    [
+      "superseded by newer push to main",
+      {
+        run: validRun({ event: "push", head_branch: "main", pull_requests: [] }),
+        recentRuns: [
+          validRun({ id: RUN_ID + 10, event: "push", head_branch: "main", pull_requests: [] }),
+          validRun({ event: "push", head_branch: "main", pull_requests: [] }),
+        ],
+      },
+    ],
+    ["multiple jobs", { jobs: [validJob(), validJob({ id: JOB_ID + 1 })] }],
+    ["wrong job name", { jobs: [validJob({ name: "Other job" })] }],
+    ["compile failure conclusion", { jobs: [validJob({ conclusion: "failure" })] }],
+    ["assigned runner_id", { jobs: [validJob({ runner_id: 42 })] }],
+    ["null runner_id", { jobs: [validJob({ runner_id: null })] }],
+    ["assigned runner_name", { jobs: [validJob({ runner_name: "GitHub Actions 42" })] }],
+    ["null runner_name", { jobs: [validJob({ runner_name: null })] }],
+    ["non-empty steps", { jobs: [validJob({ steps: [{ name: "Set up job" }] })] }],
+    ["null steps", { jobs: [validJob({ steps: null })] }],
+    ["missing xcode-27 label", { jobs: [validJob({ labels: ["macos-15"] })] }],
+    [
+      "concurrency cancel annotation",
+      {
+        annotations: [
           {
-            id: 160000000001,
-            name: "iOS simulator build",
-            conclusion: "failure",
-            runner_id: 42,
-            runner_name: "GitHub Actions 42",
-            steps: [{ name: "Compile for the simulator", conclusion: "failure" }],
+            annotation_level: "failure",
+            message: "Canceling since a higher priority waiting request for ios-build-1152 exists",
           },
         ],
-      }),
-      annotationsJson: "[]",
+      },
+    ],
+  ] as const) {
+    it(`skips retry on ${label}`, () => {
+      const res = runRetryScript(opts);
+      assert.equal(res.status, 0, res.stderr);
+      assert.ok(
+        !res.calls.some((call) => call.includes("rerun-failed-jobs")),
+        `Unexpected rerun on ${label}: ${JSON.stringify(res.calls)}`,
+      );
     });
-
-    assert.equal(res.status, 0, res.stderr);
-    assert.ok(!res.calls.some((call) => call.includes("rerun-failed-jobs")));
-  });
-
-  it("never retries a concurrency cancellation without the acquisition annotation", () => {
-    const res = runRetryScript({
-      jobsJson: JSON.stringify({
-        jobs: [
-          {
-            id: 161681016082,
-            name: "iOS simulator build",
-            conclusion: "cancelled",
-            runner_id: 0,
-            runner_name: "",
-            steps: [],
-          },
-        ],
-      }),
-      annotationsJson: JSON.stringify([
-        {
-          annotation_level: "failure",
-          message: "Canceling since a higher priority waiting request for ios-build-1152 exists",
-        },
-      ]),
-    });
-
-    assert.equal(res.status, 0, res.stderr);
-    assert.ok(!res.calls.some((call) => call.includes("rerun-failed-jobs")));
-  });
-
-  it("never retries a job whose runner crashed after assignment", () => {
-    const res = runRetryScript({
-      jobsJson: JSON.stringify({
-        jobs: [
-          {
-            id: 161681016099,
-            name: "iOS simulator build",
-            conclusion: "cancelled",
-            runner_id: 100001,
-            runner_name: "GitHub Actions 100001",
-            steps: [],
-          },
-        ],
-      }),
-      annotationsJson: JSON.stringify([
-        {
-          annotation_level: "failure",
-          message: "The job was not acquired by Runner of type hosted even after multiple attempts",
-        },
-      ]),
-    });
-
-    assert.equal(res.status, 0, res.stderr);
-    assert.ok(!res.calls.some((call) => call.includes("rerun-failed-jobs")));
-  });
+  }
 
   it("fails closed when the GitHub API fails", () => {
-    const res = runRetryScript({
-      jobsJson: "{}",
-      annotationsJson: "[]",
-      apiError: true,
-    });
-
+    const res = runRetryScript({ apiError: true });
     assert.notEqual(res.status, 0);
     assert.ok(!res.calls.some((call) => call.includes("rerun-failed-jobs")));
   });
