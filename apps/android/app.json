@@ -4,7 +4,9 @@
     "slug": "mrstreamer-android",
     "scheme": "mrstreamer",
     "version": "0.1.0",
-    "platforms": ["android"],
+    "platforms": [
+      "android"
+    ],
     "orientation": "default",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#000000",
@@ -15,10 +17,12 @@
     },
     "android": {
       "package": "app.mrstreamer.player",
-      "versionCode": 1,
+      "versionCode": 999,
       "allowBackup": false,
       "predictiveBackGestureEnabled": true,
-      "permissions": ["android.permission.INTERNET"],
+      "permissions": [
+        "android.permission.INTERNET"
+      ],
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.VIBRATE",
@@ -27,12 +31,22 @@
       ]
     },
     "plugins": [
-      ["expo-router", { "root": "./src/app" }],
+      [
+        "expo-router",
+        {
+          "root": "./src/app"
+        }
+      ],
       "./plugins/no-backup.cjs",
       "./plugins/router-configuration.cjs",
       "./plugins/player-media.cjs",
       "./scripts/release/gradle-plugin.cjs",
-      ["expo-splash-screen", { "backgroundColor": "#000000" }],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#000000"
+        }
+      ],
       [
         "expo-build-properties",
         {
@@ -40,7 +54,10 @@
             "minSdkVersion": 26,
             "compileSdkVersion": 37,
             "targetSdkVersion": 36,
-            "buildArchs": ["arm64-v8a", "x86_64"],
+            "buildArchs": [
+              "arm64-v8a",
+              "x86_64"
+            ],
             "usesCleartextTraffic": true
           }
         }
