@@ -29,7 +29,9 @@ it("reads at most 24 visible channels and two pages, and opens the channel Sched
 });
 
 it("reads its rows only in the foreground, keeping those shown", async () => {
-  const now = Date.now();
+  // Late in the evening the day's end would leave its cell no room for the title.
+  const now = new Date(2026, 9, 24, 12).getTime();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   ui.schedule.mockClear().mockResolvedValue({
     programmes: [{ start: now - 600_000, stop: now + 600_000, title: "News", detail: "d" }],
     cursor: null,
@@ -49,6 +51,7 @@ it("reads its rows only in the foreground, keeping those shown", async () => {
   } finally {
     ui.setAwake(true);
     await screen.close();
+    clock.mockRestore();
   }
 });
 
