@@ -2374,7 +2374,7 @@ describe.skipIf(!hasTools)("recordings", () => {
       let now = Date.now();
 
       for (const first of [true, false]) {
-        // From now on, as the retry counts from the refused save, a moment after the clock was read.
+        // The retry counts from the refused save.
         now = Math.max(now, Date.now()) + 10_001;
         const clock = vi.spyOn(Date, "now").mockReturnValue(now);
 

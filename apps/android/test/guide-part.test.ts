@@ -15,9 +15,6 @@ import { nothingSaved } from "./nothing-saved.ts";
 type IdleTask = Parameters<typeof requestIdleCallback>[0];
 
 const phone = vi.hoisted(() => ({
-  sources: undefined as unknown,
-  credentials: undefined as unknown,
-  native: undefined as unknown,
   /** Told as the guide's channels of a source begin to be worked out; throws to fail that. */
   begin: (_id: string) => {},
   /** Told each time a saved list is read whole. */
@@ -35,16 +32,6 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
-
-vi.mock("../src/platform/credentials.ts", () => ({ nativeCredentials: () => phone.credentials }));
-
-vi.mock("../src/guide/guide-native.ts", () => ({ nativeGuide: () => phone.native }));
-
-vi.mock("../src/bootstrap/sources.ts", () => ({
-  get sources() {
-    return phone.sources;
-  },
-}));
 
 vi.mock("../src/guide/part.ts", async (original) => {
   const real = await original<typeof Part>();
@@ -193,7 +180,10 @@ async function launch() {
     userAgent: "MrStreamer-Android/test",
   });
 
-  Object.assign(phone, { sources, credentials, native });
+  // This launch's own: an earlier one still at work never sees this one's sources or store.
+  vi.doMock("../src/platform/credentials.ts", () => ({ nativeCredentials: () => credentials }));
+  vi.doMock("../src/guide/guide-native.ts", () => ({ nativeGuide: () => native }));
+  vi.doMock("../src/bootstrap/sources.ts", () => ({ sources }));
   const { guide, origins } = await import("../src/guide/guide.ts");
   const runtime = await import("../src/guide/runtime.ts");
 
