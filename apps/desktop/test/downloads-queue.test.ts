@@ -149,6 +149,25 @@ describe.skipIf(!hasTools)("the queue", () => {
 
     if (before) expect((await started.find(before.id))?.status.kind).toBe("complete");
     await written(started.dataDir, id, 200_000);
+    // Which file the bytes are of is saved a moment later. With that save refused too, the transfer
+    // would rightly start again from zero.
+    const db = new DatabaseSync(join(started.dataDir, "mrstreamer.db"), { readOnly: true });
+
+    try {
+      await vi.waitFor(
+        () => {
+          const row = db.prepare("select record from downloads where id = ?").get(id);
+
+          expect(JSON.parse(String(row?.["record"]))).toMatchObject({
+            identity: { mark: expect.any(String) },
+          });
+        },
+        { timeout: LONG },
+      );
+    } finally {
+      db.close();
+    }
+
     const pausing = started.downloads.pause(id);
     await closing.promise;
 
