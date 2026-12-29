@@ -102,14 +102,19 @@ runs:
       run: |
         set -euo pipefail
         artifacts_json=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100")
-        if ! jq -se 'all(.[]; (.artifacts | type == "array"))' <<<"$artifacts_json" >/dev/null; then
-          echo "::error::Malformed artifacts response from Actions API; refusing to sign."
+        if ! jq -se '
+          (length >= 1) and
+          all(.[]; type == "object" and (.total_count | type == "number") and (.artifacts | type == "array") and
+            all(.artifacts[]; type == "object" and (.name | type == "string"))) and
+          (([.[].artifacts[]] | length) == .[0].total_count)
+        ' <<<"$artifacts_json" >/dev/null; then
+          echo "::error::Malformed or truncated artifacts response from Actions API; refusing to sign."
           exit 1
         fi
-        if jq -se --arg name "release-mac-arm64-$VERSION" '
-          any(.[].artifacts[]; type == "object" and .name == $name and (.expired != true))
+        if ! jq -se --arg name "release-mac-arm64-$VERSION" '
+          any(.[].artifacts[]; .name == $name) | not
         ' <<<"$artifacts_json" >/dev/null; then
-          echo "::error::Artifact release-mac-arm64-$VERSION already exists from an earlier attempt of this run. Re-run only the failed downstream job (or start a new Release run) instead of 'Re-run failed jobs'."
+          echo "::error::Artifact release-mac-arm64-$VERSION already exists from an earlier attempt of this run; refusing to re-sign. Start a new Release run instead."
           exit 1
         fi
 

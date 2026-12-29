@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 const WORKFLOW_PATH = join(import.meta.dirname, "../workflows/release.yml");
+const PACKAGE_MAC_ACTION_PATH = join(import.meta.dirname, "../actions/package-mac/action.yml");
 const RUN_ID = 52560447281;
 const JOB_ID = 162626640893;
 
@@ -203,4 +204,135 @@ describe("release package-mac-retry-gate", () => {
     assert.notEqual(res.status, 0);
     assert.notEqual(res.output, "retry=true");
   });
+});
+
+function extractResignGuardScript(yamlText: string): string {
+  const stepIdx = yamlText.indexOf(
+    "    - name: Guard against re-signing an already packaged run\n",
+  );
+
+  assert.ok(stepIdx !== -1, "Could not find re-sign guard step in package-mac/action.yml");
+  const slice = yamlText.slice(stepIdx);
+  const match = /\n      run: \|\n([\s\S]+?)(?:\n    - |\n    # |$)/.exec(slice);
+  assert.ok(match?.[1], "Could not find re-sign guard run script in package-mac/action.yml");
+
+  return match[1]
+    .split("\n")
+    .map((line) => (line.startsWith("        ") ? line.slice(8) : line))
+    .join("\n");
+}
+
+function runResignGuard(options: { readonly artifactsRaw: string; readonly apiError?: boolean }) {
+  const dir = mkdtempSync(join(tmpdir(), "release-mac-resign-test-"));
+  const binDir = join(dir, "bin");
+  mkdirSync(binDir, { recursive: true });
+  writeFileSync(join(dir, "artifacts.json"), options.artifactsRaw);
+
+  const repo = "Mr-Streamer-OSS/MrStreamer";
+
+  const fakeGh = `#!/usr/bin/env bash
+set -euo pipefail
+if [ "${options.apiError ? "1" : "0"}" = "1" ]; then
+  echo "simulated API error" >&2
+  exit 1
+fi
+case "$*" in
+  "api --paginate repos/${repo}/actions/runs/${RUN_ID}/artifacts?per_page=100") cat "${join(dir, "artifacts.json")}" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+`;
+
+  const ghPath = join(binDir, "gh");
+  writeFileSync(ghPath, fakeGh);
+  chmodSync(ghPath, 0o755);
+
+  const script = extractResignGuardScript(readFileSync(PACKAGE_MAC_ACTION_PATH, "utf8"));
+
+  try {
+    const result = spawnSync("bash", ["-c", script], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${binDir}:${process.env["PATH"] ?? ""}`,
+        GITHUB_REPOSITORY: repo,
+        GITHUB_RUN_ID: String(RUN_ID),
+        GH_TOKEN: "test-token",
+        VERSION: "0.0.25-nightly.20261229.666",
+      },
+    });
+
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("package-mac anti-double-signing guard", () => {
+  it("runs only on run_attempt > 1 and precedes the signing step", () => {
+    const yaml = readFileSync(PACKAGE_MAC_ACTION_PATH, "utf8");
+    const guardIdx = yaml.indexOf("    - name: Guard against re-signing an already packaged run\n");
+    const signIdx = yaml.indexOf("    - name: Build for macOS, signed and notarized\n");
+    assert.ok(guardIdx !== -1 && signIdx !== -1 && guardIdx < signIdx);
+    assert.match(yaml.slice(guardIdx, signIdx), /if: github\.run_attempt > 1/);
+  });
+
+  it("allows signing when no mac release artifact exists on the run", () => {
+    const res = runResignGuard({
+      artifactsRaw: JSON.stringify({
+        total_count: 1,
+        artifacts: [{ name: "js-bundle-0.0.25-nightly.20261229.666", expired: false }],
+      }),
+    });
+
+    assert.equal(res.status, 0, res.stderr);
+  });
+
+  for (const [label, opts] of [
+    [
+      "matching unexpired artifact",
+      {
+        artifactsRaw: JSON.stringify({
+          total_count: 1,
+          artifacts: [{ name: "release-mac-arm64-0.0.25-nightly.20261229.666", expired: false }],
+        }),
+      },
+    ],
+    [
+      "matching expired artifact",
+      {
+        artifactsRaw: JSON.stringify({
+          total_count: 1,
+          artifacts: [{ name: "release-mac-arm64-0.0.25-nightly.20261229.666", expired: true }],
+        }),
+      },
+    ],
+    [
+      "matching artifact on page 2 of paginated stream",
+      {
+        artifactsRaw: [
+          JSON.stringify({
+            total_count: 2,
+            artifacts: [{ name: "js-bundle-0.0.25-nightly.20261229.666" }],
+          }),
+          JSON.stringify({
+            total_count: 2,
+            artifacts: [{ name: "release-mac-arm64-0.0.25-nightly.20261229.666" }],
+          }),
+        ].join("\n"),
+      },
+    ],
+    ["empty API response", { artifactsRaw: "" }],
+    [
+      "truncated response (total_count > length)",
+      { artifactsRaw: '{"total_count":5,"artifacts":[]}' },
+    ],
+    ["null entry in artifacts", { artifactsRaw: '{"total_count":1,"artifacts":[null]}' }],
+    ["artifact missing string name", { artifactsRaw: '{"total_count":1,"artifacts":[{}]}' }],
+    ["API failure", { artifactsRaw: "{}", apiError: true }],
+  ] as const) {
+    it(`refuses to sign on ${label}`, () => {
+      const res = runResignGuard(opts);
+      assert.notEqual(res.status, 0, `Expected non-zero exit for ${label}`);
+    });
+  }
 });
