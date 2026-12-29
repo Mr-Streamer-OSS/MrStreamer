@@ -59,6 +59,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Abort stalled GitHub HTTP/2 fetches after 30s so checkout retries instead of hanging for minutes.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
+
 # Nightlies and stable releases share one queue, and each pull request's or branch's dry runs
 # have their own. A run waits for the one ahead of it and is never cancelled, so a requested
 # stable release is never dropped. Sharing the queue keeps a nightly from being planned while a
@@ -459,15 +464,74 @@ jobs:
 
       - name: Smoke test the installed app on Linux
         if: runner.os == 'Linux'
+        timeout-minutes: 15
         run: |
           # AppImages need FUSE 2, as on a user's Ubuntu.
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libfuse2t64 ./dist/*.deb
-          xvfb-run -a node test/e2e/packaged-app.ts "/opt/Mr. Streamer/mrstreamer" -- --no-sandbox
-          xvfb-run -a node test/e2e/packaged-app.ts dist/*.AppImage -- --no-sandbox
-          MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-deb" \
-            xvfb-run -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" "/opt/Mr. Streamer/mrstreamer"
-          MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-appimage" \
-            xvfb-run -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" dist/*.AppImage
+          appimages=(dist/*.AppImage)
+          if [ "${#appimages[@]}" -ne 1 ] || [ ! -f "${appimages[0]}" ]; then
+            echo "::error::Expected one AppImage in dist/, found ${#appimages[@]}."
+            exit 1
+          fi
+          appimage="${appimages[0]}"
+
+          log_dir="$RUNNER_TEMP/smoke-logs"
+          mkdir -p "$log_dir"
+          names=()
+          pids=()
+          start_smoke() {
+            local name="$1"
+            shift
+            names+=("$name")
+            (
+              t0=$(date +%s)
+              status=0
+              "$@" >"$log_dir/$name.log" 2>&1 || status=$?
+              echo "$(( $(date +%s) - t0 ))" >"$log_dir/$name.secs"
+              exit "$status"
+            ) &
+            pids+=($!)
+          }
+
+          # Give each Xvfb server its own starting display number so parallel launches never race on :99.
+          start_smoke "packaged-deb" \
+            xvfb-run -n 99 -a node test/e2e/packaged-app.ts "/opt/Mr. Streamer/mrstreamer" -- --no-sandbox
+          start_smoke "packaged-appimage" \
+            xvfb-run -n 100 -a node test/e2e/packaged-app.ts "$appimage" -- --no-sandbox
+          start_smoke "analytics-deb" \
+            env MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" \
+              MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-deb" \
+              xvfb-run -n 101 -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" \
+              "/opt/Mr. Streamer/mrstreamer"
+          start_smoke "analytics-appimage" \
+            env MR_STREAMER_FFMPEG="$PWD/vendor/ffmpeg/linux-x64/ffmpeg" \
+              MR_STREAMER_VERIFICATION_OUTPUT="$RUNNER_TEMP/analytics-appimage" \
+              xvfb-run -n 102 -a node test/e2e/analytics-app.ts --expected-version="$VERSION" --expected-source="$SHA" \
+              "$appimage"
+
+          failed=0
+          for i in "${!pids[@]}"; do
+            name="${names[$i]}"
+            status=0
+            wait "${pids[$i]}" || status=$?
+            secs=$(cat "$log_dir/$name.secs" 2>/dev/null || echo "?")
+            echo "::group::$name (${secs}s, exit $status)"
+            cat "$log_dir/$name.log"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::Smoke test '$name' failed with exit $status."
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: (failure() || cancelled()) && runner.os == 'Linux'
+        with:
+          name: smoke-logs-${{ matrix.target }}-${{ needs.plan.outputs.version }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/smoke-logs/
+          retention-days: 7
+          if-no-files-found: warn
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

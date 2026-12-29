@@ -27,7 +27,7 @@ import { type as arkType } from "arktype";
 // before the position a run starts from shows once it has loaded and one that ended before it
 // doesn't, the text subtitle shows its line in place of the pictures, whatever its class, and no
 // longer after a skip past it, the build offers its system's receivers, and both notices have
-// text. The app runs with a throwaway profile and remote debugging on a random port; on macOS
+// text. The app runs with a throwaway profile and remote debugging on a free port; on macOS
 // pass --use-mock-keychain so the test never touches a real keychain. A Snap sees neither the
 // system's /tmp nor hidden folders, so its run sets TMPDIR to a visible folder in the home.
 import { spawnSync } from "node:child_process";
@@ -36,6 +36,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { hlsCompatibilityScenario } from "../../../../.cursor/skills/verify-mrstreamer/scripts/hls-compatibility.ts";
+import { freePort } from "../../../../.cursor/skills/verify-mrstreamer/scripts/session.ts";
 import { fixture, startFakeProvider } from "../fake-provider.ts";
 import { startFakeHls } from "../fake-hls.ts";
 import { fixtureTools } from "./fixture-tools.ts";
@@ -84,7 +85,7 @@ const ffmpeg =
   join(toolDirectory, process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
 
 const CHANNELS = ["TEST | H.264 + AAC", "TEST | H.264 + MP2"];
-const port = 20000 + Math.floor(Math.random() * 20000);
+const port = await freePort();
 const profile = mkdtempSync(join(tmpdir(), "mr-streamer-e2e-"));
 const evidenceRoot = join(import.meta.dirname, "../../../../.local/verification");
 
@@ -100,7 +101,7 @@ let failed = false;
 let openPage: Page | null = null;
 
 try {
-  const page = await connect(port);
+  const page = await connect(port, "page", { app });
   openPage = page;
   await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await login(page, provider);
