@@ -576,14 +576,10 @@ syncBuiltinESMExports();
       expect(await readFile(join(dir, ".SRCINFO"), "utf8")).toBe(srcinfo);
       expect((await readdir(dir)).sort()).toEqual(names);
 
-      // The rerun, and one more over what it wrote.
-      for (let run = 0; run < 2; run++) {
-        expect(await generateSrcinfo(dir, env)).toEqual(completed.native);
-        expect(await readFile(join(dir, "preparation.json"), "utf8")).toBe(
-          `${JSON.stringify(completed, null, 2)}\n`,
-        );
-      }
-
+      expect(await generateSrcinfo(dir, env)).toEqual(completed.native);
+      expect(await readFile(join(dir, "preparation.json"), "utf8")).toBe(
+        `${JSON.stringify(completed, null, 2)}\n`,
+      );
       expect((await readdir(dir)).sort()).toEqual(names);
       expect(await readFile(join(dir, ".preparation-unrelated", "keep"), "utf8")).toBe(
         "unrelated bytes",
@@ -592,9 +588,11 @@ syncBuiltinESMExports();
   );
 
   it.skipIf(process.platform === "win32")(
-    "the CLI keeps the receipt and says what it wrote",
+    "the CLI runs again over a finished receipt, keeps it and says what it wrote",
     async () => {
       const { root, dir, env, completed } = await rendered();
+      await generateSrcinfo(dir, env);
+      const names = (await readdir(dir)).sort();
 
       const result = spawnSync(process.execPath, [CLI, "srcinfo", "--dir", dir], {
         cwd: root,
@@ -609,6 +607,7 @@ syncBuiltinESMExports();
       expect(await readFile(join(dir, "preparation.json"), "utf8")).toBe(
         `${JSON.stringify(completed, null, 2)}\n`,
       );
+      expect((await readdir(dir)).sort()).toEqual(names);
     },
   );
 

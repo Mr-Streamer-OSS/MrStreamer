@@ -205,9 +205,12 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await drained();
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
+  try {
+    await drained();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
 });
 
 /** Holds TMDB's answers for `key`, to details or to the catalogue, until the returned release. */

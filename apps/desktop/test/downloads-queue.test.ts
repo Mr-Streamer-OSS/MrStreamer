@@ -136,14 +136,18 @@ describe.skipIf(!hasTools)("the queue", () => {
     started.provider.stallMovieFile(film.id, 200_000, 60_000);
 
     // It finishes before the one to pause starts, which leaves its place in the queue free.
-    if (earlier)
-      await started.downloads.add(movie(started.provider, started.subscriptionId, earlier).ref);
+    const before =
+      earlier &&
+      (await started.downloads.add(movie(started.provider, started.subscriptionId, earlier).ref));
+
     const id = (await started.downloads.add(film.ref)).id;
     queued.resolve();
     await vi.waitFor(
       async () => expect((await started.find(id))?.status).toMatchObject({ received: 200_000 }),
       { timeout: LONG },
     );
+
+    if (before) expect((await started.find(before.id))?.status.kind).toBe("complete");
     await written(started.dataDir, id, 200_000);
     const pausing = started.downloads.pause(id);
     await closing.promise;
