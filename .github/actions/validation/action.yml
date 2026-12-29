@@ -159,15 +159,18 @@ runs:
         }
 
         # Start heaviest checks first so every core stays busy until completion.
-        # Format runs before Build so Prettier never inspects apps/desktop/out/ while it is written.
+        # Format, Lint and Unused code finish before Build starts, because electron-vite build
+        # briefly writes an unignored apps/desktop/electron.vite.config.ts.<timestamp>.mjs file.
         # Prettier 3 defaults --cache-strategy to content; plain pnpm fmt:check keeps older
         # release candidates without --cache working on Release fallback.
         start_check "Format" pnpm fmt:check
         format_idx=0
+        start_check "Lint" pnpm lint
+        lint_idx=1
+        start_check "Unused code" pnpm knip
+        knip_idx=2
         start_check "Typecheck" pnpm typecheck
         start_check "Android Typecheck" run_android_typecheck
-        start_check "Lint" pnpm lint
-        start_check "Unused code" pnpm knip
         start_check "Workflows" pnpm actionlint
         start_check "Validation contracts" run_validation_contracts
         start_check "Validation types" run_validation_types
@@ -192,12 +195,14 @@ runs:
         }
 
         report_check "$format_idx"
+        report_check "$lint_idx"
+        report_check "$knip_idx"
         if [[ "$RUN_BUILD" != "false" ]]; then
           start_check "Build" pnpm build
         fi
 
         for i in "${!pids[@]}"; do
-          if [[ "$i" -eq "$format_idx" ]]; then
+          if [[ "$i" -eq "$format_idx" || "$i" -eq "$lint_idx" || "$i" -eq "$knip_idx" ]]; then
             continue
           fi
           report_check "$i"
