@@ -18,6 +18,7 @@ interface RunFixture {
   readonly conclusion: string;
   readonly event: string;
   readonly head_branch: string;
+  readonly head_repository?: { readonly id: number } | null;
   readonly pull_requests: readonly { readonly number: number }[];
 }
 
@@ -55,6 +56,7 @@ function validRun(overrides: Partial<RunFixture> = {}): RunFixture {
     conclusion: "failure",
     event: "pull_request",
     head_branch: "feature-ios",
+    head_repository: { id: 1001 },
     pull_requests: [{ number: 1204 }],
     ...overrides,
   };
@@ -86,6 +88,7 @@ function runRetryScript(
   options: {
     readonly run?: RunFixture;
     readonly recentRuns?: readonly RunFixture[];
+    readonly recentRunsRaw?: string;
     readonly jobs?: readonly JobFixture[];
     readonly annotations?: readonly AnnotationFixture[];
     readonly runAttemptEnv?: string;
@@ -99,7 +102,8 @@ function runRetryScript(
   writeFileSync(join(dir, "run.json"), JSON.stringify(options.run ?? validRun()));
   writeFileSync(
     join(dir, "recent.json"),
-    JSON.stringify({ workflow_runs: options.recentRuns ?? [options.run ?? validRun()] }),
+    options.recentRunsRaw ??
+      JSON.stringify({ workflow_runs: options.recentRuns ?? [options.run ?? validRun()] }),
   );
   writeFileSync(join(dir, "jobs.json"), JSON.stringify({ jobs: options.jobs ?? [validJob()] }));
   writeFileSync(
@@ -120,7 +124,7 @@ if [ "${options.apiError ? "1" : "0"}" = "1" ]; then
 fi
 case "$*" in
   "api repos/${repo}/actions/runs/${RUN_ID}") cat "${join(dir, "run.json")}" ;;
-  "api repos/${repo}/actions/workflows/${WORKFLOW_ID}/runs?per_page=20") cat "${join(dir, "recent.json")}" ;;
+  "api repos/${repo}/actions/workflows/${WORKFLOW_ID}/runs?per_page=100") cat "${join(dir, "recent.json")}" ;;
   "api repos/${repo}/actions/runs/${RUN_ID}/attempts/${attempt}/jobs") cat "${join(dir, "jobs.json")}" ;;
   "api repos/${repo}/check-runs/${JOB_ID}/annotations") cat "${join(dir, "annotations.json")}" ;;
   "api -X POST repos/${repo}/actions/runs/${RUN_ID}/rerun-failed-jobs") echo "{}" ;;
@@ -169,11 +173,23 @@ describe("ios-build-retry workflow", () => {
     assert.equal(res.status, 0, res.stderr);
     assert.deepEqual(res.calls, [
       `api repos/Mr-Streamer-OSS/MrStreamer/actions/runs/${RUN_ID}`,
-      `api repos/Mr-Streamer-OSS/MrStreamer/actions/workflows/${WORKFLOW_ID}/runs?per_page=20`,
+      `api repos/Mr-Streamer-OSS/MrStreamer/actions/workflows/${WORKFLOW_ID}/runs?per_page=100`,
       `api repos/Mr-Streamer-OSS/MrStreamer/actions/runs/${RUN_ID}/attempts/1/jobs`,
       `api repos/Mr-Streamer-OSS/MrStreamer/check-runs/${JOB_ID}/annotations`,
       `api -X POST repos/Mr-Streamer-OSS/MrStreamer/actions/runs/${RUN_ID}/rerun-failed-jobs`,
     ]);
+  });
+
+  it("retries an unsuperseded fork PR with empty pull_requests when head_repository matches", () => {
+    const forkRun = validRun({
+      head_branch: "patch-1",
+      head_repository: { id: 9001 },
+      pull_requests: [],
+    });
+
+    const res = runRetryScript({ run: forkRun, recentRuns: [forkRun] });
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(res.calls.some((call) => call.includes("rerun-failed-jobs")));
   });
 
   for (const [label, opts] of [
@@ -184,6 +200,36 @@ describe("ios-build-retry workflow", () => {
       "superseded by newer PR run",
       {
         recentRuns: [validRun({ id: RUN_ID + 10, pull_requests: [{ number: 1204 }] }), validRun()],
+      },
+    ],
+    [
+      "superseded by newer fork PR run (empty pull_requests)",
+      {
+        run: validRun({ head_branch: "patch-1", head_repository: { id: 9001 }, pull_requests: [] }),
+        recentRuns: [
+          validRun({
+            id: RUN_ID + 10,
+            head_branch: "patch-1",
+            head_repository: { id: 9001 },
+            pull_requests: [],
+          }),
+          validRun({ head_branch: "patch-1", head_repository: { id: 9001 }, pull_requests: [] }),
+        ],
+      },
+    ],
+    [
+      "unidentifiable fork PR (empty pull_requests and null head_repository)",
+      {
+        run: validRun({ head_branch: "patch-1", head_repository: null, pull_requests: [] }),
+        recentRuns: [
+          validRun({ head_branch: "patch-1", head_repository: null, pull_requests: [] }),
+        ],
+      },
+    ],
+    [
+      "incomplete recent runs window (does not reach current run id)",
+      {
+        recentRuns: [validRun({ id: RUN_ID + 50, pull_requests: [{ number: 9999 }] })],
       },
     ],
     [
@@ -225,6 +271,17 @@ describe("ios-build-retry workflow", () => {
         !res.calls.some((call) => call.includes("rerun-failed-jobs")),
         `Unexpected rerun on ${label}: ${JSON.stringify(res.calls)}`,
       );
+    });
+  }
+
+  for (const [label, recentRunsRaw] of [
+    ["non-array workflow_runs", '{"workflow_runs":"bad"}'],
+    ["null entry in workflow_runs", '{"workflow_runs":[null]}'],
+  ] as const) {
+    it(`fails closed on malformed response: ${label}`, () => {
+      const res = runRetryScript({ recentRunsRaw });
+      assert.notEqual(res.status, 0);
+      assert.ok(!res.calls.some((call) => call.includes("rerun-failed-jobs")));
     });
   }
 

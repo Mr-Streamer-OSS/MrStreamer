@@ -65,26 +65,50 @@ jobs:
 
           # Skip if a newer iOS build run already supersedes this PR or branch revision so the
           # rerun cannot cancel an in-flight newer build via ios-build.yml's concurrency group.
-          recent_runs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow_id/runs?per_page=20")
-          if jq -e --argjson current "$run_json" '
+          # Fail closed if the response is malformed, incomplete, or PR identity is unavailable.
+          recent_runs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow_id/runs?per_page=100")
+          if ! jq -e '
             (.workflow_runs | type == "array") and
-            any(.workflow_runs[];
-              (.id | type == "number") and
-              .id > $current.id and (
-                (
-                  ($current.event == "pull_request") and
-                  (($current.pull_requests | type == "array") and ($current.pull_requests | length > 0)) and
-                  ((.pull_requests | type == "array") and
-                    any(.pull_requests[]; .number as $n | any($current.pull_requests[]; .number == $n)))
-                ) or (
-                  ($current.event == "push") and
-                  (.event == "push") and
-                  (.head_branch == $current.head_branch)
-                )
-              )
+            all(.workflow_runs[]; type == "object" and (.id | type == "number"))
+          ' <<<"$recent_runs_json" >/dev/null; then
+            echo "::error::Malformed workflow_runs response when checking superseding runs."
+            exit 1
+          fi
+
+          if ! jq -e --argjson current "$run_json" '
+            any(.workflow_runs[]; .id <= $current.id)
+          ' <<<"$recent_runs_json" >/dev/null; then
+            echo "Recent runs window does not reach run $RUN_ID; skipping retry rather than guessing."
+            exit 0
+          fi
+
+          if ! jq -e --argjson current "$run_json" '
+            def has_pr_numbers:
+              ($current.pull_requests | type == "array") and ($current.pull_requests | length > 0);
+            def has_fork_key:
+              ($current.head_branch | type == "string" and length > 0) and
+              ($current.head_repository | type == "object") and
+              ($current.head_repository.id | type == "number");
+            def pr_identifiable:
+              ($current.event != "pull_request") or has_pr_numbers or has_fork_key;
+            def same_pr:
+              (.event == "pull_request") and (
+                (has_pr_numbers and (.pull_requests | type == "array") and
+                  any(.pull_requests[]; .number as $n | any($current.pull_requests[]; .number == $n)))
+                or
+                (has_fork_key and (.head_branch == $current.head_branch) and
+                  (.head_repository | type == "object") and
+                  (.head_repository.id == $current.head_repository.id))
+              );
+            def same_push:
+              ($current.event == "push") and (.event == "push") and
+              ($current.head_branch | type == "string" and length > 0) and
+              (.head_branch == $current.head_branch);
+            pr_identifiable and (
+              any(.workflow_runs[]; .id > $current.id and (same_pr or same_push)) | not
             )
           ' <<<"$recent_runs_json" >/dev/null; then
-            echo "A newer iOS build run already supersedes run $RUN_ID; skipping retry."
+            echo "Run $RUN_ID is superseded by a newer iOS build run or lacks PR identity; skipping retry."
             exit 0
           fi
 
