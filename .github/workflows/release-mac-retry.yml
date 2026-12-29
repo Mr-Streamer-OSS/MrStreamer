@@ -76,19 +76,26 @@ jobs:
           fi
 
           # Skip if a newer Release run already supersedes this schedule, dispatch, or PR dry run.
+          # Fail closed if the response is malformed, truncated, or missing required fields.
           recent_runs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow_id/runs?per_page=100")
           if ! jq -e '
+            (.total_count | type == "number") and
             (.workflow_runs | type == "array") and
-            all(.workflow_runs[]; type == "object" and (.id | type == "number"))
+            all(.workflow_runs[];
+              type == "object" and
+              (.id | type == "number") and
+              (.event | type == "string") and
+              (.conclusion == null or (.conclusion | type == "string")))
           ' <<<"$recent_runs_json" >/dev/null; then
             echo "::error::Malformed workflow_runs response when checking superseding runs."
             exit 1
           fi
 
           if ! jq -e --argjson current "$run_json" '
-            any(.workflow_runs[]; .id <= $current.id)
+            any(.workflow_runs[]; .id == $current.id) and
+            (((.workflow_runs | length) == .total_count) or any(.workflow_runs[]; .id < $current.id))
           ' <<<"$recent_runs_json" >/dev/null; then
-            echo "Recent runs window does not reach run $RUN_ID; skipping retry rather than guessing."
+            echo "Recent runs window is truncated or does not reach run $RUN_ID; skipping retry."
             exit 0
           fi
 
@@ -113,16 +120,22 @@ jobs:
                 ((((.pull_requests | type == "array") and (.pull_requests | length > 0)) | not) and
                  (((.head_branch | type == "string" and length > 0) and
                    (.head_repository | type == "object") and
-                   (.head_repository.id == $current.head_repository.id)) | not))
+                   (.head_repository.id | type == "number")) | not))
               );
-            def same_schedule:
-              ($current.event == "schedule") and (.event == "schedule");
-            def same_dispatch:
+            def is_main_release:
+              (.event == "schedule") or (.event == "workflow_dispatch" and .head_branch == "main");
+            def same_release_queue:
+              ($current | is_main_release) and is_main_release;
+            def same_branch_dispatch:
               ($current.event == "workflow_dispatch") and (.event == "workflow_dispatch") and
               ($current.head_branch | type == "string" and length > 0) and
               (.head_branch == $current.head_branch);
             pr_identifiable and (
-              any(.workflow_runs[]; .id > $current.id and (same_pr or same_schedule or same_dispatch)) | not
+              any(.workflow_runs[];
+                .id > $current.id and
+                (.conclusion != "skipped") and
+                (same_pr or same_release_queue or same_branch_dispatch)
+              ) | not
             )
           ' <<<"$recent_runs_json" >/dev/null; then
             echo "Run $RUN_ID is superseded by a newer Release run or lacks PR identity; skipping retry."

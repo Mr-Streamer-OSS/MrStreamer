@@ -162,8 +162,11 @@ function runRetryWorkflow(options: RunOptions = {}) {
 
   const runPayload = options.run ?? validRun();
 
+  const recentRunsList = options.recentRuns ?? [runPayload];
+
   const recentRunsPayload =
-    options.recentRunsRaw ?? JSON.stringify({ workflow_runs: options.recentRuns ?? [runPayload] });
+    options.recentRunsRaw ??
+    JSON.stringify({ total_count: recentRunsList.length, workflow_runs: recentRunsList });
 
   const jobsList = options.jobs ?? validJobs();
 
@@ -251,14 +254,34 @@ describe("release-mac-retry workflow", () => {
     assert.equal(res.rerunRequested, true);
   });
 
-  it("retries an unsuperseded same-repo PR dry run timeout", () => {
+  it("retries an unsuperseded same-repo PR dry run timeout even with empty pull_requests and newer skipped or fork runs", () => {
     const prRun = validRun({
       event: "pull_request",
       head_branch: "ci/release-fast-compression",
-      pull_requests: [{ number: 1206 }],
+      pull_requests: [],
     });
 
-    const res = runRetryWorkflow({ run: prRun, recentRuns: [prRun] });
+    const newerSkippedSamePr = validRun({
+      id: RUN_ID + 1,
+      event: "pull_request",
+      head_branch: "ci/release-fast-compression",
+      conclusion: "skipped",
+      pull_requests: [],
+    });
+
+    const newerForkPr = validRun({
+      id: RUN_ID + 2,
+      event: "pull_request",
+      head_branch: "fork-branch",
+      head_repository: { id: 99999, full_name: "fork-owner/MrStreamer" },
+      pull_requests: [],
+    });
+
+    const res = runRetryWorkflow({
+      run: prRun,
+      recentRuns: [newerForkPr, newerSkippedSamePr, prRun],
+    });
+
     assert.equal(res.status, 0, res.stderr);
     assert.equal(res.rerunRequested, true);
   });
@@ -281,6 +304,31 @@ describe("release-mac-retry workflow", () => {
       "superseded by newer scheduled Release run",
       {
         recentRuns: [validRun({ id: RUN_ID + 10, event: "schedule" }), validRun()],
+      },
+    ],
+    [
+      "scheduled run superseded by newer main workflow_dispatch",
+      {
+        recentRuns: [
+          validRun({ id: RUN_ID + 10, event: "workflow_dispatch", head_branch: "main" }),
+          validRun({ event: "schedule" }),
+        ],
+      },
+    ],
+    [
+      "main workflow_dispatch superseded by newer scheduled Release run",
+      {
+        run: validRun({ event: "workflow_dispatch", head_branch: "main" }),
+        recentRuns: [
+          validRun({ id: RUN_ID + 10, event: "schedule", head_branch: "main" }),
+          validRun({ event: "workflow_dispatch", head_branch: "main" }),
+        ],
+      },
+    ],
+    [
+      "truncated workflow_runs page containing only current run",
+      {
+        recentRunsRaw: JSON.stringify({ total_count: 5, workflow_runs: [validRun()] }),
       },
     ],
     [
@@ -407,8 +455,17 @@ describe("release-mac-retry workflow", () => {
   }
 
   for (const [label, opts] of [
-    ["non-array workflow_runs", { recentRunsRaw: '{"workflow_runs":null}' }],
-    ["null entry in workflow_runs", { recentRunsRaw: '{"workflow_runs":[null]}' }],
+    ["non-array workflow_runs", { recentRunsRaw: '{"total_count":1,"workflow_runs":null}' }],
+    ["null entry in workflow_runs", { recentRunsRaw: '{"total_count":1,"workflow_runs":[null]}' }],
+    [
+      "workflow_runs entry missing event",
+      {
+        recentRunsRaw: JSON.stringify({
+          total_count: 2,
+          workflow_runs: [{ id: RUN_ID + 5, conclusion: "success" }, validRun()],
+        }),
+      },
+    ],
     ["non-array jobs", { jobsRaw: '{"total_count":1,"jobs":null}' }],
     [
       "truncated jobs page (total_count > length)",
