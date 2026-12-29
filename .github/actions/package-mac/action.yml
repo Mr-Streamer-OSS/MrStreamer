@@ -90,6 +90,29 @@ runs:
       working-directory: apps/desktop
       run: scripts/build-airplay-helper.sh mac-arm64
 
+    # On a manual "Re-run failed jobs" after package-mac-retry already recovered an earlier
+    # acquisition timeout, GitHub would re-run the cancelled package-mac job. Refuse to sign or
+    # notarize a second build if this run already produced release-mac-arm64-<version>.
+    - name: Guard against re-signing an already packaged run
+      if: github.run_attempt > 1
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        artifacts_json=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100")
+        if ! jq -se 'all(.[]; (.artifacts | type == "array"))' <<<"$artifacts_json" >/dev/null; then
+          echo "::error::Malformed artifacts response from Actions API; refusing to sign."
+          exit 1
+        fi
+        if jq -se --arg name "release-mac-arm64-$VERSION" '
+          any(.[].artifacts[]; type == "object" and .name == $name and (.expired != true))
+        ' <<<"$artifacts_json" >/dev/null; then
+          echo "::error::Artifact release-mac-arm64-$VERSION already exists from an earlier attempt of this run. Re-run only the failed downstream job (or start a new Release run) instead of 'Re-run failed jobs'."
+          exit 1
+        fi
+
     # The build and the disk image's notarization print their phases, which the last command
     # times: the runner's own work apart from the waits on Apple, in the job summary.
     - name: Build for macOS, signed and notarized

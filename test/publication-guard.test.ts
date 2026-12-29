@@ -385,6 +385,8 @@ function publication(
     cancelled?: boolean;
     outcomes?: Record<string, Result>;
     reused?: boolean;
+    macRetry?: string;
+    includeNonPublic?: readonly string[];
   } = {},
 ) {
   const event = options.event ?? "schedule";
@@ -408,6 +410,8 @@ function publication(
     if (job === "plan") return plan[output as keyof typeof plan] ?? unmodelled(output);
 
     if (job === "validation") return options.reused ? "true" : "false";
+
+    if (job === "package-mac-retry-gate" && output === "retry") return options.macRetry ?? "true";
 
     return "true";
   };
@@ -449,7 +453,9 @@ function publication(
     results.set(name, result === "failure" && continuing ? "success" : result);
   }
 
-  return PUBLIC.filter((name) => results.get(name) === "success");
+  const tracked = options.includeNonPublic ? [...PUBLIC, ...options.includeNonPublic] : PUBLIC;
+
+  return tracked.filter((name) => results.get(name) === "success");
 }
 
 describe("publication boundaries", () => {
@@ -529,6 +535,20 @@ describe("publication boundaries", () => {
     ]);
     expect(
       publication(release, {
+        outcomes: { "package-mac": "cancelled" },
+        macRetry: "false",
+        includeNonPublic: ["package-mac-retry"],
+      }),
+    ).toEqual([]);
+    expect(
+      publication(release, {
+        outcomes: { "package-mac": "cancelled" },
+        macRetry: "",
+        includeNonPublic: ["package-mac-retry"],
+      }),
+    ).toEqual([]);
+    expect(
+      publication(release, {
         outcomes: { "package-mac": "cancelled", "package-mac-retry": "failure" },
       }),
     ).toEqual([]);
@@ -553,6 +573,18 @@ describe("publication boundaries", () => {
     expect(
       publication(release, { cancelled: true, outcomes: { "package-mac": "cancelled" } }),
     ).toEqual([]);
+  });
+  it("runs Package Snap independently of Package mac-arm64", () => {
+    for (const macOutcome of ["cancelled", "failure"] as const) {
+      expect(
+        publication(release, {
+          dry: "true",
+          outcomes: { "package-mac": macOutcome },
+          macRetry: "false",
+          includeNonPublic: ["snap"],
+        }),
+      ).toContain("snap");
+    }
   });
   it("requires a published Stable release and a successful signed Edge install for Snap promotion", () => {
     const run = { event: "workflow_dispatch", channel: "stable" };

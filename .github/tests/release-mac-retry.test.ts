@@ -64,6 +64,7 @@ function runGateScript(
     readonly jobs?: readonly JobFixture[];
     readonly jobsRaw?: string;
     readonly annotations?: readonly AnnotationFixture[];
+    readonly annotationsRaw?: string;
     readonly apiError?: boolean;
   } = {},
 ) {
@@ -71,13 +72,14 @@ function runGateScript(
   const binDir = join(dir, "bin");
   const outFile = join(dir, "github_output");
   mkdirSync(binDir, { recursive: true });
+  const jobsList = options.jobs ?? [validMacTimeoutJob()];
   writeFileSync(
     join(dir, "jobs.json"),
-    options.jobsRaw ?? JSON.stringify({ jobs: options.jobs ?? [validMacTimeoutJob()] }),
+    options.jobsRaw ?? JSON.stringify({ total_count: jobsList.length, jobs: jobsList }),
   );
   writeFileSync(
     join(dir, "annotations.json"),
-    JSON.stringify(options.annotations ?? validAnnotations()),
+    options.annotationsRaw ?? JSON.stringify(options.annotations ?? validAnnotations()),
   );
   writeFileSync(outFile, "");
 
@@ -173,11 +175,28 @@ describe("release package-mac-retry-gate", () => {
     });
   }
 
-  it("fails closed on malformed jobs response", () => {
-    const res = runGateScript({ jobsRaw: '{"jobs":"bad"}' });
-    assert.notEqual(res.status, 0);
-    assert.notEqual(res.output, "retry=true");
-  });
+  for (const [label, opts] of [
+    ["non-array jobs", { jobsRaw: '{"total_count":1,"jobs":"bad"}' }],
+    [
+      "null entry alongside valid job",
+      { jobsRaw: JSON.stringify({ total_count: 2, jobs: [null, validMacTimeoutJob()] }) },
+    ],
+    [
+      "truncated jobs page (total_count > length)",
+      { jobsRaw: JSON.stringify({ total_count: 101, jobs: [validMacTimeoutJob()] }) },
+    ],
+    [
+      "null annotation alongside matching annotation",
+      { annotationsRaw: JSON.stringify([null, ...validAnnotations()]) },
+    ],
+    ["non-array annotations", { annotationsRaw: '{"message":"not acquired by Runner"}' }],
+  ] as const) {
+    it(`fails closed on malformed response: ${label}`, () => {
+      const res = runGateScript(opts);
+      assert.notEqual(res.status, 0);
+      assert.notEqual(res.output, "retry=true");
+    });
+  }
 
   it("fails closed when the GitHub API fails", () => {
     const res = runGateScript({ apiError: true });

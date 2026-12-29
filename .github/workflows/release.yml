@@ -474,13 +474,17 @@ jobs:
           retention-days: ${{ env.KEEP_DAYS }}
 
   # macOS installer, separated from Linux so a 15-minute macos-15 runner acquisition timeout can
-  # safely retry once without re-running Linux or ever signing/notarizing twice.
+  # safely retry once without re-running Linux or signing/notarizing twice within an attempt (and
+  # refusing to re-sign on a later manual rerun if release-mac-arm64-<version> already exists).
   package-mac:
     name: Package mac-arm64
     if: inputs.operation != 'snap'
     needs: [plan, bundle]
     runs-on: macos-15
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -527,8 +531,13 @@ jobs:
         run: |
           set -euo pipefail
           jobs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100")
-          if ! jq -e '(.jobs | type == "array")' <<<"$jobs_json" >/dev/null; then
-            echo "::error::Malformed jobs response from Actions API."
+          if ! jq -e '
+            (.jobs | type == "array") and
+            (.total_count | type == "number") and
+            (.total_count == (.jobs | length)) and
+            all(.jobs[]; type == "object" and (.name | type == "string"))
+          ' <<<"$jobs_json" >/dev/null; then
+            echo "::error::Malformed or truncated jobs response from Actions API."
             exit 1
           fi
 
@@ -551,7 +560,14 @@ jobs:
           annotations_json=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job_id/annotations")
           if ! jq -e '
             (type == "array") and
-            any(.[]; (.message | type == "string") and (.message | contains("not acquired by Runner")))
+            all(.[]; type == "object" and (.message | type == "string"))
+          ' <<<"$annotations_json" >/dev/null; then
+            echo "::error::Malformed annotations response from Checks API."
+            exit 1
+          fi
+
+          if ! jq -e '
+            any(.[]; .message | contains("not acquired by Runner"))
           ' <<<"$annotations_json" >/dev/null; then
             echo "Package mac-arm64 job $job_id lacks the runner-acquisition timeout annotation; denying retry."
             echo "retry=false" >> "$GITHUB_OUTPUT"
@@ -571,6 +587,9 @@ jobs:
       && needs.package-mac-retry-gate.outputs.retry == 'true'
     runs-on: macos-15
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
