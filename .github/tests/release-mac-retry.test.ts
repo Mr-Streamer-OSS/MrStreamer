@@ -466,6 +466,15 @@ describe("release-mac-retry workflow", () => {
         }),
       },
     ],
+    [
+      "workflow_runs entry missing conclusion key",
+      {
+        recentRunsRaw: JSON.stringify({
+          total_count: 2,
+          workflow_runs: [{ id: RUN_ID + 5, event: "pull_request" }, validRun()],
+        }),
+      },
+    ],
     ["non-array jobs", { jobsRaw: '{"total_count":1,"jobs":null}' }],
     [
       "truncated jobs page (total_count > length)",

@@ -85,6 +85,7 @@ jobs:
               type == "object" and
               (.id | type == "number") and
               (.event | type == "string") and
+              has("conclusion") and
               (.conclusion == null or (.conclusion | type == "string")))
           ' <<<"$recent_runs_json" >/dev/null; then
             echo "::error::Malformed workflow_runs response when checking superseding runs."
