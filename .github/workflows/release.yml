@@ -509,13 +509,16 @@ jobs:
 
   # Read-only gate: allows package-mac-retry ONLY when GitHub cancelled Package mac-arm64 after
   # 15 minutes without ever assigning a macos-15 runner (zero steps ran, so nothing signed,
-  # notarized, or uploaded). Fails closed on any API error or mismatch.
+  # notarized, or uploaded). GitHub's orchestrator reports runner acquisition timeouts as
+  # needs.package-mac.result == 'failure' while recording conclusion == 'cancelled' in the Jobs
+  # API, so match both non-success results here and rely on the API check to deny real failures.
   package-mac-retry-gate:
     name: Verify mac-arm64 runner timeout
     needs: [plan, package-mac]
     if: >-
       !cancelled() && inputs.operation != 'snap' && needs.plan.result == 'success'
-      && needs.plan.outputs.skip == 'false' && needs.package-mac.result == 'cancelled'
+      && needs.plan.outputs.skip == 'false'
+      && (needs.package-mac.result == 'failure' || needs.package-mac.result == 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -528,8 +531,10 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
+          PACKAGE_MAC_RESULT: ${{ needs.package-mac.result }}
         run: |
           set -euo pipefail
+          echo "Observed needs.package-mac.result=${PACKAGE_MAC_RESULT:-unknown}"
           jobs_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100")
           if ! jq -e '
             (.jobs | type == "array") and
@@ -582,7 +587,8 @@ jobs:
     needs: [plan, bundle, package-mac, package-mac-retry-gate]
     if: >-
       !cancelled() && inputs.operation != 'snap' && needs.plan.result == 'success'
-      && needs.bundle.result == 'success' && needs.package-mac.result == 'cancelled'
+      && needs.bundle.result == 'success'
+      && (needs.package-mac.result == 'failure' || needs.package-mac.result == 'cancelled')
       && needs.package-mac-retry-gate.result == 'success'
       && needs.package-mac-retry-gate.outputs.retry == 'true'
     runs-on: macos-15
@@ -1140,6 +1146,7 @@ jobs:
         release-ui,
         package-linux,
         package-mac,
+        package-mac-retry-gate,
         package-mac-retry,
         package-windows,
         msix,
@@ -1152,7 +1159,10 @@ jobs:
       && needs.validation.result == 'success'
       && needs.bundle.result == 'success' && needs.package-linux.result == 'success'
       && ((needs.package-mac.result == 'success' && needs.package-mac-retry.result == 'skipped')
-      || (needs.package-mac.result == 'cancelled' && needs.package-mac-retry.result == 'success'))
+      || ((needs.package-mac.result == 'failure' || needs.package-mac.result == 'cancelled')
+      && needs.package-mac-retry-gate.result == 'success'
+      && needs.package-mac-retry-gate.outputs.retry == 'true'
+      && needs.package-mac-retry.result == 'success'))
       && needs.package-windows.result == 'success' && needs.sources.result == 'success'
       && (needs.validation.outputs.reused == 'true' || (needs.check.result == 'success' && needs.test.result == 'success'))
       && (needs.plan.outputs.channel != 'stable' || needs.upgrade.result == 'success')
